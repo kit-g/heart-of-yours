@@ -634,6 +634,19 @@ void main() {
       expect(errors.single, isA<KeyMismatch>());
     });
 
+    test('a device with no keys on the server holds the message back, and reports nothing', () async {
+      // waiting for a place among the account's devices, or removed from
+      // them: a state the conversation says, not a fault to report
+      await messages.load();
+      cipher.shareFails = KeysNotPublished();
+
+      await messages.send(threadId, 'hello');
+
+      expect(server.posted, isEmpty);
+      expect(messages.thread(threadId).messages.single.delivery, MessageDelivery.waiting);
+      expect(errors, isEmpty);
+    });
+
     test('a closed thread keeps the message here, unsent, and says so', () async {
       await messages.load();
       server.refusePost = refusedAs({'error': 'forbidden', 'code': 'thread_closed', 'reason': '…'}, status: 403);

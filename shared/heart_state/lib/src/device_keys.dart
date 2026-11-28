@@ -46,6 +46,14 @@ class KeysUnclaimed implements Exception {
   String toString() => 'KeysUnclaimed($userId, $count)';
 }
 
+/// Asked to send through the queue from a device the server holds no keys
+/// for: still waiting for a place among the account's devices, removed from
+/// them, or not yet published. A state the device is in and says on screen,
+/// not a fault, so what waits on it waits without a report.
+class KeysNotPublished extends StateError {
+  new() : super('device keys are not published');
+}
+
 /// A failure inside the encryption library, by its code alone: what it says
 /// beyond that never leaves the device, since it may name a key.
 class KeyFailure implements Exception {
@@ -310,7 +318,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     }
     return _serial(run, () async {
       final own = await _local(run);
-      if (!own.published || !_remote.allowed) throw StateError('device keys are not published');
+      if (!own.published || !_remote.allowed) throw KeysNotPublished();
       if (device.id == own.id) throw StateError('a device does not vouch for itself');
       final signature = _guard(() => run.sealbox.sign(own.account, vouchMessage(device)));
       final vouched = await run.service
@@ -663,12 +671,12 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     bool Function(PeerDevice device)? to,
   }) async {
     final run = _run;
-    if (run == null) throw StateError('device keys are not published');
+    if (run == null) throw KeysNotPublished();
     return _serial(run, () async {
       // read first: a device removed on the way here answers nothing
       final device = await _local(run);
       if (!device.published || !_remote.allowed) {
-        throw StateError('device keys are not published');
+        throw KeysNotPublished();
       }
       final listed = await _listed(run, userId);
       final peer = await _check(run, userId, listed, fingerprint: fingerprint);
