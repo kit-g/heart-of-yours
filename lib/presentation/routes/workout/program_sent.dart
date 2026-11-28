@@ -8,9 +8,10 @@ part of 'workout.dart';
 /// coach off: a program the user didn't make, waiting on them, has to say
 /// where it came from.
 String? _sentBy(BuildContext context, Program program) {
-  return switch (program.coachName?.trim()) {
-    final String name when name.isNotEmpty => L.of(context).programFromCoach(name),
-    _ => null,
+  // as their connection names them now, over the name the copy came with
+  return switch (coachNameOf(context, program.coachId, held: program.coachName, listen: true)) {
+    final String name => L.of(context).programFromCoach(name),
+    null => null,
   };
 }
 

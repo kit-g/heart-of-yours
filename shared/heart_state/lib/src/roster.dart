@@ -476,9 +476,10 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     return all;
   }
 
-  /// Names the coach gave, by student, each with when on [_clock]: a read
-  /// that began before one would bring back the name it replaced.
-  final _names = <String, ({int at, String? name, bool namedByYou})>{};
+  /// Names the coach gave or took back, by student, each as the server
+  /// answered it and with when on [_clock]: a read that began before one
+  /// would bring back the name it replaced.
+  final _names = <String, ({int at, Connection named})>{};
 
   /// Counts renames and reads, to tell which came first.
   var _clock = 0;
@@ -487,17 +488,16 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   /// client it is with, live, paused or former, in any domain: a name is the
   /// coach's for that person (#753).
   void renamed(Connection named) {
-    final name = (at: ++_clock, name: named.name, namedByYou: named.namedByYou);
-    _names[named.targetId] = name;
-    if (_rename(named.targetId, name)) notifyListeners();
+    _names[named.targetId] = (at: ++_clock, named: named);
+    if (_rename(named)) notifyListeners();
   }
 
-  bool _rename(String studentId, ({int at, String? name, bool namedByYou}) name) {
+  bool _rename(Connection named) {
     var changed = false;
     for (final list in [_clients, _former]) {
       for (final (index, row) in list.indexed.toList()) {
-        if (row.studentId != studentId) continue;
-        list[index] = _copy(row, name: name.name, namedByYou: name.namedByYou);
+        if (row.studentId != named.targetId) continue;
+        list[index] = _copy(row, named: named);
         changed = true;
       }
     }
@@ -507,22 +507,28 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   /// Gives back the names given since a read that began at [began], which
   /// the server may have answered before it took them.
   void _renameSince(int began) {
-    for (final MapEntry(key: studentId, value: name) in _names.entries) {
-      if (name.at > began) _rename(studentId, name);
+    for (final (:at, :named) in _names.values) {
+      if (at > began) _rename(named);
     }
   }
 
-  /// [client] with what is given changed, and everything else as it was.
-  static ClientSummary _copy(ClientSummary client, {List<String>? reasons, String? name, bool? namedByYou}) {
+  /// [client] with what is given changed, and everything else as it was:
+  /// with [named], named as that connection is.
+  static ClientSummary _copy(ClientSummary client, {List<String>? reasons, Connection? named}) {
     return ClientSummary(
       connectionId: client.connectionId,
       studentId: client.studentId,
-      name: switch (namedByYou) {
+      name: switch (named) {
         null => client.name,
-        bool() => name,
+        Connection(:final name) => name,
       },
       avatar: client.avatar,
-      namedByYou: namedByYou ?? client.namedByYou,
+      namedByYou: named?.namedByYou ?? client.namedByYou,
+      nameSetByYou: named?.nameSetByYou ?? client.nameSetByYou,
+      fallbackName: switch (named) {
+        null => client.fallbackName,
+        Connection(:final fallbackName) => fallbackName,
+      },
       status: client.status,
       acceptedAt: client.acceptedAt,
       programId: client.programId,
@@ -532,6 +538,11 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
       recent: client.recent,
       lastTrainedAt: client.lastTrainedAt,
       reasons: reasons ?? client.reasons,
+      // only with the reason, as the server sends them
+      changedPrograms: switch ((reasons ?? client.reasons).contains(ClientReason.changed.name)) {
+        true => client.changedPrograms,
+        false => const [],
+      },
       assistant: client.assistant,
     );
   }

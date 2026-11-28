@@ -49,9 +49,14 @@ class _Server implements CoachingService {
         connectionId: each.connectionId,
         acceptedAt: each.acceptedAt,
         shares: each.shares,
-        // taken back: to what the client goes by in Heart
+        // taken back: to what the other person goes by in Heart
         name: name ?? 'Muffin',
         namedByYou: name != null,
+        nameSetByYou: name != null,
+        fallbackName: switch (name) {
+          null => null,
+          String() => 'Muffin',
+        },
       ),
     );
   }
@@ -317,6 +322,67 @@ void main() {
     await reading;
 
     expect(coaching.all.map((each) => (each.name, each.namedByYou)), [('Sam', true), ('Sam', true)]);
+  });
+
+  test('a student names their coach the same way, and can take the name back (#753)', () async {
+    server.connections.add(_connection('whiskers', .student));
+    await coaching.load();
+    var told = 0;
+    coaching.addListener(() => told++);
+
+    await coaching.name('connection-whiskers', 'Coach W');
+
+    final coach = coaching.coaches.single;
+    expect((coach.name, coach.namedByYou, coach.nameSetByYou, coach.fallbackName), ('Coach W', true, true, 'Muffin'));
+    expect(told, greaterThan(0));
+
+    await coaching.name('connection-whiskers', null);
+    final back = coaching.coaches.single;
+    expect((back.name, back.nameSetByYou, back.fallbackName), ('Muffin', false, null));
+  });
+
+  test('a name given to someone as a coach is not their name as a client, and outlives a read (#753)', () async {
+    // the same person on both sides: each side's name is its own
+    server.connections.addAll([
+      Connection(
+        targetId: 'whiskers',
+        role: .student,
+        domain: .fitness,
+        status: .active,
+        createdAt: DateTime.utc(2026),
+        connectionId: 'c-theirs',
+        name: 'whiskers',
+      ),
+      Connection(
+        targetId: 'whiskers',
+        role: .coach,
+        domain: .fitness,
+        status: .active,
+        createdAt: DateTime.utc(2026),
+        connectionId: 'c-mine',
+        name: 'whiskers',
+      ),
+    ]);
+    await coaching.load();
+
+    final reading = coaching.load();
+    await coaching.name('c-theirs', 'Coach W');
+    await coaching.name('c-mine', 'Client W');
+    await reading;
+
+    expect(coaching.coaches.single.name, 'Coach W');
+    expect(coaching.clients.single.name, 'Client W');
+  });
+
+  test('ending a connection keeps what its name can go back to', () async {
+    server.connections.add(_connection('whiskers', .student));
+    await coaching.load();
+    await coaching.name('connection-whiskers', 'Coach W');
+
+    await coaching.end(coaching.coaches.single);
+
+    final ended = coaching.all.single;
+    expect((ended.name, ended.nameSetByYou, ended.fallbackName), ('Coach W', true, 'Muffin'));
   });
 
   test('pausing keeps a connection current, and ending takes it out', () async {

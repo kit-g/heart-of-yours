@@ -655,13 +655,13 @@ void main() {
       await tester.pumpTimes();
       expect(find.text('Only you see this name.'), findsOneWidget);
       expect(
-        tester.widget<TextField>(find.byKey(AppKeys.coachingClientNameField)).controller?.text,
+        tester.widget<TextField>(find.byKey(AppKeys.personNameField)).controller?.text,
         isEmpty,
         reason: 'Sam is the name they go by',
       );
-      await tester.enterText(find.byKey(AppKeys.coachingClientNameField), '  Sammy ');
+      await tester.enterText(find.byKey(AppKeys.personNameField), '  Sammy ');
       await tester.pump();
-      await tester.tapByKey(AppKeys.coachingClientNameSave);
+      await tester.tapByKey(AppKeys.personNameSave);
       await tester.pumpTimes();
 
       verify(api.nameConnection('c-sam', 'Sammy')).called(1);
@@ -670,14 +670,66 @@ void main() {
 
       await tester.tapByKey(AppKeys.coachingClientRename);
       await tester.pumpTimes();
-      expect(tester.widget<TextField>(find.byKey(AppKeys.coachingClientNameField)).controller?.text, 'Sammy');
-      await tester.enterText(find.byKey(AppKeys.coachingClientNameField), 'S.');
+      expect(tester.widget<TextField>(find.byKey(AppKeys.personNameField)).controller?.text, 'Sammy');
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'S.');
       await tester.pump();
-      await tester.tapByKey(AppKeys.coachingClientNameSave);
+      await tester.tapByKey(AppKeys.personNameSave);
       await tester.pumpTimes();
 
       expect(find.text('S.'), findsWidgets);
       expect(find.text('Sammy'), findsNothing);
+    });
+
+    testWidgets('a name the coach set can be taken back, and one they never set has nothing to take (#753)', (
+      tester,
+    ) async {
+      withSam();
+      Connection named(String? name) => Connection(
+        targetId: 'sam',
+        role: .coach,
+        domain: .fitness,
+        status: .active,
+        createdAt: DateTime.utc(2026, 11, 1),
+        connectionId: 'c-sam',
+        // taken back: to what they go by in Heart
+        name: name ?? 'Sam',
+        namedByYou: name != null,
+        nameSetByYou: name != null,
+        fallbackName: switch (name) {
+          null => null,
+          String() => 'Sam',
+        },
+      );
+      when(api.nameConnection('c-sam', any)).thenAnswer((invocation) async {
+        return named(invocation.positionalArguments.last as String?);
+      });
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingClientRename);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.personNameRemove), findsNothing, reason: 'Sam is the name they go by');
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'Sammy');
+      await tester.pump();
+      await tester.tapByKey(AppKeys.personNameSave);
+      await tester.pumpTimes();
+      expect(find.text('Sammy'), findsWidgets);
+
+      await tester.tapByKey(AppKeys.coachingClientRename);
+      await tester.pumpTimes();
+      expect(find.text('Remove this name'), findsOneWidget);
+      await tester.tapByKey(AppKeys.personNameRemove);
+      await tester.pumpTimes();
+
+      verify(api.nameConnection('c-sam', null)).called(1);
+      expect(find.byType(ClientPage), findsOneWidget, reason: 'the dialog closed, and only the dialog');
+      expect(find.text('Sammy'), findsNothing);
+      expect(find.text('Sam'), findsWidgets, reason: 'the page and the roster under it');
+
+      await tester.tapByKey(AppKeys.coachingClientRename);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.personNameRemove), findsNothing, reason: 'nothing of theirs is left to take back');
     });
 
     testWidgets('while a name saves, nothing closes the dialog, and the page under it stays', (tester) async {
@@ -689,16 +741,16 @@ void main() {
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingClientRename);
       await tester.pumpTimes();
-      await tester.enterText(find.byKey(AppKeys.coachingClientNameField), 'Sammy');
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'Sammy');
       await tester.pump();
-      await tester.tapByKey(AppKeys.coachingClientNameSave);
+      await tester.tapByKey(AppKeys.personNameSave);
       await tester.pump();
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpTimes();
       await tester.binding.handlePopRoute();
       await tester.pumpTimes();
-      expect(find.byKey(AppKeys.coachingClientNameField), findsOneWidget, reason: 'still saving');
+      expect(find.byKey(AppKeys.personNameField), findsOneWidget, reason: 'still saving');
 
       answer.complete(
         Connection(
@@ -714,7 +766,7 @@ void main() {
       );
       await tester.pumpTimes();
 
-      expect(find.byKey(AppKeys.coachingClientNameField), findsNothing);
+      expect(find.byKey(AppKeys.personNameField), findsNothing);
       expect(find.byType(ClientPage), findsOneWidget);
     });
 
@@ -727,12 +779,12 @@ void main() {
 
       await tester.tapByKey(AppKeys.coachingClientRename);
       await tester.pumpTimes();
-      await tester.enterText(find.byKey(AppKeys.coachingClientNameField), 'Sammy');
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'Sammy');
       await tester.pump();
-      await tester.tapByKey(AppKeys.coachingClientNameSave);
+      await tester.tapByKey(AppKeys.personNameSave);
       await tester.pumpTimes();
 
-      expect(find.byKey(AppKeys.coachingClientNameField), findsOneWidget);
+      expect(find.byKey(AppKeys.personNameField), findsOneWidget);
       expect(find.text('Unknown error occurred'), findsOneWidget);
     });
 
@@ -1615,30 +1667,9 @@ void main() {
           programWeek: 2,
           programWeeks: 4,
           reasons: ['changed'],
+          // which copy, and when: the roster's own word (heart-api#489)
+          changedPrograms: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))],
         ),
-      );
-      when(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since'))).thenAnswer(
-        (_) async => [
-          ProgramChange(
-            id: 'ch1',
-            programId: 'p1',
-            sessionId: 's1',
-            actorId: 'sam',
-            kind: 'edit',
-            revision: 1,
-            before: const {'name': 'Day A'},
-            after: const {'name': 'Legs'},
-            at: DateTime.utc(2026, 11, 9, 18),
-          ),
-          ProgramChange(
-            id: 'ch2',
-            programId: 'p1',
-            actorId: 'coach',
-            kind: 'edit',
-            revision: 2,
-            at: DateTime.utc(2026, 11, 10, 18),
-          ),
-        ],
       );
       when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
@@ -1651,10 +1682,10 @@ void main() {
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
 
-      // Sam's change, not the coach's later one
       final at = DateFormat.MMMEd('en').add_jm().format(DateTime.utc(2026, 11, 9, 18).toLocal());
       expect(find.text('Changed by them, $at'), findsOneWidget);
       verify(api.markReviewed('c-sam', at: anyNamed('at'))).called(1);
+      verifyNever(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since')));
 
       await tester.tapByKey(AppKeys.coachingClientProgram);
       await tester.pumpTimes();
@@ -1664,7 +1695,7 @@ void main() {
       expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing, reason: 'opened since');
     });
 
-    ClientSummary changedSam() {
+    ClientSummary changedSam({List<ChangedProgram> changed = const []}) {
       return ClientSummary(
         connectionId: 'c-sam',
         studentId: 'sam',
@@ -1675,64 +1706,47 @@ void main() {
         programWeek: 2,
         programWeeks: 4,
         reasons: ['changed', 'note'],
+        changedPrograms: changed,
       );
     }
 
-    testWidgets("a change that couldn't be read isn't looked away: the row keeps it", (tester) async {
-      withCopy(client: changedSam());
-      when(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since'))).thenThrow(Exception('unavailable'));
+    testWidgets("a change whose copies couldn't be read isn't looked away: the row keeps it", (tester) async {
+      withCopy(client: changedSam(changed: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))]));
+      when(api.getClientPrograms('sam')).thenThrow(Exception('unavailable'));
       when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
 
-      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing);
       verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
     });
 
-    testWidgets('a change no copy shows, as a session added, is kept until a copy is opened', (tester) async {
-      withCopy(client: changedSam());
-      // only the coach's change in the history: what the roster counted is
-      // elsewhere
-      when(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since'))).thenAnswer(
-        (_) async => [
-          ProgramChange(
-            id: 'ch2',
-            programId: 'p1',
-            actorId: 'coach',
-            kind: 'edit',
-            revision: 1,
-            at: DateTime.utc(2026),
-          ),
-        ],
-      );
-      when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
-      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
-      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
-      await tester.pumpTimes();
+    testWidgets('a change on a copy no card shows is kept until a copy is opened', (tester) async {
+      // one the coach sees no card for, or a row from a server that names none
+      for (final changed in [
+        [ChangedProgram('p9', DateTime.utc(2026, 11, 9, 18))],
+        const <ChangedProgram>[],
+      ]) {
+        withCopy(client: changedSam(changed: changed));
+        when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
+        await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+        await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+        await tester.pumpTimes();
 
-      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing);
-      verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
+        expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing);
+        verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
 
-      await tester.tapByKey(AppKeys.coachingClientProgram);
-      await tester.pumpTimes();
-      verify(api.markReviewed('c-sam', at: anyNamed('at'))).called(1);
+        await tester.tapByKey(AppKeys.coachingClientProgram);
+        await tester.pumpTimes();
+        verify(api.markReviewed('c-sam', at: anyNamed('at'))).called(1);
+
+        await tester.pumpWidget(const SizedBox());
+        clearInteractions(api);
+      }
     });
 
-    testWidgets("the coach's own change marks nothing, and with no reason the changes aren't read", (tester) async {
+    testWidgets("a row with no reason marks nothing, and no copy's changes are read for it", (tester) async {
       withCopy();
-      when(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since'))).thenAnswer(
-        (_) async => [
-          ProgramChange(
-            id: 'ch2',
-            programId: 'p1',
-            actorId: 'coach',
-            kind: 'edit',
-            revision: 1,
-            at: DateTime.utc(2026),
-          ),
-        ],
-      );
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();

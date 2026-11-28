@@ -5704,11 +5704,11 @@
   "coachingClientSince": "Client since {date}",
   "@coachingClientSince": {"description": "What a coach sees for a client with no name at all, so two such can be told apart (#753). {date} is when they became a client, as 'Nov 8, 2026'", "type": "text", "placeholders": {"date": {"type": "String"}}},
   "coachingClientRename": "Rename",
-  "@coachingClientRename": {"description": "Button and dialog title on the coach's page for a client: give them a name of the coach's own (#753)", "type": "text", "placeholders": {}},
+  "@coachingClientRename": {"description": "Button and dialog title: give the other person of a coaching connection a name of one's own. On the coach's page for a client and under a coach in Settings › Your coach (#753)", "type": "text", "placeholders": {}},
   "coachingClientNameHint": "Name",
-  "@coachingClientNameHint": {"description": "Hint in the field where a coach names a client (#753)", "type": "text", "placeholders": {}},
+  "@coachingClientNameHint": {"description": "Hint in the field where a coach names a client or a student names a coach (#753)", "type": "text", "placeholders": {}},
   "coachingClientNameOnlyYou": "Only you see this name.",
-  "@coachingClientNameOnlyYou": {"description": "Under the field where a coach names a client: the client never sees it (#753)", "type": "text", "placeholders": {}},
+  "@coachingClientNameOnlyYou": {"description": "Under the field where a coach names a client or a student names a coach: the other person never sees it (#753)", "type": "text", "placeholders": {}},
   "coachingReasonOther": "Needs a word",
   "@coachingReasonOther": {"description": "Why a client may need a word, for a reason this version of the app has no words for (#559)", "type": "text", "placeholders": {}},
   "coachingClientWeek": "{program} · week {week} of {weeks}",
@@ -6382,5 +6382,9 @@
   "deviceNotSeenSince": "Not seen since {date}",
   "@deviceNotSeenSince": {"description": "Your devices page: under another device that hasn't reached the server for two weeks or more, so it may be one no longer used; date is already formatted (#750)", "type": "text", "placeholders": {"date": {"type": "String"}}},
   "messagesLockedFullElsewhere": "This device can't send or open messages yet: your account has as many devices as it can hold. Remove one you no longer use from another of your devices.",
-  "@messagesLockedFullElsewhere": {"description": "In a conversation, where the message box would be or beside locked messages, when the account has no place for this device and no room for it to wait (#750, #777)", "type": "text", "placeholders": {}}
+  "@messagesLockedFullElsewhere": {"description": "In a conversation, where the message box would be or beside locked messages, when the account has no place for this device and no room for it to wait (#750, #777)", "type": "text", "placeholders": {}},
+  "personNameRemove": "Remove this name",
+  "@personNameRemove": {"description": "Button in the dialog where a coach names a client or a student names a coach: takes back the name the person gave, so the other shows as they did before. Only when the person gave one (#753)", "type": "text", "placeholders": {}},
+  "yourCoachSince": "Coach since {date}",
+  "@yourCoachSince": {"description": "What a student sees for a coach with no name at all, so two such can be told apart (#753). {date} is when they became their coach, as 'Nov 8, 2026'", "type": "text", "placeholders": {"date": {"type": "String"}}}
 }

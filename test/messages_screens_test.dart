@@ -246,6 +246,16 @@ void main() {
       expectSaid('Some messages will open when Muffin next opens Heart.');
     });
 
+    testWidgets("a student's own name for their coach is who the conversation is with (#753)", (tester) async {
+      connections
+        ..role = .student
+        ..given = 'Whiskers';
+      await coaching.load();
+      keys.others = {'tablet': .unverified};
+      await open(tester);
+      expectSaid('Some messages will open when Whiskers next opens Heart.');
+    });
+
     testWidgets('in a conversation that is over never open', (tester) async {
       connections.status = .severed;
       await coaching.load();
@@ -746,6 +756,9 @@ ThreadItem _item(
 class _Connections implements CoachingService {
   ConnectionStatus status = .active;
   ConnectionRole role = .coach;
+
+  /// The name this person gave the other one, when they did (#753).
+  String? given;
   final statuses = <ConnectionStatus>[];
 
   Connection _muffin() {
@@ -757,6 +770,9 @@ class _Connections implements CoachingService {
       createdAt: DateTime.utc(2026, 11, 7),
       connectionId: 'c-muffin',
       acceptedAt: DateTime.utc(2026, 11, 7),
+      name: given,
+      namedByYou: given != null,
+      nameSetByYou: given != null,
     );
   }
 

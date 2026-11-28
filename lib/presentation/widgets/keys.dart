@@ -474,8 +474,9 @@ abstract final class AppKeys {
   static Key coachingClientCopy(String programId) => Key('Coaching.clientCopy.$programId');
   static Key coachingCopyChanged(String programId) => Key('Coaching.copyChanged.$programId');
   static const coachingClientRename = Key('Coaching.clientRename');
-  static const coachingClientNameField = Key('Coaching.clientNameField');
-  static const coachingClientNameSave = Key('Coaching.clientNameSave');
+  static const personNameField = Key('PersonName.field');
+  static const personNameSave = Key('PersonName.save');
+  static const personNameRemove = Key('PersonName.remove');
   static Key coachingCopySession(String id) => Key('Coaching.copySession.$id');
   static Key coachingCopySessionMenu(String id) => Key('Coaching.copySessionMenu.$id');
   static const coachingCopyAddSession = Key('Coaching.copyAddSession');
@@ -527,6 +528,7 @@ abstract final class AppKeys {
   /// Your coach in Settings (#553): each coach, leaving one, and lifting a block.
   static Key yourCoach(String id) => Key('YourCoach.$id');
   static const yourCoachLeaveConfirm = Key('YourCoach.leaveConfirm');
+  static Key yourCoachRename(String id) => Key('YourCoach.rename.$id');
 
   static Key yourCoachUnblock(String userId) => Key('YourCoach.unblock.$userId');
   static const invitationRetry = Key('Invitation.retry');

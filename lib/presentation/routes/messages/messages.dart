@@ -164,6 +164,45 @@ String coachName(BuildContext context, Connection coach) {
   };
 }
 
+/// [coach]'s name where it stands alone, as a card's title or a row among
+/// other coaches: for one with no name at all, since when they are this
+/// person's coach, so two such can be told apart (#753).
+String coachLabel(BuildContext context, Connection coach) {
+  final l = L.of(context);
+  final known = switch ((coach.name?.trim(), coach.connectionId)) {
+    (final String name, _) when name.isNotEmpty => name,
+    (_, final String id) => Preferences.of(context).coachName(id),
+    _ => null,
+  };
+  return switch ((known, coach.acceptedAt)) {
+    (final String name, _) => name,
+    (null, final DateTime since) => l.yourCoachSince(DateFormat.yMMMd(l.localeName).format(since.toLocal())),
+    (null, null) => l.yourCoach,
+  };
+}
+
+/// What a student calls the coach whose account is [coachId], where
+/// something they hold names that coach itself: a program's `coachName`, a
+/// workout's `loggedByName`. As their connection names them, so a name given
+/// or taken back shows at once, and not only once what holds the older one
+/// is read again (#753). [held] is that older name: what stands for a coach
+/// they are no longer with, or whose connection carries no name. Null with
+/// neither.
+///
+/// [listen] where it is built; never from a callback.
+String? coachNameOf(BuildContext context, String? coachId, {String? held, bool listen = false}) {
+  final coaching = switch (listen) {
+    true => Coaching.watch(context),
+    false => Coaching.of(context),
+  };
+  final theirs = coaching.coaches.where((each) => coachId != null && each.targetId == coachId).firstOrNull;
+  return switch ((theirs?.name?.trim(), held?.trim())) {
+    (final String name, _) when name.isNotEmpty => name,
+    (_, final String name) when name.isNotEmpty => name,
+    _ => null,
+  };
+}
+
 /// Where opening a conversation stands.
 enum _Opening { opening, open, failed }
 

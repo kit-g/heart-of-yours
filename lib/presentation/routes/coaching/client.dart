@@ -148,15 +148,11 @@ class _ClientViewState extends State<_ClientView> {
     }
   }
 
-  /// Reads the copies of the client of [connectionId] when their row says
-  /// they changed one, and keeps on this device when they last did, per copy,
-  /// for its card (#745). Answers whether what the row says was placed on a
-  /// card: not when a read failed, [managed] among them, nor when no copy
-  /// holds a change the coach hasn't seen. The roster also counts a session
-  /// the client added that is in no history, which no copy's changes show.
-  /// TODO(#745): once the roster says which copies changed and when (the
-  /// heart-api request for it), read that here instead of every copy's
-  /// changes.
+  /// Keeps on this device when the client of [connectionId] last changed each
+  /// copy their row says they changed (heart-api#489), for its card (#745).
+  /// Answers whether what the row says was placed on a card: not while the
+  /// copies are unread ([managed]), nor when no card holds a change the coach
+  /// hasn't seen.
   Future<bool> _keepChanges(
     String connectionId,
     Roster roster,
@@ -167,17 +163,15 @@ class _ClientViewState extends State<_ClientView> {
     if (client == null || !client.reasons.contains(ClientReason.changed.name)) return true;
     if (!managed) return false;
     final preferences = Preferences.of(context);
-    final ids = [for (final (id, _, _) in _programsOf(client, programs.managed(client.studentId))) id];
-    final read = await programs.readChanges(client.studentId, ids);
+    final cards = {for (final (id, _, _) in _programsOf(client, programs.managed(client.studentId))) id};
     var placed = false;
-    for (final id in ids) {
-      if (programs.changedBy(client.studentId, id) case final DateTime at) {
-        await preferences.setProgramChanged(id, at);
-        if (preferences.programSeen(id) case final DateTime seen when !at.isAfter(seen)) continue;
-        placed = true;
-      }
+    for (final ChangedProgram(:programId, :changedAt) in client.changedPrograms) {
+      if (!cards.contains(programId)) continue;
+      await preferences.setProgramChanged(programId, changedAt);
+      if (preferences.programSeen(programId) case final DateTime seen when !changedAt.isAfter(seen)) continue;
+      placed = true;
     }
-    return read && placed;
+    return placed;
   }
 
   Future<void> _load() async {
@@ -466,7 +460,18 @@ class _ClientHeader extends StatelessWidget {
             key: AppKeys.coachingClientRename,
             tooltip: l.coachingClientRename,
             icon: const Icon(Icons.edit_outlined),
-            onPressed: () => _rename(context, client),
+            onPressed: () => renamePerson(
+              context,
+              connectionId: client.connectionId,
+              // an invitation's name reads as one the coach gave too
+              given: switch (client) {
+                ClientSummary(namedByYou: true, :final name?) => name,
+                _ => null,
+              },
+              removable: client.nameSetByYou,
+              // the roster's rows hold the name too
+              onNamed: Roster.of(context).renamed,
+            ),
           ),
         ],
       ),
