@@ -1,39 +1,60 @@
-part of 'coaching.dart';
+import 'package:flutter/services.dart' show TextInputFormatter;
+import 'package:heart/core/env/sentry.dart';
+import 'package:heart/core/utils/visual.dart';
+import 'package:heart/presentation/widgets/buttons.dart';
+import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart_language/heart_language.dart';
+import 'package:heart_models/heart_models.dart' show Connection;
+import 'package:heart_state/heart_state.dart';
+import 'package:material_ui/material_ui.dart';
 
-/// Asks the coach for their own name for [client] (#753), which only they
-/// read: given, or changed.
+/// Asks this person for their own name for the other one of [connectionId]
+/// (#753): a coach's for a client, a student's for a coach. Only they read
+/// it. Given, changed, or taken back.
 ///
-/// No way to take one back yet: an invitation's name reads as one the coach
-/// gave too, so taking it back would answer the same name.
-Future<void> _rename(BuildContext context, ClientSummary client) {
+/// [given] is the name they gave, to change: none for someone shown as they
+/// go by in Heart. [removable] is whether taking it back would change what
+/// shows (the server's `nameSetByYou`): a name that only an invitation gave
+/// goes back to itself, so there is nothing to offer.
+///
+/// [onNamed] hears the connection as the server names it now, once it took
+/// the change: for what holds the name besides [Coaching].
+Future<void> renamePerson(
+  BuildContext context, {
+  required String connectionId,
+  String? given,
+  required bool removable,
+  void Function(Connection named)? onNamed,
+}) {
   final ThemeData(:colorScheme) = Theme.of(context);
   return showBrandedDialog(
     context,
     title: Text(L.of(context).coachingClientRename, textAlign: .center),
     icon: Icon(Icons.badge_outlined, color: colorScheme.onPrimaryContainer),
+    // with the keyboard up on a short phone, the field and its three buttons
+    // are taller than what is left: they scroll under the title
+    scrollable: true,
     // the form owns its controller and the save: the dialog outlives the pop
     // by its exit animation, as the folder name dialog's does
-    content: _ClientNameForm(client: client),
+    content: _PersonNameForm(connectionId: connectionId, given: given, removable: removable, onNamed: onNamed),
   );
 }
 
-class _ClientNameForm extends StatefulWidget {
-  final ClientSummary client;
+class _PersonNameForm extends StatefulWidget {
+  final String connectionId;
+  final String? given;
+  final bool removable;
+  final void Function(Connection named)? onNamed;
 
-  const new({required this.client});
+  const new({required this.connectionId, required this.given, required this.removable, required this.onNamed});
 
   @override
-  State<_ClientNameForm> createState() => _ClientNameFormState();
+  State<_PersonNameForm> createState() => _PersonNameFormState();
 }
 
-class _ClientNameFormState extends State<_ClientNameForm> {
-  /// Their name as the coach gave it, to change; empty for one they go by.
-  late final _controller = TextEditingController(
-    text: switch (widget.client) {
-      ClientSummary(namedByYou: true, :final name?) => name,
-      _ => '',
-    },
-  );
+class _PersonNameFormState extends State<_PersonNameForm> {
+  /// Their name as this person gave it, to change; empty for one they go by.
+  late final _controller = TextEditingController(text: widget.given ?? '');
 
   /// What went wrong with the last save, cleared as the name changes.
   final _failed = ValueNotifier<String?>(null);
@@ -50,16 +71,26 @@ class _ClientNameFormState extends State<_ClientNameForm> {
 
   String get _name => _controller.text.trim();
 
-  Future<void> _save(String name) async {
+  /// Gives [name], or with null takes the name back.
+  Future<void> _save(String? name) async {
     if (_saving.value) return;
     _saving.value = true;
     final coaching = Coaching.of(context);
-    final roster = Roster.of(context);
     try {
-      roster.renamed(await coaching.name(widget.client.connectionId, name));
+      // its own statement: as an argument of the null-aware call it would
+      // not run at all with nobody to tell
+      final named = await coaching.name(widget.connectionId, name);
+      widget.onNamed?.call(named);
+      if (!mounted) return;
       // only the dialog itself: nothing closes it while it saves, but a pop
-      // here must never take the page under it
-      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context, rootNavigator: true).pop();
+      // here must never take a page that opened over it. Under one, it is
+      // left open and usable again, the name saved
+      switch (ModalRoute.of(context)?.isCurrent ?? false) {
+        case true:
+          Navigator.of(context, rootNavigator: true).pop();
+        case false:
+          _saving.value = false;
+      }
     } catch (error, stacktrace) {
       reportToSentry(error, stacktrace: stacktrace);
       if (!mounted) return;
@@ -86,7 +117,7 @@ class _ClientNameFormState extends State<_ClientNameForm> {
               Padding(
                 padding: const .symmetric(vertical: 8),
                 child: TextField(
-                  key: AppKeys.coachingClientNameField,
+                  key: AppKeys.personNameField,
                   controller: _controller,
                   autofocus: true,
                   enabled: !saving,
@@ -107,6 +138,18 @@ class _ClientNameFormState extends State<_ClientNameForm> {
                   },
                 ),
               ),
+              // back to how they showed before this person named them
+              if (widget.removable)
+                Align(
+                  alignment: .centerLeft,
+                  child: QuietButton(
+                    key: AppKeys.personNameRemove,
+                    plain: true,
+                    icon: Icons.backspace_outlined,
+                    onPressed: saving ? null : () => _save(null),
+                    child: Text(l.personNameRemove),
+                  ),
+                ),
               PrimaryButton.wide(
                 backgroundColor: colorScheme.surfaceContainerHighest,
                 onPressed: switch (saving) {
@@ -116,7 +159,7 @@ class _ClientNameFormState extends State<_ClientNameForm> {
                 child: Center(child: Text(l.cancel)),
               ),
               PrimaryButton.wide(
-                key: AppKeys.coachingClientNameSave,
+                key: AppKeys.personNameSave,
                 onPressed: switch (_name.isNotEmpty && !saving) {
                   true => () => _save(_name),
                   false => null,

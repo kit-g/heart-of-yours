@@ -148,15 +148,11 @@ class _ClientViewState extends State<_ClientView> {
     }
   }
 
-  /// Reads the copies of the client of [connectionId] when their row says
-  /// they changed one, and keeps on this device when they last did, per copy,
-  /// for its card (#745). Answers whether what the row says was placed on a
-  /// card: not when a read failed, [managed] among them, nor when no copy
-  /// holds a change the coach hasn't seen. The roster also counts a session
-  /// the client added that is in no history, which no copy's changes show.
-  /// TODO(#745): once the roster says which copies changed and when (the
-  /// heart-api request for it), read that here instead of every copy's
-  /// changes.
+  /// Keeps on this device when the client of [connectionId] last changed each
+  /// copy their row says they changed (heart-api#489), for its card (#745).
+  /// Answers whether what the row says was placed on a card: not while the
+  /// copies are unread ([managed]) or the row itself wasn't just read, nor
+  /// when no card holds a change the coach hasn't seen.
   Future<bool> _keepChanges(
     String connectionId,
     Roster roster,
@@ -164,20 +160,21 @@ class _ClientViewState extends State<_ClientView> {
     required bool managed,
   }) async {
     final client = roster.client(connectionId);
+    // a row left from before, its read just failed: what it names may be
+    // old, and a look from it would clear a change no card ever showed
+    if (roster.status != .loaded) return false;
     if (client == null || !client.reasons.contains(ClientReason.changed.name)) return true;
     if (!managed) return false;
     final preferences = Preferences.of(context);
-    final ids = [for (final (id, _, _) in _programsOf(client, programs.managed(client.studentId))) id];
-    final read = await programs.readChanges(client.studentId, ids);
+    final cards = {for (final (id, _, _) in _programsOf(client, programs.managed(client.studentId))) id};
     var placed = false;
-    for (final id in ids) {
-      if (programs.changedBy(client.studentId, id) case final DateTime at) {
-        await preferences.setProgramChanged(id, at);
-        if (preferences.programSeen(id) case final DateTime seen when !at.isAfter(seen)) continue;
-        placed = true;
-      }
+    for (final ChangedProgram(:programId, :changedAt) in client.changedPrograms) {
+      if (!cards.contains(programId)) continue;
+      await preferences.setProgramChanged(programId, changedAt);
+      if (preferences.programSeen(programId) case final DateTime seen when !changedAt.isAfter(seen)) continue;
+      placed = true;
     }
-    return read && placed;
+    return placed;
   }
 
   Future<void> _load() async {
@@ -224,7 +221,9 @@ class _ClientViewState extends State<_ClientView> {
         // opening them is looking at them (#686): what a look clears goes,
         // decided on the row as just read, once what they did is on screen.
         // Not from under a workout opened over them, which they never saw
-        if (widget.looks && current()) await _look(connectionId, roster, placed: placed);
+        // nor from a row whose read just failed: it may be older than what
+        // the look would clear
+        if (widget.looks && current() && roster.status == .loaded) await _look(connectionId, roster, placed: placed);
       case null:
         break;
     }
@@ -466,7 +465,18 @@ class _ClientHeader extends StatelessWidget {
             key: AppKeys.coachingClientRename,
             tooltip: l.coachingClientRename,
             icon: const Icon(Icons.edit_outlined),
-            onPressed: () => _rename(context, client),
+            onPressed: () => renamePerson(
+              context,
+              connectionId: client.connectionId,
+              // an invitation's name reads as one the coach gave too
+              given: switch (client) {
+                ClientSummary(namedByYou: true, :final name?) => name,
+                _ => null,
+              },
+              removable: client.nameSetByYou,
+              // the roster's rows hold the name too
+              onNamed: Roster.of(context).renamed,
+            ),
           ),
         ],
       ),

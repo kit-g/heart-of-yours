@@ -44,6 +44,8 @@ class _CoachCard extends StatelessWidget {
     // a name an invitation showed is kept there
     Preferences.watch(context);
     final name = coachName(context, coach);
+    // on its own line here, so one with no name says since when
+    final title = coachLabel(context, coach);
     final paused = coach.status == .paused;
     final shares = {
       for (final share in coach.shares)
@@ -70,7 +72,34 @@ class _CoachCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: .stretch,
         children: [
-          Text(name, style: textTheme.titleMedium),
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(child: Text(title, style: textTheme.titleMedium)),
+              // this person's own name for them (#753): the server keeps it
+              // by the connection, which one from before coaching had ids
+              // doesn't have
+              if (coach.connectionId case final String id)
+                IconButton(
+                  key: AppKeys.yourCoachRename(id),
+                  tooltip: l.coachingClientRename,
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => renamePerson(
+                    context,
+                    connectionId: id,
+                    // an invitation's name reads as one they gave too
+                    given: switch (coach) {
+                      Connection(namedByYou: true, :final name?) => name,
+                      _ => null,
+                    },
+                    removable: coach.nameSetByYou,
+                    // one name for the person: theirs as a client too, where
+                    // this account coaches them
+                    onNamed: Roster.of(context).renamed,
+                  ),
+                ),
+            ],
+          ),
           if (paused)
             Text(l.yourCoachPaused, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
           share(.history, l.invitationShareHistory),

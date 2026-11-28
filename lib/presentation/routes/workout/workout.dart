@@ -15,6 +15,7 @@ import 'package:heart/core/utils/visual.dart';
 import 'package:heart/core/utils/weeks.dart';
 import 'package:heart/core/utils/goals.dart' show sharedLensSets;
 import 'package:heart/presentation/routes/exercises/exercises.dart';
+import 'package:heart/presentation/routes/messages/messages.dart' show coachNameOf;
 import 'package:heart/presentation/widgets/exercises/exercises.dart';
 import 'package:heart/presentation/widgets/exercises/movement_copy.dart';
 import 'package:heart/presentation/widgets/goals/goals.dart' show GoalRow;

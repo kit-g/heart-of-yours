@@ -298,7 +298,7 @@ class const _People() extends StatelessWidget {
     Preferences.watch(context);
     final coaches = <_Person>[
       for (final coach in Coaching.watch(context).coaches)
-        if (coach.connectionId case final String id) (id: id, name: coachName(context, coach), role: coach.role),
+        if (coach.connectionId case final String id) (id: id, name: coachLabel(context, coach), role: coach.role),
     ];
     final clients = switch (coachingSpaceOn(context, listen: true)) {
       true => <_Person>[

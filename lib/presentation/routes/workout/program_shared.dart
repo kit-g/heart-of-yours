@@ -1,12 +1,10 @@
 part of 'workout.dart';
 
-/// What the user calls the coach who sent [program]: their name, or the word
-/// for them when the copy carries none.
-String _coachOf(L copy, Program program) {
-  return switch (program.coachName?.trim()) {
-    final String name when name.isNotEmpty => name,
-    _ => copy.yourCoach,
-  };
+/// What the user calls the coach who sent [program]: as their connection
+/// names them, else the name the copy carries, or the word for them with
+/// neither. Watches the connections: a rename shows at once (#753).
+String _coachOf(BuildContext context, Program program) {
+  return coachNameOf(context, program.coachId, held: program.coachName, listen: true) ?? L.of(context).yourCoach;
 }
 
 /// What the coach changed in [program] since the user last looked: the
@@ -25,7 +23,7 @@ Widget? _coachChanges(BuildContext context, Program program) {
 
   final copy = L.of(context);
   final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-  final latest = describeProgramChange(copy, changes.first, who: _coachOf(copy, program));
+  final latest = describeProgramChange(copy, changes.first, who: _coachOf(context, program));
   return Row(
     key: AppKeys.programCoachChanges(id),
     children: [
@@ -68,7 +66,7 @@ class _CoachConflict extends StatelessWidget {
     return ProgramConflictCard(
       conflict: conflict,
       margin: const .only(bottom: 12),
-      name: _coachOf(L.of(context), program),
+      name: _coachOf(context, program),
       onKeepTheirs: () => programs.dropMine(conflict.programId),
       onKeepMine: () => programs.keepMine(conflict.programId),
     );

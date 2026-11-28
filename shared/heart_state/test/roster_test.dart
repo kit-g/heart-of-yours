@@ -179,18 +179,71 @@ void main() {
         studentId: 'muffin',
         name: 'Muff',
         namedByYou: true,
+        nameSetByYou: true,
+        fallbackName: 'muffin',
         status: 'active',
         reasons: ['changed', 'gap'],
+        changedPrograms: [ChangedProgram('p1', DateTime.utc(2026, 11, 20))],
         assistant: true,
+      ),
+    );
+    await roster.load();
+    expect(
+      roster.clients.single.changedPrograms.single.programId,
+      'p1',
+      reason: "the server's, as read (heart-api#489)",
+    );
+
+    await roster.markReviewed(roster.clients.single);
+
+    final row = roster.clients.single;
+    expect(row.reasons, ['gap']);
+    expect(row.changedPrograms, isEmpty, reason: 'only with the reason, as the server sends them');
+    expect((row.name, row.namedByYou, row.assistant), ('Muff', true, true));
+    expect((row.nameSetByYou, row.fallbackName), (true, 'muffin'));
+  });
+
+  test('copies named on a row without the changed reason are dropped at a look', () async {
+    // none stand without the reason, as the server sends them
+    server.clients.add(
+      ClientSummary(
+        connectionId: 'c-muffin',
+        studentId: 'muffin',
+        status: 'active',
+        reasons: ['gap'],
+        changedPrograms: [ChangedProgram('p1', DateTime.utc(2026, 11, 20))],
       ),
     );
     await roster.load();
 
     await roster.markReviewed(roster.clients.single);
 
-    final row = roster.clients.single;
-    expect(row.reasons, ['gap']);
-    expect((row.name, row.namedByYou, row.assistant), ('Muff', true, true));
+    expect(roster.clients.single.changedPrograms, isEmpty, reason: 'none without the reason');
+  });
+
+  test('a name taken back shows what it went back to, and one given says it can be (#753)', () async {
+    server.clients.add(_client('muffin'));
+    await roster.load();
+    Connection named(String? name, {required bool set, String? fallback}) => Connection(
+      targetId: 'muffin',
+      role: .coach,
+      domain: .fitness,
+      status: .active,
+      createdAt: DateTime.utc(2026),
+      connectionId: 'c-muffin',
+      name: name,
+      namedByYou: set,
+      nameSetByYou: set,
+      fallbackName: fallback,
+    );
+
+    roster.renamed(named('Muff', set: true, fallback: 'muffin'));
+    var row = roster.clients.single;
+    expect((row.name, row.nameSetByYou, row.fallbackName), ('Muff', true, 'muffin'));
+
+    roster.renamed(named('muffin', set: false));
+    row = roster.clients.single;
+    expect((row.name, row.namedByYou, row.nameSetByYou, row.fallbackName), ('muffin', false, false, null));
   });
 
   test("a name the coach gave reaches the client's row, live or former (#753)", () async {

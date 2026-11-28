@@ -3,7 +3,7 @@ import 'dart:async';
 import 'package:heart/core/env/notifications.dart';
 import 'package:heart/core/env/push.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
-import 'package:heart/presentation/routes/messages/messages.dart' show threadName;
+import 'package:heart/presentation/routes/messages/messages.dart' show coachNameOf, threadName;
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/push_note.dart';
 import 'package:heart_models/heart_models.dart' show Program, Thread;
@@ -461,10 +461,8 @@ class _PushPresenterState extends State<PushPresenter> {
   }
 
   String _coachOf(Program program) {
-    return switch (program.coachName?.trim()) {
-      final String name when name.isNotEmpty => name,
-      _ => L.of(context).yourCoach,
-    };
+    // as their connection names them now, over the name the copy came with
+    return coachNameOf(context, program.coachId, held: program.coachName) ?? L.of(context).yourCoach;
   }
 
   void _withdraw() {

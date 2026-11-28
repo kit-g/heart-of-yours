@@ -35,7 +35,8 @@ class _CoachMessages extends StatelessWidget {
         context: context,
         position: menuUnder(context),
         items: [
-          for (final coach in coaches) PopupMenuItem(value: coach.connectionId, child: Text(coachName(context, coach))),
+          for (final coach in coaches)
+            PopupMenuItem(value: coach.connectionId, child: Text(coachLabel(context, coach))),
         ],
       ),
     };

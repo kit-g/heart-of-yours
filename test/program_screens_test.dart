@@ -246,6 +246,34 @@ void main() {
       when(api.startProgram('c1')).thenAnswer((_) async {});
     }
 
+    testWidgets("says whose it is by the student's own name for that coach, over the one it came with (#753)", (
+      tester,
+    ) async {
+      withSent();
+      when(api.getConnections()).thenAnswer(
+        (_) async => [
+          Connection(
+            targetId: 'coach-muffin',
+            role: .student,
+            domain: .fitness,
+            status: .active,
+            createdAt: DateTime.utc(2026, 11, 1),
+            connectionId: 'c-muffin',
+            name: 'Coach M',
+            namedByYou: true,
+            nameSetByYou: true,
+          ),
+        ],
+      );
+      await openWorkoutTab(tester);
+
+      final card = find.byKey(AppKeys.programWaiting('c1'));
+      expect(
+        find.descendant(of: card, matching: find.text('From Coach M · Waiting for you to start it')),
+        findsOneWidget,
+      );
+    });
+
     testWidgets('waits beside what the user follows, saying whose it is, and plans nothing yet', (tester) async {
       withSent();
       await openWorkoutTab(tester);

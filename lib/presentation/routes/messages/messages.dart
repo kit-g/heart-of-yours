@@ -87,11 +87,11 @@ class UnreadBadge extends StatelessWidget {
 /// read as a back and forth.
 const threadWidth = 720.0;
 
-/// Who a conversation is with: a name this person gave them, which a rename
-/// since the threads were read changes at once (#753), else the name the
-/// thread holds, else the one [fallback] gives, else the one their connection
-/// carries, else the role they play for this person. Before the thread is
-/// read, [connectionId] says which conversation it is.
+/// Who a conversation is with: as their connection names them, which a name
+/// given or taken back since the threads were read changes at once (#753),
+/// else the name the thread holds, else the one [fallback] gives, else, for a
+/// coach, as [coachLabel] has them, else the word for a client. Before the
+/// thread is read, [connectionId] says which conversation it is.
 ///
 /// [listen] where it is built, so a rename shows there at once; never from a
 /// callback.
@@ -102,12 +102,13 @@ String threadName(
   String? fallback,
   bool listen = false,
 }) {
-  final l = L.of(context);
-  final connection = thread?.connectionId ?? connectionId;
-  return switch (_knownName(context, thread, connectionId: connectionId, fallback: fallback, listen: listen)) {
-    final String name => name,
-    null when _isCoach(context, connection) => l.yourCoach,
-    null => l.coachingClientUnnamed,
+  final id = thread?.connectionId ?? connectionId;
+  final coach = Coaching.of(context).coaches.where((each) => id != null && each.connectionId == id).firstOrNull;
+  return switch ((_knownName(context, thread, connectionId: connectionId, fallback: fallback, listen: listen), coach)) {
+    (final String name, _) => name,
+    // with no name anywhere, since when: two such are told apart
+    (null, final Connection coach) => coachLabel(context, coach),
+    (null, null) => L.of(context).coachingClientUnnamed,
   };
 }
 
@@ -127,15 +128,12 @@ String? _knownName(
 }) {
   final id = thread?.connectionId ?? connectionId;
   final connection = _connectionOf(context, id, listen: listen);
-  final given = switch (connection) {
-    Connection(namedByYou: true, :final name?) => name,
-    _ => null,
-  };
-  return switch ((given?.trim(), thread?.otherName?.trim(), fallback?.trim(), connection?.name?.trim())) {
-    (final String name, _, _, _) when name.isNotEmpty => name,
-    (_, final String name, _, _) when name.isNotEmpty => name,
-    (_, _, final String name, _) when name.isNotEmpty => name,
-    (_, _, _, final String name) when name.isNotEmpty => name,
+  // the connection first: it is what a name given or taken back changes, and
+  // the thread's copy of the name is as old as its last read
+  return switch ((connection?.name?.trim(), thread?.otherName?.trim(), fallback?.trim())) {
+    (final String name, _, _) when name.isNotEmpty => name,
+    (_, final String name, _) when name.isNotEmpty => name,
+    (_, _, final String name) when name.isNotEmpty => name,
     _ => switch (id) {
       final String id when _isCoach(context, id) => Preferences.of(context).coachName(id),
       _ => null,
@@ -161,6 +159,47 @@ String coachName(BuildContext context, Connection coach) {
     (final String name, _) when name.isNotEmpty => name,
     (_, final String id) => Preferences.of(context).coachName(id) ?? L.of(context).yourCoach,
     _ => L.of(context).yourCoach,
+  };
+}
+
+/// [coach]'s name where it stands alone, as a card's title or a row among
+/// other coaches: for one with no name at all, since when they are this
+/// person's coach, so two such can be told apart (#753).
+String coachLabel(BuildContext context, Connection coach) {
+  final l = L.of(context);
+  final known = switch ((coach.name?.trim(), coach.connectionId)) {
+    (final String name, _) when name.isNotEmpty => name,
+    (_, final String id) => Preferences.of(context).coachName(id),
+    _ => null,
+  };
+  return switch ((known, coach.acceptedAt)) {
+    (final String name, _) => name,
+    (null, final DateTime since) => l.yourCoachSince(DateFormat.yMMMd(l.localeName).format(since.toLocal())),
+    (null, null) => l.yourCoach,
+  };
+}
+
+/// What a student calls the coach whose account is [coachId], where
+/// something they hold names that coach itself: a program's `coachName`, a
+/// workout's `loggedByName`. As their connection names them, so a name given
+/// or taken back shows at once, and not only once what holds the older one
+/// is read again (#753). A coach they have left is named the same way, by the
+/// connection that ended, so what they sent and what they logged agree.
+/// [held] is that older name: what stands where no connection carries one.
+/// Null with neither.
+///
+/// [listen] where it is built; never from a callback.
+String? coachNameOf(BuildContext context, String? coachId, {String? held, bool listen = false}) {
+  final coaching = listen ? Coaching.watch(context) : Coaching.of(context);
+  // a live connection before an ended one with the same coach
+  final theirs = [
+    ...coaching.coaches,
+    ...coaching.all.where((each) => each.role == .student),
+  ].where((each) => coachId != null && each.targetId == coachId).firstOrNull;
+  return switch ((theirs?.name?.trim(), held?.trim())) {
+    (final String name, _) when name.isNotEmpty => name,
+    (_, final String name) when name.isNotEmpty => name,
+    _ => null,
   };
 }
 
