@@ -15,22 +15,22 @@ void main() {
     final local = await LocalDatabase.init(other: db);
     final (mine, other) = (own('Landmine press'), own('Sled push'));
     await local.storeExercises([mine, other], userId: 'u1');
-    expect(await local.getUnsentExerciseEdits('u1'), isEmpty);
+    expect(await local.getPendingExerciseEdits('u1'), isEmpty);
 
-    await local.setExerciseEditUnsent(mine.id, 'u1', unsent: true);
-    expect(await local.getUnsentExerciseEdits('u1'), {mine.id: false});
-    await local.setExerciseEditUnsent(mine.id, 'u1', unsent: true, renamed: true);
-    expect(await local.getUnsentExerciseEdits('u1'), {mine.id: true});
+    await local.setExerciseEditPending(mine.id, 'u1', pending: true);
+    expect(await local.getPendingExerciseEdits('u1'), {mine.id: false});
+    await local.setExerciseEditPending(mine.id, 'u1', pending: true, renamed: true);
+    expect(await local.getPendingExerciseEdits('u1'), {mine.id: true});
 
     // the store writes the model's keys only, so the mark stays through it
     await local.storeExercises([mine.copyWith(target: .back)], userId: 'u1');
     final reopened = await LocalDatabase.init(other: db);
-    expect(await reopened.getUnsentExerciseEdits('u1'), {mine.id: true});
+    expect(await reopened.getPendingExerciseEdits('u1'), {mine.id: true});
     final (_, stored) = await reopened.getExercises(userId: 'u1');
     expect(stored.firstWhere((each) => each.id == mine.id).target, Target.back);
 
-    await reopened.setExerciseEditUnsent(mine.id, 'u1', unsent: false);
-    expect(await reopened.getUnsentExerciseEdits('u1'), isEmpty);
+    await reopened.setExerciseEditPending(mine.id, 'u1', pending: false);
+    expect(await reopened.getPendingExerciseEdits('u1'), isEmpty);
   });
 
   test('a renamed exercise is read under its new name by the workouts and templates holding it (#616)', () async {
@@ -65,8 +65,8 @@ void main() {
     final local = await LocalDatabase.init(other: db);
     final mine = own('Landmine press');
     await local.storeExercises([mine], userId: 'u1');
-    await local.setExerciseEditUnsent(mine.id, 'u2', unsent: true);
-    expect(await local.getUnsentExerciseEdits('u1'), isEmpty);
-    expect(await local.getUnsentExerciseEdits('u2'), isEmpty);
+    await local.setExerciseEditPending(mine.id, 'u2', pending: true);
+    expect(await local.getPendingExerciseEdits('u1'), isEmpty);
+    expect(await local.getPendingExerciseEdits('u2'), isEmpty);
   });
 }

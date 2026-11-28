@@ -302,7 +302,7 @@ void main() {
 
       expect(find.text('Edit exercise'), findsNothing);
       expect(Exercises.of(context).lookup(own.id)?.name, 'Half-kneeling Press');
-      verify(db.setExerciseEditUnsent(own.id, 'u1', unsent: true, renamed: true)).called(1);
+      verify(db.setExerciseEditPending(own.id, 'u1', pending: true, renamed: true)).called(1);
     });
 
     testWidgets('a rename has the templates and the workouts holding the exercise read again', (tester) async {

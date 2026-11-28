@@ -54,22 +54,22 @@ class RemoteExerciseRenames implements RemoteExerciseRenameService {
 
 /// The mirror's mark on an own exercise whose edit the account has not had
 /// (#616), as the notifier asks for it.
-class UnsentExerciseEdits implements UnsentExerciseEditService {
+class PendingExerciseEdits implements PendingExerciseEditService {
   final LocalDatabase _db;
 
   const new(this._db);
 
   @override
-  Future<Map<String, UnsentExerciseEdit>> read(String userId) async {
+  Future<Map<String, PendingExerciseEdit>> read(String userId) async {
     return {
-      for (final MapEntry(key: id, value: renamed) in (await _db.getUnsentExerciseEdits(userId)).entries)
+      for (final MapEntry(key: id, value: renamed) in (await _db.getPendingExerciseEdits(userId)).entries)
         id: renamed ? .renamed : .named,
     };
   }
 
   @override
-  Future<void> mark(String exerciseId, String userId, UnsentExerciseEdit? edit) {
-    return _db.setExerciseEditUnsent(exerciseId, userId, unsent: edit != null, renamed: edit == .renamed);
+  Future<void> mark(String exerciseId, String userId, PendingExerciseEdit? edit) {
+    return _db.setExerciseEditPending(exerciseId, userId, pending: edit != null, renamed: edit == .renamed);
   }
 }
 

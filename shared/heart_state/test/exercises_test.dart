@@ -1126,7 +1126,7 @@ void main() {
 
   group('an edit with the server out of reach (#616)', () {
     late _Renames renames;
-    late _Unsent unsent;
+    late _Pending pending;
     final own = Exercise.fromJson({
       'id': 'own-1',
       'name': 'Landmine Press',
@@ -1138,7 +1138,7 @@ void main() {
 
     setUp(() async {
       renames = _Renames();
-      unsent = _Unsent();
+      pending = _Pending();
       sut = Exercises(
         remoteService: remote,
         remote: access,
@@ -1147,7 +1147,7 @@ void main() {
         catalogService: catalog,
         preferenceService: preferences,
         renameService: renames,
-        unsentService: unsent,
+        pendingService: pending,
       )..userId = 'u1';
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       when(remote.getOwnExercises()).thenAnswer((_) async => [own]);
@@ -1164,21 +1164,21 @@ void main() {
       await sut.editExercise(own.renamed('Half-kneeling Press'));
 
       expect(sut.lookup(own.id)?.name, 'Half-kneeling Press');
-      expect(unsent.marked['u1'], {own.id: UnsentExerciseEdit.renamed});
-      expect(sut.hasUnsentEdits, isTrue);
+      expect(pending.marked['u1'], {own.id: PendingExerciseEdit.renamed});
+      expect(sut.hasPendingEdits, isTrue);
 
       // still out of reach: the device's copy stands, and nothing is reported
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
       expect(sut.lookup(own.id)?.name, 'Half-kneeling Press');
-      expect(unsent.marked['u1'], {own.id: UnsentExerciseEdit.renamed});
+      expect(pending.marked['u1'], {own.id: PendingExerciseEdit.renamed});
 
       renames.failure = null;
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
 
       expect(renames.sent.single.name, 'Half-kneeling Press');
       expect(sut.lookup(own.id)?.name, 'Half-kneeling Press');
-      expect(unsent.marked['u1'], isEmpty);
-      expect(sut.hasUnsentEdits, isFalse);
+      expect(pending.marked['u1'], isEmpty);
+      expect(sut.hasPendingEdits, isFalse);
       final stored = verify(local.storeExercises(captureAny, userId: 'u1')).captured.last as Iterable<Exercise>;
       expect(stored.single.name, 'Half-kneeling Press');
     });
@@ -1196,7 +1196,7 @@ void main() {
         catalogService: catalog,
         preferenceService: preferences,
         renameService: renames,
-        unsentService: unsent,
+        pendingService: pending,
       )..userId = 'u1';
       when(local.getExercises(userId: 'u1')).thenAnswer(
         (_) async => (null, [own.renamed('Half-kneeling Press')]),
@@ -1206,7 +1206,7 @@ void main() {
 
       expect(renames.sent.single.name, 'Half-kneeling Press');
       expect(relaunched.lookup(own.id)?.name, 'Half-kneeling Press');
-      expect(unsent.marked['u1'], isEmpty);
+      expect(pending.marked['u1'], isEmpty);
     });
 
     test('a refusal is thrown, and nothing changes', () async {
@@ -1215,7 +1215,7 @@ void main() {
       await expectLater(sut.editExercise(own.renamed('Sled Push')), throwsA(isA<_NameTaken>()));
 
       expect(sut.lookup(own.id)?.name, 'Landmine Press');
-      expect(unsent.marked['u1'] ?? const {}, isEmpty);
+      expect(pending.marked['u1'] ?? const {}, isEmpty);
     });
 
     test('a rename refused later costs the name only: the rest of the edit goes up', () async {
@@ -1223,7 +1223,7 @@ void main() {
       await sut.editExercise(own.renamed('Sled Push').copyWith(target: .chest));
       renames.failure = const _NameTaken();
 
-      final renamed = await sut.sendUnsentEdits();
+      final renamed = await sut.sendPendingEdits();
 
       expect(renamed, {own.id}, reason: 'the holders of a copy read it again');
 
@@ -1232,18 +1232,18 @@ void main() {
       expect(sent.target, Target.chest);
       expect(sut.lookup(own.id)?.name, 'Landmine Press');
       expect(sut.lookup(own.id)?.target, Target.chest);
-      expect(unsent.marked['u1'], isEmpty);
+      expect(pending.marked['u1'], isEmpty);
     });
 
     test('an edit that kept the name never undoes a rename made elsewhere', () async {
       when(remote.editExercise(any)).thenThrow(offline);
       await sut.editExercise(own.copyWith(target: .chest));
-      expect(unsent.marked['u1'], {own.id: UnsentExerciseEdit.named});
+      expect(pending.marked['u1'], {own.id: PendingExerciseEdit.named});
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       when(remote.getOwnExercises()).thenAnswer((_) async => [own.renamed('Half-kneeling Press')]);
       clearInteractions(remote);
 
-      final renamed = await sut.sendUnsentEdits();
+      final renamed = await sut.sendPendingEdits();
 
       expect(renames.sent, isEmpty);
       final sent = verify(remote.editExercise(captureAny)).captured.single as Exercise;
@@ -1251,7 +1251,7 @@ void main() {
       expect(sut.lookup(own.id)?.name, 'Half-kneeling Press');
       expect(sut.lookup(own.id)?.target, Target.chest);
       expect(renamed, {own.id});
-      expect(unsent.marked['u1'], isEmpty);
+      expect(pending.marked['u1'], isEmpty);
     });
 
     test('any other refusal of an unsent rename drops the edit for the server\'s copy, and is reported', () async {
@@ -1265,7 +1265,7 @@ void main() {
         catalogService: catalog,
         preferenceService: preferences,
         renameService: renames,
-        unsentService: unsent,
+        pendingService: pending,
       )..userId = 'u1';
       await sut.makeExercise(own);
       sut.isInitialized = true;
@@ -1274,12 +1274,12 @@ void main() {
       renames.failure = const FormatException('unreadable');
       clearInteractions(remote);
 
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
 
       verifyNever(remote.editExercise(any));
       expect(reported.single, isFormatException);
       expect(sut.lookup(own.id)?.name, 'Landmine Press');
-      expect(unsent.marked['u1'], isEmpty);
+      expect(pending.marked['u1'], isEmpty);
     });
 
     test('a mark on an exercise the account no longer lists is dropped', () async {
@@ -1287,10 +1287,10 @@ void main() {
       await sut.editExercise(own.renamed('Half-kneeling Press'));
       when(remote.getOwnExercises()).thenAnswer((_) async => []);
 
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
 
-      expect(unsent.marked['u1'], isEmpty);
-      expect(sut.hasUnsentEdits, isFalse);
+      expect(pending.marked['u1'], isEmpty);
+      expect(sut.hasPendingEdits, isFalse);
     });
 
     test('an edit saved while the list is on its way is not undone by it', () async {
@@ -1308,7 +1308,7 @@ void main() {
       final list = Completer<Iterable<Exercise>>();
       when(remote.getOwnExercises()).thenAnswer((_) => list.future);
 
-      final sending = sut.sendUnsentEdits();
+      final sending = sut.sendPendingEdits();
       await sut.editExercise(other.renamed('Prowler Push'));
       list.complete([own, other]);
       await sending;
@@ -1324,7 +1324,7 @@ void main() {
       renames.failure = null;
       clearInteractions(local);
 
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
 
       verifyNever(local.setExerciseUnit(exerciseName: own.id, userId: 'u1', unit: anyNamed('unit')));
     });
@@ -1336,7 +1336,7 @@ void main() {
       renames.gate = sending.future;
       renames.failure = null;
 
-      final resend = sut.sendUnsentEdits();
+      final resend = sut.sendPendingEdits();
       await pumpEventQueue();
       // the second edit, saved while the first is on its way, and out of reach
       renames
@@ -1348,11 +1348,11 @@ void main() {
       await resend;
 
       expect(sut.lookup(own.id)?.name, 'Second Name');
-      expect(unsent.marked['u1'], {own.id: UnsentExerciseEdit.renamed});
+      expect(pending.marked['u1'], {own.id: PendingExerciseEdit.renamed});
 
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
       expect(renames.sent.last.name, 'Second Name');
-      expect(unsent.marked['u1'], isEmpty);
+      expect(pending.marked['u1'], isEmpty);
     });
 
     test('an archive made out of reach is kept, marked and sent later, not undone by the list (#616)', () async {
@@ -1361,16 +1361,16 @@ void main() {
       await sut.archive(own);
 
       expect(sut.lookup(own.id)?.isArchived, isTrue);
-      expect(unsent.marked['u1'], {own.id: UnsentExerciseEdit.named});
+      expect(pending.marked['u1'], {own.id: PendingExerciseEdit.named});
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       clearInteractions(remote);
 
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
 
       final sent = verify(remote.editExercise(captureAny)).captured.single as Exercise;
       expect(sent.isArchived, isTrue);
       expect(sut.lookup(own.id)?.isArchived, isTrue);
-      expect(unsent.marked['u1'], isEmpty);
+      expect(pending.marked['u1'], isEmpty);
     });
 
     test('a resend tells who holds a copy, and reports what fails on the device itself (#616)', () async {
@@ -1386,7 +1386,7 @@ void main() {
               catalogService: catalog,
               preferenceService: preferences,
               renameService: renames,
-              unsentService: unsent,
+              pendingService: pending,
             )
             ..userId = 'u1'
             ..onOwnRenamed = told.add;
@@ -1397,14 +1397,14 @@ void main() {
 
       // out of reach still: nothing told, nothing reported
       when(remote.getOwnExercises()).thenThrow(offline);
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
       expect(reported, isEmpty);
       expect(told, isEmpty);
 
       // refused: back under the server's name, and the holders are told
       when(remote.getOwnExercises()).thenAnswer((_) async => [own]);
       renames.failure = const _NameTaken();
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
       expect(told.single, {own.id});
 
       // the mirror fails: the device's own failure, reported
@@ -1413,12 +1413,12 @@ void main() {
       renames.failure = null;
       when(local.storeExercises(any, userId: anyNamed('userId'))).thenThrow(StateError('disk'));
       addTearDown(() => when(local.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {}));
-      await sut.sendUnsentEdits();
+      await sut.sendPendingEdits();
       expect(reported.single, isStateError);
     });
 
     test('marks that cannot be read cost the session neither its units nor its notes (#616)', () async {
-      final broken = _Unsent()..fails = true;
+      final broken = _Pending()..fails = true;
       final relaunched = Exercises(
         onError: (_, {stacktrace}) {},
         remoteService: remote,
@@ -1428,7 +1428,7 @@ void main() {
         catalogService: catalog,
         preferenceService: preferences,
         renameService: renames,
-        unsentService: broken,
+        pendingService: broken,
       )..userId = 'u1';
       when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [own]));
       when(local.getExerciseUnits('u1')).thenAnswer((_) async => {own.id: MeasurementUnit.imperial});
@@ -1448,7 +1448,7 @@ void main() {
 
       expect(renames.sent.single.name, 'Half-kneeling Press');
       expect(renames.sent.single.isArchived, isTrue);
-      expect(unsent.marked['u1'], isEmpty);
+      expect(pending.marked['u1'], isEmpty);
     });
 
     test('without an account the edit is the device\'s alone, and is not marked', () async {
@@ -1458,7 +1458,7 @@ void main() {
 
       expect(sut.lookup(own.id)?.name, 'Half-kneeling Press');
       expect(renames.sent, isEmpty);
-      expect(unsent.marked['u1'] ?? const {}, isEmpty);
+      expect(pending.marked['u1'] ?? const {}, isEmpty);
     });
   });
 
@@ -2027,21 +2027,21 @@ class _MoveFake implements ExerciseMoveService {
   }
 }
 
-class _Unsent implements UnsentExerciseEditService {
-  final marked = <String, Map<String, UnsentExerciseEdit>>{};
+class _Pending implements PendingExerciseEditService {
+  final marked = <String, Map<String, PendingExerciseEdit>>{};
   bool fails = false;
 
   @override
-  Future<Map<String, UnsentExerciseEdit>> read(String userId) async {
+  Future<Map<String, PendingExerciseEdit>> read(String userId) async {
     if (fails) throw StateError('unreadable');
     return {...?marked[userId]};
   }
 
   @override
-  Future<void> mark(String exerciseId, String userId, UnsentExerciseEdit? edit) async {
+  Future<void> mark(String exerciseId, String userId, PendingExerciseEdit? edit) async {
     final held = marked.putIfAbsent(userId, () => {});
     switch (edit) {
-      case final UnsentExerciseEdit edit:
+      case final PendingExerciseEdit edit:
         held[exerciseId] = edit;
       case null:
         held.remove(exerciseId);

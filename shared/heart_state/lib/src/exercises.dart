@@ -115,22 +115,22 @@ abstract interface class RemoteExerciseRenameService {
 /// What an own exercise's unsent edit means for its name, the one field
 /// another device may have changed in the meantime and an edit must not put
 /// back by accident.
-enum UnsentExerciseEdit {
+enum PendingExerciseEdit {
   /// The name is as the server last gave it: the server's stands.
   named,
 
-  /// The edit, or one before it still unsent, renamed the exercise.
+  /// The edit, or one before it still pending, renamed the exercise.
   renamed,
 }
 
 /// Which of the user's own exercises hold an edit the account has not had
 /// (#616): one made with the server out of reach. The device keeps the mark
 /// with the row, so it lasts through a relaunch.
-abstract interface class UnsentExerciseEditService {
-  Future<Map<ExerciseId, UnsentExerciseEdit>> read(String userId);
+abstract interface class PendingExerciseEditService {
+  Future<Map<ExerciseId, PendingExerciseEdit>> read(String userId);
 
   /// Marks [exerciseId] as holding [edit], or as sent for null.
-  Future<void> mark(ExerciseId exerciseId, String userId, UnsentExerciseEdit? edit);
+  Future<void> mark(ExerciseId exerciseId, String userId, PendingExerciseEdit? edit);
 }
 
 abstract interface class ExerciseMoveService {
@@ -184,11 +184,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   final ExerciseNoteService? _noteService;
   final ExerciseMoveService? _moveService;
   final RemoteExerciseRenameService? _renameService;
-  final UnsentExerciseEditService? _unsentService;
+  final PendingExerciseEditService? _pendingService;
   final _notes = <String, String>{};
 
   /// Own exercises whose edit is on this device only: see [editExercise].
-  final _unsent = <ExerciseId, UnsentExerciseEdit>{};
+  final _pending = <ExerciseId, PendingExerciseEdit>{};
 
   /// The exercises edited while a [_syncOwn] runs, one set a run: what it
   /// read of them is older than what the device holds by now.
@@ -200,7 +200,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// by the app, once the holders exist.
   void Function(Set<ExerciseId> renamed)? onOwnRenamed;
 
-  /// The one send of [_unsent] under way ([sendUnsentEdits]).
+  /// The one send of [_pending] under way ([sendPendingEdits]).
   Future<Set<ExerciseId>>? _sending;
 
   bool isInitialized = false;
@@ -255,7 +255,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     this._noteService,
     this._moveService,
     this._renameService,
-    this._unsentService,
+    this._pendingService,
     required this._remoteService,
     required this._service,
     required this._libraryService,
@@ -282,7 +282,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     _selectedExercises.clear();
     _units.clear();
     _notes.clear();
-    _unsent.clear();
+    _pending.clear();
     _sending = null;
     notifyListeners();
   }
@@ -393,9 +393,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       });
       // a step of its own: marks that cannot be read cost no units or notes
       await _step(() async {
-        final unsent = await _unsentService?.read(id) ?? const <ExerciseId, UnsentExerciseEdit>{};
+        final pending = await _pendingService?.read(id) ?? const <ExerciseId, PendingExerciseEdit>{};
         if (left()) return;
-        _unsent.addAll(unsent);
+        _pending.addAll(pending);
       });
     }
     if (left()) return false;
@@ -652,7 +652,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// list, with the unit preferences the server joins onto them.
   ///
   /// An exercise edited with the server out of reach (#616) goes the other
-  /// way first: the device's copy is sent, and kept. See [_sendUnsent].
+  /// way first: the device's copy is sent, and kept. See [_sendPending].
   ///
   /// Answers the exercises whose name on the device changed.
   ///
@@ -674,8 +674,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       // them), and one after another they could each run to a timeout
       final decided = await Future.wait([
         for (final theirs in list)
-          switch ((_unsent[theirs.id], _exercises[theirs.id], owner)) {
-            (final UnsentExerciseEdit edit, final Exercise mine, final String id) => _sendUnsent(
+          switch ((_pending[theirs.id], _exercises[theirs.id], owner)) {
+            (final PendingExerciseEdit edit, final Exercise mine, final String id) => _sendPending(
               mine,
               theirs,
               edit,
@@ -691,8 +691,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       if (owner case final String id) {
         final listed = {for (final each in list) each.id};
         bool held(ExerciseId each) => listed.contains(each) && _exercises.containsKey(each);
-        for (final gone in _unsent.keys.where((each) => !held(each)).toList()) {
-          await _markUnsent(gone, id, null);
+        for (final gone in _pending.keys.where((each) => !held(each)).toList()) {
+          await _markPending(gone, id, null);
         }
       }
       // what was edited since the list was asked for is newer than the list
@@ -1087,21 +1087,21 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// and nothing else does — see [RemoteExerciseRenameService].
   ///
   /// With the server out of reach the edit still lands on the device (#616):
-  /// it is marked unsent, and the next sync of the account's own exercises
-  /// sends it ([_syncOwn], [sendUnsentEdits]). A refusal is thrown, and
+  /// it is marked pending, and the next sync of the account's own exercises
+  /// sends it ([_syncOwn], [sendPendingEdits]). A refusal is thrown, and
   /// nothing changes: a name the account already has, above all. Without an
   /// account the edit is the device's alone, and goes up with the backup.
   Future<void> editExercise(Exercise exercise) async {
     final owner = userId;
-    // a rename now, or one still unsent, which the server has yet to hear of
-    final renamed = _unsent[exercise.id] == .renamed || _exercises[exercise.id]?.name != exercise.name;
+    // a rename now, or one still pending, which the server has yet to hear of
+    final renamed = _pending[exercise.id] == .renamed || _exercises[exercise.id]?.name != exercise.name;
     var sent = false;
     if (_remote.allowed) {
       try {
         await _send(exercise, renamed: renamed);
         sent = true;
       } catch (error) {
-        if (_unsentService == null || owner == null || !_waits(error)) rethrow;
+        if (_pendingService == null || owner == null || !_waits(error)) rethrow;
       }
     }
     // the session ended while the edit was sent (#671): it is not the next one's
@@ -1114,7 +1114,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // owed to an account: one the server could not be reached for, or one
     // whose backup is still going up, and has passed this row already
     if (owner != null && (sent || _remote.account)) {
-      await _markUnsent(
+      await _markPending(
         exercise.id,
         owner,
         switch ((sent, renamed)) {
@@ -1146,15 +1146,15 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
   /// The mirror first, and whatever this session holds: a session that ended
   /// while an edit was sent must still leave the row marked as it is.
-  Future<void> _markUnsent(ExerciseId exerciseId, String owner, UnsentExerciseEdit? edit) async {
-    if (userId == owner && _unsent[exerciseId] == edit) return;
-    await _unsentService?.mark(exerciseId, owner, edit);
+  Future<void> _markPending(ExerciseId exerciseId, String owner, PendingExerciseEdit? edit) async {
+    if (userId == owner && _pending[exerciseId] == edit) return;
+    await _pendingService?.mark(exerciseId, owner, edit);
     if (userId != owner) return;
     switch (edit) {
-      case final UnsentExerciseEdit edit:
-        _unsent[exerciseId] = edit;
+      case final PendingExerciseEdit edit:
+        _pending[exerciseId] = edit;
       case null:
-        _unsent.remove(exerciseId);
+        _pending.remove(exerciseId);
     }
   }
 
@@ -1167,7 +1167,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// name has gone to another exercise costs only the name, and the rest of
   /// the edit is sent under the server's. Any other refusal drops the edit
   /// for the server's copy: asking again gets the same answer.
-  Future<Exercise> _sendUnsent(Exercise mine, Exercise theirs, UnsentExerciseEdit edit, String owner) async {
+  Future<Exercise> _sendPending(Exercise mine, Exercise theirs, PendingExerciseEdit edit, String owner) async {
     final named = mine.name == theirs.name ? mine : mine.renamed(theirs.name);
     var sent = switch (edit) {
       .renamed => mine,
@@ -1184,26 +1184,26 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     } catch (error, stacktrace) {
       if (_waits(error)) return mine;
       onError?.call(error, stacktrace: stacktrace);
-      await _settleUnsent(mine, owner);
+      await _settlePending(mine, owner);
       return _withLocalTags(theirs);
     }
-    await _settleUnsent(mine, owner);
+    await _settlePending(mine, owner);
     return sent;
   }
 
   /// Clears the mark on [mine], whose send the server has answered, unless
   /// the exercise was edited again while it was on its way: that edit's mark
   /// is the same one, and it is still owed.
-  Future<void> _settleUnsent(Exercise mine, String owner) async {
+  Future<void> _settlePending(Exercise mine, String owner) async {
     if (userId == owner && !identical(_exercises[mine.id], mine)) return;
-    await _markUnsent(mine.id, owner, null);
+    await _markPending(mine.id, owner, null);
   }
 
   /// Whether an own exercise's edit is still waiting for the server.
-  bool get hasUnsentEdits => _unsent.isNotEmpty;
+  bool get hasPendingEdits => _pending.isNotEmpty;
 
   /// Whether [exerciseId]'s is, and the device's name for it is the newer one.
-  bool isRenameUnsent(ExerciseId exerciseId) => _unsent[exerciseId] == .renamed;
+  bool isRenamePending(ExerciseId exerciseId) => _pending[exerciseId] == .renamed;
 
   /// Sends the edits made with the server out of reach (#616), when there
   /// are any and it may be reached: asked when the app comes back to the
@@ -1212,8 +1212,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// Answers the exercises that came out of it under another name than the
   /// device had (a rename refused, or one made elsewhere), for whoever holds
   /// a copy of them to read again.
-  Future<Set<ExerciseId>> sendUnsentEdits() {
-    if (_unsent.isEmpty || !_remote.allowed || !isInitialized) return Future.value(const {});
+  Future<Set<ExerciseId>> sendPendingEdits() {
+    if (_pending.isEmpty || !_remote.allowed || !isInitialized) return Future.value(const {});
     if (_sending case final running?) return running;
     late final Future<Set<ExerciseId>> run;
     run = _resend().whenComplete(() {
@@ -1295,7 +1295,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       if (report.sourceDeleted) {
         _exercises.remove(source.id);
         // gone with its row, and with whatever edit of it was unsent (#616)
-        _unsent.remove(source.id);
+        _pending.remove(source.id);
       }
       // the preference row moved or was dropped whole, so the units and
       // notes are read again rather than reasoned about

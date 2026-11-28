@@ -175,7 +175,7 @@ const _schema = [
   addWorkoutLoggedBy,
   addWorkoutLoggedByName,
   // v35 (#616)
-  addExerciseEditUnsent,
+  addExerciseEditPending,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

@@ -908,10 +908,10 @@ void main() {
     },
   );
 
-  test('v35 marks an own exercise whose edit is unsent, and keeps the rows (#616)', () async {
+  test('v35 marks an own exercise whose edit is pending, and keeps the rows (#616)', () async {
     await LocalDatabase.init(version: 34);
     var db = await raw();
-    expect(await columns(db, 'exercises'), isNot(contains('edit_unsent')));
+    expect(await columns(db, 'exercises'), isNot(contains('pending_edit')));
     await db.insert('exercises', {
       'id': 'own-1',
       'name': 'Landmine press',
@@ -926,11 +926,11 @@ void main() {
     db = await raw();
 
     expect(await userVersion(db), 35);
-    expect(await columns(db, 'exercises'), contains('edit_unsent'));
+    expect(await columns(db, 'exercises'), contains('pending_edit'));
     final [row] = await db.query('exercises');
     expect(row['name'], 'Landmine press');
-    expect(row['edit_unsent'], 0);
-    expect(await local.getUnsentExerciseEdits('u1'), isEmpty);
+    expect(row['pending_edit'], 0);
+    expect(await local.getPendingExerciseEdits('u1'), isEmpty);
     await db.close();
   });
 

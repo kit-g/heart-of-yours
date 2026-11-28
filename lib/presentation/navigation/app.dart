@@ -147,7 +147,7 @@ class HeartApp extends StatelessWidget {
               catalogService: LocalCatalog(db),
               preferenceService: RemoteExercisePreferences(api),
               renameService: RemoteExerciseRenames(api),
-              unsentService: UnsentExerciseEdits(db),
+              pendingService: PendingExerciseEdits(db),
               noteService: ExerciseNotes(db, api),
               moveService: ExerciseMoves(db, api),
               remote: RemoteAccess.of(context),
@@ -167,7 +167,7 @@ class HeartApp extends StatelessWidget {
               ..exerciseOnDevice = ((id) => switch (exercises.lookup(id)) {
                 // an own exercise's name is the server's to give, unless the
                 // device holds a rename the server has not had yet (#616)
-                final exercise? => (name: exercise.name, own: exercise.isMine && !exercises.isRenameUnsent(id)),
+                final exercise? => (name: exercise.name, own: exercise.isMine && !exercises.isRenamePending(id)),
                 null => null,
               })
               // before the catalog is in, every exercise is a miss
@@ -779,7 +779,7 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     // and a library start-up went on without (#723)
     if (exercises.libraryUnavailable) exercises.retryLibrary();
     // an own exercise edited with the server out of reach (#616)
-    if (exercises.hasUnsentEdits) exercises.sendUnsentEdits();
+    if (exercises.hasPendingEdits) exercises.sendPendingEdits();
   }
 
   /// Localized backend content (the exercise catalog) is served per request

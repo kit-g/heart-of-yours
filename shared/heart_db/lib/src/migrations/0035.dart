@@ -9,4 +9,4 @@ part of '../../heart_db.dart';
 ///
 /// A column of its own, outside the model: `storeExercises` builds its write
 /// from the model's keys, so storing an exercise never touches it.
-const addExerciseEditUnsent = 'ALTER TABLE exercises ADD COLUMN edit_unsent INTEGER NOT NULL DEFAULT 0';
+const addExerciseEditPending = 'ALTER TABLE exercises ADD COLUMN pending_edit INTEGER NOT NULL DEFAULT 0';
