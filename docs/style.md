@@ -194,6 +194,15 @@ row at a time. A literal in a widget is a finding.
   shapes get called out in review; contrast and affordance are chosen. Buttons
   are the `PrimaryButton` family and the theme's tokens, not ad-hoc
   `ElevatedButton`s with inline colours.
+- **No outlined button.** Material's `OutlinedButton` is not drawn in the
+  app: a page's way on is `PrimaryButton` (wide, as a workout's Add exercises
+  and a program's Add a session are), a side action or a Retry is
+  `QuietButton`. The sign-in screen's provider buttons are the one exception.
+- **16 on both sides.** A page's content, its list rows and its buttons start
+  and end 16 from the edge: the theme gives `ListTile` that, where Material's
+  own row ends at 24. A trailing `IconButton` draws its glyph 12 inside its
+  48, so its row ends at 4 and the glyph still sits on the 16. Anything else
+  is a special case, and says why in a comment.
 - **No tall text button.** A `TextButton` stretched to 48pt with `minimumSize`
   is not drawn anywhere: a dialog's way out, a Retry, a page's side action is
   `QuietButton`, and the action beside it `PrimaryButton.shrunk` with a

@@ -97,7 +97,7 @@ class _ClientProgramBodyState extends State<_ClientProgramBody> {
       (.failed, _, _) => _Empty(
         icon: Icons.cloud_off_rounded,
         title: l.coachingCopyFailed,
-        action: OutlinedButton(onPressed: _load, child: Text(l.retry)),
+        action: QuietButton(onPressed: _load, child: Text(l.retry)),
       ),
       _ => const Center(child: CircularProgressIndicator.adaptive()),
     };
@@ -161,6 +161,12 @@ class _CopyView extends StatelessWidget {
         for (final session in view.sessions)
           ListTile(
             key: AppKeys.coachingCopySession(session.id),
+            // an icon button draws its glyph 12 inside its 48: this puts the
+            // glyph on the page's 16, under the buttons of the rows below
+            contentPadding: switch (mayChange) {
+              true => const .only(left: 16, right: 4),
+              false => null,
+            },
             title: Text(session.name ?? '', maxLines: 1, overflow: .ellipsis),
             subtitle: Text(
               session.map((exercise) => exercise.exercise.name).join(', '),
@@ -184,11 +190,17 @@ class _CopyView extends StatelessWidget {
             },
           ),
         if (mayChange)
-          ListTile(
-            key: AppKeys.coachingCopyAddSession,
-            leading: Icon(Icons.add_circle_outline_rounded, color: colorScheme.primary),
-            title: Text(l.programAddSession, style: TextStyle(color: colorScheme.primary)),
-            onTap: () => edit(null),
+          // the same button as in the coach's own library, and a workout's
+          // Add exercises: the page's way on
+          Padding(
+            padding: const .fromLTRB(8, 8, 8, 8),
+            child: PrimaryButton.wide(
+              key: AppKeys.coachingCopyAddSession,
+              // the house 32pt look, and a full tap target
+              hitHeight: kMinInteractiveDimension,
+              onPressed: () => edit(null),
+              child: Center(child: Text(l.programAddSession)),
+            ),
           ),
         _Heading(l.coachingCopyHistory),
         if (changes.isEmpty)

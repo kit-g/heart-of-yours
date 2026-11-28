@@ -307,7 +307,7 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
               if (canCompare && each.id != self && !each.trusted)
                 Padding(
                   padding: const .only(top: 8),
-                  child: OutlinedButton(
+                  child: QuietButton(
                     key: AppKeys.compareCodes(each.id),
                     onPressed: () => _compare(each.id),
                     child: Text(l.compareCodes),

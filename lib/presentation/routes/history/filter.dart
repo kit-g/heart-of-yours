@@ -370,7 +370,7 @@ class _FilteredEmpty extends StatelessWidget {
       key: AppKeys.historyFilterEmpty,
       title: historyFilterEmptyTitle,
       body: historyFilterEmptyBody,
-      action: OutlinedButton(
+      action: QuietButton(
         key: AppKeys.historyFilterClear,
         onPressed: onClear,
         child: Text(historyFilterClear),

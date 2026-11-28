@@ -86,7 +86,7 @@ class _NotesList extends StatelessWidget {
         (.failed, []) => _Empty(
           icon: Icons.cloud_off_rounded,
           title: l.coachingNotesFailed,
-          action: OutlinedButton(onPressed: notes.load, child: Text(l.retry)),
+          action: QuietButton(onPressed: notes.load, child: Text(l.retry)),
         ),
         (_, []) => _Empty(
           icon: Icons.sticky_note_2_outlined,

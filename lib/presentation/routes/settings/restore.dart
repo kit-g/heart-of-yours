@@ -59,7 +59,7 @@ class _RestoreAccountPageState extends State<RestoreAccountPage> with LoadingSta
             child: ValueListenableBuilder<bool>(
               valueListenable: loader,
               builder: (_, loading, _) {
-                return OutlinedButton(
+                return QuietButton(
                   onPressed: switch (loading) {
                     true => null,
                     false => () async {
