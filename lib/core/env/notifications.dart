@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:heart/core/env/ongoing_workout.dart';
+import 'package:heart/core/env/sentry.dart';
 import 'package:heart/core/env/watch.dart';
 import 'package:heart/core/utils/ongoing_workout.dart';
 import 'package:heart/core/utils/visual.dart';
@@ -540,6 +541,18 @@ Future<bool> hasNotificationsPermission(TargetPlatform platform) async {
 /// this happens to be unset.
 void Function(Object error, {StackTrace? stacktrace})? _report;
 
+/// Reports a notification call that failed: through what [initNotifications]
+/// was handed, and before it ran, which is the launch #774 is about, straight
+/// to Sentry. A failure there must not be the one nobody hears of.
+void _reported(Object error, StackTrace stacktrace) {
+  switch (_report) {
+    case final report?:
+      report(error, stacktrace: stacktrace);
+    case null:
+      unawaited(reportToSentry(error, stacktrace: stacktrace));
+  }
+}
+
 /// Runs a notification-plugin call and never lets it reach the zone.
 ///
 /// Two kinds of failure arrive here and they deserve opposite treatment.
@@ -571,12 +584,12 @@ Future<void> _guarded(Future<void> Function() request) async {
     if (refused) return;
 
     _logger.severe('Notification call failed', e, stacktrace);
-    _report?.call(e, stacktrace: stacktrace);
+    _reported(e, stacktrace);
   } catch (e, stacktrace) {
     // anything else the plugin or the request throws: the same reasoning, a
     // notification is never worth an unhandled error (#774)
     _logger.severe('Notification call failed', e, stacktrace);
-    _report?.call(e, stacktrace: stacktrace);
+    _reported(e, stacktrace);
   }
 }
 
