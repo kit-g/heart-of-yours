@@ -2,7 +2,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/env/notifications.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
 
 /// Scheduling a notification the user has refused permission for.
 ///
@@ -45,7 +44,6 @@ void main() {
   void respondWith(PlatformException error) => scheduleError = error;
 
   setUpAll(() {
-    tz.initializeTimeZones();
     // `flutter test` runs no plugin registrant, so the platform interface's
     // instance is never set and every `resolvePlatformSpecificImplementation`
     // throws a LateInitializationError. Registering the Android implementation

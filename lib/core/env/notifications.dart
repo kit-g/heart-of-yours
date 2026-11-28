@@ -13,7 +13,6 @@ import 'package:heart/core/utils/ongoing_workout.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:logging/logging.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart';
 
 final _plugin = FlutterLocalNotificationsPlugin();
@@ -97,7 +96,6 @@ Future<void> onOngoingNotificationAction(NotificationResponse response) async {
 
   // this isolate's own plugin, initialised without callbacks: it posts and
   // schedules, nothing more
-  tz.initializeTimeZones();
   await _guarded(
     () => _plugin.initialize(
       settings: const InitializationSettings(android: AndroidInitializationSettings(_androidIcon)),
@@ -112,7 +110,7 @@ Future<void> onOngoingNotificationAction(NotificationResponse response) async {
           id: _currentExercise,
           title: done.restTitle,
           body: done.restBody,
-          scheduledDate: TZDateTime.from(rest.end, local),
+          scheduledDate: TZDateTime.from(rest.end, _zone),
           notificationDetails: _details(title: done.restTitle, body: done.restBody, subtitle: done.restSubtitle),
           androidScheduleMode: .exactAllowWhileIdle,
           payload: done.exerciseId,
@@ -167,7 +165,7 @@ Future<void> _moveRestNotification(DateTime? end) async {
         id: _currentExercise,
         title: request.title,
         body: request.body,
-        scheduledDate: TZDateTime.from(when, local),
+        scheduledDate: TZDateTime.from(when, _zone),
         notificationDetails: _details(title: request.title ?? '', body: request.body),
         androidScheduleMode: .exactAllowWhileIdle,
         payload: request.payload,
@@ -235,7 +233,6 @@ Future<void> initNotifications({
   void Function(Map)? onUnknownNotification,
   void Function(Object error, {StackTrace? stacktrace})? onError,
 }) async {
-  tz.initializeTimeZones();
   _report = onError;
 
   // One router for every tap, whether it reaches a running app or is the one
@@ -575,8 +572,22 @@ Future<void> _guarded(Future<void> Function() request) async {
 
     _logger.severe('Notification call failed', e, stacktrace);
     _report?.call(e, stacktrace: stacktrace);
+  } catch (e, stacktrace) {
+    // anything else the plugin or the request throws: the same reasoning, a
+    // notification is never worth an unhandled error (#774)
+    _logger.severe('Notification call failed', e, stacktrace);
+    _report?.call(e, stacktrace: stacktrace);
   }
 }
+
+/// The zone every schedule is made in.
+///
+/// A schedule is an instant, so UTC says it exactly, and UTC is the one
+/// [Location] that exists without the time zone database. The package's
+/// `local` is not: it is unset until that database is loaded, which used to
+/// happen only once a session had started, so a launch that never got that far
+/// threw on every set marked done (#774).
+final _zone = UTC;
 
 Future<void> scheduleExerciseNotification(
   String exerciseId,
@@ -594,7 +605,7 @@ Future<void> scheduleExerciseNotification(
       id: _currentExercise,
       title: title,
       body: body,
-      scheduledDate: TZDateTime.from(time, local),
+      scheduledDate: TZDateTime.from(time, _zone),
       notificationDetails: details,
       androidScheduleMode: .exactAllowWhileIdle,
       payload: exerciseId,
@@ -619,7 +630,7 @@ Future<void> scheduleWorkoutTimeoutNotification(
       id: _workoutTimeout,
       title: title,
       body: body,
-      scheduledDate: TZDateTime.from(time, local),
+      scheduledDate: TZDateTime.from(time, _zone),
       notificationDetails: details,
       androidScheduleMode: .exactAllowWhileIdle,
     ),
