@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
@@ -142,6 +144,29 @@ void main() {
     verify(api.declineInvitation(token)).called(1);
     expect(preferencesOf(tester).featureAnswer(.yourCoach), FeatureAnswer.off);
     expect(find.text('You can always turn this on in Settings › Features.'), findsOneWidget);
+  });
+
+  testWidgets('a decline that answers after the page has gone is still a no, and not a failure (#775)', (
+    tester,
+  ) async {
+    final answer = Completer<void>();
+    when(api.declineInvitation(token)).thenAnswer((_) => answer.future);
+    await pump(tester);
+
+    router.openInvitation(token);
+    await tester.pumpTimes();
+    await tester.ensureVisible(find.byKey(AppKeys.invitationDecline));
+    await tester.tapByKey(AppKeys.invitationDecline);
+    router.config.go('/profile');
+    await tester.pumpTimes();
+    expect(find.byKey(AppKeys.invitationDecline), findsNothing);
+
+    answer.complete();
+    await tester.pumpTimes();
+
+    expect(tester.takeException(), isNull);
+    expect(preferencesOf(tester).featureAnswer(.yourCoach), FeatureAnswer.off);
+    expect(find.text("That didn't go through. Try again."), findsNothing);
   });
 
   testWidgets('closing the ask is a dismissal, which reads as no', (tester) async {

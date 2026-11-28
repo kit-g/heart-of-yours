@@ -71,8 +71,10 @@ class _InvitationPageState extends State<InvitationPage> {
 
   /// A no to Your coach, when it is still the question: the one notice, and
   /// then the switch is the only way on. An earlier coach's yes stays a yes.
-  void _no(ScaffoldMessengerState messenger, L l) {
-    final preferences = Preferences.of(context);
+  ///
+  /// [preferences] is read before whatever was awaited: the page may be gone
+  /// by now, and the no is recorded all the same (#775).
+  void _no(ScaffoldMessengerState messenger, L l, Preferences preferences) {
     switch (preferences.featureAnswer(.yourCoach)) {
       case .unasked || .pending:
         preferences.answerOffer(.yourCoach, yes: false);
@@ -134,9 +136,10 @@ class _InvitationPageState extends State<InvitationPage> {
     return _answer(() async {
       final messenger = ScaffoldMessenger.of(context);
       final l = L.of(context);
+      final preferences = Preferences.of(context);
       try {
         await Coaching.of(context).decline(widget.token);
-        _no(messenger, l);
+        _no(messenger, l, preferences);
         if (mounted) widget.onDone();
       } catch (_) {
         messenger.snack(l.invitationFailed);
@@ -148,10 +151,11 @@ class _InvitationPageState extends State<InvitationPage> {
     return _answer(() async {
       final messenger = ScaffoldMessenger.of(context);
       final l = L.of(context);
+      final preferences = Preferences.of(context);
       try {
         await Coaching.of(context).blockInviter(widget.token);
         messenger.snack(l.invitationBlocked);
-        _no(messenger, l);
+        _no(messenger, l, preferences);
         if (mounted) widget.onDone();
       } catch (_) {
         messenger.snack(l.invitationFailed);
@@ -161,7 +165,7 @@ class _InvitationPageState extends State<InvitationPage> {
 
   /// Closed with the ask on screen: a dismissal, which the contract reads as no.
   void _close() {
-    if (_asked) _no(ScaffoldMessenger.of(context), L.of(context));
+    if (_asked) _no(ScaffoldMessenger.of(context), L.of(context), Preferences.of(context));
     widget.onDone();
   }
 
