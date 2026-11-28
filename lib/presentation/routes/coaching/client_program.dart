@@ -184,11 +184,15 @@ class _CopyView extends StatelessWidget {
             },
           ),
         if (mayChange)
-          ListTile(
-            key: AppKeys.coachingCopyAddSession,
-            leading: Icon(Icons.add_circle_outline_rounded, color: colorScheme.primary),
-            title: Text(l.programAddSession, style: TextStyle(color: colorScheme.primary)),
-            onTap: () => edit(null),
+          // the same button as in the coach's own library, and a workout's
+          // Add exercises: the page's way on
+          Padding(
+            padding: const .fromLTRB(8, 8, 8, 8),
+            child: PrimaryButton.wide(
+              key: AppKeys.coachingCopyAddSession,
+              onPressed: () => edit(null),
+              child: Center(child: Text(l.programAddSession)),
+            ),
           ),
         _Heading(l.coachingCopyHistory),
         if (changes.isEmpty)

@@ -170,19 +170,16 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
                 footer: Column(
                   crossAxisAlignment: .stretch,
                   children: [
+                    // the page's way on, as Add exercises is a workout's
                     Padding(
-                      padding: const .fromLTRB(16, 8, 16, 24),
-                      child: Align(
-                        alignment: .centerLeft,
-                        child: OutlinedButton.icon(
-                          key: AppKeys.coachingAddSession,
-                          onPressed: () {
-                            library.editSession(program);
-                            widget.onEditSession(isNew: true);
-                          },
-                          icon: const Icon(Icons.add_rounded),
-                          label: Text(l.programAddSession),
-                        ),
+                      padding: const .fromLTRB(8, 8, 8, 24),
+                      child: PrimaryButton.wide(
+                        key: AppKeys.coachingAddSession,
+                        onPressed: () {
+                          library.editSession(program);
+                          widget.onEditSession(isNew: true);
+                        },
+                        child: Center(child: Text(l.programAddSession)),
                       ),
                     ),
                     ValueListenableBuilder(
@@ -624,6 +621,9 @@ class _SendPickerState extends State<_SendPicker> {
                       CheckboxListTile(
                         key: AppKeys.coachingSendTo(client.connectionId),
                         contentPadding: const .symmetric(horizontal: 4),
+                        // the row sits inside the dialog's padding: square,
+                        // its ink was a hard box adrift of every edge
+                        shape: const RoundedRectangleBorder(borderRadius: .all(.circular(8))),
                         secondary: Avatar(remote: client.avatar, radius: 18),
                         title: Text(clientLabel(l, client), maxLines: 1, overflow: .ellipsis),
                         subtitle: switch (held[client.connectionId]) {
