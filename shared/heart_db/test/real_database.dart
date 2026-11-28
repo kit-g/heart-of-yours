@@ -174,7 +174,9 @@ const _schema = [
   // v34 (#560)
   addWorkoutLoggedBy,
   addWorkoutLoggedByName,
-  // v35 (#776)
+  // v35 (#616)
+  addExerciseEditPending,
+  // v36 (#776)
   addExerciseLearned,
 ];
 

@@ -205,6 +205,9 @@ const _migrations = <int, List<String>>{
     addWorkoutLoggedByName,
   ],
   35: [
+    addExerciseEditPending,
+  ],
+  36: [
     addExerciseLearned,
   ],
 };

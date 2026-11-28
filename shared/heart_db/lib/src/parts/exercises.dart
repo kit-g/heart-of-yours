@@ -7,6 +7,10 @@ String? _encoded(Map<String, dynamic>? json) {
   };
 }
 
+// `exercises.pending_edit`: nothing owed, an edit, an edit that renamed
+const _editPending = 1;
+const _renamePending = 2;
+
 mixin _Exercises on _LocalDatabase
     implements ExerciseService, ExerciseHistoryService, ExercisesMetricsService, PreviousExerciseService {
   @override
@@ -228,6 +232,40 @@ mixin _Exercises on _LocalDatabase
         await txn.insert(_exerciseDetails, {'exercise_id': exerciseId, 'user_id': userId, 'note': note});
       }
     });
+  }
+
+  /// [userId]'s own exercises whose edit the account has not had (#616), by
+  /// id, each with whether the edit renamed it.
+  Future<Map<String, bool>> getPendingExerciseEdits(String userId) async {
+    final rows = await _db.query(
+      _exercises,
+      columns: ['id', 'pending_edit'],
+      where: 'user_id = ? AND pending_edit > 0',
+      whereArgs: [userId],
+    );
+    return {for (final row in rows) row['id'] as String: row['pending_edit'] == _renamePending};
+  }
+
+  /// Marks [userId]'s own exercise as holding an edit the account has not
+  /// had, one that [renamed] it or not, or as sent.
+  Future<void> setExerciseEditPending(
+    String exerciseId,
+    String userId, {
+    required bool pending,
+    bool renamed = false,
+  }) async {
+    await _db.update(
+      _exercises,
+      {
+        'pending_edit': switch ((pending, renamed)) {
+          (false, _) => 0,
+          (true, false) => _editPending,
+          (true, true) => _renamePending,
+        },
+      },
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [exerciseId, userId],
+    );
   }
 
   @override
