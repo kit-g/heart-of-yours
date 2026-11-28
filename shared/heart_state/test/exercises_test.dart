@@ -1648,6 +1648,76 @@ void main() {
       verifyNever(library.getLibrary(cached: anyNamed('cached')));
     });
   });
+
+  group('an own exercise that came to be after start-up (#776)', () {
+    // made on another device, or copied in from a coach's with a program or a
+    // logged session: the own list is otherwise read once, when the app starts
+    final pullUp = Exercise.fromJson({
+      'id': 'id-pull-up',
+      'name': 'Muffin pull-up',
+      'category': 'Reps Only',
+      'target': 'Other',
+      'own': true,
+    });
+    final at = DateTime(2026, 11, 22, 20);
+
+    setUp(() async {
+      await sut.init();
+      clearInteractions(remote);
+      when(remote.getOwnExercises()).thenAnswer((_) async => <Exercise>[pullUp]);
+    });
+
+    tearDown(() => when(remote.getOwnExercises()).thenAnswer((_) async => <Exercise>[]));
+
+    test('catching up reads the own list again, and says so', () async {
+      var told = 0;
+      sut.addListener(() => told++);
+
+      await sut.catchUpOwn(now: at);
+
+      expect(sut.lookup(pullUp.id), pullUp);
+      expect(told, 1);
+    });
+
+    test('one read at a time, and no more than one every ten minutes', () async {
+      final first = sut.catchUpOwn(now: at);
+      expect(identical(sut.catchUpOwn(now: at), first), isTrue);
+      await first;
+
+      await sut.catchUpOwn(now: at.add(const Duration(minutes: 9)));
+      verify(remote.getOwnExercises()).called(1);
+
+      await sut.catchUpOwn(now: at.add(const Duration(minutes: 10)));
+      verify(remote.getOwnExercises()).called(1);
+    });
+
+    test('a read that fails is reported, and nothing else', () async {
+      final errors = <Object?>[];
+      final exercises = build(onError: (e, {stacktrace}) => errors.add(e))..userId = 'u1';
+      await exercises.init();
+      when(remote.getOwnExercises()).thenThrow(StateError('offline'));
+
+      await expectLater(exercises.catchUpOwn(now: at), completes);
+
+      expect(errors, [isA<StateError>()]);
+    });
+
+    test('with no account there is no list to read', () async {
+      access.account = false;
+
+      await sut.catchUpOwn(now: at);
+
+      verifyNever(remote.getOwnExercises());
+    });
+
+    test('a session that ended meanwhile takes nothing of the list', () async {
+      final catching = sut.catchUpOwn(now: at);
+      sut.onSignOut();
+      await catching;
+
+      expect(sut.lookup(pullUp.id), isNull);
+    });
+  });
 }
 
 class SocketLikeFailure implements Exception {

@@ -98,6 +98,9 @@ mixin _Templates on _LocalDatabase implements TemplateService {
   Future<void> storeTemplates(Iterable<Template> templates, {String? userId}) {
     return _db.transaction(
       (txn) async {
+        // an exercise the server knows and this store does not yet (#776)
+        await _learnExercises(txn, templates.expand((each) => each.map((exercise) => exercise.exercise)), userId);
+
         final batch = txn.batch();
 
         for (final template in templates) {

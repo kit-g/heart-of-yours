@@ -431,6 +431,9 @@ mixin _Workouts on _LocalDatabase implements GalleryService, WorkoutService {
           }
         }
 
+        // an exercise the server knows and this store does not yet (#776)
+        await _learnExercises(txn, history.expand((each) => each.map((exercise) => exercise.exercise)), userId);
+
         final batch = txn.batch();
 
         for (final each in history) {

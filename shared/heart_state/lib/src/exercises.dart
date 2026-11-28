@@ -179,6 +179,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   bool get retryingLibrary => _retry != null;
   Future<bool>? _retry;
 
+  /// [catchUpOwn] under way, and when it last ran.
+  Future<void>? _catchingUp;
+  DateTime? _caughtUpAt;
+
   /// The download of the library under way, which outlives the wait for it:
   /// a retry joins it rather than starting over.
   Future<bool>? _download;
@@ -232,6 +236,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     isInitialized = false;
     _libraryUnavailable = false;
     _retry = null;
+    _catchingUp = null;
+    _caughtUpAt = null;
     _download = null;
     _catalogLocale = null;
     _exercises.clear();
@@ -597,10 +603,38 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     }
   }
 
+  /// Reads the account's own exercises again, because the server sent
+  /// something that names an exercise this device has no copy of.
+  ///
+  /// They are otherwise read once, at start-up, and an own exercise can come
+  /// to be after that: made on another device, or copied in from a coach's
+  /// with a program or a session they logged (#776). The workout that names
+  /// it is kept either way; this is what puts the exercise in the library.
+  ///
+  /// One read at a time, and at most one every [every]: an exercise that
+  /// stays unknown, a library's newer than this device's catalog, would
+  /// otherwise ask again with every page of History.
+  Future<void> catchUpOwn({DateTime? now, Duration every = const Duration(minutes: 10)}) {
+    if (!isInitialized || !_remote.allowed) return Future.value();
+    if (_catchingUp case final running?) return running;
+    final at = now ?? DateTime.now();
+    if (_caughtUpAt case final last? when at.difference(last) < every) return Future.value();
+    _caughtUpAt = at;
+    final owner = userId;
+    return _catchingUp = _step(_syncOwn).then((_) {
+      if (_disposed || userId != owner) return;
+      _catchingUp = null;
+      notifyListeners();
+    });
+  }
+
   /// The user's own exercises, which the CDN cannot know: the authenticated
   /// list, with the unit preferences the server joins onto them.
   Future<void> _syncOwn() async {
+    final owner = userId;
     final own = (await _remoteService.getOwnExercises()).map(_withLocalTags).toList()..sort();
+    // a session that ended meanwhile: the list is the last account's (#671)
+    if (_disposed || userId != owner) return;
     _exercises.addAll(own.byId);
     await _service.storeExercises(own, userId: userId);
 

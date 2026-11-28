@@ -167,9 +167,13 @@ class HeartApp extends StatelessWidget {
                 final exercise? => (name: exercise.name, own: exercise.isMine),
                 null => null,
               })
-              // before the catalog is in, every exercise is a miss
+              // before the catalog is in, every exercise is a miss. After,
+              // a miss is most often an own exercise that came to be since
+              // start-up, on another device or from a coach: read again (#776)
               ..onUnnamedExercises = (unnamed, of) {
-                if (exercises.isInitialized) reportUnnamedExercises(unnamed, of);
+                if (!exercises.isInitialized) return;
+                reportUnnamedExercises(unnamed, of);
+                exercises.catchUpOwn();
               };
             return exercises;
           },
