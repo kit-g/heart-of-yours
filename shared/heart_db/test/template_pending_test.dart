@@ -81,72 +81,72 @@ void main() {
     test('no template owes anything until one is marked', () async {
       await local.storeTemplates([template()], userId: userId);
 
-      expect(await local.getUnsentTemplates(userId), isEmpty);
+      expect(await local.getPendingTemplates(userId), isEmpty);
     });
 
     test('a marked template comes back with the copy its change started from', () async {
       await local.storeTemplates([template(), template(id: 't2', name: 'Pull')], userId: userId);
 
-      await local.markTemplateUnsent('t1', template());
+      await local.markTemplatePending('t1', template());
 
-      final unsent = await local.getUnsentTemplates(userId);
-      expect(unsent.keys, ['t1']);
-      expect(unsent['t1']?.name, 'Push');
+      final pending = await local.getPendingTemplates(userId);
+      expect(pending.keys, ['t1']);
+      expect(pending['t1']?.name, 'Push');
     });
 
     test('a second change keeps the first base: the server never saw what came between', () async {
       await local.storeTemplates([template()], userId: userId);
 
-      await local.markTemplateUnsent('t1', template());
-      await local.markTemplateUnsent('t1', template(name: 'Push, edited once'));
+      await local.markTemplatePending('t1', template());
+      await local.markTemplatePending('t1', template(name: 'Push, edited once'));
 
-      expect((await local.getUnsentTemplates(userId))['t1']?.name, 'Push');
+      expect((await local.getPendingTemplates(userId))['t1']?.name, 'Push');
     });
 
     test('an edit on the device keeps the mark', () async {
       await local.storeTemplates([template()], userId: userId);
-      await local.markTemplateUnsent('t1', template());
+      await local.markTemplatePending('t1', template());
 
       await local.updateTemplate(template(name: 'Push, edited'));
 
-      expect((await local.getUnsentTemplates(userId)).keys, ['t1']);
+      expect((await local.getPendingTemplates(userId)).keys, ['t1']);
     });
 
     test('a store of the row keeps the mark: not every store is the server\'s copy', () async {
       await local.storeTemplates([template(), template(id: 't2', name: 'Pull')], userId: userId);
-      await local.markTemplateUnsent('t1', template());
+      await local.markTemplatePending('t1', template());
 
       await local.storeTemplates(
         [template(name: 'Push, filed in a program'), template(id: 't2', name: 'Pull, again')],
         userId: userId,
       );
 
-      final unsent = await local.getUnsentTemplates(userId);
-      expect(unsent.keys, ['t1']);
-      expect(unsent['t1']?.name, 'Push');
+      final pending = await local.getPendingTemplates(userId);
+      expect(pending.keys, ['t1']);
+      expect(pending['t1']?.name, 'Push');
     });
 
     test('clearing lets it go', () async {
       await local.storeTemplates([template()], userId: userId);
-      await local.markTemplateUnsent('t1', template());
+      await local.markTemplatePending('t1', template());
 
-      await local.clearTemplateUnsent('t1');
+      await local.clearTemplatePending('t1');
 
-      expect(await local.getUnsentTemplates(userId), isEmpty);
+      expect(await local.getPendingTemplates(userId), isEmpty);
     });
 
     test('a base that cannot be read is still owed, as null', () async {
       await local.storeTemplates([template()], userId: userId);
-      await db.update('templates', {'unsent_base': 'not json'}, where: 'id = ?', whereArgs: ['t1']);
+      await db.update('templates', {'pending_base': 'not json'}, where: 'id = ?', whereArgs: ['t1']);
 
-      expect(await local.getUnsentTemplates(userId), {'t1': null});
+      expect(await local.getPendingTemplates(userId), {'t1': null});
     });
 
     test("another account's marks stay its own", () async {
       await local.storeTemplates([template()], userId: 'user-2');
-      await local.markTemplateUnsent('t1', template());
+      await local.markTemplatePending('t1', template());
 
-      expect(await local.getUnsentTemplates(userId), isEmpty);
+      expect(await local.getPendingTemplates(userId), isEmpty);
     });
   });
 }

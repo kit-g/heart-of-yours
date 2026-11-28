@@ -216,7 +216,7 @@ void main() {
     ) async {
       // the device holds its own change to t1, owed since the server's Push
       when(db.getTemplates(userId)).thenAnswer((_) async => [template(id: 't1', order: 0, name: 'Push, heavier')]);
-      when(db.getUnsentTemplates(userId)).thenAnswer((_) async => {'t1': template(id: 't1', order: 0, name: 'Push')});
+      when(db.getPendingTemplates(userId)).thenAnswer((_) async => {'t1': template(id: 't1', order: 0, name: 'Push')});
       // and the assistant replaced it meanwhile
       when(api.getTemplates()).thenAnswer((_) async => [template(id: 't1', order: 0, name: 'Push, by the assistant')]);
       await openWorkoutTab(tester);

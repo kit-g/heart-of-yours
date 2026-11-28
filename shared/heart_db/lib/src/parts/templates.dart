@@ -98,21 +98,21 @@ mixin _Templates on _LocalDatabase implements TemplateService {
   /// keeping [base], the server's copy the change started from. A template
   /// already marked keeps the base it has: the server never saw what came
   /// between. The mark outlives every store of the row, until
-  /// [clearTemplateUnsent].
-  Future<void> markTemplateUnsent(String templateId, Template base) {
+  /// [clearTemplatePending].
+  Future<void> markTemplatePending(String templateId, Template base) {
     return _db.rawUpdate(
-      'UPDATE $_templates SET unsent_base = coalesce(unsent_base, ?) WHERE id = ?',
+      'UPDATE $_templates SET pending_base = coalesce(pending_base, ?) WHERE id = ?',
       [jsonEncode(base.toMap()), templateId],
     );
   }
 
   /// The templates of [userId] that owe the server a change, each with the
   /// copy the change started from, or null where that copy cannot be read.
-  Future<Map<String, Template?>> getUnsentTemplates(String userId) async {
+  Future<Map<String, Template?>> getPendingTemplates(String userId) async {
     final rows = await _db.query(
       _templates,
-      columns: ['id', 'unsent_base'],
-      where: 'user_id = ? AND unsent_base IS NOT NULL',
+      columns: ['id', 'pending_base'],
+      where: 'user_id = ? AND pending_base IS NOT NULL',
       whereArgs: [userId],
     );
     Template? read(Object? json) {
@@ -123,12 +123,12 @@ mixin _Templates on _LocalDatabase implements TemplateService {
       }
     }
 
-    return {for (final row in rows) row['id'] as String: read(row['unsent_base'])};
+    return {for (final row in rows) row['id'] as String: read(row['pending_base'])};
   }
 
   /// The change reached the server, or was let go.
-  Future<void> clearTemplateUnsent(String templateId) {
-    return _db.update(_templates, {'unsent_base': null}, where: 'id = ?', whereArgs: [templateId]);
+  Future<void> clearTemplatePending(String templateId) {
+    return _db.update(_templates, {'pending_base': null}, where: 'id = ?', whereArgs: [templateId]);
   }
 
   @override
@@ -138,14 +138,14 @@ mixin _Templates on _LocalDatabase implements TemplateService {
         // The insert below replaces the row, and with it what the row owes
         // the server (#448). Not every caller stores the server's copy (a
         // program files its sessions through here), so the mark is carried
-        // over, and letting go of it is [clearTemplateUnsent]'s alone.
+        // over, and letting go of it is [clearTemplatePending]'s alone.
         final owed = {
           for (final row in await txn.query(
             _templates,
-            columns: ['id', 'unsent_base'],
-            where: 'unsent_base IS NOT NULL',
+            columns: ['id', 'pending_base'],
+            where: 'pending_base IS NOT NULL',
           ))
-            row['id']: row['unsent_base'],
+            row['id']: row['pending_base'],
         };
         final batch = txn.batch();
 
@@ -178,7 +178,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
               },
               // exercises this build could not read (#277)
               'unread': _Workouts._encodeUnread(template.unread),
-              'unsent_base': owed[template.id],
+              'pending_base': owed[template.id],
             },
             conflictAlgorithm: .replace,
           );

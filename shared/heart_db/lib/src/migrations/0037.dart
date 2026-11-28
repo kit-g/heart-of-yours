@@ -11,7 +11,7 @@ part of '../../heart_db.dart';
 /// whichever of the branches merges later must sit above every version
 /// already merged, renumbering if it has to, or a device that opened the
 /// database in between never runs it.
-const addTemplateUnsentBase = 'ALTER TABLE templates ADD COLUMN unsent_base TEXT';
+const addTemplatePendingBase = 'ALTER TABLE templates ADD COLUMN pending_base TEXT';
 
 /// Who assigned a template, the master it was copied from and whether the
 /// master's edits flow down, as the server says them (#448). The mirror kept

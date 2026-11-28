@@ -35,21 +35,21 @@ class LocalTemplateFolders implements LocalTemplateFolderService {
   }
 }
 
-/// Presents [LocalDatabase] as the [UnsentTemplateService] the [Templates]
+/// Presents [LocalDatabase] as the [PendingTemplateService] the [Templates]
 /// notifier wants: what a template owes the server sits on its mirror row.
-class UnsentTemplates implements UnsentTemplateService {
+class PendingTemplates implements PendingTemplateService {
   final LocalDatabase _db;
 
   const new(this._db);
 
   @override
-  Future<Map<String, Template?>> getUnsent(String userId) => _db.getUnsentTemplates(userId);
+  Future<Map<String, Template?>> getPending(String userId) => _db.getPendingTemplates(userId);
 
   @override
-  Future<void> markUnsent(String templateId, Template base) => _db.markTemplateUnsent(templateId, base);
+  Future<void> markPending(String templateId, Template base) => _db.markTemplatePending(templateId, base);
 
   @override
-  Future<void> clearUnsent(String templateId) => _db.clearTemplateUnsent(templateId);
+  Future<void> clearPending(String templateId) => _db.clearTemplatePending(templateId);
 }
 
 /// Presents [Api] as the [RemoteTemplateFilingService] the [Templates] notifier

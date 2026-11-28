@@ -205,7 +205,7 @@ const _migrations = <int, List<String>>{
     addWorkoutLoggedByName,
   ],
   37: [
-    addTemplateUnsentBase,
+    addTemplatePendingBase,
     addTemplateAssignedBy,
     addTemplateSource,
     addTemplateSyncEnabled,

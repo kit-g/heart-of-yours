@@ -835,7 +835,7 @@ void main() {
   test('v37 keeps what a template owes the server and who assigned it, empty for those before (#448)', () async {
     await LocalDatabase.init(version: 34);
     var db = await raw();
-    expect(await columns(db, 'templates'), isNot(contains('unsent_base')));
+    expect(await columns(db, 'templates'), isNot(contains('pending_base')));
     await db.insert('templates', {'id': 't1', 'user_id': 'u1', 'name': 'Push'});
     await db.close();
 
@@ -845,14 +845,14 @@ void main() {
     expect(
       await columns(db, 'templates'),
       allOf(
-        containsPair('unsent_base', 'TEXT'),
+        containsPair('pending_base', 'TEXT'),
         containsPair('assigned_by', 'TEXT'),
         containsPair('source_template_id', 'TEXT'),
         containsPair('sync_enabled', 'INTEGER'),
       ),
     );
     final [row] = await db.query('templates');
-    expect(row['unsent_base'], isNull);
+    expect(row['pending_base'], isNull);
     expect(row['assigned_by'], isNull);
     await db.close();
   });

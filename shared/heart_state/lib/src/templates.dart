@@ -56,17 +56,17 @@ abstract interface class RemoteTemplateFilingService {
 ///
 /// Here for the reason [LocalTemplateFolderService] is: bookkeeping the
 /// server has no notion of, which the app adapts `heart_db` onto.
-abstract interface class UnsentTemplateService {
+abstract interface class PendingTemplateService {
   /// Every template of [userId] with a change owed, and the copy the change
   /// started from; null where that copy cannot be read.
-  Future<Map<String, Template?>> getUnsent(String userId);
+  Future<Map<String, Template?>> getPending(String userId);
 
   /// [templateId] was changed and the server has not had it. [base] is the
   /// copy it started from; a template already marked keeps the base it has.
-  Future<void> markUnsent(String templateId, Template base);
+  Future<void> markPending(String templateId, Template base);
 
   /// The change was sent, or let go.
-  Future<void> clearUnsent(String templateId);
+  Future<void> clearPending(String templateId);
 }
 
 /// The sessions of copies two people edit (#558), which [Templates] sends from
@@ -91,7 +91,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   final LocalTemplateFolderService _folderService;
   final ApiTemplateFolderService _remoteFolderService;
   final RemoteTemplateFilingService _filingService;
-  final UnsentTemplateService? _unsent;
+  final PendingTemplateService? _pending;
   final RemoteAccess _remote;
   final void Function(dynamic error, {dynamic stacktrace})? onError;
   final int? maxTemplates;
@@ -103,7 +103,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     required this._folderService,
     required this._remoteFolderService,
     required this._filingService,
-    this._unsent,
+    this._pending,
     this.onError,
     this.maxTemplates,
     this.analytics,
@@ -283,7 +283,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// while the server is out of reach is the programs' to send, at launch.
   /// [whole], the launch's read or one that names its templates, takes all.
   Future<void> _take(List<Template> remote, String id, {required bool whole}) async {
-    final owed = await _unsent?.getUnsent(id) ?? const <String, Template?>{};
+    final owed = await _pending?.getPending(id) ?? const <String, Template?>{};
     final taken = <Template>[];
     for (final theirs in remote) {
       if (userId != id) return;
@@ -318,7 +318,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     await _service.storeTemplates(fresh, userId: id);
     // the server's copy is in: whatever these owed is settled
     for (final theirs in fresh) {
-      if (owed.containsKey(theirs.id)) await _unsent?.clearUnsent(theirs.id);
+      if (owed.containsKey(theirs.id)) await _pending?.clearPending(theirs.id);
     }
   }
 
@@ -405,7 +405,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     _changedMeanwhile?.add(kept.id);
     await _service.storeTemplates([kept], userId: userId);
     await _service.storeTemplates([theirs], userId: userId);
-    await _unsent?.clearUnsent(theirs.id);
+    await _pending?.clearPending(theirs.id);
 
     try {
       final saved = await _remoteService.saveTemplate(kept);
@@ -633,7 +633,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         }
         await _service.storeTemplates([saved], userId: id);
         // the server has it: nothing is owed any more
-        await _unsent?.clearUnsent(saved.id);
+        await _pending?.clearPending(saved.id);
       }
       return saved;
     } catch (error, stacktrace) {
@@ -658,7 +658,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// nothing keeps what is owed.
   Future<Template?> _baseOf(Template template) async {
     final id = userId;
-    if (_unsent == null || id == null || template.local) return null;
+    if (_pending == null || id == null || template.local) return null;
     try {
       return (await _service.getTemplates(id)).where((each) => each.id == template.id).firstOrNull;
     } catch (e, s) {
@@ -671,7 +671,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   Future<void> _owe(Template template, Template? base) async {
     if (base == null) return;
     try {
-      await _unsent?.markUnsent(template.id, base);
+      await _pending?.markPending(template.id, base);
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
     }

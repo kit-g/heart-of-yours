@@ -20,10 +20,10 @@ void main() {
   late _Mirror mirror;
   late _Server server;
   late _Folders folders;
-  late _Unsent unsent;
+  late _Pending pending;
   late List<Object> errors;
 
-  Templates build({RemoteAccess? remote, bool keepsUnsent = true}) {
+  Templates build({RemoteAccess? remote, bool keepsPending = true}) {
     return Templates(
       service: mirror,
       remoteService: server,
@@ -31,18 +31,18 @@ void main() {
       folderService: _LocalFolders(folders),
       remoteFolderService: _RemoteFolders(folders),
       filingService: server,
-      unsent: keepsUnsent ? unsent : null,
+      pending: keepsPending ? pending : null,
       remote: remote,
       onError: (error, {stacktrace}) => errors.add(error as Object),
     )..keptName = (name) => 'Your changes: $name';
   }
 
   /// A signed-in launch whose server holds [onServer].
-  Future<Templates> launched(List<Template> onServer, {bool keepsUnsent = true}) async {
+  Future<Templates> launched(List<Template> onServer, {bool keepsPending = true}) async {
     server.rows
       ..clear()
       ..addAll({for (final each in onServer) each.id: each});
-    final templates = build(keepsUnsent: keepsUnsent)..userId = uid;
+    final templates = build(keepsPending: keepsPending)..userId = uid;
     await templates.init();
     return templates;
   }
@@ -57,7 +57,7 @@ void main() {
     mirror = _Mirror();
     server = _Server();
     folders = _Folders();
-    unsent = _Unsent(mirror);
+    pending = _Pending(mirror);
     errors = [];
   });
 
@@ -185,7 +185,7 @@ void main() {
 
       expect(templates.lookup('t1')?.name, 'Push, heavier');
       expect(mirror.rows['t1']?.name, 'Push, heavier');
-      expect(unsent.bases['t1']?.name, 'Push');
+      expect(pending.bases['t1']?.name, 'Push');
     });
 
     test('a second change keeps the first base', () async {
@@ -195,7 +195,7 @@ void main() {
       await rename(templates, 't1', 'Push, heavier');
       await rename(templates, 't1', 'Push, heavier still');
 
-      expect(unsent.bases['t1']?.name, 'Push');
+      expect(pending.bases['t1']?.name, 'Push');
     });
 
     test('one the server refuses is not owed: asking again gets the same answer', () async {
@@ -204,7 +204,7 @@ void main() {
 
       await rename(templates, 't1', 'Push, heavier');
 
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
     });
 
     test('a template the server never had is not marked: there is nothing it started from', () async {
@@ -216,7 +216,7 @@ void main() {
         name: 'Mine',
       );
 
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
     });
 
     test('an anonymous session marks nothing: its whole store goes up with the account', () async {
@@ -226,7 +226,7 @@ void main() {
 
       await rename(templates, 't1', 'Push, heavier');
 
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
     });
 
     test('an account whose server is closed for now owes it', () async {
@@ -238,7 +238,7 @@ void main() {
 
       await rename(templates, 't1', 'Push, heavier');
 
-      expect(unsent.bases['t1']?.name, 'Push');
+      expect(pending.bases['t1']?.name, 'Push');
     });
 
     test('is sent by the next read when nobody else touched the template', () async {
@@ -252,7 +252,7 @@ void main() {
       expect(server.rows['t1']?.name, 'Push, heavier');
       expect(templates.lookup('t1')?.name, 'Push, heavier');
       expect(templates, hasLength(1));
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
     });
 
     test('is sent by the next launch too', () async {
@@ -266,7 +266,7 @@ void main() {
 
       expect(server.rows['t1']?.name, 'Push, heavier');
       expect(relaunched.lookup('t1')?.name, 'Push, heavier');
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
     });
 
     test('replaced on the server meanwhile: both are kept, the device\'s beside it under its own name', () async {
@@ -283,7 +283,7 @@ void main() {
       expect(kept.name, 'Your changes: Push, heavier');
       // the copy went up as a template of its own
       expect(server.rows.values.map((each) => each.name), containsAll(['Push, by the assistant', kept.name]));
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
     });
 
     test("the kept copy carries the device's exercises and sets", () async {
@@ -345,7 +345,7 @@ void main() {
 
       expect(templates.map((each) => each.name), ['Push, heavier']);
       expect(server.writes, 0);
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
     });
 
     test('with a base that cannot be read, both are kept', () async {
@@ -353,7 +353,7 @@ void main() {
       server.down = true;
       await rename(templates, 't1', 'Push, heavier');
       server.down = false;
-      unsent.unreadable.add('t1');
+      pending.unreadable.add('t1');
 
       await templates.refresh();
 
@@ -371,7 +371,7 @@ void main() {
       await templates.refresh();
 
       expect(templates.map((each) => each.name), ['Push, heavier']);
-      expect(unsent.bases.keys, ['t1']);
+      expect(pending.bases.keys, ['t1']);
 
       templates.keptName = (name) => 'Your changes: $name';
       await templates.refresh();
@@ -390,7 +390,7 @@ void main() {
       await templates.refresh();
 
       expect(templates.lookup('t1')?.name, 'Push, heavier');
-      expect(unsent.bases['t1']?.name, 'Push');
+      expect(pending.bases['t1']?.name, 'Push');
     });
 
     test('the other templates are read as usual beside one that is owed', () async {
@@ -456,7 +456,7 @@ void main() {
       server.createDown = true;
 
       await templates.refresh();
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
       server.createDown = false;
       final relaunched = build()..userId = uid;
       await relaunched.init();
@@ -476,7 +476,7 @@ void main() {
 
       expect(templates.lookup('t1')?.name, 'Push');
       expect(templates.map((each) => each.name), contains('Your changes: Push, heavier'));
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
 
       final edits = server.editAttempts;
       await templates.refresh();
@@ -496,7 +496,7 @@ void main() {
 
       expect(shared.lost.single.name, 'Day A (mine)');
       expect(templates.lookup('t1')?.name, 'Day A (coach)');
-      expect(unsent.bases, isEmpty);
+      expect(pending.bases, isEmpty);
     });
 
     test('a store of the row from elsewhere does not let go of what it owes', () async {
@@ -507,7 +507,7 @@ void main() {
       // as a program does when it files its sessions
       await mirror.storeTemplates([templates.lookup('t1')!], userId: uid);
 
-      expect(unsent.bases['t1']?.name, 'Push');
+      expect(pending.bases['t1']?.name, 'Push');
     });
   });
 
@@ -555,7 +555,7 @@ void main() {
       server.down = true;
       await templates.saveEditable();
       expect(templates.lookup('t1')?.name, 'Push, heavier');
-      expect(unsent.bases.keys, ['t1']);
+      expect(pending.bases.keys, ['t1']);
     });
 
     test('a save replaces the copy held, whichever object that is', () async {
@@ -584,7 +584,7 @@ void main() {
 
   group('without anything keeping what is owed', () {
     test('a read takes the server\'s copy as before', () async {
-      final templates = await launched([_template('t1', 'Push')], keepsUnsent: false);
+      final templates = await launched([_template('t1', 'Push')], keepsPending: false);
       server.down = true;
       await rename(templates, 't1', 'Push, heavier');
       server.down = false;
@@ -677,7 +677,7 @@ class _Mirror implements TemplateService {
 }
 
 /// The marks, kept where the real store keeps them: on the mirror's rows.
-class _Unsent implements UnsentTemplateService {
+class _Pending implements PendingTemplateService {
   final _Mirror _mirror;
   final unreadable = <String>{};
 
@@ -686,17 +686,17 @@ class _Unsent implements UnsentTemplateService {
   Map<String, Template> get bases => _mirror.owed;
 
   @override
-  Future<Map<String, Template?>> getUnsent(String userId) async {
+  Future<Map<String, Template?>> getPending(String userId) async {
     return {
       for (final MapEntry(key: id, value: base) in bases.entries) id: unreadable.contains(id) ? null : base,
     };
   }
 
   @override
-  Future<void> markUnsent(String templateId, Template base) async => bases.putIfAbsent(templateId, () => base);
+  Future<void> markPending(String templateId, Template base) async => bases.putIfAbsent(templateId, () => base);
 
   @override
-  Future<void> clearUnsent(String templateId) async => bases.remove(templateId);
+  Future<void> clearPending(String templateId) async => bases.remove(templateId);
 }
 
 class _Server implements RemoteTemplateService, RemoteTemplateFilingService {

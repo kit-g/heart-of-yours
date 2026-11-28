@@ -217,7 +217,7 @@ class HeartApp extends StatelessWidget {
             folderService: LocalTemplateFolders(db),
             remoteFolderService: api,
             filingService: RemoteTemplateFiling(api),
-            unsent: UnsentTemplates(db),
+            pending: PendingTemplates(db),
             remote: RemoteAccess.of(context),
             analytics: analytics,
             maxTemplates: appConfig.maxTemplates,

@@ -175,7 +175,7 @@ const _schema = [
   addWorkoutLoggedBy,
   addWorkoutLoggedByName,
   // v37 (#448)
-  addTemplateUnsentBase,
+  addTemplatePendingBase,
   addTemplateAssignedBy,
   addTemplateSource,
   addTemplateSyncEnabled,
