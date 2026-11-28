@@ -170,7 +170,7 @@ class _Inbox extends StatelessWidget {
         .failed => _Empty(
           icon: Icons.cloud_off_rounded,
           title: l.messagesFailed,
-          action: OutlinedButton(onPressed: messages.load, child: Text(l.retry)),
+          action: QuietButton(onPressed: messages.load, child: Text(l.retry)),
         ),
         .loaded => _Empty(icon: Icons.forum_outlined, title: l.coachingNoMessages, body: l.coachingNoMessagesBody),
       };

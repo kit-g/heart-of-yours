@@ -101,7 +101,7 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
           body: _Empty(
             icon: Icons.cloud_off_rounded,
             title: l.coachingProgramOpenFailed,
-            action: OutlinedButton(onPressed: _open, child: Text(l.retry)),
+            action: QuietButton(onPressed: _open, child: Text(l.retry)),
           ),
         ),
         (null, _) => Scaffold(
@@ -175,6 +175,8 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
                       padding: const .fromLTRB(8, 8, 8, 24),
                       child: PrimaryButton.wide(
                         key: AppKeys.coachingAddSession,
+                        // the house 32pt look, and a full tap target
+                        hitHeight: kMinInteractiveDimension,
                         onPressed: () {
                           library.editSession(program);
                           widget.onEditSession(isNew: true);
@@ -411,6 +413,9 @@ class _SessionTile extends StatelessWidget {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     return ListTile(
+      // an icon button draws its glyph 12 inside its 48: this puts the glyph
+      // on the page's 16, over the buttons of the rows below
+      contentPadding: const .only(left: 16, right: 4),
       title: Text(_sessionName(l, session), maxLines: 1, overflow: .ellipsis),
       subtitle: switch (session.map((each) => each.exercise.name).join(', ')) {
         '' => null,
@@ -602,7 +607,7 @@ class _SendPickerState extends State<_SendPicker> {
         children: [
           Text(l.coachingRosterFailed, textAlign: .center),
           const SizedBox(height: 8),
-          OutlinedButton(onPressed: roster.load, child: Text(l.retry)),
+          QuietButton(onPressed: roster.load, child: Text(l.retry)),
         ],
       ),
       (_, []) => Text(l.coachingProgramNoClients, textAlign: .center),
