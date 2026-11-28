@@ -256,8 +256,9 @@ class _AdjustTimesDialogState extends State<_AdjustTimesDialog> {
                       ),
                       false => Padding(
                         padding: const .only(right: 4.0),
+                        // the one action of the dialog, in the accent: a
+                        // muted fill read as a button switched off
                         child: PrimaryButton.shrunk(
-                          backgroundColor: colorScheme.secondaryContainer,
                           onPressed: _save,
                           child: Text(widget.action ?? save),
                         ),

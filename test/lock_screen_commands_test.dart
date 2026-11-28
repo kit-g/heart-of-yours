@@ -11,7 +11,6 @@ import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
 
 import 'mocks.mocks.dart';
 
@@ -43,7 +42,6 @@ void main() {
   }
 
   setUpAll(() {
-    tz.initializeTimeZones();
     FlutterLocalNotificationsPlatform.instance = AndroidFlutterLocalNotificationsPlugin();
   });
 

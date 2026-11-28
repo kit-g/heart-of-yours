@@ -207,4 +207,7 @@ const _migrations = <int, List<String>>{
   35: [
     addExerciseEditPending,
   ],
+  36: [
+    addExerciseLearned,
+  ],
 };

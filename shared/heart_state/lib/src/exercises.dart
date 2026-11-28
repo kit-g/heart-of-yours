@@ -221,6 +221,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   bool get retryingLibrary => _retry != null;
   Future<bool>? _retry;
 
+  /// [catchUpOwn] under way, and when it last ran.
+  Future<void>? _catchingUp;
+  DateTime? _caughtUpAt;
+
   /// The download of the library under way, which outlives the wait for it:
   /// a retry joins it rather than starting over.
   Future<bool>? _download;
@@ -275,6 +279,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     isInitialized = false;
     _libraryUnavailable = false;
     _retry = null;
+    _catchingUp = null;
+    _caughtUpAt = null;
     _download = null;
     _catalogLocale = null;
     _exercises.clear();
@@ -646,6 +652,34 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       case null:
         break;
     }
+  }
+
+  /// Reads the account's own exercises again, because the server sent
+  /// something that names an exercise this device has no copy of.
+  ///
+  /// They are otherwise read once, at start-up, and an own exercise can come
+  /// to be after that: made on another device, or copied in from a coach's
+  /// with a program or a session they logged (#776). The workout that names
+  /// it is kept either way; this is what puts the exercise in the library.
+  ///
+  /// One read at a time, and at most one every [every] once a read landed:
+  /// an exercise that stays unknown, a library's newer than this device's
+  /// catalog, would otherwise ask again with every page of History. A read
+  /// that failed holds nothing back.
+  Future<void> catchUpOwn({DateTime? now, Duration every = const Duration(minutes: 10)}) {
+    if (!isInitialized || !_remote.allowed) return Future.value();
+    if (_catchingUp case final running?) return running;
+    final at = now ?? DateTime.now();
+    if (_caughtUpAt case final last? when at.difference(last) < every) return Future.value();
+    final owner = userId;
+    return _catchingUp = () async {
+      final landed = await _step(() async => _renamed(await _syncOwn()));
+      if (_disposed || userId != owner) return;
+      _catchingUp = null;
+      if (!landed) return;
+      _caughtUpAt = at;
+      notifyListeners();
+    }();
   }
 
   /// The user's own exercises, which the CDN cannot know: the authenticated

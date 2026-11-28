@@ -2,7 +2,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/env/notifications.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
 
 /// A notification tap that *launched* the app.
 ///
@@ -23,7 +22,6 @@ void main() {
   late List<String> routed;
 
   setUpAll(() {
-    tz.initializeTimeZones();
     // no plugin registrant runs under `flutter test` — see notification_refusal_test
     FlutterLocalNotificationsPlatform.instance = AndroidFlutterLocalNotificationsPlugin();
   });

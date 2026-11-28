@@ -418,9 +418,12 @@ class _Conversation extends StatelessWidget {
             ),
           },
         ),
-        switch (closed) {
-          true => _Closed(),
-          false => _Composer(connectionId: connectionId, text: text, onSend: onSend),
+        switch ((closed, _noPlace(context.select<DeviceKeys?, DeviceKeysStatus?>((keys) => keys?.status)))) {
+          (true, _) => _Closed(),
+          // nothing this device seals would reach anyone: a message written
+          // here would only wait, so the box gives way to why
+          (false, final DeviceKeysStatus status?) => _NoPlace(status: status),
+          (false, null) => _Composer(connectionId: connectionId, text: text, onSend: onSend),
         },
       ],
     );
@@ -464,14 +467,14 @@ class _LockedLine extends StatelessWidget {
       deviceId: keys?.deviceId,
     );
     if (reason == null) return const SizedBox.shrink();
+    // said once, where the box would be: see [_NoPlace]
+    if (!closed && _noPlace(keys?.status) != null && (reason == .full || reason == .removed)) {
+      return const SizedBox.shrink();
+    }
     final words = switch (reason) {
       .elsewhere => l.messagesLockedElsewhere,
-      // with nowhere even to wait, a device is removed from another one
-      .full => switch (keys?.status == .full) {
-        true => l.messagesLockedFullElsewhere,
-        false => l.messagesLockedFull,
-      },
-      .removed => l.messagesLockedRemoved,
+      .full => _noPlaceWords(l, full: keys?.status == .full, removed: false),
+      .removed => _noPlaceWords(l, full: false, removed: true),
       .approve => l.messagesLockedApprove,
       .others => switch (_knownName(context, inbox, connectionId: connectionId)) {
         final String name => l.messagesLockedOthers(name),
@@ -511,6 +514,73 @@ class _LockedLine extends StatelessWidget {
     );
   }
 }
+
+/// The status of a device that has no place among the account's: waiting
+/// for one, with nowhere to wait, or removed (#750). Null for any other.
+DeviceKeysStatus? _noPlace(DeviceKeysStatus? status) {
+  return switch (status) {
+    final DeviceKeysStatus status when status.hasNoPlace => status,
+    _ => null,
+  };
+}
+
+/// What a device with no place says of its messages. With nowhere even to
+/// wait ([full]), a device is removed from another one.
+String _noPlaceWords(L l, {required bool full, required bool removed}) {
+  return switch ((removed, full)) {
+    (true, _) => l.messagesLockedRemoved,
+    (false, true) => l.messagesLockedFullElsewhere,
+    (false, false) => l.messagesLockedFull,
+  };
+}
+
+/// In place of the box on a device with no place among the account's: what
+/// it writes would be sealed for nobody and wait, so it says why it can't
+/// send or open, and where that is put right.
+class _NoPlace extends StatelessWidget {
+  final DeviceKeysStatus status;
+
+  const new({required this.status});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    // a footer under the conversation, so it is capped and scrolls: at the
+    // largest text the sentence and its buttons are taller than a small
+    // phone has to give, and would push the messages out and themselves off
+    return ConstrainedBox(
+      key: AppKeys.messagesNoPlace,
+      constraints: const BoxConstraints(maxHeight: _noPlaceHeight),
+      child: SingleChildScrollView(
+        padding: const .fromLTRB(16, 8, 16, 12),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            Row(
+              spacing: 12,
+              children: [
+                Icon(Icons.key_rounded, size: 20, color: colorScheme.onSurfaceVariant),
+                Expanded(
+                  child: Text(
+                    _noPlaceWords(l, full: status == .full, removed: status == .removed),
+                    style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+            // Your devices is there only while coaching runs. Removed from
+            // another device: the link is for that one
+            if (pushesOn(context, listen: true)) _DevicesButtons(link: status == .full),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The most of the screen [_NoPlace] takes before it scrolls.
+const _noPlaceHeight = 220.0;
 
 /// The way to Your devices, and with [link] its link for the device that
 /// approves.

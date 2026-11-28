@@ -328,12 +328,29 @@ class _NoteEditorState extends State<_NoteEditor> {
             crossAxisAlignment: .stretch,
             spacing: 12,
             children: [
-              Text(
-                switch (widget.id) {
-                  null => l.coachingNoteNew,
-                  _ => l.coachingNoteEdit,
-                },
-                style: textTheme.titleMedium,
+              // the title, and opposite it the way to delete a note there is
+              Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: Text(
+                      switch (widget.id) {
+                        null => l.coachingNoteNew,
+                        _ => l.coachingNoteEdit,
+                      },
+                      style: textTheme.titleMedium,
+                    ),
+                  ),
+                  if (widget.id != null)
+                    QuietButton(
+                      key: AppKeys.coachingNoteDelete,
+                      danger: true,
+                      plain: true,
+                      onPressed: _delete,
+                      icon: Icons.delete_outline_rounded,
+                      child: Text(l.coachingNoteDelete),
+                    ),
+                ],
               ),
               TextField(
                 key: AppKeys.coachingNoteText,
@@ -360,17 +377,8 @@ class _NoteEditorState extends State<_NoteEditor> {
                 },
               ),
               Row(
+                mainAxisAlignment: .end,
                 children: [
-                  if (widget.id != null)
-                    QuietButton(
-                      key: AppKeys.coachingNoteDelete,
-                      danger: true,
-                      plain: true,
-                      onPressed: _delete,
-                      icon: Icons.delete_outline_rounded,
-                      child: Text(l.coachingNoteDelete),
-                    ),
-                  const Spacer(),
                   // saved once there is something new to keep, and once
                   ListenableBuilder(
                     listenable: Listenable.merge([_controller, _saving]),

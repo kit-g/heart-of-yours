@@ -536,6 +536,7 @@ abstract final class AppKeys {
   static const messageBox = Key('Messages.box');
   static const messageSend = Key('Messages.send');
   static const messagesLockedLine = Key('Messages.locked');
+  static const messagesNoPlace = Key('Messages.noPlace');
   static const messagesYourDevices = Key('Messages.locked.devices');
   static const messagesCopyDevicesLink = Key('Messages.locked.copyLink');
   static const coachingClientMessages = Key('Coaching.clientMessages');
