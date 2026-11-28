@@ -6330,7 +6330,7 @@
   "deviceRemoveFailed": "Couldn't remove the device. Try again in a moment.",
   "@deviceRemoveFailed": {"description": "Snackbar when removing a device failed (#750)", "type": "text", "placeholders": {}},
   "messagesLockedFull": "This device can't send or open messages yet: your account has as many devices as it can hold. Remove one you no longer use in Your devices.",
-  "@messagesLockedFull": {"description": "Beside locked messages, when this device's keys couldn't go on the server because the account holds the most devices it can (#750)", "type": "text", "placeholders": {}},
+  "@messagesLockedFull": {"description": "In a conversation, where the message box would be or beside locked messages, on a device waiting for a place because the account holds the most devices it can (#750, #777)", "type": "text", "placeholders": {}},
   "yourDevicesRemoved": "This device was removed from your account, so it forgot the keys to your messages and notes. Use it again as a new device, then approve it from one you already have.",
   "@yourDevicesRemoved": {"description": "Your devices page, on a device the account removed (from another device or elsewhere): what happened, above the button to use it again (#750)", "type": "text", "placeholders": {}},
   "deviceStartOver": "Use this device again",
@@ -6338,7 +6338,7 @@
   "deviceStartOverFailed": "Couldn't set this device up again. Try again in a moment.",
   "@deviceStartOverFailed": {"description": "Snackbar when starting a removed device over as a new one failed (#750)", "type": "text", "placeholders": {}},
   "messagesLockedRemoved": "This device was removed from your account and can't send or open messages. Use it again from Your devices.",
-  "@messagesLockedRemoved": {"description": "Beside locked messages on a device the account removed, which forgot its keys (#750)", "type": "text", "placeholders": {}},
+  "@messagesLockedRemoved": {"description": "In a conversation, where the message box would be or beside locked messages, on a device the account removed, which forgot its keys (#750, #777)", "type": "text", "placeholders": {}},
   "yourDevicesFullElsewhere": "Your account has as many devices as it can hold, and as many waiting. Remove one you no longer use from another of your devices, and this one joins by itself.",
   "@yourDevicesFullElsewhere": {"description": "Your devices page, a notice at the top when the account has no place for this device and no room for it to wait, so the server knows nothing of it (#750)", "type": "text", "placeholders": {}},
   "deviceRemovableFrom": "From {when}",
@@ -6376,5 +6376,5 @@
   "deviceNotSeenSince": "Not seen since {date}",
   "@deviceNotSeenSince": {"description": "Your devices page: under another device that hasn't reached the server for two weeks or more, so it may be one no longer used; date is already formatted (#750)", "type": "text", "placeholders": {"date": {"type": "String"}}},
   "messagesLockedFullElsewhere": "This device can't send or open messages yet: your account has as many devices as it can hold. Remove one you no longer use from another of your devices.",
-  "@messagesLockedFullElsewhere": {"description": "Beside locked messages, when the account has no place for this device and no room for it to wait (#750)", "type": "text", "placeholders": {}}
+  "@messagesLockedFullElsewhere": {"description": "In a conversation, where the message box would be or beside locked messages, when the account has no place for this device and no room for it to wait (#750, #777)", "type": "text", "placeholders": {}}
 }

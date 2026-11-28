@@ -298,6 +298,22 @@ void main() {
       );
     });
 
+    testWidgets('at the largest text on a small phone it scrolls, and leaves the messages their room', (
+      tester,
+    ) async {
+      keys
+        ..status = .full
+        ..others = {'tablet': .pinned};
+      await open(tester, from: ['muffin', 'whiskers'], size: const Size(360, 640), textScale: 2);
+
+      expect(tester.takeException(), isNull, reason: 'nothing overflows');
+      final notice = tester.getSize(find.byKey(AppKeys.messagesNoPlace));
+      expect(notice.height, lessThanOrEqualTo(220));
+      expect(tester.getSize(find.byKey(AppKeys.thread)).height, greaterThan(100));
+      await tester.ensureVisible(copy);
+      expect(copy.hitTestable(), findsOneWidget, reason: 'the link is reached by scrolling the notice');
+    });
+
     testWidgets('with nothing locked to say it beside, a device with no place still has no box', (tester) async {
       // a message written here was sealed for nobody and hung as "Not sent
       // yet", with no word of why

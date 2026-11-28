@@ -418,7 +418,7 @@ class _Conversation extends StatelessWidget {
             ),
           },
         ),
-        switch ((closed, _noPlace(Provider.of<DeviceKeys?>(context)?.status))) {
+        switch ((closed, _noPlace(context.select<DeviceKeys?, DeviceKeysStatus?>((keys) => keys?.status)))) {
           (true, _) => _Closed(),
           // nothing this device seals would reach anyone: a message written
           // here would only wait, so the box gives way to why
@@ -519,8 +519,8 @@ class _LockedLine extends StatelessWidget {
 /// for one, with nowhere to wait, or removed (#750). Null for any other.
 DeviceKeysStatus? _noPlace(DeviceKeysStatus? status) {
   return switch (status) {
-    .waiting || .full || .removed => status,
-    .off || .local || .published || .failed || null => null,
+    final DeviceKeysStatus status when status.hasNoPlace => status,
+    _ => null,
   };
 }
 
@@ -546,32 +546,41 @@ class _NoPlace extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    return Padding(
+    // a footer under the conversation, so it is capped and scrolls: at the
+    // largest text the sentence and its buttons are taller than a small
+    // phone has to give, and would push the messages out and themselves off
+    return ConstrainedBox(
       key: AppKeys.messagesNoPlace,
-      padding: const .fromLTRB(16, 8, 16, 12),
-      child: Column(
-        crossAxisAlignment: .start,
-        children: [
-          Row(
-            spacing: 12,
-            children: [
-              Icon(Icons.key_rounded, size: 20, color: colorScheme.onSurfaceVariant),
-              Expanded(
-                child: Text(
-                  _noPlaceWords(l, full: status == .full, removed: status == .removed),
-                  style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+      constraints: const BoxConstraints(maxHeight: _noPlaceHeight),
+      child: SingleChildScrollView(
+        padding: const .fromLTRB(16, 8, 16, 12),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            Row(
+              spacing: 12,
+              children: [
+                Icon(Icons.key_rounded, size: 20, color: colorScheme.onSurfaceVariant),
+                Expanded(
+                  child: Text(
+                    _noPlaceWords(l, full: status == .full, removed: status == .removed),
+                    style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                  ),
                 ),
-              ),
-            ],
-          ),
-          // Your devices is there only while coaching runs. Removed from
-          // another device: the link is for that one
-          if (pushesOn(context, listen: true)) _DevicesButtons(link: status == .full),
-        ],
+              ],
+            ),
+            // Your devices is there only while coaching runs. Removed from
+            // another device: the link is for that one
+            if (pushesOn(context, listen: true)) _DevicesButtons(link: status == .full),
+          ],
+        ),
       ),
     );
   }
 }
+
+/// The most of the screen [_NoPlace] takes before it scrolls.
+const _noPlaceHeight = 220.0;
 
 /// The way to Your devices, and with [link] its link for the device that
 /// approves.

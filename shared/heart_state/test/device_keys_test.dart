@@ -241,6 +241,18 @@ void main() {
       await phone.start('dana');
     }
 
+    test('what it seals goes to nobody, and the send says it is waiting (#777)', () async {
+      await waiting();
+      final student = device('sam');
+      await student.start('sam');
+      await phone.seal('thread-1', 'hello');
+
+      await expectLater(
+        phone.share('thread-1', userId: 'sam'),
+        throwsA(isA<KeysNotPublished>().having((e) => e.status, 'status', DeviceKeysStatus.waiting)),
+      );
+    });
+
     test('the server records it, it says so, and reports nothing', () async {
       await waiting();
 
@@ -513,6 +525,11 @@ void main() {
       expect(errors, isEmpty);
       expect(phone.seal('thread-1', 'again'), throwsStateError);
       expect(await phone.open('thread-1', []), isEmpty);
+      // what a message still waiting here meets: a state, said as one (#777)
+      await expectLater(
+        phone.share('thread-1', userId: 'sam'),
+        throwsA(isA<KeysNotPublished>().having((e) => e.status, 'status', DeviceKeysStatus.removed)),
+      );
     });
 
     test('learns it from the account list it reads, as on a change to the devices', () async {

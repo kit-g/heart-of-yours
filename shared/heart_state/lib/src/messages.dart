@@ -843,9 +843,11 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
         default:
           onError?.call(refusal, stacktrace: stacktrace);
       }
-    } on KeysNotPublished {
-      // this device has no place among the account's yet, or lost it: the
-      // message waits for one, and the conversation says so where the box was
+    } on KeysNotPublished catch (unpublished, stacktrace) {
+      // with no place among the account's yet, or having lost it, the
+      // message waits for one and the conversation says so where the box
+      // was. Unpublished for any other reason is said nowhere: reported
+      if (!unpublished.status.hasNoPlace) onError?.call(unpublished, stacktrace: stacktrace);
     } catch (error, stacktrace) {
       // no network, or keys that couldn't be shared: tried again on the next open
       onError?.call(error, stacktrace: stacktrace);

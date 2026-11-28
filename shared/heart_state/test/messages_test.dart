@@ -638,13 +638,27 @@ void main() {
       // waiting for a place among the account's devices, or removed from
       // them: a state the conversation says, not a fault to report
       await messages.load();
-      cipher.shareFails = KeysNotPublished();
+      for (final status in [DeviceKeysStatus.waiting, DeviceKeysStatus.full, DeviceKeysStatus.removed]) {
+        cipher.shareFails = KeysNotPublished(status);
+
+        await messages.flush(threadId);
+        await messages.send(threadId, 'hello');
+
+        expect(server.posted, isEmpty);
+        expect(messages.thread(threadId).messages.last.delivery, MessageDelivery.waiting);
+        expect(errors, isEmpty, reason: status.name);
+      }
+    });
+
+    test('keys that are not on the server for any other reason are still reported', () async {
+      // nothing on screen says a publish failed: silence would hide it
+      await messages.load();
+      cipher.shareFails = KeysNotPublished(.failed);
 
       await messages.send(threadId, 'hello');
 
-      expect(server.posted, isEmpty);
       expect(messages.thread(threadId).messages.single.delivery, MessageDelivery.waiting);
-      expect(errors, isEmpty);
+      expect(errors.single, isA<KeysNotPublished>());
     });
 
     test('a closed thread keeps the message here, unsent, and says so', () async {
