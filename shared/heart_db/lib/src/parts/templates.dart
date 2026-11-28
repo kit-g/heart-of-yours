@@ -99,7 +99,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
     return _db.transaction(
       (txn) async {
         // an exercise the server knows and this store does not yet (#776)
-        await _learnExercises(txn, templates.expand((each) => each.map((exercise) => exercise.exercise)), userId);
+        await _learnExercises(txn, templates.expand((each) => each.map((exercise) => exercise.exercise)));
 
         final batch = txn.batch();
 
@@ -150,7 +150,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
           }
         }
 
-        batch.commit(noResult: true);
+        await batch.commit(noResult: true);
       },
     );
   }

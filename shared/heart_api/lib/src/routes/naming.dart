@@ -23,14 +23,14 @@ mixin _ExerciseNaming on Requests {
   /// copy can be the older one, when its sync has not landed.
   DeviceExercise? Function(String exerciseId)? exerciseOnDevice;
 
-  /// Told how many exercises in the account's own History or templates the
-  /// device has no copy of, out of how many. The library and the account's
+  /// Told which exercises in the account's own History or templates the
+  /// device has no copy of, by id, out of how many. The library and the account's
   /// own exercises are all on the device once it has synced, so a miss is a
   /// server name in English on screen, or an exercise someone else made (a
   /// coach's, in a session they logged or a template they shared). A coach's
   /// view of a client is renamed but not counted: the client's own exercises
   /// are never on the coach's device.
-  void Function(int unnamed, int of)? onUnnamedExercises;
+  void Function(Set<String> unnamed, int of)? onUnnamedExercises;
 
   /// [workout] (or a template: the same shape) with its exercises named.
   /// Changed in place: the decoded body is the caller's, and a copy would
@@ -48,7 +48,7 @@ mixin _ExerciseNaming on Requests {
     for (final each in workouts.whereType<Map>()) {
       _nameExercises(each, tally);
     }
-    if (counts && tally.unnamed.isNotEmpty) onUnnamedExercises?.call(tally.unnamed.length, tally.of.length);
+    if (counts && tally.unnamed.isNotEmpty) onUnnamedExercises?.call(tally.unnamed, tally.of.length);
     return workouts;
   }
 

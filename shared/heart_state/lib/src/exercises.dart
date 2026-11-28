@@ -611,21 +611,24 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// with a program or a session they logged (#776). The workout that names
   /// it is kept either way; this is what puts the exercise in the library.
   ///
-  /// One read at a time, and at most one every [every]: an exercise that
-  /// stays unknown, a library's newer than this device's catalog, would
-  /// otherwise ask again with every page of History.
+  /// One read at a time, and at most one every [every] once a read landed:
+  /// an exercise that stays unknown, a library's newer than this device's
+  /// catalog, would otherwise ask again with every page of History. A read
+  /// that failed holds nothing back.
   Future<void> catchUpOwn({DateTime? now, Duration every = const Duration(minutes: 10)}) {
     if (!isInitialized || !_remote.allowed) return Future.value();
     if (_catchingUp case final running?) return running;
     final at = now ?? DateTime.now();
     if (_caughtUpAt case final last? when at.difference(last) < every) return Future.value();
-    _caughtUpAt = at;
     final owner = userId;
-    return _catchingUp = _step(_syncOwn).then((_) {
+    return _catchingUp = () async {
+      final landed = await _step(_syncOwn);
       if (_disposed || userId != owner) return;
       _catchingUp = null;
+      if (!landed) return;
+      _caughtUpAt = at;
       notifyListeners();
-    });
+    }();
   }
 
   /// The user's own exercises, which the CDN cannot know: the authenticated

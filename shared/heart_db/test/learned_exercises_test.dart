@@ -27,16 +27,21 @@ void main() {
   tearDown(() => db.close());
 
   final bench = Exercise.fromJson({'id': 'ex-bench', 'name': 'Bench Press', 'category': 'Barbell', 'target': 'Chest'});
-  final own = Exercise.fromJson({
+
+  /// An own exercise as a workout carries it: the server embeds the name, the
+  /// category and the target, and not whose it is.
+  final named = Exercise.fromJson({
     'id': 'ex-own',
     'name': 'Muffin pull-up',
     'category': 'Reps Only',
     'target': 'Other',
-    'own': 1,
   });
 
+  /// The same exercise as the account's own list gives it.
+  final own = Exercise.fromJson({...named.toMap(), 'own': 1, 'instructions': 'Chin over the bar.'});
+
   /// [exercise] under another name.
-  Exercise named(Exercise exercise, String name) => Exercise.fromJson({...exercise.toMap(), 'name': name});
+  Exercise renamed(Exercise exercise, String name) => Exercise.fromJson({...exercise.toMap(), 'name': name});
 
   Map<String, dynamic> entry(String id, Exercise exercise) {
     return {
@@ -70,7 +75,7 @@ void main() {
 
     await local.storeWorkoutHistory([
       workout('w1', [bench]),
-      workout('w2', [bench, own]),
+      workout('w2', [bench, named]),
     ], user);
 
     final stored = (await local.getWorkoutHistory(user))!.toList();
@@ -79,49 +84,76 @@ void main() {
     expect(w2.map((each) => each.exercise.name), ['Bench Press', 'Muffin pull-up']);
   });
 
-  test('the exercise is kept as the payload gave it: the account\'s own', () async {
+  test("the exercise is learned, nobody's, and no part of the catalog", () async {
+    await local.storeExercises([bench]);
+
     await local.storeWorkoutHistory([
-      workout('w1', [own]),
+      workout('w1', [named]),
     ], user);
 
-    expect(await row('ex-own'), allOf(containsPair('own', 1), containsPair('user_id', user)));
+    expect(
+      await row('ex-own'),
+      allOf(containsPair('learned', 1), containsPair('own', 0), containsPair('user_id', null)),
+    );
+    // not this account's library, nor the next one's on this device
+    for (final account in [user, 'whiskers', null]) {
+      final (_, catalog) = await local.getExercises(userId: account);
+      expect(catalog.map((each) => each.id), ['ex-bench']);
+    }
   });
 
   test('one the store already holds is left exactly as it is', () async {
     // the catalog's read is the authority: here, a name in the user's language
-    await local.storeExercises([named(bench, 'Жим лёжа')]);
+    await local.storeExercises([renamed(bench, 'Жим лёжа')]);
 
     await local.storeWorkoutHistory([
       workout('w1', [bench]),
     ], user);
 
-    expect(await row('ex-bench'), containsPair('name', 'Жим лёжа'));
+    expect(await row('ex-bench'), allOf(containsPair('name', 'Жим лёжа'), containsPair('learned', 0)));
   });
 
-  test("the catalog's next read takes the learned row over", () async {
+  test("the account's own read makes it an exercise, and the workout keeps it", () async {
     await local.storeWorkoutHistory([
-      workout('w1', [own]),
+      workout('w1', [named]),
     ], user);
 
-    await local.storeExercises([named(own, 'Muffin chin-up')], userId: user);
+    await local.storeExercises([renamed(own, 'Muffin chin-up')], userId: user);
 
-    expect(await row('ex-own'), containsPair('name', 'Muffin chin-up'));
+    expect(
+      await row('ex-own'),
+      allOf(
+        containsPair('learned', 0),
+        containsPair('own', 1),
+        containsPair('user_id', user),
+        containsPair('name', 'Muffin chin-up'),
+        containsPair('instructions', 'Chin over the bar.'),
+      ),
+    );
+    final (_, catalog) = await local.getExercises(userId: user);
+    expect(catalog.map((each) => each.id), ['ex-own']);
     final [stored] = (await local.getWorkoutHistory(user))!.toList();
     expect(stored.single.exercise.name, 'Muffin chin-up', reason: 'the workout was not dropped by the update');
   });
 
-  test('a template that names an unknown exercise is stored', () async {
-    final session = Template.fromJson({
-      'id': 't1',
-      'name': 'Day A',
-      'order': 0,
-      'exercises': [entry('t1-0', own)],
-    });
+  test('a template that names an unknown exercise is stored, and a write that fails says so', () async {
+    Template session(String id, Exercise exercise) {
+      return Template.fromJson({
+        'id': id,
+        'name': 'Day A',
+        'order': 0,
+        'exercises': [entry('$id-0', exercise)],
+      });
+    }
 
-    await local.storeTemplates([session], userId: user);
+    await local.storeTemplates([session('t1', named)], userId: user);
 
-    expect(await row('ex-own'), isNotNull);
+    expect(await row('ex-own'), containsPair('learned', 1));
     final rows = await db.query('template_exercises', where: 'template_id = ?', whereArgs: ['t1']);
     expect(rows.single['exercise_id'], 'ex-own');
+
+    // the commit is awaited: a refused row reaches the caller
+    await db.execute('DROP TABLE template_exercises');
+    await expectLater(local.storeTemplates([session('t2', named)], userId: user), throwsA(anything));
   });
 }

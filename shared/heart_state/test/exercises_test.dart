@@ -1691,15 +1691,18 @@ void main() {
       verify(remote.getOwnExercises()).called(1);
     });
 
-    test('a read that fails is reported, and nothing else', () async {
+    test('a read that fails is reported, and the next try is not held back', () async {
       final errors = <Object?>[];
       final exercises = build(onError: (e, {stacktrace}) => errors.add(e))..userId = 'u1';
       await exercises.init();
       when(remote.getOwnExercises()).thenThrow(StateError('offline'));
 
       await expectLater(exercises.catchUpOwn(now: at), completes);
-
       expect(errors, [isA<StateError>()]);
+
+      when(remote.getOwnExercises()).thenAnswer((_) async => <Exercise>[pullUp]);
+      await exercises.catchUpOwn(now: at.add(const Duration(seconds: 5)));
+      expect(exercises.lookup(pullUp.id), pullUp);
     });
 
     test('with no account there is no list to read', () async {

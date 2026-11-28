@@ -169,11 +169,14 @@ class HeartApp extends StatelessWidget {
               })
               // before the catalog is in, every exercise is a miss. After,
               // a miss is most often an own exercise that came to be since
-              // start-up, on another device or from a coach: read again (#776)
-              ..onUnnamedExercises = (unnamed, of) {
+              // start-up, on another device or from a coach: the own list is
+              // read again, and only what it did not bring is a gap between
+              // the catalog and the server worth a report (#776)
+              ..onUnnamedExercises = (unnamed, of) async {
                 if (!exercises.isInitialized) return;
-                reportUnnamedExercises(unnamed, of);
-                exercises.catchUpOwn();
+                await exercises.catchUpOwn();
+                final still = unnamed.where((id) => exercises.lookup(id) == null).length;
+                if (still > 0 && exercises.isInitialized) reportUnnamedExercises(still, of);
               };
             return exercises;
           },

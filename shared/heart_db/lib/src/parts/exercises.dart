@@ -15,7 +15,9 @@ mixin _Exercises on _LocalDatabase
       (txn) async {
         final rows = await txn.query(
           'exercises',
-          where: 'user_id IS NULL OR user_id = ?',
+          // one only learned from what named it is no part of the catalog
+          // yet (#776)
+          where: '(user_id IS NULL OR user_id = ?) AND learned = 0',
           whereArgs: [userId],
         );
 
@@ -507,6 +509,9 @@ extension _ExerciseRows on _LocalDatabase {
     // the unit preference is per-user (exercise_details), not a column on
     // the shared catalog row — see setExerciseUnit / getExerciseUnits.
     row.remove('unit_system');
+    // a read of the catalog or of the account's own is the exercise itself:
+    // on the conflict-update it takes over a row that was only learned (#776)
+    row['learned'] = 0;
 
     // The row is built from every key the model emits, so a field added
     // in heart_models arrives here with no column behind it — see
@@ -515,7 +520,7 @@ extension _ExerciseRows on _LocalDatabase {
   }
 
   /// Stores the exercises [named] by something from the server that this
-  /// store holds no row for, as the payload gives them.
+  /// store holds no row for, as the little the payload says of them.
   ///
   /// A workout's or a template's exercise row points at its exercise, and the
   /// database refuses one that points at nothing: the whole write fails, and
@@ -525,25 +530,32 @@ extension _ExerciseRows on _LocalDatabase {
   /// only when the app starts, while history and programs are read again on
   /// every return to it.
   ///
-  /// Only what is missing is written, and never over a row already held: the
-  /// catalog's own reads are the authority, and the next one brings whatever
-  /// the payload's copy left out.
-  Future<void> _learnExercises(DatabaseExecutor txn, Iterable<Exercise> named, String? userId) async {
+  /// The payload gives a name, a category and a target, and not whose the
+  /// exercise is. So the row is marked `learned` and belongs to nobody: it
+  /// lets the workout be stored and read back with its exercise named, and
+  /// [getExercises] leaves it out, so it is in no library and no picker, and
+  /// still counts as one the device has no copy of. The catalog's read, or
+  /// the account's own, is what makes it an exercise, over this row.
+  ///
+  /// Only what is missing is written, never over a row already held.
+  Future<void> _learnExercises(DatabaseExecutor txn, Iterable<Exercise> named) async {
     final byId = {for (final each in named) each.id: each};
     if (byId.isEmpty) return;
 
     // one statement: a page names tens of exercises, and all the exercises
     // there are stay far under SQLite's limit on a statement's variables
-    final rows = await txn.rawQuery(
-      'SELECT id FROM $_exercises WHERE id IN (${List.filled(byId.length, '?').join(', ')})',
-      [...byId.keys],
-    );
+    final rows = await txn.rawQuery(sql.heldExercises(byId.length), [...byId.keys]);
     final held = {for (final row in rows) row['id']};
 
     for (final MapEntry(key: id, value: exercise) in byId.entries) {
       if (held.contains(id)) continue;
-      final row = await _exerciseRow(txn, exercise, userId);
-      await txn.insert(_exercises, row, conflictAlgorithm: .ignore);
+      final row = await _exerciseRow(txn, exercise, null);
+      await txn.insert(
+        _exercises,
+        // nobody's until a read says whose: `own` with no owner is refused
+        {...row, 'own': 0, 'user_id': null, 'learned': 1},
+        conflictAlgorithm: .ignore,
+      );
     }
   }
 }
