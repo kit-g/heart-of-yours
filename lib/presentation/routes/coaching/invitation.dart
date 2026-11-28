@@ -115,7 +115,8 @@ class _InvitationPageState extends State<InvitationPage> {
         // after the yes, the OS's own ask (#567): what a coach sends, and
         // what they write, reaches a student by push
         if (mounted) await askForPushes(context);
-        widget.onDone();
+        // a page that has gone has nowhere to leave from (#775)
+        if (mounted) widget.onDone();
       } catch (error) {
         switch (error) {
           case ServerRefusal(code: 'invitation_gone'):
@@ -136,7 +137,7 @@ class _InvitationPageState extends State<InvitationPage> {
       try {
         await Coaching.of(context).decline(widget.token);
         _no(messenger, l);
-        widget.onDone();
+        if (mounted) widget.onDone();
       } catch (_) {
         messenger.snack(l.invitationFailed);
       }
@@ -151,7 +152,7 @@ class _InvitationPageState extends State<InvitationPage> {
         await Coaching.of(context).blockInviter(widget.token);
         messenger.snack(l.invitationBlocked);
         _no(messenger, l);
-        widget.onDone();
+        if (mounted) widget.onDone();
       } catch (_) {
         messenger.snack(l.invitationFailed);
       }

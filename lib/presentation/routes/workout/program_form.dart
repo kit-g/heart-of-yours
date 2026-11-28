@@ -356,7 +356,9 @@ class _ProgramFieldsFormState extends State<ProgramFieldsForm> {
     } finally {
       if (mounted) _saving.value = false;
     }
-    if (saved) widget.onDone();
+    // the form may have gone while the save was out: nothing is left to close,
+    // and the routes hand over a `pop` that needs a living context (#775)
+    if (saved && mounted) widget.onDone();
   }
 }
 
