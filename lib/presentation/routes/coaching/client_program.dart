@@ -64,12 +64,18 @@ class _ClientProgramBodyState extends State<_ClientProgramBody> {
       if (programs.status(widget.programId) != .loaded) return;
       // the coach has seen what the client changed in it (#745): by the
       // server's clock as well as this device's, which may run behind it
-      final newest = programs.changes(widget.programId).firstOrNull?.at;
-      final now = DateTime.now();
-      await preferences.setProgramSeen(widget.programId, switch (newest) {
-        final DateTime newest when newest.isAfter(now) => newest,
-        _ => now,
-      });
+      // and by when the roster says they changed it, which counts what no
+      // history row shows, as a session they added (heart-api#489): as the
+      // row has it now, and as their page kept it before a look cleared the
+      // row
+      final seen = [
+        DateTime.now(),
+        ?programs.changes(widget.programId).firstOrNull?.at,
+        ?preferences.programChanged(widget.programId),
+        for (final changed in client.changedPrograms)
+          if (changed.programId == widget.programId) changed.changedAt,
+      ].reduce((latest, at) => at.isAfter(latest) ? at : latest);
+      await preferences.setProgramSeen(widget.programId, seen);
       // and their row's changed program, which a look at them leaves when it
       // couldn't say which copy changed, is seen here
       if (roster.client(widget.connectionId) case final ClientSummary client

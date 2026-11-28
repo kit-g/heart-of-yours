@@ -1721,6 +1721,63 @@ void main() {
       verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
     });
 
+    testWidgets('a row whose read just failed is not looked from: what it names may be old (#753)', (tester) async {
+      withCopy(client: changedSam(changed: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))]));
+      // the roster reads once for the list, and fails when the client opens
+      var reads = 0;
+      when(api.getClients(former: false, cursor: anyNamed('cursor'))).thenAnswer((_) async {
+        if (reads++ > 0) throw Exception('unavailable');
+        return (
+          items: [
+            changedSam(changed: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))]),
+          ],
+          cursor: null,
+        );
+      });
+      when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      verify(api.getClientPrograms('sam')).called(greaterThan(0));
+      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing, reason: 'nothing flagged from a stale row');
+      verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
+    });
+
+    testWidgets("opening a copy sees a change the roster dates after this device's clock (heart-api#489)", (
+      tester,
+    ) async {
+      // a session they added is in no history row, and the server's clock
+      // may run ahead: seen has to reach when the roster says it changed
+      final ahead = DateTime.now().toUtc().add(const Duration(hours: 6));
+      withCopy(
+        client: ClientSummary(
+          connectionId: 'c-sam',
+          studentId: 'sam',
+          name: 'Sam',
+          status: 'active',
+          programId: 'p1',
+          programName: 'Strength block',
+          programWeek: 2,
+          programWeeks: 4,
+          reasons: ['changed'],
+          changedPrograms: [ChangedProgram('p1', ahead)],
+        ),
+      );
+      when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsOneWidget);
+
+      await tester.tapByKey(AppKeys.coachingClientProgram);
+      await tester.pumpTimes();
+      await tester.pageBack();
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing, reason: 'opened since');
+    });
+
     testWidgets('a change on a copy no card shows is kept until a copy is opened', (tester) async {
       // one the coach sees no card for, or a row from a server that names none
       for (final changed in [

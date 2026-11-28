@@ -341,8 +341,8 @@ void main() {
     expect((back.name, back.nameSetByYou, back.fallbackName), ('Muffin', false, null));
   });
 
-  test('a name given to someone as a coach is not their name as a client, and outlives a read (#753)', () async {
-    // the same person on both sides: each side's name is its own
+  test('a name is for the person, whichever side they are on, and outlives a read (#753)', () async {
+    // the same person as a coach and as a client: the server keeps one name
     server.connections.addAll([
       Connection(
         targetId: 'whiskers',
@@ -367,11 +367,14 @@ void main() {
 
     final reading = coaching.load();
     await coaching.name('c-theirs', 'Coach W');
-    await coaching.name('c-mine', 'Client W');
     await reading;
 
     expect(coaching.coaches.single.name, 'Coach W');
-    expect(coaching.clients.single.name, 'Client W');
+    expect(coaching.clients.single.name, 'Coach W');
+    expect(coaching.clients.single.nameSetByYou, isTrue);
+
+    await coaching.name('c-mine', null);
+    expect(coaching.all.map((each) => (each.name, each.nameSetByYou)), [('Muffin', false), ('Muffin', false)]);
   });
 
   test('ending a connection keeps what its name can go back to', () async {

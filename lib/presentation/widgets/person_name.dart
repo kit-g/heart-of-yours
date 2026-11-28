@@ -31,6 +31,9 @@ Future<void> renamePerson(
     context,
     title: Text(L.of(context).coachingClientRename, textAlign: .center),
     icon: Icon(Icons.badge_outlined, color: colorScheme.onPrimaryContainer),
+    // with the keyboard up on a short phone, the field and its three buttons
+    // are taller than what is left: they scroll under the title
+    scrollable: true,
     // the form owns its controller and the save: the dialog outlives the pop
     // by its exit animation, as the folder name dialog's does
     content: _PersonNameForm(connectionId: connectionId, given: given, removable: removable, onNamed: onNamed),
@@ -78,9 +81,16 @@ class _PersonNameFormState extends State<_PersonNameForm> {
       // not run at all with nobody to tell
       final named = await coaching.name(widget.connectionId, name);
       widget.onNamed?.call(named);
+      if (!mounted) return;
       // only the dialog itself: nothing closes it while it saves, but a pop
-      // here must never take the page under it
-      if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context, rootNavigator: true).pop();
+      // here must never take a page that opened over it. Under one, it is
+      // left open and usable again, the name saved
+      switch (ModalRoute.of(context)?.isCurrent ?? false) {
+        case true:
+          Navigator.of(context, rootNavigator: true).pop();
+        case false:
+          _saving.value = false;
+      }
     } catch (error, stacktrace) {
       reportToSentry(error, stacktrace: stacktrace);
       if (!mounted) return;
@@ -136,10 +146,7 @@ class _PersonNameFormState extends State<_PersonNameForm> {
                     key: AppKeys.personNameRemove,
                     plain: true,
                     icon: Icons.backspace_outlined,
-                    onPressed: switch (saving) {
-                      true => null,
-                      false => () => _save(null),
-                    },
+                    onPressed: saving ? null : () => _save(null),
                     child: Text(l.personNameRemove),
                   ),
                 ),

@@ -203,8 +203,8 @@ void main() {
     expect((row.nameSetByYou, row.fallbackName), (true, 'muffin'));
   });
 
-  test('a look that leaves the changed reason leaves which copies changed', () async {
-    // a reason a look doesn't clear keeps what it says
+  test('copies named on a row without the changed reason are dropped at a look', () async {
+    // none stand without the reason, as the server sends them
     server.clients.add(
       ClientSummary(
         connectionId: 'c-muffin',

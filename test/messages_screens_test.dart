@@ -13,6 +13,7 @@ import 'package:heart/presentation/widgets/responsive/responsive_builder.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/harness.dart';
@@ -254,6 +255,32 @@ void main() {
       keys.others = {'tablet': .unverified};
       await open(tester);
       expectSaid('Some messages will open when Whiskers next opens Heart.');
+    });
+
+    testWidgets('a name taken back is gone from the conversation, though its thread still holds it (#753)', (
+      tester,
+    ) async {
+      // the thread was read while the name stood; the connection is what
+      // the take-back changed
+      server.name = 'Coach W';
+      connections
+        ..role = .student
+        ..goesBy = 'Whiskers';
+      await coaching.load();
+      keys.others = {'tablet': .unverified};
+      await open(tester);
+      expectSaid('Some messages will open when Whiskers next opens Heart.');
+    });
+
+    testWidgets("a coach with no name anywhere is theirs since when, in the conversation's title (#753)", (
+      tester,
+    ) async {
+      server.name = null;
+      connections.role = .student;
+      await coaching.load();
+      await open(tester);
+      final since = DateFormat.yMMMd('en').format(DateTime.utc(2026, 11, 7).toLocal());
+      expect(find.text('Coach since $since'), findsWidgets);
     });
 
     testWidgets('in a conversation that is over never open', (tester) async {
@@ -759,6 +786,9 @@ class _Connections implements CoachingService {
 
   /// The name this person gave the other one, when they did (#753).
   String? given;
+
+  /// What the other one goes by in Heart, when the connection says.
+  String? goesBy;
   final statuses = <ConnectionStatus>[];
 
   Connection _muffin() {
@@ -770,7 +800,7 @@ class _Connections implements CoachingService {
       createdAt: DateTime.utc(2026, 11, 7),
       connectionId: 'c-muffin',
       acceptedAt: DateTime.utc(2026, 11, 7),
-      name: given,
+      name: given ?? goesBy,
       namedByYou: given != null,
       nameSetByYou: given != null,
     );

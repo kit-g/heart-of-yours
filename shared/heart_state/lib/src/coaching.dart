@@ -231,30 +231,30 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
   /// answers the connection as the server now names it, which
   /// [Roster.renamed] takes too for a client.
   ///
-  /// A name is this account's for the person, so every connection with them
-  /// in the same role takes it.
+  /// A name is this account's for the person, and the server keeps one for
+  /// each: every connection with them takes it, whichever side of it this
+  /// account is on.
   Future<Connection> name(String connectionId, String? name) async {
     final named = await _service.nameConnection(connectionId, name);
     final given = (at: ++_clock, connection: named);
-    _names[(named.targetId, named.role)] = given;
+    _names[named.targetId] = given;
     _rename(given.connection);
     _replace(named);
     return named;
   }
 
-  /// Names given or taken back, by the other person and their role, each
-  /// with when on [_clock]: a read that began before one would bring back the
-  /// name it replaced.
-  final _names = <(String, ConnectionRole), ({int at, Connection connection})>{};
+  /// Names given or taken back, by the other person, each with when on
+  /// [_clock]: a read that began before one would bring back the name it
+  /// replaced.
+  final _names = <String, ({int at, Connection connection})>{};
 
   /// Counts names given and reads, to tell which came first.
   var _clock = 0;
 
-  /// [named]'s name on every connection with the same person in the same
-  /// role.
+  /// [named]'s name on every connection with the same person.
   void _rename(Connection named) {
     for (final (index, each) in _connections.indexed.toList()) {
-      if (each.targetId != named.targetId || each.role != named.role) continue;
+      if (each.targetId != named.targetId) continue;
       _connections[index] = Connection(
         targetId: each.targetId,
         role: each.role,

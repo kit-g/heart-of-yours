@@ -93,6 +93,9 @@ class _CoachCard extends StatelessWidget {
                       _ => null,
                     },
                     removable: coach.nameSetByYou,
+                    // one name for the person: theirs as a client too, where
+                    // this account coaches them
+                    onNamed: Roster.of(context).renamed,
                   ),
                 ),
             ],
