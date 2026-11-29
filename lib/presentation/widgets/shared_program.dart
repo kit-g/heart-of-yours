@@ -105,14 +105,14 @@ String _describeFields(L l, ProgramChange change, {required String who}) {
       if (!_bookkeeping.contains(key) && jsonEncode(before[key]) != jsonEncode(after[key])) _fieldKinds[key],
   };
   return switch (changed.toList()) {
-    [_FieldKind.name] => switch (after['name']) {
+    [.name] => switch (after['name']) {
       final String name when name.trim().isNotEmpty => l.coachingCopyRenamedProgram(who, name.trim()),
       _ => l.coachingCopyChangedProgram(who),
     },
-    [_FieldKind.note] => l.coachingCopyChangedNote(who),
-    [_FieldKind.days] => l.coachingCopyChangedDays(who),
-    [_FieldKind.growth] => l.coachingCopyChangedGrowth(who),
-    [_FieldKind.easy] => l.coachingCopyChangedEasy(who),
+    [.note] => l.coachingCopyChangedNote(who),
+    [.days] => l.coachingCopyChangedDays(who),
+    [.growth] => l.coachingCopyChangedGrowth(who),
+    [.easy] => l.coachingCopyChangedEasy(who),
     _ => l.coachingCopyChangedProgram(who),
   };
 }

@@ -233,7 +233,7 @@ class ProgramPage extends StatelessWidget {
                                   padding: const .only(top: 16),
                                   child: ListTile(
                                     key: AppKeys.programAbout,
-                                    // as the rows under them: the ink inset from the content and rounded
+                                    // as the rows above it: the ink inset from the content and rounded
                                     contentPadding: GoEasyRow.padding,
                                     shape: GoEasyRow.shape,
                                     hoverColor: Colors.transparent,
@@ -541,6 +541,8 @@ class _SessionTile extends StatelessWidget {
           .ahead => name,
         },
         button: true,
+        // the tile's own tap goes with its words: said here again
+        onTap: onTap,
         excludeSemantics: true,
         child: ListTile(
           // as the rows under them: the ink inset from the content and rounded

@@ -53,6 +53,15 @@ void main() {
     expect(told({'constraint': 'lower_back'}), 'Dana changed what the program goes easy on');
   });
 
+  test('a line of a dated history is in the past in Russian, and takes "you" in Spanish and French', () async {
+    final ru = await L.delegate.load(const Locale('ru'));
+    final es = await L.delegate.load(const Locale('es'));
+    final fr = await L.delegate.load(const Locale('fr'));
+    expect(ru.coachingCopyRenamedProgram('Вы', 'Сила'), 'Вы: программа переименована в «Сила»');
+    expect(es.coachingCopyChangedNote('Tú'), 'Tú: se cambió la nota del programa');
+    expect(fr.coachingCopyChangedNote('Vous'), 'Vous : note du programme modifiée');
+  });
+
   test('several, or one this build cannot name, are its details', () {
     expect(told({'name': 'Strength', 'note': 'New'}), "Dana changed the program's details");
     expect(told({'archived': true}), "Dana changed the program's details");

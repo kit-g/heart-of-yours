@@ -1467,21 +1467,45 @@ void main() {
       expect(find.textContaining('Every event is called'), findsNothing);
     });
 
-    testWidgets("the page's rows share one ink and one column of chevrons", (tester) async {
-      await openPage(tester, calendar: _Calendar());
+    testWidgets('Open Settings closes the dialog on its way out', (tester) async {
+      final opened = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.spencerccf.app_settings/methods'),
+        (call) async {
+          opened.add(call.method);
+          return null;
+        },
+      );
+      await openPage(tester, calendar: _NoCalendar(denied: true));
       await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
 
-      final rows = tester.widgetList<ListTile>(
-        find.descendant(of: find.byType(ProgramPage), matching: find.byType(ListTile)),
-      );
-      expect(rows.length, greaterThan(2));
-      expect(rows.map((each) => each.contentPadding).toSet(), {GoEasyRow.padding});
-      expect(rows.map((each) => each.shape).toSet(), {GoEasyRow.shape});
-      final chevrons = find.descendant(
-        of: find.byType(ProgramPage),
-        matching: find.byIcon(Icons.chevron_right_rounded),
-      );
-      expect({for (final each in chevrons.evaluate()) tester.getTopRight(find.byWidget(each.widget)).dx}, hasLength(1));
+      await tester.tapByKey(AppKeys.programCalendarOpenSettings);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.programCalendarOpenSettings), findsNothing);
+      expect(opened, hasLength(1));
+    });
+
+    testWidgets('calendars that are all read-only are none to add to', (tester) async {
+      await openPage(tester, calendar: _NoCalendar(denied: false, readOnly: true));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      expect(find.text("There's no calendar on this phone Heart can add to."), findsOneWidget);
+      expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
+      expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets('a listing that failed says so, and is not taken for a phone with no calendar', (tester) async {
+      await openPage(tester, calendar: _NoCalendar(denied: false, failing: true));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      expect(find.textContaining("Heart couldn't read your calendars"), findsOneWidget);
+      expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
     });
 
     testWidgets('a row on the page; a calendar and days put the sessions in it, titled one plain word', (
@@ -1554,7 +1578,7 @@ void main() {
 
       final remove = tester.getRect(find.byKey(AppKeys.programCalendarRemove));
       final save = tester.getRect(find.byKey(AppKeys.programCalendarSave));
-      final cancel = tester.getRect(find.widgetWithText(TextButton, 'Cancel'));
+      final cancel = tester.getRect(find.text('Cancel'));
       expect(save.center.dy, closeTo(cancel.center.dy, 1), reason: 'Cancel and Save on one line');
       expect(remove.bottom, lessThanOrEqualTo(cancel.top), reason: 'Remove above them');
       expect(find.text('Remove from calendar'), findsOneWidget);
@@ -1675,6 +1699,28 @@ void main() {
       await tester.pumpTimes();
     }
 
+    testWidgets("the page's rows share one ink and one column of chevrons", (tester) async {
+      await openPage(tester);
+      await scrollTo(tester, find.byKey(AppKeys.programConstraint));
+      expect(find.byKey(AppKeys.programCalendarRow), findsOneWidget);
+
+      // every row of the page proper: a card's tile is the card's
+      final rows = tester.widgetList<ListTile>(
+        find.descendant(of: find.byType(ProgramPage), matching: find.byType(ListTile)).hitTestable(),
+      );
+      expect(rows.length, greaterThan(2));
+      expect(rows.map((each) => each.contentPadding).toSet(), {GoEasyRow.padding});
+      expect(rows.map((each) => each.shape).toSet(), {GoEasyRow.shape});
+
+      final chevrons = find
+          .descendant(of: find.byType(ProgramPage), matching: find.byIcon(Icons.chevron_right_rounded))
+          .evaluate()
+          .map((each) => each.renderObject! as RenderBox)
+          .toList();
+      expect(chevrons.length, greaterThan(1));
+      expect({for (final box in chevrons) box.localToGlobal(box.size.topRight(Offset.zero)).dx}, hasLength(1));
+    });
+
     testWidgets('the page names it, and a choice is the program\'s, synced with it', (tester) async {
       await openPage(tester);
       await scrollTo(tester, find.byKey(AppKeys.programConstraint));
@@ -1729,14 +1775,20 @@ void main() {
 /// A device that said no to the calendar, or one with none.
 class _NoCalendar extends _Calendar {
   final bool denied;
+  final bool readOnly;
+  final bool failing;
 
-  new({required this.denied});
+  new({required this.denied, this.readOnly = false, this.failing = false});
 
   @override
-  Future<List<CalendarChoice>> calendars() async => switch (denied) {
-    true => throw const CalendarDenied(),
-    false => const [],
-  };
+  Future<List<CalendarChoice>> calendars() async {
+    if (denied) throw const CalendarDenied();
+    if (failing) throw StateError('no provider');
+    if (!readOnly) return const [];
+    return [
+      (id: 'c2', title: 'US Holidays', account: 'Subscribed', color: const Color(0xFF33CC66), writable: false),
+    ];
+  }
 }
 
 /// The device's calendars, as far as a test needs them: one to pick, and the

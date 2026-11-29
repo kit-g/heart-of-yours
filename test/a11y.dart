@@ -483,7 +483,7 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     (
       _Screen.programPage,
       guideline,
-      'the steers are PrimaryButton.shrunk (lib/presentation/routes/workout/program_page.dart:282, :288, :297, :308) at the house 32pt (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
+      'the steers are PrimaryButton.shrunk (lib/presentation/routes/workout/program_page.dart:411, :417, :426, :437) at the house 32pt (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
     ),
     (
       _Screen.newProgram,
