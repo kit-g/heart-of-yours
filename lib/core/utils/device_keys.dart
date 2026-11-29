@@ -60,20 +60,8 @@ class RemoteDeviceKeys implements RemoteKeyService {
   }
 
   @override
-  Future<void> enqueueKeyItem({
-    required String id,
-    required String recipientDeviceId,
-    required String senderDeviceId,
-    required String kind,
-    required String content,
-  }) {
-    return _api.enqueueKeyItem(
-      id: id,
-      recipientDeviceId: recipientDeviceId,
-      senderDeviceId: senderDeviceId,
-      kind: kind,
-      content: content,
-    );
+  Future<List<EnqueuedItem>> enqueueKeyItems({required String senderDeviceId, required List<OutgoingItem> items}) {
+    return _api.enqueueKeyItems(senderDeviceId: senderDeviceId, items: items);
   }
 
   @override

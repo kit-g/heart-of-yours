@@ -551,6 +551,90 @@ void main() {
     });
   });
 
+  group('requests (#778)', () {
+    test('pinned: opening reads the items once, and each send posts, then reads them and the inbox once', () async {
+      server.items = [_item('a', sender: coach, cursor: 'c1')];
+      await messages.load();
+      server.calls.clear();
+
+      await messages.open(threadId);
+      expect(server.calls, ['items t1 newest', 'read t1 c1']);
+
+      server.calls.clear();
+      await messages.send(threadId, 'one');
+      expect(server.calls, ['post t1 mine-0', 'items t1 since c1', 'threads']);
+
+      server.items = [...server.items, _mine('mine-0', 'one', cursor: 'c2')];
+      server.calls.clear();
+      await messages.send(threadId, 'two');
+      expect(server.calls, ['post t1 mine-1', 'items t1 since c1', 'threads']);
+    });
+
+    test('pinned: opened again after a restart, one read says what arrived and whether older wait', () async {
+      server.items = [
+        for (final each in ['a', 'b']) _item(each, cursor: 'c-$each'),
+      ];
+      await messages.load();
+      await messages.open(threadId);
+      messages.close(threadId);
+      server.items = [...server.items, _item('c', cursor: 'c-c')];
+
+      final again = build();
+      await again.load();
+      server.calls.clear();
+      await again.open(threadId);
+
+      expect(server.calls, ['items t1 newest', 'read t1 c-c']);
+      expect(again.thread(threadId).messages.map((each) => each.text), ['a', 'b', 'c']);
+      expect(again.thread(threadId).hasOlder, isFalse);
+    });
+
+    test('a device that holds further back than a page asks once more whether older wait', () async {
+      server.items = [
+        for (final each in ['a', 'b', 'c']) _item(each, cursor: 'c-$each'),
+      ];
+      server.pageSize = 2;
+      await messages.load();
+      await messages.open(threadId);
+      await messages.older(threadId);
+      messages.close(threadId);
+      server.items = [...server.items, _item('d', cursor: 'c-d')];
+
+      final again = build();
+      await again.load();
+      server.calls.clear();
+      await again.open(threadId);
+
+      expect(server.calls, ['items t1 newest', 'items t1 before c-a', 'read t1 c-d']);
+      expect(again.thread(threadId).messages.map((each) => each.text), ['a', 'b', 'c', 'd']);
+      expect(again.thread(threadId).hasOlder, isFalse);
+    });
+
+    test('more than a page arrived since: read from the newest held on, and nothing is skipped', () async {
+      server.items = [_item('a', cursor: 'c-a')];
+      await messages.load();
+      await messages.open(threadId);
+      messages.close(threadId);
+      server.items = [
+        for (final each in ['a', 'b', 'c', 'd']) _item(each, cursor: 'c-$each'),
+      ];
+      server.pageSize = 2;
+
+      final again = build();
+      await again.load();
+      server.calls.clear();
+      await again.open(threadId);
+
+      expect(server.calls.where((each) => each.startsWith('items')), [
+        'items t1 newest',
+        'items t1 since c-a',
+        'items t1 since c-c',
+        'items t1 before c-a',
+      ]);
+      expect(again.thread(threadId).messages.map((each) => each.text), ['a', 'b', 'c', 'd']);
+    });
+  });
+
   group('sending', () {
     test('shares the key first, then sends, under the id it was written with', () async {
       await messages.load();

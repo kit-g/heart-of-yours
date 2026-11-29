@@ -448,16 +448,6 @@ class HeartApp extends StatelessWidget {
             analytics: analytics,
           ),
         ),
-        // A coach's roster and feed (#559): server-only, read when the
-        // Clients tab opens, which is there only with Coach people on.
-        ChangeNotifierProvider<Roster>(
-          create: (context) => Roster(
-            service: RemoteRoster(api),
-            remote: RemoteAccess.of(context),
-            onError: reportToSentry,
-            analytics: analytics,
-          ),
-        ),
         // A coach's work on a client's copy (#558): server-only, read when
         // the coach opens it.
         ChangeNotifierProvider<ClientPrograms>(
@@ -466,6 +456,19 @@ class HeartApp extends StatelessWidget {
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
             analytics: analytics,
+          ),
+        ),
+        // A coach's roster and feed (#559): server-only, read when the
+        // Clients tab opens, which is there only with Coach people on. After
+        // [ClientPrograms], which it hands a client's copies to.
+        ChangeNotifierProvider<Roster>(
+          create: (context) => Roster(
+            service: RemoteRoster(api),
+            remote: RemoteAccess.of(context),
+            onError: reportToSentry,
+            analytics: analytics,
+            // the copies sent to a client come with their record
+            onPrograms: (studentId, programs) => ClientPrograms.of(context).keepManaged(studentId, programs),
           ),
         ),
         // A coach's library (#557): server-only, read when the Programs tab

@@ -360,6 +360,89 @@ void main() {
       });
     });
 
+    test('enqueueKeyItems sends several in one request and reads what became of each (heart-api#497)', () async {
+      const sender = '01a224da-4344-755d-b4dc-ff7b6bbc5878';
+      respond(
+        client: client,
+        method: 'POST',
+        path: Router.keyQueueBatch,
+        statusCode: 200,
+        body: {
+          'items': [
+            {'id': '01a224da-43e6-77ae-9d00-0399c13ed602', 'queued': true},
+            {'id': '01a224da-43e6-7d1d-a9be-b2a227aa0413', 'queued': false, 'code': 'forbidden'},
+          ],
+        },
+      );
+
+      final answers = await api.enqueueKeyItems(
+        senderDeviceId: sender,
+        items: [
+          (
+            id: '01a224da-43e6-77ae-9d00-0399c13ed602',
+            recipientDeviceId: _deviceId,
+            kind: 'session_key',
+            content: 'c2VhbGVk',
+          ),
+          (
+            id: '01a224da-43e6-7d1d-a9be-b2a227aa0413',
+            recipientDeviceId: '01a224da-43d1-7d90-bc1b-351433bde9ba',
+            kind: 'session_key',
+            content: 'eA==',
+          ),
+        ],
+      );
+
+      expect(sentTo(Router.keyQueueBatch).single, {
+        'senderDeviceId': sender,
+        'items': [
+          {
+            'id': '01a224da-43e6-77ae-9d00-0399c13ed602',
+            'recipientDeviceId': _deviceId,
+            'kind': 'session_key',
+            'content': 'c2VhbGVk',
+          },
+          {
+            'id': '01a224da-43e6-7d1d-a9be-b2a227aa0413',
+            'recipientDeviceId': '01a224da-43d1-7d90-bc1b-351433bde9ba',
+            'kind': 'session_key',
+            'content': 'eA==',
+          },
+        ],
+      });
+      expect(answers.map((each) => each.queued), [true, false]);
+      expect(answers.last.refused, 'forbidden');
+    });
+
+    test('enqueueKeyItems sends more than fifty in runs of fifty, in order', () async {
+      respond(
+        client: client,
+        method: 'POST',
+        path: Router.keyQueueBatch,
+        statusCode: 200,
+        body: {
+          'items': [
+            {'id': 'answered', 'queued': true},
+          ],
+        },
+      );
+
+      await api.enqueueKeyItems(
+        senderDeviceId: _deviceId,
+        items: [
+          for (final index in Iterable<int>.generate(120))
+            (id: 'item-$index', recipientDeviceId: _deviceId, kind: 'session_key', content: 'eA=='),
+        ],
+      );
+
+      final runs = [
+        for (final body in sentTo(Router.keyQueueBatch))
+          [for (final item in (body as Map)['items'] as List) (item as Map)['id']],
+      ];
+      expect(runs.map((run) => run.length), [50, 50, 20]);
+      expect(runs.expand((run) => run), [for (final index in Iterable<int>.generate(120)) 'item-$index']);
+    });
+
     test('getKeyQueue reads what waits for the device', () async {
       respond(
         client: client,

@@ -78,6 +78,16 @@ void main() {
     });
     when(api.getThreadItems(any, limit: anyNamed('limit')))
         .thenAnswer((_) async => (items: <ThreadItem>[], cursor: null));
+    // a client's record is the three reads in one (#784): it answers with
+    // whatever each of them is stubbed to, so a test stubs the part it is about
+    when(api.getClientRecord(any)).thenAnswer((invocation) async {
+      final studentId = invocation.positionalArguments.single as String;
+      return (
+        workouts: await api.getClientWorkouts(studentId),
+        programs: await api.getClientPrograms(studentId),
+        skips: await api.getClientSkips(studentId),
+      );
+    });
     share.shared.clear();
   });
 
@@ -1143,6 +1153,31 @@ void main() {
       expect(find.text('Last 7 days'), findsOneWidget);
     });
 
+    testWidgets('pinned: a client opened from the roster is one read of their record, and none of the roster (#784)', (
+      tester,
+    ) async {
+      withSam();
+      when(api.getClientRecord('sam')).thenAnswer(
+        (_) async => (
+          workouts: (items: [dayA], cursor: null),
+          programs: <Program>[],
+          skips: [TrainingSkip(at: DateTime.utc(2026, 11, 8, 9))],
+        ),
+      );
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      verify(api.getClients(former: false, cursor: anyNamed('cursor'))).called(1);
+
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      expect(find.text('Day A'), findsWidgets);
+      verify(api.getClientRecord('sam')).called(1);
+      verifyNever(api.getClients(former: anyNamed('former'), cursor: anyNamed('cursor')));
+      verifyNever(api.getClientWorkouts('sam', cursor: anyNamed('cursor')));
+      verifyNever(api.getClientSkips('sam'));
+      verifyNever(api.getClientPrograms('sam'));
+    });
+
     testWidgets('beside the roster, another client opens in the same pane, read after the build', (tester) async {
       withSam();
       final pip = ClientSummary(connectionId: 'c-pip', studentId: 'pip', name: 'Pip', status: 'active');
@@ -1898,7 +1933,7 @@ void main() {
 
     testWidgets('a row whose read just failed is not looked from: what it names may be old (#753)', (tester) async {
       withCopy(client: changedSam(changed: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))]));
-      // the roster reads once for the list, and fails when the client opens
+      // the roster reads once for the list, and fails from then on
       var reads = 0;
       when(api.getClients(former: false, cursor: anyNamed('cursor'))).thenAnswer((_) async {
         if (reads++ > 0) throw Exception('unavailable');
@@ -1911,9 +1946,14 @@ void main() {
       });
       when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      // read a moment ago, the roster would stand for the page (#784): pulled
+      // down, its read fails, and the page reads it again
+      await tester.fling(find.byKey(AppKeys.coachingClient('c-sam')), const Offset(0, 400), 1000);
+      await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
 
+      expect(reads, 3, reason: 'the list, the pull that failed, and the page');
       verify(api.getClientPrograms('sam')).called(greaterThan(0));
       expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing, reason: 'nothing flagged from a stale row');
       verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));

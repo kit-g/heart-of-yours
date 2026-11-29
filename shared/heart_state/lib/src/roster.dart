@@ -28,8 +28,11 @@ abstract interface class RosterService {
   /// A client's workouts, newest first, as their coach may read them.
   Future<({List<Workout> items, String? cursor})> getClientWorkouts(String studentId, {String? cursor});
 
-  /// When a client skipped a session, never why.
-  Future<List<TrainingSkip>> getClientSkips(String studentId);
+  /// What a client's page opens with, in one read (heart-api#499): their
+  /// newest workouts, as [getClientWorkouts] answers them, the copies the
+  /// coach manages for them, and when they skipped a session, never why.
+  Future<({({List<Workout> items, String? cursor}) workouts, List<Program> programs, List<TrainingSkip> skips})>
+  getClientRecord(String studentId);
 
   /// One of a client's workouts.
   Future<Workout> getClientWorkout(String studentId, String workoutId);
@@ -123,6 +126,12 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   final void Function(dynamic error, {dynamic stacktrace})? onError;
   final Analytics? analytics;
 
+  /// Handed the copies the coach manages for a client, each time that
+  /// client's record is read: they come with it (heart-api#499), and are
+  /// someone else's to keep.
+  final void Function(String studentId, List<Program> programs)? onPrograms;
+  final DateTime Function() _now;
+
   final _clients = <ClientSummary>[];
   final _former = <ClientSummary>[];
   final _feed = <CoachFeedItem>[];
@@ -143,7 +152,10 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     RemoteAccess? remote,
     this.onError,
     this.analytics,
-  }) : _remote = remote ?? RemoteAccess();
+    this.onPrograms,
+    DateTime Function()? now,
+  }) : _remote = remote ?? RemoteAccess(),
+       _now = now ?? DateTime.now;
 
   static Roster of(BuildContext context) => Provider.of<Roster>(context, listen: false);
 
@@ -190,6 +202,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     _former.clear();
     _feed.clear();
     _status = .idle;
+    _readAt = null;
     _feedStatus = .idle;
     _feedCursor = null;
     _formerStatus = .idle;
@@ -241,7 +254,8 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   bool hasMoreOf(String studentId) => _records[studentId]?.cursor != null;
 
   /// Reads [studentId]'s newest workouts and their skips, replacing what was
-  /// read before.
+  /// read before, and with them the copies the coach manages for them, which
+  /// go to [onPrograms]: one read for all three.
   Future<void> loadRecord(String studentId) async {
     if (!_remote.allowed) return;
     unawaited(sendOwedPlans());
@@ -249,10 +263,8 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     record.status = .loading;
     notifyListeners();
     try {
-      final (page, skips) = await (
-        _service.getClientWorkouts(studentId),
-        _service.getClientSkips(studentId),
-      ).wait;
+      final (workouts: page, :programs, :skips) = await _service.getClientRecord(studentId);
+      onPrograms?.call(studentId, programs);
       record.workouts
         ..clear()
         ..addAll(page.items);
@@ -380,11 +392,30 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
         ..addAll(all);
       _renameSince(began);
       _status = .loaded;
+      _readAt = _now();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       _status = .failed;
     }
     notifyListeners();
+  }
+
+  /// When the roster was last read whole.
+  DateTime? _readAt;
+
+  /// How long a read of the roster stands for a page opened from it.
+  static const _recent = Duration(minutes: 1);
+
+  /// Reads the roster unless it was read in the last minute and still
+  /// stands: a client's page opened from the list the coach was just
+  /// looking at goes by the row that list showed (#784).
+  Future<void> loadStale() async {
+    final recent = switch (_readAt) {
+      final DateTime at => _now().difference(at) < _recent,
+      null => false,
+    };
+    if (_status == .loaded && recent) return;
+    await load();
   }
 
   /// Reads the ended connections.

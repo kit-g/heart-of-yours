@@ -272,7 +272,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   final _handlers = <String, KeyDeliveryHandler>{};
 
   /// One thing at a time: every step reads and writes the same account and
-  /// sessions, and items go out one by one, in order.
+  /// sessions, and what one step sends goes out together, in order.
   Future<void> _tail = Future.value();
 
   /// Handing deliveries over, one run at a time.
@@ -671,11 +671,12 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
 
   /// Seals [payload] to every device of [userId]'s that [to] lets through
   /// (all of them by default), each in its own pairwise session, and sends
-  /// them one at a time. The account's own id sends to its other devices.
+  /// them in one request. The account's own id sends to its other devices.
   ///
   /// Refuses with [KeyMismatch] when their devices don't match [fingerprint].
   /// Answers the devices it reached: one left out of a claim, or whose keys
-  /// changed since the list, waits for the next send.
+  /// changed since the list, waits for the next send. An item the server
+  /// refused throws its [ServerRefusal], once the others went.
   Future<Set<String>> deliver({
     required String userId,
     required String kind,
@@ -688,62 +689,117 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     return _serial(run, () async {
       // read first: a device removed on the way here answers nothing
       final device = await _local(run);
-      if (!device.published || !_remote.allowed) {
-        throw KeysNotPublished(run.status);
-      }
+      _checkSends(run, device);
       final listed = await _listed(run, userId);
       final peer = await _check(run, userId, listed, fingerprint: fingerprint);
       _keep(run, peer);
-      if (peer.check == .mismatch) throw KeyMismatch(userId);
-      final targets = peer.devices.where((each) => each.id != device.id && (to?.call(each) ?? true)).toList();
-      if (targets.isEmpty) return const <String>{};
-
-      final sessions = {for (final each in targets) each.id: await run.session(each.id)};
-      // a device with no session yet needs one of its single-use keys, and
-      // only those devices are named in a claim (heart-api#424), so neither one
-      // with a session nor one [to] left out spends a key
-      final unkeyed = [
-        for (final each in targets)
-          if (sessions[each.id] == null) each.id,
-      ];
-      final claimed = {
-        for (final named in _batches(unkeyed, _claimLimit))
-          for (final each in await run.service.claimKeys(userId, deviceIds: named).timeout(_answerTime)) each.id: each,
-      };
-      // one the claim left out was removed, or stopped being theirs, since the
-      // list: nothing reaches it now, and the next send reads the list again
-      if (unkeyed.where((id) => !claimed.containsKey(id)).length case final missing when missing > 0) {
-        _report(KeysUnclaimed(userId, missing));
-      }
-
-      final reached = <String>{};
-      for (final target in targets) {
-        final session = sessions[target.id] ?? _startSession(run, device, target.device, claimed[target.id]);
-        // left out of the claim, or its keys changed since the list
-        if (session == null) continue;
-        final sealed = _guard(() => run.sealbox.encrypt(session.session, payload));
-        // saved before it travels: a session used twice is a broken one
-        await run.saveSession(target.id, (
-          session: sealed.session,
-          sessionId: session.sessionId,
-          identityKey: session.identityKey,
-        ));
-        final content = _Envelope(sealed.message).encode();
-        if (content.length > _maxItem) throw ArgumentError.value(kind, 'kind', 'sealed past what the queue carries');
-        await run.service
-            .enqueueKeyItem(
-              id: _newId(),
-              recipientDeviceId: target.id,
-              senderDeviceId: device.id,
-              kind: kind,
-              content: content,
-            )
-            .timeout(_answerTime);
-        reached.add(target.id);
-      }
+      final items = await _sealTo(run, device, peer, kind: kind, payload: payload, to: to);
+      final answers = await _enqueue(run, device, items);
       _changed(run);
-      return reached;
+      if (_refusalIn(answers) case final ServerRefusal refusal) throw refusal;
+      return {for (final item in items) item.recipientDeviceId};
     });
+  }
+
+  /// Throws [KeysNotPublished] unless [device], this one, may send through
+  /// the queue: the server holds its keys, and may be asked.
+  void _checkSends(_Run run, _Device device) {
+    if (!device.published || !_remote.allowed) throw KeysNotPublished(run.status);
+  }
+
+  /// Seals [payload] to each device of [peer]'s that [to] lets through, in
+  /// its pairwise session, started with a claimed key where there is none:
+  /// the items to send, in the devices' order. [peer] is their devices as
+  /// just read and checked; one this device has since seen go is left out.
+  /// Throws [KeyMismatch] for devices that didn't match their fingerprint.
+  ///
+  /// Each session is saved as it seals, so what this answers has to be sent:
+  /// an item dropped is one its device never opens.
+  Future<List<OutgoingItem>> _sealTo(
+    _Run run,
+    _Device device,
+    Peer peer, {
+    required String kind,
+    required String payload,
+    bool Function(PeerDevice device)? to,
+  }) async {
+    final userId = peer.userId;
+    if (peer.check == .mismatch) throw KeyMismatch(userId);
+    final listed = {...?run.peers[userId]?.devices.map((each) => each.id)};
+    final targets = peer.devices
+        .where((each) => each.id != device.id && listed.contains(each.id) && (to?.call(each) ?? true))
+        .toList();
+    if (targets.isEmpty) return const [];
+
+    final sessions = {for (final each in targets) each.id: await run.session(each.id)};
+    // a device with no session yet needs one of its single-use keys, and
+    // only those devices are named in a claim (heart-api#424), so neither one
+    // with a session nor one [to] left out spends a key
+    final unkeyed = [
+      for (final each in targets)
+        if (sessions[each.id] == null) each.id,
+    ];
+    final claimed = {
+      for (final named in _batches(unkeyed, _claimLimit))
+        for (final each in await run.service.claimKeys(userId, deviceIds: named).timeout(_answerTime)) each.id: each,
+    };
+    // one the claim left out was removed, or stopped being theirs, since the
+    // list: nothing reaches it now, and the next send reads the list again
+    if (unkeyed.where((id) => !claimed.containsKey(id)).length case final missing when missing > 0) {
+      _report(KeysUnclaimed(userId, missing));
+    }
+
+    final items = <OutgoingItem>[];
+    for (final target in targets) {
+      final session = sessions[target.id] ?? _startSession(run, device, target.device, claimed[target.id]);
+      // left out of the claim, or its keys changed since the list
+      if (session == null) continue;
+      final sealed = _guard(() => run.sealbox.encrypt(session.session, payload));
+      final content = _Envelope(sealed.message).encode();
+      if (content.length > _maxItem) throw ArgumentError.value(kind, 'kind', 'sealed past what the queue carries');
+      // saved before it travels: a session used twice is a broken one
+      await run.saveSession(target.id, (
+        session: sealed.session,
+        sessionId: session.sessionId,
+        identityKey: session.identityKey,
+      ));
+      items.add((id: _newId(), recipientDeviceId: target.id, kind: kind, content: content));
+    }
+    return items;
+  }
+
+  /// Sends [items] from [device] in one request (heart-api#497), and answers
+  /// what became of each, in their order: one the server said nothing of
+  /// counts as not taken.
+  Future<List<EnqueuedItem>> _enqueue(_Run run, _Device device, List<OutgoingItem> items) async {
+    if (items.isEmpty) return const [];
+    final answers = await run.service.enqueueKeyItems(senderDeviceId: device.id, items: items).timeout(_answerTime);
+    return [
+      for (final (index, item) in items.indexed)
+        switch (answers.elementAtOrNull(index)) {
+          final EnqueuedItem answer => answer,
+          null => EnqueuedItem(item.id, refused: _unanswered),
+        },
+    ];
+  }
+
+  /// What an item the server's answer left out counts as refused with.
+  static const _unanswered = 'unanswered';
+
+  /// The first refusal among [answers], as sending that item by itself would
+  /// have been refused: what a caller of [deliver] has always been thrown.
+  static ServerRefusal? _refusalIn(List<EnqueuedItem> answers) {
+    final code = answers.where((each) => !each.queued).firstOrNull?.refused;
+    if (code == null) return null;
+    return ServerRefusal(
+      status: switch (code) {
+        EnqueuedItem.forbidden || EnqueuedItem.idTaken => 403,
+        _ => 400,
+      },
+      code: code,
+      method: 'POST',
+      route: '/v1/keys/queue/batch',
+    );
   }
 
   /// A new session to [target], from the keys a claim took for it.

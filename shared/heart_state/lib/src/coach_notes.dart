@@ -169,6 +169,9 @@ class CoachNotes with ChangeNotifier implements SignOutStateSentry {
   Future<void> _load() async {
     final userId = _userId;
     if (userId == null) return;
+    // before what is held is shown: a note locked there asks the queue for
+    // its key, and that asking is this read's, not one more after it (#784)
+    _asked = false;
     await _loadHeld(userId);
     if (userId != _userId) return;
     if (!_remote.allowed) {
@@ -178,7 +181,6 @@ class CoachNotes with ChangeNotifier implements SignOutStateSentry {
       return;
     }
     _status = .loading;
-    _asked = false;
     final touched = _touched = {};
     notifyListeners();
     try {

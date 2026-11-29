@@ -244,6 +244,20 @@ void main() {
     expect(server.reverted, ['c1']);
   });
 
+  test('the copies sent a client are kept as their record hands them over, the archived aside (#784)', () async {
+    var told = 0;
+    programs.addListener(() => told++);
+    expect(programs.managed('sam'), isEmpty);
+
+    programs.keepManaged('sam', [
+      Program(id: 'p1', name: 'Strength block', perWeek: 2, weeks: 4),
+      Program(id: 'p0', name: 'Last block', perWeek: 2, weeks: 4, archived: true),
+    ]);
+
+    expect(programs.managed('sam').map((each) => each.id), ['p1']);
+    expect(told, 1);
+  });
+
   test('their own program is theirs: the coach sees it, and may not change it', () async {
     server.managed = false;
     await programs.open('sam', 'p1');

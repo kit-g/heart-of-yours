@@ -1427,6 +1427,16 @@ void a11y({required int shard}) {
     // the session's token is on the client, so the remote leg opens for the
     // screens that read the account (see stubStartup)
     when(api.isAuthenticated).thenReturn(true);
+    // a client's record is the three reads in one (#784): it answers with
+    // whatever each of them is stubbed to
+    when(api.getClientRecord(any)).thenAnswer((invocation) async {
+      final studentId = invocation.positionalArguments.single as String;
+      return (
+        workouts: await api.getClientWorkouts(studentId),
+        programs: await api.getClientPrograms(studentId),
+        skips: await api.getClientSkips(studentId),
+      );
+    });
     // …so a signed-in launch registers the account, and the server keeps it as sent
     when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single as User);
 
