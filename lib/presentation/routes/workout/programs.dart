@@ -247,6 +247,23 @@ const _bandGap = 8.0;
 
 /// A band's width in [width]: as many columns as fit [_bandMaxWidth], and
 /// the room shared between them.
+/// A card as wide as a band, at the section's start: not across a tablet.
+class _Banded extends StatelessWidget {
+  final Widget child;
+
+  const new({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => Align(
+        alignment: AlignmentDirectional.topStart,
+        child: SizedBox(width: _bandWidth(constraints.maxWidth), child: child),
+      ),
+    );
+  }
+}
+
 double _bandWidth(double width) {
   final columns = columnsFor(width, maxExtent: _bandMaxWidth);
   return (width - _bandGap * (columns - 1)) / columns;
@@ -592,7 +609,9 @@ class _StoppedProgram extends StatelessWidget {
   Widget build(BuildContext context) {
     return Padding(
       padding: const .only(top: 8),
-      child: ProgramCard(name: program.name, status: L.of(context).programStopped, onTap: onOpen),
+      child: _Banded(
+        child: ProgramCard(name: program.name, status: L.of(context).programStopped, onTap: onOpen),
+      ),
     );
   }
 }

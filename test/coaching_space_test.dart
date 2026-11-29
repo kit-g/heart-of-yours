@@ -1626,6 +1626,27 @@ void main() {
       expect(find.byKey(AppKeys.coachingLogSession('s1')), findsOneWidget);
     });
 
+    testWidgets('a program with no length says its week in words, and a paused client beside it', (tester) async {
+      withCopy(
+        client: ClientSummary(
+          connectionId: 'c-sam',
+          studentId: 'sam',
+          name: 'Sam',
+          status: 'paused',
+          programId: 'p1',
+          programName: 'Strength block',
+          programWeek: 7,
+        ),
+      );
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      final card = find.byKey(AppKeys.coachingClientProgram);
+      expect(find.descendant(of: card, matching: find.text('Week 7 · Paused')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byType(ProgramWeeksBar)), findsNothing);
+    });
+
     testWidgets('in the tablet pane the glyphs are in the header, and the name is theirs to change there', (
       tester,
     ) async {

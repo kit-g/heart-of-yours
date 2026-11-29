@@ -109,12 +109,15 @@ class _WaitingCard extends StatelessWidget {
     if (onOpen case final VoidCallback onOpen) {
       return Padding(
         padding: const .only(bottom: 12),
-        child: ProgramCard(
-          key: AppKeys.programWaiting(program.id!),
-          name: program.name,
-          status: lines.join(' · '),
-          action: start,
-          onTap: onOpen,
+        child: _Banded(
+          child: ProgramCard(
+            key: AppKeys.programWaiting(program.id!),
+            name: program.name,
+            status: lines.join(' · '),
+            onTap: onOpen,
+            // under the name, which keeps the card's width in any language
+            children: [Align(alignment: AlignmentDirectional.centerEnd, child: start)],
+          ),
         ),
       );
     }

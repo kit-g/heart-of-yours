@@ -480,17 +480,15 @@ class _LibraryProgramPageState extends State<LibraryProgramPage> {
                     if (next.isNotEmpty) ...[
                       heading(copy.libraryNext, Icons.east_rounded),
                       for (final each in next)
-                        // the go-easy row's shape, inset and ink (#488)
-                        ListTile(
-                          key: AppKeys.libraryNext(each.key),
-                          contentPadding: GoEasyRow.padding,
-                          shape: GoEasyRow.shape,
-                          hoverColor: Colors.transparent,
-                          leading: const Icon(Icons.auto_stories_outlined),
-                          title: Text(each.name.of(tag)),
-                          subtitle: Text(_facts(copy, each)),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => widget.onLibraryProgram(each.key),
+                        // a program, as every list of them shows one
+                        Padding(
+                          padding: const .only(bottom: 8),
+                          child: ProgramCard(
+                            key: AppKeys.libraryNext(each.key),
+                            name: each.name.of(tag),
+                            status: _facts(copy, each),
+                            onTap: () => widget.onLibraryProgram(each.key),
+                          ),
                         ),
                       claims(program.claimsAbout('next')),
                     ],

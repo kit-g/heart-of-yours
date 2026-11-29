@@ -42,12 +42,12 @@ class ProgramCard extends StatelessWidget {
   });
 
   /// The glyph every program goes by.
-  static const glyph = Icons.event_repeat_rounded;
+  static const _glyph = Icons.event_repeat_rounded;
 
   @override
   Widget build(BuildContext context) {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    return Card(
+    final card = Card(
       margin: .zero,
       clipBehavior: .antiAlias,
       color: selected ? colorScheme.secondaryContainer : null,
@@ -63,13 +63,14 @@ class ProgramCard extends StatelessWidget {
               Row(
                 spacing: 12,
                 children: [
-                  const ExcludeSemantics(child: Icon(glyph)),
+                  const ExcludeSemantics(child: Icon(_glyph)),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: .start,
                       spacing: 2,
                       children: [
-                        Text(name, style: textTheme.titleMedium, maxLines: 1, overflow: .ellipsis),
+                        // two lines before it is cut: a name is what tells them apart
+                        Text(name, style: textTheme.titleMedium, maxLines: 2, overflow: .ellipsis),
                         if (status case final String status)
                           Text(status, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
                       ],
@@ -89,5 +90,7 @@ class ProgramCard extends StatelessWidget {
         ),
       ),
     );
+    // said, not only tinted
+    return selected ? Semantics(selected: true, child: card) : card;
   }
 }

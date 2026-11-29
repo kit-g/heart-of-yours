@@ -814,6 +814,11 @@ class _ProgramCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    // how long the one they follow is, where it has a length
+    final weeks = switch (client.programWeeks) {
+      final int weeks when following && weeks > 0 => weeks,
+      _ => null,
+    };
     // what they changed since the coach last opened it here (#745)
     final preferences = Preferences.watch(context);
     final changed = switch ((preferences.programChanged(id), preferences.programSeen(id))) {
@@ -821,22 +826,24 @@ class _ProgramCard extends StatelessWidget {
       (final DateTime at, _) => at,
       _ => null,
     };
-    final paused = following && client.status == 'paused';
     return Padding(
       padding: const .symmetric(horizontal: 16, vertical: 4),
       child: ProgramCard(
         name: name,
-        // the week is the bar's to say, where the program has a length
-        status: switch (client) {
-          _ when waiting => l.coachingCopyWaiting,
-          _ when paused => l.coachingClientPaused,
-          ClientSummary(programWeek: final int week, programWeeks: null) when following => l.programWeek(week),
-          _ => null,
+        status: switch ([
+          if (waiting) l.coachingCopyWaiting,
+          // the week is the bar's to say, where the program has a length
+          if (client case ClientSummary(programWeek: final int week) when following && weeks == null)
+            l.programWeek(week),
+          // the coaching, not the program: the bar keeps its colour
+          if (following && client.status == 'paused') l.coachingClientPaused,
+        ]) {
+          [] => null,
+          final parts => parts.join(' · '),
         },
-        progress: switch (client) {
-          ClientSummary(programWeek: final int week, programWeeks: final int weeks) when following && weeks > 0 =>
-            // their sessions this week aren't read here: the week alone
-            ProgramWeeksBar(week: week, weeks: weeks, done: 0, paused: paused),
+        progress: switch ((client.programWeek, weeks)) {
+          // their sessions this week aren't read here: the week alone
+          (final int week, final int weeks) => ProgramWeeksBar(week: week, weeks: weeks, done: 0),
           _ => null,
         },
         onTap: onTap,
