@@ -441,6 +441,8 @@ class CoachNotes with ChangeNotifier implements SignOutStateSentry {
     try {
       await _cipher.receive();
     } catch (error, stacktrace) {
+      // not asked after all: the next showing of a locked note asks again
+      _asked = false;
       onError?.call(error, stacktrace: stacktrace);
     }
   }

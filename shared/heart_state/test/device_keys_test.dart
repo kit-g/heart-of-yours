@@ -1433,6 +1433,36 @@ void main() {
         expect(server.queue.where((each) => each.recipientDeviceId == coachPhone.deviceId), hasLength(3));
       });
 
+      test('answers are told apart by id, not by where they come in the answer', () async {
+        final sealed = await phone.seal(thread, 'one');
+        server.refuseItems[coachTablet.deviceId!] = 'queue_full';
+        server.reanswer = (answers) => answers.reversed.toList();
+
+        await expectLater(phone.share(thread, userId: 'dana'), throwsA(isRefusal('queue_full')));
+
+        // only the refused device is owed the key
+        server.refuseItems.clear();
+        server.reanswer = null;
+        server.batches.clear();
+        await phone.share(thread, userId: 'dana');
+        expect(server.batches, [1]);
+        for (final keys in [coachPhone, coachTablet, tablet]) {
+          await keys.receive();
+          expect((await keys.open(thread, [item('m1', sealed, 'sam')])).single, isA<Opened>());
+        }
+      });
+
+      test('an item not queued and not said why is not taken for delivered', () async {
+        server.reanswer = (answers) => [
+          for (final each in answers) EnqueuedItem.fromJson({'id': each.id, 'queued': false}),
+        ];
+
+        await expectLater(
+          phone.deliver(userId: 'dana', kind: 'sample', payload: 'hello'),
+          throwsA(isRefusal('unanswered')),
+        );
+      });
+
       test("a key the queue took for none of the other person's devices holds the message back", () async {
         await phone.seal(thread, 'one');
         server.refuseItems.addAll({coachPhone.deviceId!: 'queue_full', coachTablet.deviceId!: 'queue_full'});
@@ -3012,6 +3042,10 @@ class _Server {
   /// How many items each request to the queue carried, in order.
   final batches = <int>[];
 
+  /// What the queue does to its answers on the way out, for a server that
+  /// answers out of order or without a code.
+  List<EnqueuedItem> Function(List<EnqueuedItem> answers)? reanswer;
+
   /// Devices whose items the queue refuses, each with the code it says.
   final refuseItems = <String, String>{};
 
@@ -3341,7 +3375,7 @@ class _As implements RemoteKeyService {
     if (items.isEmpty || items.length > 50 || items.any((each) => each.content.length > 1024)) {
       throw refusedAs({'error': 'bad request', 'code': 'bad_request'});
     }
-    return [
+    final answers = [
       for (final item in items)
         switch (server.devices[item.recipientDeviceId]) {
           _ when server.refuseItems.containsKey(item.recipientDeviceId) => EnqueuedItem(
@@ -3367,6 +3401,7 @@ class _As implements RemoteKeyService {
           _ => EnqueuedItem(item.id, refused: EnqueuedItem.forbidden),
         },
     ];
+    return server.reanswer?.call(answers) ?? answers;
   }
 
   @override

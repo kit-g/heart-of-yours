@@ -694,8 +694,9 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       final peer = await _check(run, userId, listed, fingerprint: fingerprint);
       _keep(run, peer);
       final items = await _sealTo(run, device, peer, kind: kind, payload: payload, to: to);
-      final answers = await _enqueue(run, device, items);
+      final (:answers, :failure) = await _enqueue(run, device, items);
       _changed(run);
+      if (failure case (final error, final trace)) Error.throwWithStackTrace(error, trace);
       if (_refusalIn(answers) case final ServerRefusal refusal) throw refusal;
       return {for (final item in items) item.recipientDeviceId};
     });
@@ -768,19 +769,33 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     return items;
   }
 
-  /// Sends [items] from [device] in one request (heart-api#497), and answers
-  /// what became of each, in their order: one the server said nothing of
-  /// counts as not taken.
-  Future<List<EnqueuedItem>> _enqueue(_Run run, _Device device, List<OutgoingItem> items) async {
-    if (items.isEmpty) return const [];
-    final answers = await run.service.enqueueKeyItems(senderDeviceId: device.id, items: items).timeout(_answerTime);
-    return [
-      for (final (index, item) in items.indexed)
-        switch (answers.elementAtOrNull(index)) {
-          final EnqueuedItem answer => answer,
-          null => EnqueuedItem(item.id, refused: _unanswered),
-        },
-    ];
+  /// Sends [items] from [device], as many as one request carries at a time
+  /// (heart-api#497), and answers what became of each, in their order and
+  /// told apart by id: one the server said nothing of counts as not taken.
+  ///
+  /// Each request has its own time to answer. One that fails ends the
+  /// sending, and is answered as [failure] beside what the ones before it
+  /// took: that is the caller's to keep before it throws.
+  Future<({List<EnqueuedItem> answers, (Object, StackTrace)? failure})> _enqueue(
+    _Run run,
+    _Device device,
+    List<OutgoingItem> items,
+  ) async {
+    final taken = <String, EnqueuedItem>{};
+    (Object, StackTrace)? failure;
+    for (final named in _batches(items, _enqueueLimit)) {
+      try {
+        final answers = await run.service.enqueueKeyItems(senderDeviceId: device.id, items: named).timeout(_answerTime);
+        taken.addAll({for (final each in answers) each.id: each});
+      } catch (error, stacktrace) {
+        failure = (error, stacktrace);
+        break;
+      }
+    }
+    return (
+      answers: [for (final item in items) taken[item.id] ?? EnqueuedItem(item.id, refused: _unanswered)],
+      failure: failure,
+    );
   }
 
   /// What an item the server's answer left out counts as refused with.
@@ -789,8 +804,10 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   /// The first refusal among [answers], as sending that item by itself would
   /// have been refused: what a caller of [deliver] has always been thrown.
   static ServerRefusal? _refusalIn(List<EnqueuedItem> answers) {
-    final code = answers.where((each) => !each.queued).firstOrNull?.refused;
-    if (code == null) return null;
+    final first = answers.where((each) => !each.queued).firstOrNull;
+    if (first == null) return null;
+    // not queued and not said why is still not queued
+    final code = first.refused ?? _unanswered;
     return ServerRefusal(
       status: switch (code) {
         EnqueuedItem.forbidden || EnqueuedItem.idTaken => 403,
@@ -891,8 +908,11 @@ class RemovalRefused implements Exception {
 /// The most devices one claim may name.
 const _claimLimit = 10;
 
+/// The most items one request to the queue may carry.
+const _enqueueLimit = 50;
+
 /// [ids] in order, in batches of at most [size].
-Iterable<List<String>> _batches(List<String> ids, int size) {
+Iterable<List<T>> _batches<T>(List<T> ids, int size) {
   return Iterable.generate((ids.length / size).ceil(), (index) => ids.skip(index * size).take(size).toList());
 }
 

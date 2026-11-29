@@ -151,7 +151,7 @@ class _ClientViewState extends State<_ClientView> {
   /// Keeps on this device when the client of [connectionId] last changed each
   /// copy their row says they changed (heart-api#489), for its card (#745).
   /// Answers whether what the row says was placed on a card: not while the
-  /// copies are unread ([managed]) or the row itself wasn't just read, nor
+  /// copies are unread ([managed]) or the read of the row failed, nor
   /// when no card holds a change the coach hasn't seen.
   Future<bool> _keepChanges(
     String connectionId,
@@ -212,14 +212,14 @@ class _ClientViewState extends State<_ClientView> {
         // the roster only when the one they were opened from is no longer
         // fresh, and their workouts, skips and the copies sent them in one
         // read, which hands the copies to [programs] (#784)
-        await (roster.loadStale(), roster.loadRecord(client.studentId)).wait;
-        final managed = roster.recordStatus(client.studentId) == .loaded;
+        final (_, managed) = await (roster.loadStale(), roster.loadRecord(client.studentId)).wait;
         // what they changed, kept for the cards until each is opened (#745):
         // read while the row still says so, before the look below clears it
         if (!current()) return;
         final placed = await _keepChanges(connectionId, roster, programs, managed: managed);
         // opening them is looking at them (#686): what a look clears goes,
-        // decided on the row as just read, once what they did is on screen.
+        // decided on the row as last read and as of then, once what they
+        // did is on screen.
         // Not from under a workout opened over them, which they never saw
         // nor from a row whose read just failed: it may be older than what
         // the look would clear

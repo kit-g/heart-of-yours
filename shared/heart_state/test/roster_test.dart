@@ -402,6 +402,27 @@ void main() {
     expect(server.reads, 5);
   });
 
+  test('a look is as of when the row was read, not of now: what came since was never shown', () async {
+    var now = DateTime.utc(2026, 11, 28, 9);
+    roster = Roster(service: server, now: () => now);
+    server.clients.add(_client('muffin'));
+    await roster.load();
+
+    now = now.add(const Duration(seconds: 40));
+    await roster.loadStale();
+    await roster.markReviewed(roster.clients.single);
+
+    expect(server.reviewed['c-muffin'], DateTime.utc(2026, 11, 28, 9));
+  });
+
+  test("a record says whether its read brought it, whatever another read's status says", () async {
+    server.clients.add(_client('muffin'));
+    expect(await roster.loadRecord('muffin'), isTrue);
+
+    server.refuse = const ServerFailed();
+    expect(await roster.loadRecord('muffin'), isFalse);
+  });
+
   test('former clients only when asked for', () async {
     server.former.add(_client('pepper'));
     expect(roster.formerStatus, CoachingStatus.idle);

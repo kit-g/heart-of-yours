@@ -169,21 +169,23 @@ mixin _KeyRoutes on Requests {
       (items.length / _enqueueable).ceil(),
       (index) => items.skip(index * _enqueueable).take(_enqueueable),
     );
-    final answers = <EnqueuedItem>[];
-    for (final run in runs) {
-      final (json, _) = await post(
-        Router.keyQueueBatch,
-        body: {
-          'senderDeviceId': senderDeviceId,
-          'items': [
-            for (final (:id, :recipientDeviceId, :kind, :content) in run)
-              {'id': id, 'recipientDeviceId': recipientDeviceId, 'kind': kind, 'content': content},
-          ],
-        },
-      );
-      answers.addAll(EnqueuedItems.fromJson(json).items);
-    }
-    return answers;
+    return [
+      for (final run in runs) ...await _enqueueRun(senderDeviceId, run),
+    ];
+  }
+
+  Future<List<EnqueuedItem>> _enqueueRun(String senderDeviceId, Iterable<OutgoingItem> run) async {
+    final (json, _) = await post(
+      Router.keyQueueBatch,
+      body: {
+        'senderDeviceId': senderDeviceId,
+        'items': [
+          for (final (:id, :recipientDeviceId, :kind, :content) in run)
+            {'id': id, 'recipientDeviceId': recipientDeviceId, 'kind': kind, 'content': content},
+        ],
+      },
+    );
+    return EnqueuedItems.fromJson(json).items;
   }
 
   static const _enqueueable = 50;

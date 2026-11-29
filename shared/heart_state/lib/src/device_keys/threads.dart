@@ -230,7 +230,8 @@ extension _Threads on DeviceKeys {
   ///
   /// In one turn, so a key sealed meanwhile waits for it. What the server
   /// took is kept as shared even when it refused another item, whose
-  /// [ServerRefusal] is thrown then, as sending that item alone would have.
+  /// [ServerRefusal] is thrown then, as sending that item alone would have:
+  /// so too when a later request failed, or sealing did part way.
   Future<void> _shareWith(
     _Run run,
     String threadId,
@@ -238,7 +239,7 @@ extension _Threads on DeviceKeys {
     String? other,
     ({String deviceId, Set<String> sessions})? resend,
   }) async {
-    final (:answers, :unreached) = await _serial(run, () async {
+    final (:answers, :unreached, :failure) = await _serial(run, () async {
       final device = await _local(run);
       final record = await _ThreadRecord.read(run, threadId);
       final items = <OutgoingItem>[];
@@ -246,36 +247,43 @@ extension _Threads on DeviceKeys {
       final carried = <({String reader, _OwnKey key})>[];
       // the keys some device of the other person's still lacks
       final owed = <_OwnKey>{};
-      for (final peer in peers) {
-        final reader = peer.userId;
-        final receiving = {
-          for (final each in peer.devices)
-            if (_receives(run, peer, each)) each.id,
-        };
-        for (final key in record.own) {
-          final again = switch (resend) {
-            (:final deviceId, :final sessions) when sessions.contains(key.sessionId) => deviceId,
-            _ => null,
+      // sealing that fails part way: what was sealed before it still goes,
+      // its sessions having moved on, and then this is thrown
+      (Object, StackTrace)? unsealed;
+      try {
+        for (final peer in peers) {
+          final reader = peer.userId;
+          final receiving = {
+            for (final each in peer.devices)
+              if (_receives(run, peer, each)) each.id,
           };
-          final missing = receiving
-              .where((id) => id != device.id && (!key.shared.containsKey(id) || id == again))
-              .toSet();
-          if (missing.isEmpty) continue;
-          _checkSends(run, device);
-          if (reader == other) owed.add(key);
-          final sealed = await _sealTo(
-            run,
-            device,
-            peer,
-            kind: DeviceKeys.threadKeyKind,
-            payload: jsonEncode({'t': threadId, 'k': key.sessionKey}),
-            to: (each) => missing.contains(each.id),
-          );
-          items.addAll(sealed);
-          carried.addAll(sealed.map((_) => (reader: reader, key: key)));
+          for (final key in record.own) {
+            final again = switch (resend) {
+              (:final deviceId, :final sessions) when sessions.contains(key.sessionId) => deviceId,
+              _ => null,
+            };
+            final missing = receiving
+                .where((id) => id != device.id && (!key.shared.containsKey(id) || id == again))
+                .toSet();
+            if (missing.isEmpty) continue;
+            _checkSends(run, device);
+            if (reader == other) owed.add(key);
+            final sealed = await _sealTo(
+              run,
+              device,
+              peer,
+              kind: DeviceKeys.threadKeyKind,
+              payload: jsonEncode({'t': threadId, 'k': key.sessionKey}),
+              to: (each) => missing.contains(each.id),
+            );
+            items.addAll(sealed);
+            carried.addAll(sealed.map((_) => (reader: reader, key: key)));
+          }
         }
+      } catch (error, stacktrace) {
+        unsealed = (error, stacktrace);
       }
-      final answers = await _enqueue(run, device, items);
+      final (:answers, failure: unsent) = await _enqueue(run, device, items);
       final reached = [
         for (final (index, answer) in answers.indexed)
           if (answer.queued) (to: items[index].recipientDeviceId, of: carried[index]),
@@ -289,9 +297,11 @@ extension _Threads on DeviceKeys {
         // a key none of the other person's devices holds: what it seals
         // waits; one of the account's own can catch up later
         unreached: owed.any((key) => !key.shared.containsValue(other)),
+        failure: unsealed ?? unsent,
       );
     });
     _changed(run);
+    if (failure case (final error, final trace)) Error.throwWithStackTrace(error, trace);
     if (DeviceKeys._refusalIn(answers) case final ServerRefusal refusal) throw refusal;
     if (unreached) throw const KeyFailure('key_unreached');
   }

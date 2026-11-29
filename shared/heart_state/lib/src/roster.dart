@@ -198,6 +198,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
 
   @override
   void onSignOut() {
+    _signOuts++;
     _clients.clear();
     _former.clear();
     _feed.clear();
@@ -255,15 +256,18 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
 
   /// Reads [studentId]'s newest workouts and their skips, replacing what was
   /// read before, and with them the copies the coach manages for them, which
-  /// go to [onPrograms]: one read for all three.
-  Future<void> loadRecord(String studentId) async {
-    if (!_remote.allowed) return;
+  /// go to [onPrograms]: one read for all three. Answers whether this read
+  /// brought them: the status is every read's, and says less.
+  Future<bool> loadRecord(String studentId) async {
+    if (!_remote.allowed) return false;
     unawaited(sendOwedPlans());
     final record = _records.putIfAbsent(studentId, _Record.new);
     record.status = .loading;
     notifyListeners();
     try {
       final (workouts: page, :programs, :skips) = await _service.getClientRecord(studentId);
+      // signed out meanwhile: an answer for the account that asked is no one's
+      if (!identical(_records[studentId], record)) return false;
       onPrograms?.call(studentId, programs);
       record.workouts
         ..clear()
@@ -273,11 +277,14 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
         ..clear()
         ..addAll(skips.toList()..sort((a, b) => b.at.compareTo(a.at)));
       record.status = .loaded;
+      notifyListeners();
+      return true;
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       record.status = .failed;
+      notifyListeners();
+      return false;
     }
-    notifyListeners();
   }
 
   /// Logs [workout] as [studentId]'s (#560): a session the coach was there
@@ -384,24 +391,32 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) return;
     _status = .loading;
     final began = ++_clock;
+    final asked = _now();
+    final account = _signOuts;
     notifyListeners();
     try {
       final all = await _every(_service.getClients);
+      // signed out meanwhile: an answer for the account that asked is no one's
+      if (account != _signOuts) return;
       _clients
         ..clear()
         ..addAll(all);
       _renameSince(began);
       _status = .loaded;
-      _readAt = _now();
+      _readAt = asked;
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
+      if (account != _signOuts) return;
       _status = .failed;
     }
     notifyListeners();
   }
 
-  /// When the roster was last read whole.
+  /// When the roster as held was asked for: nothing in it is newer.
   DateTime? _readAt;
+
+  /// How many times the account has signed out, for a read that outlives it.
+  var _signOuts = 0;
 
   /// How long a read of the roster stands for a page opened from it.
   static const _recent = Duration(minutes: 1);
@@ -438,15 +453,17 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     notifyListeners();
   }
 
-  /// The coach has looked at [client]: what they did before now stops
-  /// counting. Throws what the service threw, and changes nothing here until
+  /// The coach has looked at [client] as the roster has them: what they did
+  /// before it was read stops counting. Not before now: the row may be a
+  /// minute old ([loadStale]), and what they did since isn't in it, so a look
+  /// as of now would clear a reason no one was shown. Throws what the service threw, and changes nothing here until
   /// the server has agreed.
   ///
   /// A note, a lighter session or a changed program clears at once; a gap or
   /// an ending holds until it stops being true, and a reason this build
   /// doesn't know is left to the server too. The client moves down among those without reasons.
   Future<void> markReviewed(ClientSummary client) async {
-    await _service.markReviewed(client.connectionId, at: DateTime.timestamp());
+    await _service.markReviewed(client.connectionId, at: _readAt?.toUtc() ?? DateTime.timestamp());
     analytics?.clientReviewed();
     final index = _clients.indexWhere((each) => each.connectionId == client.connectionId);
     if (index == -1) return;

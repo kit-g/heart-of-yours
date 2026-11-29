@@ -198,6 +198,24 @@ void main() {
     expect(cipher.receives, 2);
   });
 
+  test('a queue read that failed is asked again when the notes next show', () async {
+    final locked = CoachNote(
+      id: 's1',
+      connectionId: client,
+      content: 'locked:s1',
+      updatedAt: DateTime.utc(2026, 11, 13),
+    );
+    server.notes['s1'] = locked;
+    store.notes[me] = {'s1': (note: locked, pending: false, deleted: false)};
+    cipher.failing = StateError('offline');
+
+    await notes.load();
+    await pumpEventQueue();
+
+    // once for what was held, which failed, and again with the server's
+    expect(cipher.receives, 2);
+  });
+
   test('one locked before its key came opens on the next showing, with no word of the key', () async {
     server.notes['s1'] = CoachNote(
       id: 's1',
@@ -491,6 +509,9 @@ class _Cipher implements NoteCipher {
   final _arrivals = StreamController<void>.broadcast();
   var shares = 0;
   var receives = 0;
+
+  /// What the next read of the queue throws.
+  Object? failing;
   var unlocked = false;
 
   void arrive() => _arrivals.add(null);
@@ -531,5 +552,11 @@ class _Cipher implements NoteCipher {
   Future<void> shareNoteKeys() async => shares++;
 
   @override
-  Future<void> receive() async => receives++;
+  Future<void> receive() async {
+    receives++;
+    if (failing case final Object failure) {
+      failing = null;
+      throw failure;
+    }
+  }
 }
