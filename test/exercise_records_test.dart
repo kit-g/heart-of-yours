@@ -118,6 +118,7 @@ void main() {
       Map? year, {
       void Function(String id)? onTap,
       Size size = const Size(390, 844),
+      bool fails = false,
     }) async {
       final state = await buildExerciseDetailState();
       when(state.exerciseService.getRecord(any, any)).thenAnswer((_) async => allTime());
@@ -133,6 +134,7 @@ void main() {
         yearRecords: YearRecords(
           since: (userId, _, since) async {
             asked.add((userId, since));
+            if (fails) throw StateError('closed');
             return year;
           },
           now: () => DateTime(2026, 11, 29),
@@ -174,6 +176,21 @@ void main() {
 
       expect(find.text(l.bestOfYear('2026')), findsNothing);
       expect(find.textContaining(l.allTimeRecord), findsNothing);
+    });
+
+    testWidgets('a record matched again this year is the record, not a year that fell short', (tester) async {
+      final (:l, asked: _) = await pump(tester, {
+        'heaviest': {'weight': 100.0, 'reps': 5, 'at': '2026-03-01T00:00:00.000Z', 'workoutId': 'w-march'},
+      });
+
+      expect(find.text(l.bestOfYear('2026')), findsNothing);
+    });
+
+    testWidgets("the year's read failing leaves the all-time records up", (tester) async {
+      final (:l, asked: _) = await pump(tester, null, fails: true);
+
+      expect(find.text(l.maxWeight.toUpperCase()), findsOneWidget);
+      expect(find.text(l.bestOfYear('2026')), findsNothing);
     });
 
     testWidgets('an exercise not done this year shows the all-time records alone', (tester) async {
