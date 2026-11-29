@@ -1375,10 +1375,10 @@ class _FolderNameFormState extends State<_FolderNameForm> {
             PrimaryButton.wide(
               onPressed: enabled ? _submit : null,
               child: Center(
-                // no explicit color: the button paints its own content color
-                // on the accent fill, and the disabled dimming still wins
-                // because InkButton merges it closer to the text
-                child: Text(save, style: textTheme.bodyMedium),
+                // no style of its own: a theme's text style carries the
+                // page's ink, which the accent fill can't carry. The button
+                // gives its label its colour, and the disabled dimming too
+                child: Text(save),
               ),
             ),
           ],

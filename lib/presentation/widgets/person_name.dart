@@ -164,7 +164,9 @@ class _PersonNameFormState extends State<_PersonNameForm> {
                   true => () => _save(_name),
                   false => null,
                 },
-                child: Center(child: Text(l.save, style: textTheme.bodyMedium)),
+                // no style of its own: its colour would be the page's ink, which the
+                // accent fill can't carry. The button gives its label the right one
+                child: Center(child: Text(l.save)),
               ),
             ],
           ),
