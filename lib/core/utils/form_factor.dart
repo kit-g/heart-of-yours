@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'dart:ui' show Display, Size;
+import 'dart:ui' show Display, FlutterView, Size;
 
 import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
@@ -130,19 +130,28 @@ class FormFactorWatch with WidgetsBindingObserver {
   }
 
   /// What kind of device this is, for the list of the account's devices
-  /// (#785): the same split as [isPhone], named for the [platform]. Null on a
-  /// display with no size yet, and where the app is neither.
-  static DeviceKind? kind(Display? display, TargetPlatform platform) {
-    return switch ((isPhone(display), platform)) {
+  /// (#785), named for the [platform]. The server keeps the first answer for
+  /// good, so this one must not change with how the device is held: a phone
+  /// that folds is a phone open too, where [isPhone] calls it a tablet. Its
+  /// open display says so itself, by the fold or hinge across it. Null with
+  /// no view or a display with no size yet, and where the app is neither.
+  static DeviceKind? kind(FlutterView? view, TargetPlatform platform) {
+    if (view == null) return null;
+    final folds = view.displayFeatures.any((feature) => feature.type == .fold || feature.type == .hinge);
+    return switch ((isPhone(view.display), platform)) {
       (null, _) => null,
       (true, .iOS) => .iphone,
+      (false, .iOS) when folds => .iphone,
       (false, .iOS) => .ipad,
       (true, .android) => .androidPhone,
+      (false, .android) when folds => .androidPhone,
       (false, .android) => .androidTablet,
       (_, .fuchsia || .linux || .macOS || .windows) => null,
     };
   }
 
   /// [kind] of the device the app runs on, as it stands now.
-  static DeviceKind? thisDevice() => kind(_display(), defaultTargetPlatform);
+  static DeviceKind? thisDevice() {
+    return kind(WidgetsBinding.instance.platformDispatcher.implicitView, defaultTargetPlatform);
+  }
 }

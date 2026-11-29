@@ -13,7 +13,7 @@ import 'package:material_ui/material_ui.dart';
 /// and the end of its id to tell two of a kind apart. The end, which is
 /// random, where its start is the time it was made and alike between devices
 /// made days apart.
-String deviceName(L l, String id, {required DeviceKind? kind}) {
+String deviceName(L l, String id, {DeviceKind? kind}) {
   final hex = id.replaceAll('-', '').toUpperCase();
   final end = hex.substring(hex.length < 6 ? 0 : hex.length - 6);
   return switch (kind) {

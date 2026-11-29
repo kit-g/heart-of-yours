@@ -104,6 +104,16 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test('an app that fails to tell its kind still publishes, without one', () async {
+      final phone = device('dana', kind: () => throw StateError('no display'));
+
+      await phone.start('dana');
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(server.devices[phone.deviceId]!.kind, isNull);
+      expect(errors.single, isA<StateError>());
+    });
+
     test('nothing is made or sent before a start, nor without a vault', () async {
       final vault = _Vault();
       device('dana', vault: vault);

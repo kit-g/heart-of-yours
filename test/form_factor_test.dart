@@ -1,3 +1,5 @@
+import 'dart:ui' show DisplayFeature;
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/utils/form_factor.dart';
@@ -115,21 +117,33 @@ void main() {
     expect(locks, hasLength(2));
   });
 
-  testWidgets('the device names its kind by the same split and its platform, and none where it cannot tell (#785)', (
+  testWidgets('the device names its kind by its display and its platform, and none where it cannot tell (#785)', (
     tester,
   ) async {
     tester.view.display.devicePixelRatio = 3;
     addTearDown(tester.view.display.reset);
-    final display = tester.view.display;
+    addTearDown(tester.view.resetDisplayFeatures);
+    final view = tester.view;
 
-    display.size = closed;
-    expect(FormFactorWatch.kind(display, .iOS), DeviceKind.iphone);
-    expect(FormFactorWatch.kind(display, .android), DeviceKind.androidPhone);
-    display.size = open;
-    expect(FormFactorWatch.kind(display, .iOS), DeviceKind.ipad);
-    expect(FormFactorWatch.kind(display, .android), DeviceKind.androidTablet);
-    expect(FormFactorWatch.kind(display, .macOS), isNull, reason: 'neither of the four');
-    display.size = Size.zero;
-    expect(FormFactorWatch.kind(display, .iOS), isNull, reason: 'no size yet: it does not guess');
+    view.display.size = closed;
+    expect(FormFactorWatch.kind(view, .iOS), DeviceKind.iphone);
+    expect(FormFactorWatch.kind(view, .android), DeviceKind.androidPhone);
+    // a tablet's display, with nothing folding across it
+    view.display.size = open;
+    expect(FormFactorWatch.kind(view, .iOS), DeviceKind.ipad);
+    expect(FormFactorWatch.kind(view, .android), DeviceKind.androidTablet);
+    expect(FormFactorWatch.kind(view, .macOS), isNull, reason: 'neither of the four');
+    // the same display on a phone that folds: the server keeps the first
+    // answer, so a phone joined while open is a phone
+    view.displayFeatures = const [
+      DisplayFeature(bounds: Rect.fromLTWH(1000, 0, 7, 2853), type: .fold, state: .postureFlat),
+    ];
+    expect(FormFactorWatch.kind(view, .iOS), DeviceKind.iphone);
+    expect(FormFactorWatch.kind(view, .android), DeviceKind.androidPhone);
+    view.resetDisplayFeatures();
+
+    view.display.size = Size.zero;
+    expect(FormFactorWatch.kind(view, .iOS), isNull, reason: 'no size yet: it does not guess');
+    expect(FormFactorWatch.kind(null, .iOS), isNull, reason: 'no view: nothing to go by');
   });
 }

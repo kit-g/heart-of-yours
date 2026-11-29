@@ -283,7 +283,7 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
     // a device says its kind as it joins, so one from before that (#785)
     // has none. The one the app runs on it can still tell: the display's
     // short edge, as the orientation lock reads it, never the window
-    final here = FormFactorWatch.kind(View.of(context).display, platform);
+    final here = FormFactorWatch.kind(View.of(context), platform);
     return [
       for (final each in devices)
         switch (each.id == self) {
@@ -401,8 +401,8 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
           // its kind when it said one: the heading and the line under the
           // name say it waits
           leading: Icon(switch (each.kind) {
+            final DeviceKind kind => deviceIcon(kind),
             null => Icons.hourglass_empty_rounded,
-            final kind => deviceIcon(kind),
           }),
           name: deviceName(l, each.id, kind: each.kind),
           detail: Text(l.deviceWaitingSince(_day(l, each.createdAt.toLocal()))),
@@ -468,7 +468,7 @@ const _staleMark = Icons.history_rounded;
 
 /// A device on the page: its glyph, its name with the mark of its [approval],
 /// a line or two of [detail], and what can be done with it.
-class _DeviceRow extends StatelessWidget {
+class _DeviceRow extends StatefulWidget {
   final Widget leading;
   final String name;
 
@@ -492,7 +492,33 @@ class _DeviceRow extends StatelessWidget {
   });
 
   @override
+  State<_DeviceRow> createState() => _DeviceRowState();
+}
+
+class _DeviceRowState extends State<_DeviceRow> {
+  /// What the mark of approval means, said when the row is touched.
+  final _meaning = GlobalKey<TooltipState>();
+
+  /// A sentence, in the longest of them: long enough to read. A tooltip
+  /// shown by hand stays until told to go.
+  static const _readingTime = Duration(seconds: 5);
+  Timer? _said;
+
+  void _say() {
+    _meaning.currentState?.ensureTooltipVisible();
+    _said?.cancel();
+    _said = Timer(_readingTime, Tooltip.dismissAllToolTips);
+  }
+
+  @override
+  void dispose() {
+    _said?.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final _DeviceRow(:leading, :name, :approval, :detail, :action, :menu) = widget;
     final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -517,14 +543,22 @@ class _DeviceRow extends StatelessWidget {
             null => null,
           },
           leading: leading,
+          // the row is the mark's target: a 48pt box around a 20pt glyph
+          // set the name a line apart from its dates, and the row read as
+          // loose parts, not one tile
+          onTap: switch (approval) {
+            _? => _say,
+            null => null,
+          },
           title: switch (approval) {
             (:final key, :final state) => Align(
               alignment: AlignmentDirectional.centerStart,
               heightFactor: 1,
               child: _Approval(
                 key: key,
+                meaning: _meaning,
                 approval: state,
-                name: Text(name, style: textTheme.titleMedium),
+                name: name,
               ),
             ),
             null => Text(name, style: textTheme.titleMedium),
@@ -535,7 +569,9 @@ class _DeviceRow extends StatelessWidget {
               crossAxisAlignment: .start,
               children: [
                 detail,
-                if (under != null) Padding(padding: const .only(top: 8), child: under),
+                // its button draws 8 inside the band that takes its taps: that
+                // is the gap, and more would set it adrift from its row
+                ?under,
               ],
             ),
           ),
@@ -558,9 +594,12 @@ enum _Approved { everywhere, hereOnly, none }
 /// target of its own beside the name would take the name's width on a phone.
 class _Approval extends StatelessWidget {
   final _Approved approval;
-  final Widget name;
+  final String name;
 
-  const new({super.key, required this.approval, required this.name});
+  /// Shows what the mark means, for the row to call: the row is its target.
+  final GlobalKey<TooltipState> meaning;
+
+  const new({super.key, required this.approval, required this.name, required this.meaning});
 
   @override
   Widget build(BuildContext context) {
@@ -575,26 +614,33 @@ class _Approval extends StatelessWidget {
       .none => (Icons.gpp_maybe_outlined, colorScheme.tertiary, l.deviceNotApproved),
     };
     return Tooltip(
+      key: meaning,
       message: words,
-      // a touch has no hover, and a mark is not something to hold down
-      triggerMode: .tap,
-      // a sentence, in the longest of them: long enough to read
-      showDuration: const Duration(seconds: 5),
+      // shown by the row, which is a full target where the glyph is not
+      triggerMode: .manual,
       // the glyph says it once, as its label
       excludeFromSemantics: true,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minWidth: kMinInteractiveDimension,
-          minHeight: kMinInteractiveDimension,
-        ),
-        child: Row(
-          mainAxisSize: .min,
-          spacing: 6,
+      // the mark as a glyph of the name's last line, tied to its last word:
+      // a name that wraps keeps its mark at its end, not adrift beside it
+      child: Text.rich(
+        TextSpan(
+          text: name,
           children: [
-            Flexible(child: name),
-            Icon(glyph, size: 20, color: color, semanticLabel: words),
+            const TextSpan(text: '\u00A0'),
+            TextSpan(
+              text: String.fromCharCode(glyph.codePoint),
+              style: TextStyle(
+                fontFamily: glyph.fontFamily,
+                package: glyph.fontPackage,
+                // the name's weight is not the glyph's
+                fontWeight: .normal,
+                color: color,
+              ),
+              semanticsLabel: words,
+            ),
           ],
         ),
+        style: Theme.of(context).textTheme.titleMedium,
       ),
     );
   }
