@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/env/calendar.dart';
 import 'package:heart/core/utils/program_calendar.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
+import 'package:heart/presentation/widgets/exercises/exercises.dart' show GoEasyRow;
 import 'package:heart/presentation/routes/workout/workout.dart' show ProgramPage;
 import 'package:heart/presentation/widgets/feature_offer.dart';
 import 'package:heart/presentation/widgets/keys.dart';
@@ -1441,6 +1442,48 @@ void main() {
       await tester.pumpTimes();
     }
 
+    testWidgets('refused by the OS, the way on is Settings: nothing here can be saved', (tester) async {
+      await openPage(tester, calendar: _NoCalendar(denied: true));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      expect(find.textContaining("Heart can't see your calendars"), findsOneWidget);
+      expect(find.byKey(AppKeys.programCalendarOpenSettings), findsOneWidget);
+      expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
+      expect(find.text('Cancel'), findsOneWidget);
+    });
+
+    testWidgets('with no calendar on the device, the dialog only closes', (tester) async {
+      await openPage(tester, calendar: _NoCalendar(denied: false));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
+      expect(find.byKey(AppKeys.programCalendarOpenSettings), findsNothing);
+      await tester.tap(find.text('Close'));
+      await tester.pumpTimes();
+      expect(find.textContaining('Every event is called'), findsNothing);
+    });
+
+    testWidgets("the page's rows share one ink and one column of chevrons", (tester) async {
+      await openPage(tester, calendar: _Calendar());
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+
+      final rows = tester.widgetList<ListTile>(
+        find.descendant(of: find.byType(ProgramPage), matching: find.byType(ListTile)),
+      );
+      expect(rows.length, greaterThan(2));
+      expect(rows.map((each) => each.contentPadding).toSet(), {GoEasyRow.padding});
+      expect(rows.map((each) => each.shape).toSet(), {GoEasyRow.shape});
+      final chevrons = find.descendant(
+        of: find.byType(ProgramPage),
+        matching: find.byIcon(Icons.chevron_right_rounded),
+      );
+      expect({for (final each in chevrons.evaluate()) tester.getTopRight(find.byWidget(each.widget)).dx}, hasLength(1));
+    });
+
     testWidgets('a row on the page; a calendar and days put the sessions in it, titled one plain word', (
       tester,
     ) async {
@@ -1681,6 +1724,19 @@ void main() {
       expect(find.byKey(AppKeys.programConstraint), findsNothing);
     });
   });
+}
+
+/// A device that said no to the calendar, or one with none.
+class _NoCalendar extends _Calendar {
+  final bool denied;
+
+  new({required this.denied});
+
+  @override
+  Future<List<CalendarChoice>> calendars() async => switch (denied) {
+    true => throw const CalendarDenied(),
+    false => const [],
+  };
 }
 
 /// The device's calendars, as far as a test needs them: one to pick, and the

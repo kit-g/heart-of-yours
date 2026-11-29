@@ -204,7 +204,10 @@ class ProgramPage extends StatelessWidget {
                           Templates.watch(context).candidatesFor(program).any((each) => each.programId == null))
                         ListTile(
                           key: AppKeys.programAddSession,
-                          contentPadding: .zero,
+                          // as the rows under them: the ink inset from the content and rounded
+                          contentPadding: GoEasyRow.padding,
+                          shape: GoEasyRow.shape,
+                          hoverColor: Colors.transparent,
                           leading: Icon(Icons.add_circle_outline_rounded, color: colorScheme.primary),
                           title: Text(
                             copy.programAddSession,
@@ -230,7 +233,10 @@ class ProgramPage extends StatelessWidget {
                                   padding: const .only(top: 16),
                                   child: ListTile(
                                     key: AppKeys.programAbout,
-                                    contentPadding: .zero,
+                                    // as the rows under them: the ink inset from the content and rounded
+                                    contentPadding: GoEasyRow.padding,
+                                    shape: GoEasyRow.shape,
+                                    hoverColor: Colors.transparent,
                                     leading: const Icon(Icons.auto_stories_outlined),
                                     title: Text(copy.programAboutLibrary),
                                     trailing: const Icon(Icons.chevron_right_rounded),
@@ -537,7 +543,10 @@ class _SessionTile extends StatelessWidget {
         button: true,
         excludeSemantics: true,
         child: ListTile(
-          contentPadding: .zero,
+          // as the rows under them: the ink inset from the content and rounded
+          contentPadding: GoEasyRow.padding,
+          shape: GoEasyRow.shape,
+          hoverColor: Colors.transparent,
           onTap: onTap,
           leading: Icon(
             switch (state) {
@@ -599,7 +608,7 @@ class _Rail extends CustomPainter {
 
   const new({required this.above, required this.below, required this.color, required this.rtl});
 
-  /// The leading icon's size, at a ListTile's zero inset.
+  /// The leading icon's size; it sits the row's inset in.
   static const _icon = 24.0;
 
   /// Clear space around the icon, so the line doesn't touch it.
@@ -607,9 +616,10 @@ class _Rail extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final inset = GoEasyRow.padding.left;
     final x = switch (rtl) {
-      false => _icon / 2,
-      true => size.width - _icon / 2,
+      false => inset + _icon / 2,
+      true => size.width - inset - _icon / 2,
     };
     final middle = size.height / 2;
     final paint = Paint()

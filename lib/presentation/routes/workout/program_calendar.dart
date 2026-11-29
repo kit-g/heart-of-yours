@@ -34,7 +34,11 @@ class _ProgramCalendarRow extends StatelessWidget {
     final setting = ProgramCalendars.watch(context).settingOf(program.id!);
     return ListTile(
       key: AppKeys.programCalendarRow,
-      contentPadding: .zero,
+      // as the row above it: the ink inset from the content and rounded, and
+      // the chevrons of the two in one column
+      contentPadding: GoEasyRow.padding,
+      shape: GoEasyRow.shape,
+      hoverColor: Colors.transparent,
       leading: Icon(switch (setting) {
         null => Icons.edit_calendar_rounded,
         _ => Icons.event_available_rounded,
@@ -134,13 +138,6 @@ class _CalendarSetupState extends State<_CalendarSetup> {
                   CalendarDenied() => copy.programCalendarDenied,
                   _ => copy.programCalendarNone,
                 },
-                action: switch (error) {
-                  CalendarDenied() => TextButton(
-                    onPressed: () => AppSettings.openAppSettings(asAnotherTask: true),
-                    child: Text(copy.programCalendarOpenSettings),
-                  ),
-                  _ => null,
-                },
               ),
               AsyncSnapshot(connectionState: .done, data: final List<CalendarChoice> calendars)
                   when calendars.isEmpty =>
@@ -153,6 +150,15 @@ class _CalendarSetupState extends State<_CalendarSetup> {
                 padding: .all(32),
                 child: Center(child: CircularProgressIndicator.adaptive()),
               ),
+            };
+
+            // nothing to save without a calendar to save to: the way on is
+            // Settings where the OS said no, and there is none otherwise
+            final denied = snapshot.error is CalendarDenied;
+            final listed = switch (snapshot) {
+              AsyncSnapshot(hasError: true) => false,
+              AsyncSnapshot(connectionState: .done, data: final List<CalendarChoice> calendars) => calendars.isNotEmpty,
+              _ => true,
             };
 
             return ValueListenableBuilder<_CalendarDraft>(
@@ -202,15 +208,33 @@ class _CalendarSetupState extends State<_CalendarSetup> {
                         spacing: 8,
                         overflowSpacing: 8,
                         children: [
-                          TextButton(onPressed: () => Navigator.of(context).pop(), child: Text(copy.cancel)),
-                          PrimaryButton.shrunk(
-                            key: AppKeys.programCalendarSave,
-                            onPressed: switch (ready) {
-                              true => () => _save(context),
-                              false => null,
-                            },
-                            child: Text(copy.save),
+                          TextButton(
+                            onPressed: () => Navigator.of(context).pop(),
+                            child: Text(switch (listed || denied) {
+                              true => copy.cancel,
+                              false => copy.close,
+                            }),
                           ),
+                          if (denied)
+                            PrimaryButton.shrunk(
+                              key: AppKeys.programCalendarOpenSettings,
+                              // closed first: back from Settings, opening it
+                              // again asks the OS again
+                              onPressed: () {
+                                Navigator.of(context).pop();
+                                AppSettings.openAppSettings(asAnotherTask: true);
+                              },
+                              child: Text(copy.programCalendarOpenSettings),
+                            ),
+                          if (listed)
+                            PrimaryButton.shrunk(
+                              key: AppKeys.programCalendarSave,
+                              onPressed: switch (ready) {
+                                true => () => _save(context),
+                                false => null,
+                              },
+                              child: Text(copy.save),
+                            ),
                         ],
                       ),
                     ),
@@ -395,19 +419,14 @@ class _CalendarSetupState extends State<_CalendarSetup> {
 /// A line where the form would be, and the one thing to do about it.
 class _Notice extends StatelessWidget {
   final String text;
-  final Widget? action;
 
-  const new({required this.text, this.action});
+  const new({required this.text});
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: const .symmetric(horizontal: 24, vertical: 8),
-      child: Column(
-        mainAxisSize: .min,
-        crossAxisAlignment: .start,
-        children: [Text(text), ?action],
-      ),
+      child: Text(text),
     );
   }
 }
