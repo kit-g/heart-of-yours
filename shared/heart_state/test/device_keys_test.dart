@@ -21,6 +21,7 @@ void main() {
     RemoteAccess? remote,
     DateTime Function()? now,
     bool Function()? sharesNoteKeys,
+    DeviceKind? Function()? kind,
   }) {
     final keys = DeviceKeys(
       service: server.as(userId),
@@ -29,6 +30,7 @@ void main() {
       onError: (error, {stacktrace}) => errors.add(error),
       now: now,
       sharesNoteKeys: sharesNoteKeys,
+      kind: kind,
     );
     // what it left running reads no more
     addTearDown(keys.dispose);
@@ -81,6 +83,35 @@ void main() {
       expect(server.devices.keys, [phone.deviceId]);
       expect(server.oneTimeKeys[phone.deviceId], hasLength(Sealbox.maxOneTimeKeys));
       expect(errors, isEmpty);
+    });
+
+    test('a device says what kind it is as it publishes, and the account reads it back (#785)', () async {
+      final phone = device('dana', kind: () => .iphone);
+      await phone.start('dana');
+      final tablet = device('dana', kind: () => .androidTablet);
+      await tablet.start('dana');
+      // one from a build before kinds, or where the app can't tell
+      final old = device('dana');
+      await old.start('dana');
+
+      await phone.devicesOf('dana');
+
+      expect(server.devices[phone.deviceId]!.kind, DeviceKind.iphone);
+      expect(phone.kindOf(phone.deviceId!), DeviceKind.iphone);
+      expect(phone.kindOf(tablet.deviceId!), DeviceKind.androidTablet);
+      expect(phone.kindOf(old.deviceId!), isNull, reason: 'it never said');
+      expect(phone.kindOf('nobody'), isNull, reason: 'not on the list');
+      expect(errors, isEmpty);
+    });
+
+    test('an app that fails to tell its kind still publishes, without one', () async {
+      final phone = device('dana', kind: () => throw StateError('no display'));
+
+      await phone.start('dana');
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(server.devices[phone.deviceId]!.kind, isNull);
+      expect(errors.single, isA<StateError>());
     });
 
     test('nothing is made or sent before a start, nor without a vault', () async {
@@ -3048,6 +3079,7 @@ class _As implements RemoteKeyService {
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   }) async {
     server.calls.add('publish $me');
     await _answer('publish');
@@ -3064,6 +3096,7 @@ class _As implements RemoteKeyService {
           signature: vouch?.signature,
           vouchedBy: vouch?.vouchedBy,
           createdAt: DateTime.now(),
+          kind: kind,
         );
     bool mine(CryptoDevice each) => each.userId == me;
     if (server.devices.values.where(mine).length >= server.places) {

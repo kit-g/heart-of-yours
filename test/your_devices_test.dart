@@ -89,6 +89,7 @@ void main() {
         signingKey: anyNamed('signingKey'),
         fallbackKey: anyNamed('fallbackKey'),
         vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
       ),
     ).thenAnswer(
       (invocation) async => phone = CryptoDevice(
@@ -241,21 +242,25 @@ void main() {
 
   /// The mark beside [deviceId]'s name that says [words]: to a reader as its
   /// label, and to a touch as its tooltip.
+  /// The glyph span that ends the name in [deviceId]'s mark.
+  TextSpan glyphOf(WidgetTester tester, String deviceId) {
+    final name = find.descendant(of: find.byKey(AppKeys.deviceApproval(deviceId)), matching: find.byType(RichText));
+    return ((tester.widget<RichText>(name).text as TextSpan).children!.single as TextSpan).children!.last as TextSpan;
+  }
+
   Finder approval(String deviceId, String words) {
     final mark = find.byKey(AppKeys.deviceApproval(deviceId));
     return find.descendant(
-      of: find.descendant(
-        of: mark,
-        matching: find.byWidgetPredicate((each) => each is Tooltip && each.message == words),
-      ),
-      matching: find.byWidgetPredicate((each) => each is Icon && each.semanticLabel == words),
+      of: mark,
+      matching: find.byWidgetPredicate((each) => each is Tooltip && each.message == words),
     );
   }
 
   /// The glyph of the mark beside [deviceId]'s name.
   IconData? mark(WidgetTester tester, String deviceId) {
-    final glyph = find.descendant(of: find.byKey(AppKeys.deviceApproval(deviceId)), matching: find.byType(Icon));
-    return tester.widget<Icon>(glyph).icon;
+    final TextSpan(:text, :style) = glyphOf(tester, deviceId);
+    // ignore: non_const_argument_for_const_parameter
+    return IconData(text!.runes.first, fontFamily: style!.fontFamily);
   }
 
   /// Runs [body], then fails on any layout error it raised other than the
@@ -428,6 +433,7 @@ void main() {
           signingKey: anyNamed('signingKey'),
           fallbackKey: anyNamed('fallbackKey'),
           vouch: anyNamed('vouch'),
+          kind: anyNamed('kind'),
         ),
       ).thenAnswer((invocation) async {
         if (!room) {
@@ -694,6 +700,7 @@ void main() {
           signingKey: anyNamed('signingKey'),
           fallbackKey: anyNamed('fallbackKey'),
           vouch: anyNamed('vouch'),
+          kind: anyNamed('kind'),
         ),
       ).thenAnswer((invocation) async {
         published = [...published, invocation.namedArguments[#id] as String];
@@ -1123,7 +1130,8 @@ void main() {
 
   /// Whether [code] took one line: laid out with no limit, it is as tall.
   bool oneLine(WidgetTester tester, String code) {
-    final rendered = paragraph(tester, find.text(code));
+    // a name with its mark is one text of several spans
+    final rendered = tester.renderObject<RenderParagraph>(find.textContaining(code, findRichText: true).first);
     return rendered.size.height <= rendered.getMaxIntrinsicHeight(double.infinity) + .5;
   }
 
@@ -1308,7 +1316,13 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     // every kind of row the page has: one not seen lately, one waiting, and
     // removals by this device and by another
-    CryptoDevice other(String id, {DateTime? lastSeenOn, DateTime? removedAt, String? removedBy}) => CryptoDevice(
+    CryptoDevice other(
+      String id, {
+      DateTime? lastSeenOn,
+      DateTime? removedAt,
+      String? removedBy,
+      DeviceKind? kind,
+    }) => CryptoDevice(
       id: id,
       userId: 'muffin',
       identityKey: tablet.identityKey,
@@ -1318,6 +1332,7 @@ void main() {
       lastSeenOn: lastSeenOn,
       removedAt: removedAt,
       removedBy: removedBy,
+      kind: kind,
     );
     when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
       (_) async => CryptoDevices(
@@ -1325,6 +1340,8 @@ void main() {
           phone,
           tablet,
           other('01a1e000-0000-7000-8000-00000000cc01', lastSeenOn: DateTime.utc(2026, 10, 1)),
+          // the longest name a device has: it wraps under its mark, and clips nothing
+          other('01a1e000-0000-7000-8000-00000000cc05', kind: .androidTablet),
         ],
         waiting: [other('01a1e000-0000-7000-8000-00000000cc02')],
         removed: [
@@ -1338,7 +1355,12 @@ void main() {
     await tester.pumpTimes();
 
     final row = find.byKey(AppKeys.deviceRow(tablet.id));
-    final title = find.descendant(of: row, matching: find.text(deviceName(l(tester), tablet.id)));
+    final title = find
+        .descendant(
+          of: row,
+          matching: find.textContaining(deviceName(l(tester), tablet.id), findRichText: true),
+        )
+        .first;
     final menu = find.byKey(AppKeys.deviceMenu(tablet.id));
     final compare = find.byKey(AppKeys.compareCodes(tablet.id));
     expect(tester.getRect(title).right, lessThanOrEqualTo(tester.getRect(menu).left));
@@ -1372,11 +1394,22 @@ void main() {
     // the display in points, which the window in these tests is not: it
     // stays as wide as a tablet's each time, and decides nothing
     const displays = {
-      'a phone': (Size(402, 874), TargetPlatform.iOS, Icons.smartphone_rounded),
-      'an iPad': (Size(1032, 1376), TargetPlatform.iOS, Icons.tablet_mac_rounded),
-      'an Android tablet': (Size(800, 1280), TargetPlatform.android, Icons.tablet_android_rounded),
+      'an iPhone': (Size(402, 874), TargetPlatform.iOS, DeviceKind.iphone, Icons.phone_iphone_rounded),
+      'an iPad': (Size(1032, 1376), TargetPlatform.iOS, DeviceKind.ipad, Icons.tablet_mac_rounded),
+      'an Android phone': (
+        Size(412, 915),
+        TargetPlatform.android,
+        DeviceKind.androidPhone,
+        Icons.phone_android_rounded,
+      ),
+      'an Android tablet': (
+        Size(800, 1280),
+        TargetPlatform.android,
+        DeviceKind.androidTablet,
+        Icons.tablet_android_rounded,
+      ),
     };
-    for (final MapEntry(key: device, value: (size, platform, glyph)) in displays.entries) {
+    for (final MapEntry(key: device, value: (size, platform, kind, glyph)) in displays.entries) {
       testWidgets('on $device', (tester) async {
         debugDefaultTargetPlatformOverride = platform;
         try {
@@ -1386,13 +1419,88 @@ void main() {
           HeartRouter.of(root(tester)).pushYourDevices(root(tester));
           await tester.pumpTimes();
 
+          // it joined before devices said their kind (#785): the app can
+          // still tell what it runs on
           expect(leading(tester, phone.id), glyph);
-          expect(leading(tester, tablet.id), Icons.devices_other_rounded, reason: 'nothing says what another is');
+          expect(
+            find.descendant(
+              of: find.byKey(AppKeys.deviceRow(phone.id)),
+              matching: find.text(deviceName(l(tester), phone.id, kind: kind)),
+            ),
+            findsOneWidget,
+          );
+          expect(leading(tester, tablet.id), Icons.devices_other_rounded, reason: 'it never said what it is');
         } finally {
           debugDefaultTargetPlatformOverride = null;
         }
       });
     }
+  });
+
+  testWidgets('a device that said its kind is named by it and wears its glyph, wherever it is listed (#785)', (
+    tester,
+  ) async {
+    CryptoDevice said(String id, DeviceKind? kind, {DateTime? removedAt, String? removedBy}) => CryptoDevice(
+      id: id,
+      userId: 'muffin',
+      identityKey: tablet.identityKey,
+      signingKey: tablet.signingKey,
+      fallbackKey: tablet.fallbackKey,
+      createdAt: DateTime.utc(2026, 11, 20),
+      removedAt: removedAt,
+      removedBy: removedBy,
+      kind: kind,
+    );
+    const ipad = '01a1e000-0000-7000-8000-00000000ee01';
+    const pixel = '01a1e000-0000-7000-8000-00000000ee02';
+    const waitingTablet = '01a1e000-0000-7000-8000-00000000ee03';
+    const waitingOld = '01a1e000-0000-7000-8000-00000000ee04';
+    const gone = '01a1e000-0000-7000-8000-00000000ee05';
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices(
+        [phone, said(ipad, .ipad), said(pixel, .androidPhone)],
+        waiting: [said(waitingTablet, .androidTablet), said(waitingOld, null)],
+        removed: [said(gone, .iphone, removedAt: DateTime.utc(2026, 11, 24), removedBy: ipad)],
+      ),
+    );
+    await pump(tester);
+    await openDevices(tester);
+
+    IconData? glyph(Key row) {
+      final tile = find.descendant(of: find.byKey(row), matching: find.byType(ListTile));
+      return (tester.widget<ListTile>(tile).leading! as Icon).icon;
+    }
+
+    Finder named(Key row, String id, DeviceKind? kind) => find
+        .descendant(
+          of: find.byKey(row),
+          matching: find.textContaining(deviceName(l(tester), id, kind: kind), findRichText: true),
+        )
+        .first;
+
+    expect(glyph(AppKeys.deviceRow(ipad)), Icons.tablet_mac_rounded);
+    expect(named(AppKeys.deviceRow(ipad), ipad, .ipad), findsOneWidget);
+    expect(glyph(AppKeys.deviceRow(pixel)), Icons.phone_android_rounded);
+    expect(named(AppKeys.deviceRow(pixel), pixel, .androidPhone), findsOneWidget);
+
+    expect(glyph(AppKeys.waitingRow(waitingTablet)), Icons.tablet_android_rounded);
+    expect(named(AppKeys.waitingRow(waitingTablet), waitingTablet, .androidTablet), findsOneWidget);
+    expect(glyph(AppKeys.waitingRow(waitingOld)), Icons.hourglass_empty_rounded, reason: 'as before, with no kind');
+    expect(named(AppKeys.waitingRow(waitingOld), waitingOld, null), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.byKey(AppKeys.removedRow(gone)), 200);
+    expect(named(AppKeys.removedRow(gone), gone, .iphone), findsOneWidget);
+    // the device that removed it is named the same way
+    expect(
+      find.descendant(
+        of: find.byKey(AppKeys.removedRow(gone)),
+        matching: find.textContaining(deviceName(l(tester), ipad, kind: .ipad)),
+      ),
+      findsOneWidget,
+    );
+    // two of a kind are told apart by the end of their ids
+    expect(deviceName(l(tester), ipad, kind: .ipad), 'iPad 00EE01');
+    expect(deviceName(l(tester), pixel, kind: .androidPhone), 'Android phone 00EE02');
   });
 
   testWidgets('a row says its dates on one line, with the year only when it is not this one', (tester) async {
@@ -1428,7 +1536,17 @@ void main() {
     expect(under(phone.id, l(tester).deviceAddedOn(day(phone.createdAt.toLocal()))), findsOneWidget);
     // the name, the state and the dates are told apart by more than their place
     final ThemeData(:textTheme, :colorScheme) = Theme.of(tester.element(dates));
-    final name = paragraph(tester, under(recent, deviceName(l(tester), recent))).text.style!;
+    final name = tester
+        .renderObject<RenderParagraph>(
+          find
+              .descendant(
+                of: find.byKey(AppKeys.deviceRow(recent)),
+                matching: find.textContaining(deviceName(l(tester), recent), findRichText: true),
+              )
+              .first,
+        )
+        .text
+        .style!;
     final small = paragraph(tester, dates).text.style!;
     expect(name.fontSize, textTheme.titleMedium!.fontSize);
     expect(small.fontSize, textTheme.bodySmall!.fontSize);
@@ -1444,7 +1562,12 @@ void main() {
     HeartRouter.of(root(tester)).pushYourDevices(root(tester));
     await tester.pumpTimes();
     final row = find.byKey(AppKeys.deviceRow(tablet.id));
-    final title = find.descendant(of: row, matching: find.text(deviceName(l(tester), tablet.id)));
+    final title = find
+        .descendant(
+          of: row,
+          matching: find.textContaining(deviceName(l(tester), tablet.id), findRichText: true),
+        )
+        .first;
     final dates = find.descendant(of: row, matching: find.textContaining(l(tester).deviceAddedOn('')));
     final menu = find.byKey(AppKeys.deviceMenu(tablet.id));
     final compare = find.byKey(AppKeys.compareCodes(tablet.id));
@@ -1477,11 +1600,12 @@ void main() {
     expect(said, contains(deviceName(l(tester), tablet.id)));
     expect(l(tester).deviceNotApproved.allMatches(said), hasLength(1));
     expect(find.text(l(tester).deviceNotApproved), findsNothing);
-    // a full target, though the glyph is small
-    final target = tester.getSize(find.byKey(AppKeys.deviceApproval(tablet.id)));
-    expect(target.width, greaterThanOrEqualTo(48));
-    expect(target.height, greaterThanOrEqualTo(48));
-    await tester.tap(find.byKey(AppKeys.deviceApproval(tablet.id)));
+    // the row is its target, a full one where the glyph is small: a box of
+    // its own around the glyph set the name a line apart from its dates
+    final row = find.byKey(AppKeys.deviceRow(tablet.id));
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(find.byKey(AppKeys.deviceApproval(tablet.id))).height, lessThan(32));
+    await tester.tapAt(tester.getTopLeft(row) + const Offset(100, 10));
     await tester.pumpTimes();
     expect(find.text(l(tester).deviceNotApproved), findsOneWidget);
     // long enough to read: there four seconds on, gone after the fifth
@@ -1565,7 +1689,7 @@ void main() {
         await tester.pumpTimes();
         final row = find.byKey(AppKeys.deviceRow(tablet.id));
         final name = deviceName(l(tester), tablet.id);
-        final title = find.descendant(of: row, matching: find.text(name));
+        final title = find.descendant(of: row, matching: find.textContaining(name, findRichText: true)).first;
         final dates = find.descendant(
           of: row,
           matching: find.textContaining(day(tablet.createdAt.toLocal(), '$locale')),

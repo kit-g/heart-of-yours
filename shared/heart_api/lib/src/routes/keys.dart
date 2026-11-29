@@ -20,6 +20,7 @@ mixin _KeyRoutes on Requests {
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   }) async {
     final (json, _) = await post(
       Router.cryptoDevices,
@@ -30,6 +31,7 @@ mixin _KeyRoutes on Requests {
         'fallbackKey': fallbackKey,
         'signature': ?vouch?.signature,
         'vouchedBy': ?vouch?.vouchedBy,
+        'kind': ?kind?.value,
       },
     );
     return CryptoDevice.fromJson(json);

@@ -24,6 +24,7 @@ import 'package:heart/core/theme/tokens.dart';
 import 'package:heart/core/utils/anomalies.dart';
 import 'package:heart/core/utils/api_tokens.dart';
 import 'package:heart/core/utils/coaching.dart';
+import 'package:heart/core/utils/form_factor.dart';
 import 'package:heart/core/utils/library.dart';
 import 'package:heart/core/utils/roster.dart';
 import 'package:heart/core/utils/backfill.dart';
@@ -408,6 +409,7 @@ class HeartApp extends StatelessWidget {
             // account's hears nothing of them (keys only one who wrote notes
             // holds, so the entitlement adds nothing here)
             sharesNoteKeys: () => Preferences.of(context).isOn(.coachPeople),
+            kind: FormFactorWatch.thisDevice,
           ),
         ),
         // Coaching messages (#556): sealed on this device with its keys,

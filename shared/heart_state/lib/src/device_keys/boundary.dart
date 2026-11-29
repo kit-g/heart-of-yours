@@ -5,12 +5,15 @@ part of '../device_keys.dart';
 /// Defined here, like `RemotePushService`: the app's view of a few routes,
 /// which it adapts `Api` onto.
 abstract interface class RemoteKeyService {
+  /// [kind] is what the device says it is (#785). The server keeps it from
+  /// the publish that adds the device, and never changes it after.
   Future<CryptoDevice> publishCryptoDevice({
     required String id,
     required String identityKey,
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   });
 
   /// [userId]'s devices, or the account's own: then also the ones waiting

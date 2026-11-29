@@ -67,12 +67,20 @@ extension _OwnKeys on DeviceKeys {
     final device = await _local(run);
     if (device.published) return;
     final keys = run.sealbox.accountKeys(device.account);
+    // a name for a list: the app failing to tell it keeps no device out
+    DeviceKind? kind;
+    try {
+      kind = _kind?.call();
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
     try {
       await run.service.publishCryptoDevice(
         id: device.id,
         identityKey: keys.identityKey,
         signingKey: keys.signingKey,
         fallbackKey: device.fallbackKey,
+        kind: kind,
       );
     } catch (error) {
       if (error case ServerRefusal(code: 'device_removed')) {

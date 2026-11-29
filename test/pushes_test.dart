@@ -405,6 +405,7 @@ void main() {
           signingKey: anyNamed('signingKey'),
           fallbackKey: anyNamed('fallbackKey'),
           vouch: anyNamed('vouch'),
+          kind: anyNamed('kind'),
         ),
       ).thenAnswer(
         (invocation) async => CryptoDevice(

@@ -131,6 +131,12 @@ void main() {
       expect(implied, isEmpty);
       expect(weeklyGain(const Ladder(rungs: ['a', 'b'], top: 12, bottom: 8)), isNull);
     });
+
+    test('growing by effort grows a working weight, as a rep range does (heart-api#495)', () {
+      const byEffort = EffortThenWeight(step: 2.5, rir: [3, 2, 1, 0]);
+      expect(weeklyGain(byEffort), weeklyGain(const RangeThenWeight(step: 2.5)));
+      expect(growsWeightBase(byEffort), isTrue);
+    });
   });
 
   group('forecastOf', () {

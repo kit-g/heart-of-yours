@@ -871,6 +871,7 @@ class _GrowthRow extends StatelessWidget {
       AddWeight(:final step) => copy.ruleAddWeight(measure.format(step)),
       Ladder(:final top) => copy.ruleLadder(top),
       RangeThenWeight(:final step) => copy.ruleRangeThenWeight(measure.format(step)),
+      EffortThenWeight(:final step) => copy.ruleEffortThenWeight(measure.format(step)),
       Longer(:final step) => copy.ruleLonger(measure.format(step)),
       ShareOfMax(:final step) => copy.ruleShareOfMax(measure.format(step)),
       Stages(:final stages, :final step) => copy.ruleStages(
@@ -883,6 +884,7 @@ class _GrowthRow extends StatelessWidget {
     final misses = switch (rule) {
       AddWeight(:final miss) ||
       RangeThenWeight(:final miss) ||
+      EffortThenWeight(:final miss) ||
       ShareOfMax(:final miss) when miss.cut > 0 => copy.ruleMisses(miss.after, percent.format(miss.cut)),
       Stages(:final miss) when miss.cut > 0 => copy.ruleStagesCut(percent.format(miss.cut)),
       _ => null,

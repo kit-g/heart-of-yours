@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'package:heart_api/src/api.dart';
-import 'package:heart_models/heart_models.dart' show ServerRefusal;
+import 'package:heart_models/heart_models.dart' show DeviceKind, ServerRefusal;
 import 'package:mockito/mockito.dart';
 import 'package:test/test.dart';
 
@@ -52,6 +52,33 @@ void main() {
       });
       expect(device.id, _deviceId);
       expect(device.vouchedBy, isNull);
+    });
+
+    test('publishCryptoDevice says what kind the device is, and reads the kind it is listed with (#785)', () async {
+      respond(
+        client: client,
+        method: 'POST',
+        path: Router.cryptoDevices,
+        statusCode: 201,
+        body: {..._device, 'kind': 'android_tablet'},
+      );
+
+      final device = await api.publishCryptoDevice(
+        id: _deviceId,
+        identityKey: 'i',
+        signingKey: 's',
+        fallbackKey: 'f',
+        kind: .androidTablet,
+      );
+
+      expect(sentTo(Router.cryptoDevices).single, {
+        'id': _deviceId,
+        'identityKey': 'i',
+        'signingKey': 's',
+        'fallbackKey': 'f',
+        'kind': 'android_tablet',
+      });
+      expect(device.kind, DeviceKind.androidTablet);
     });
 
     test('publishCryptoDevice sends a vouch as its two halves', () async {

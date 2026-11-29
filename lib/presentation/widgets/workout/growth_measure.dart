@@ -61,6 +61,7 @@ class GrowthMeasure {
       NoGrowth() ||
       AddWeight() ||
       RangeThenWeight() ||
+      EffortThenWeight() ||
       ShareOfMax() ||
       Stages() ||
       Ladder() => GrowthMeasure(weight),
