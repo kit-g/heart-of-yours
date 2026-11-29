@@ -139,6 +139,7 @@ enum _Screen {
   restTimers,
   pushSettings,
   yourDevices,
+  yourDevicesPhone,
   features,
   recaps,
   recapsPhone,
@@ -1226,6 +1227,13 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.yourDevices, _Guideline.textContrastDark, null),
   (_Screen.yourDevices, _Guideline.androidTapTarget, null),
   (_Screen.yourDevices, _Guideline.iosTapTarget, null),
+  // the same page at a phone's width, where a row's button goes under its
+  // words: the rows above are held to the wide layout only
+  (_Screen.yourDevicesPhone, _Guideline.labeledTapTarget, null),
+  (_Screen.yourDevicesPhone, _Guideline.textContrastLight, null),
+  (_Screen.yourDevicesPhone, _Guideline.textContrastDark, null),
+  (_Screen.yourDevicesPhone, _Guideline.androidTapTarget, null),
+  (_Screen.yourDevicesPhone, _Guideline.iosTapTarget, null),
 
   // Features (lib/presentation/routes/settings/features.dart, #226): the
   // opt-in switches, the muscle map on so its options unfold under it.
@@ -1463,6 +1471,10 @@ void a11y({required int shard}) {
     tester.view.physicalSize = switch (screen) {
       // a screen whose layout is a phone's only on a phone's width (#687)
       _Screen.recapsPhone => const Size(390, 844),
+      // the narrowest phone, and not 390: there, in this sweep's fallback
+      // font, the page's logo stripe measures itself a hair (0.00006px) past
+      // its row
+      _Screen.yourDevicesPhone => const Size(360, 780),
       _ => const Size(1200, 2400),
     };
     tester.view.devicePixelRatio = 1.0;
@@ -1530,7 +1542,7 @@ void a11y({required int shard}) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-rpe': 'on'});
     }
     // a coaching switch on, so the push client runs (#567, #554)
-    if (screen == _Screen.pushSettings || screen == _Screen.yourDevices) {
+    if (screen == _Screen.pushSettings || screen == _Screen.yourDevices || screen == _Screen.yourDevicesPhone) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-yourCoach': 'on'});
     }
     // default rest (#174) on, so the page's kinds are held to it as well
@@ -2042,7 +2054,7 @@ void a11y({required int shard}) {
             ],
           ),
         );
-      case _Screen.yourDevices:
+      case _Screen.yourDevices || _Screen.yourDevicesPhone:
         when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single);
         when(api.getConnections()).thenAnswer((_) async => []);
         when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
@@ -2261,7 +2273,10 @@ void a11y({required int shard}) {
       hasLocalNotifications: false,
       // notes are there only where keys can be kept
       keyVault: switch (screen) {
-        _Screen.coachingNotes || _Screen.coachingFormerClient || _Screen.yourDevices => MemoryKeyVault(),
+        _Screen.coachingNotes ||
+        _Screen.coachingFormerClient ||
+        _Screen.yourDevices ||
+        _Screen.yourDevicesPhone => MemoryKeyVault(),
         _ => null,
       },
       // the dashboard animates indefinitely — settle would hang on it
@@ -2794,7 +2809,7 @@ void a11y({required int shard}) {
         await tester.pumpTimes();
         expect(find.byType(PushSettingsPage), findsOneWidget);
         expect(find.text('Messages'), findsOneWidget);
-      case _Screen.yourDevices:
+      case _Screen.yourDevices || _Screen.yourDevicesPhone:
         GoRouter.of(tester.element(find.byType(Navigator).first)).go('/profile/settings/devices');
         await tester.pumpTimes();
         expect(find.byType(YourDevicesPage), findsOneWidget);

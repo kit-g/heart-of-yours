@@ -2,6 +2,7 @@
 // student's for a coach.
 import 'dart:async';
 
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/utils/coaching.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
@@ -103,6 +104,17 @@ void main() {
 
       await tester.pumpWidget(const SizedBox());
     }
+  });
+
+  testWidgets("Save's label is the accent fill's own ink, not the page's", (tester) async {
+    // a theme's text style handed to the label carried the page's dark ink
+    // onto the accent: Save read as a slab with no word on it
+    await pump(tester);
+
+    final label = find.descendant(of: find.byKey(AppKeys.personNameSave), matching: find.text('Save'));
+    final colorScheme = Theme.of(tester.element(label)).colorScheme;
+    final drawn = tester.renderObject<RenderParagraph>(label).text.style!.color;
+    expect(drawn, colorScheme.onTertiaryContainer);
   });
 
   testWidgets('a save that lands under a page opened over the dialog leaves it usable, not stuck', (tester) async {

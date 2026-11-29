@@ -6,6 +6,7 @@ import 'dart:math' as math;
 
 import 'package:app_settings/app_settings.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:clock/clock.dart';
 import 'package:feedback/feedback.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
@@ -17,6 +18,7 @@ import 'package:heart/core/env/ongoing_workout.dart';
 import 'package:heart/core/env/watch.dart';
 import 'package:heart/core/theme/state.dart';
 import 'package:heart/core/theme/tokens.dart';
+import 'package:heart/core/utils/form_factor.dart' show FormFactorWatch;
 import 'package:heart/core/utils/headers.dart';
 import 'package:heart/core/utils/icons.dart';
 import 'package:heart/core/utils/image_picker.dart';

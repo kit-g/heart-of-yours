@@ -101,7 +101,7 @@ class _PersonNameFormState extends State<_PersonNameForm> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
     final l = L.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([_controller, _failed, _saving]),
@@ -164,7 +164,9 @@ class _PersonNameFormState extends State<_PersonNameForm> {
                   true => () => _save(_name),
                   false => null,
                 },
-                child: Center(child: Text(l.save, style: textTheme.bodyMedium)),
+                // no style of its own: its colour would be the page's ink, which the
+                // accent fill can't carry. The button gives its label the right one
+                child: Center(child: Text(l.save)),
               ),
             ],
           ),
