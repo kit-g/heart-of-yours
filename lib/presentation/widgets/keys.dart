@@ -354,6 +354,7 @@ abstract final class AppKeys {
   static const programCalendarRow = Key('Programs.calendar.row');
   static const programCalendarAllDay = Key('Programs.calendar.allDay');
   static const programCalendarSave = Key('Programs.calendar.save');
+  static const programCalendarOpenSettings = Key('Programs.calendar.openSettings');
   static const programCalendarRemove = Key('Programs.calendar.remove');
   static Key programCalendarChoice(String id) => Key('Programs.calendar.choice.$id');
 
