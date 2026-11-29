@@ -486,8 +486,8 @@ void main() {
       // the nearest fill over the heading: the tint, which comes and goes
       // with the fold
       Color fill() {
-        final header = find.ancestor(of: heading('target:chest'), matching: find.byType(ColoredBox)).first;
-        return tester.widget<ColoredBox>(header).color;
+        final header = find.ancestor(of: heading('target:chest'), matching: find.byType(DecoratedBox)).first;
+        return (tester.widget<DecoratedBox>(header).decoration as BoxDecoration).color!;
       }
 
       final surface = Theme.of(tester.element(heading('target:chest'))).colorScheme.surface;

@@ -32,6 +32,10 @@ class ExercisePicker extends StatelessWidget with HasHaptic<ExercisePicker> {
   /// where a new exercise could not answer, and the offer is left out.
   final void Function(String name)? onCreateExercise;
 
+  /// Whether the list stands clear of the page's edges, centred on a wide
+  /// page: its rows and headings are rounded then ([ExerciseItem.rounded]).
+  final bool rounded;
+
   new({
     super.key,
     required this.exercises,
@@ -45,6 +49,7 @@ class ExercisePicker extends StatelessWidget with HasHaptic<ExercisePicker> {
     this.refuses,
     this.suggested = const [],
     this.onCreateExercise,
+    this.rounded = false,
   });
 
   @override
@@ -363,6 +368,7 @@ class ExercisePicker extends StatelessWidget with HasHaptic<ExercisePicker> {
                       selected: this.exercises.hasSelected(exercise),
                       highlighted: exercise.id == highlightedName,
                       refusal: refuses?.call(exercise),
+                      rounded: rounded,
                     );
                   },
                   separatorBuilder: (_, _) {
@@ -405,6 +411,7 @@ class ExercisePicker extends StatelessWidget with HasHaptic<ExercisePicker> {
                                 open: open.contains(group.id),
                                 picture: pictures[group],
                                 backgroundColor: backgroundColor,
+                                rounded: rounded,
                                 list: list(members),
                               ),
                           ],

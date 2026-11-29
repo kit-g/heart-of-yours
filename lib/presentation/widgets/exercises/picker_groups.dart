@@ -77,6 +77,10 @@ class _ExerciseGroupSliver extends StatefulWidget {
   /// Whose thumbnail the heading wears (#711): [representativeOf] the group.
   final Exercise? picture;
   final Color? backgroundColor;
+
+  /// Whether the heading stands clear of the page's edges
+  /// ([ExerciseItem.rounded]).
+  final bool rounded;
   final Widget list;
 
   const new({
@@ -86,6 +90,7 @@ class _ExerciseGroupSliver extends StatefulWidget {
     required this.open,
     this.picture,
     this.backgroundColor,
+    this.rounded = false,
     required this.list,
   });
 
@@ -180,10 +185,13 @@ class _ExerciseGroupSliverState extends State<_ExerciseGroupSliver> with SingleT
               animation: _eased,
               // blended rather than translucent: rows scroll under a pinned
               // heading, and must not show through it
-              builder: (context, child) => ColoredBox(
-                color: Color.alphaBlend(
-                  colorScheme.primary.withValues(alpha: _ExerciseGroupSliver._tint * _eased.value),
-                  fill,
+              builder: (context, child) => DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color.alphaBlend(
+                    colorScheme.primary.withValues(alpha: _ExerciseGroupSliver._tint * _eased.value),
+                    fill,
+                  ),
+                  borderRadius: widget.rounded ? ExerciseItem.corners : null,
                 ),
                 child: child,
               ),
@@ -192,6 +200,7 @@ class _ExerciseGroupSliverState extends State<_ExerciseGroupSliver> with SingleT
                 count: widget.count,
                 open: widget.open,
                 picture: widget.picture,
+                rounded: widget.rounded,
               ),
             ),
           ),
@@ -213,8 +222,9 @@ class _GroupHeading extends StatelessWidget {
   final int count;
   final bool open;
   final Exercise? picture;
+  final bool rounded;
 
-  const new({required this.group, required this.count, required this.open, this.picture});
+  const new({required this.group, required this.count, required this.open, this.picture, this.rounded = false});
 
   @override
   Widget build(BuildContext context) {
@@ -248,6 +258,7 @@ class _GroupHeading extends StatelessWidget {
         type: .transparency,
         child: InkWell(
           onTap: toggle,
+          borderRadius: rounded ? ExerciseItem.corners : null,
           child: Padding(
             padding: const .symmetric(horizontal: 16),
             child: Row(
