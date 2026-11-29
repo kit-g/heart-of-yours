@@ -29,7 +29,7 @@ import 'package:heart/presentation/widgets/responsive/metrics.dart';
 import 'package:heart/presentation/widgets/responsive/responsive_builder.dart';
 import 'package:heart/presentation/widgets/setting_picker.dart';
 import 'package:heart/presentation/widgets/tab_frame.dart';
-import 'package:heart/presentation/widgets/template_choice.dart';
+import 'package:heart/presentation/widgets/template_card.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:heart_models/heart_models.dart';
