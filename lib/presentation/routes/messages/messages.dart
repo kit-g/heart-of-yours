@@ -748,20 +748,40 @@ class _Bubble extends StatelessWidget {
     };
     // on the writer's side a run reads as one: the corners that meet a
     // neighbour of the same run are tight, and the run's first and last are
-    // round where nothing follows. Under what it is about, the corner the
-    // tab sits on is square: the two are one piece
+    // round where nothing follows. What it is about sits inside, so the
+    // bubble keeps its shape
     const round = Radius.circular(18);
     const tight = Radius.circular(6);
-    final top = switch ((message.subject, place.firstOfRun)) {
-      (MessageSubject(), _) => Radius.zero,
-      (null, true) => round,
-      (null, false) => tight,
-    };
+    final top = place.firstOfRun ? round : tight;
     final bottom = place.lastOfRun ? round : tight;
     final radius = switch (mine) {
       true => BorderRadius.only(topLeft: round, bottomLeft: round, topRight: top, bottomRight: bottom),
       false => BorderRadius.only(topRight: round, bottomRight: round, topLeft: top, bottomLeft: bottom),
     };
+    final content = MessageText(
+      text: text,
+      style: style,
+      linkStyle: style.copyWith(color: link, decoration: .underline, decorationColor: link),
+      time: time,
+      // tight: the time is a quiet stamp, never a second line of words
+      timeStyle:
+          textTheme.labelSmall?.copyWith(
+            color: quiet,
+            fontSize: 11,
+            letterSpacing: 0,
+            height: 1,
+            fontFeatures: const [.tabularFigures()],
+          ) ??
+          TextStyle(color: quiet, fontSize: 11),
+      status: status,
+      leading: leading,
+      onLink: switch (message.opened) {
+        Opened() => _open,
+        _ => null,
+      },
+      linkAction: l.messagesOpenLink,
+      semanticsLabel: [text, time, ?said].join(', '),
+    );
     return Padding(
       key: AppKeys.message(message.id),
       padding: .only(
@@ -776,9 +796,6 @@ class _Bubble extends StatelessWidget {
           false => .start,
         },
         children: [
-          // what it's about, above it: a workout or one set, opened from here
-          if (message.subject case final MessageSubject subject)
-            _SubjectLine(subject: subject, connectionId: connectionId, mine: mine, onOpenWorkout: onOpenWorkout),
           LayoutBuilder(
             builder: (context, constraints) => ConstrainedBox(
               // a bubble a hand can follow: never across the whole pane
@@ -790,33 +807,28 @@ class _Bubble extends StatelessWidget {
                 },
                 child: DecoratedBox(
                   decoration: BoxDecoration(color: background, borderRadius: radius),
-                  child: Padding(
-                    padding: const .fromLTRB(14, 8, 12, 7),
-                    child: MessageText(
-                      text: text,
-                      style: style,
-                      linkStyle: style.copyWith(color: link, decoration: .underline, decorationColor: link),
-                      time: time,
-                      // tight: the time is a quiet stamp, never a second line of words
-                      timeStyle:
-                          textTheme.labelSmall?.copyWith(
-                            color: quiet,
-                            fontSize: 11,
-                            letterSpacing: 0,
-                            height: 1,
-                            fontFeatures: const [.tabularFigures()],
-                          ) ??
-                          TextStyle(color: quiet, fontSize: 11),
-                      status: status,
-                      leading: leading,
-                      onLink: switch (message.opened) {
-                        Opened() => _open,
-                        _ => null,
-                      },
-                      linkAction: l.messagesOpenLink,
-                      semanticsLabel: [text, time, ?said].join(', '),
+                  child: switch (message.subject) {
+                    // what it's about, quoted at the top of the bubble: a
+                    // workout or one set, opened from there. The bubble is as
+                    // wide as the wider of the two
+                    final MessageSubject subject => IntrinsicWidth(
+                      child: Column(
+                        mainAxisSize: .min,
+                        crossAxisAlignment: .stretch,
+                        children: [
+                          _SubjectLine(
+                            subject: subject,
+                            connectionId: connectionId,
+                            foreground: quiet,
+                            accent: link,
+                            onOpenWorkout: onOpenWorkout,
+                          ),
+                          Padding(padding: const .fromLTRB(14, 0, 12, 7), child: content),
+                        ],
+                      ),
                     ),
-                  ),
+                    null => Padding(padding: const .fromLTRB(14, 8, 12, 7), child: content),
+                  },
                 ),
               ),
             ),
@@ -963,22 +975,32 @@ class _Composer extends StatelessWidget {
 /// absent where there's nowhere to open it.
 typedef WorkoutOpeners = ({ValueChanged<String>? client, ValueChanged<String>? own});
 
-/// What a message is about, above it: tapped, the workout opens, where it
-/// is one this device holds and there's somewhere to open it.
+/// What a message is about, quoted at the top of its bubble: tapped, the
+/// workout opens, where it is one this device holds and there's somewhere to
+/// open it.
 class _SubjectLine extends StatelessWidget {
   final MessageSubject subject;
   final String connectionId;
 
-  /// Whose message it heads: the tab sits on that side's edge.
-  final bool mine;
+  /// The bubble's quiet ink, which the quote is written and tinted in.
+  final Color foreground;
+
+  /// The bar down its leading edge: the bubble's own accent.
+  final Color accent;
   final WorkoutOpeners? onOpenWorkout;
 
-  const new({required this.subject, required this.connectionId, required this.mine, this.onOpenWorkout});
+  const new({
+    required this.subject,
+    required this.connectionId,
+    required this.foreground,
+    required this.accent,
+    this.onOpenWorkout,
+  });
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final textTheme = Theme.of(context).textTheme;
     final place = _placeOf(context, subject, connectionId);
     final words = l.messagesAbout(_subjectLabel(context, subject, place));
     // a client's opens as the coach reads it, one's own as History does
@@ -987,60 +1009,52 @@ class _SubjectLine extends StatelessWidget {
       ((:final workout, own: true, exercise: _, set: _), (own: final open?, client: _)) => () => open(workout.id),
       _ => null,
     };
-    final style = textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant);
-    // a folder's tab on the bubble it belongs to: a light box flush on the
-    // bubble's top, on its writer's edge, square where the two meet. It may
-    // be wider than a short message, so its other bottom corner is round
-    const corner = Radius.circular(10);
-    final tab = DecoratedBox(
-      decoration: BoxDecoration(
-        // the design system's light fill: surfaceContainerHigh is the page
-        color: colorScheme.surfaceContainerHighest,
-        borderRadius: switch (mine) {
-          true => const .only(topLeft: corner, topRight: corner, bottomLeft: corner),
-          false => const .only(topLeft: corner, topRight: corner, bottomRight: corner),
-        },
-      ),
-      child: Padding(
-        padding: const .fromLTRB(10, 5, 10, 5),
-        child: Row(
-          mainAxisSize: .min,
-          spacing: 6,
-          children: [
-            Icon(_subjectIcon(subject), size: 16, color: colorScheme.onSurfaceVariant),
-            Flexible(
-              child: Text(words, style: style, maxLines: 1, overflow: .ellipsis),
+    // a quote, as a reply wears one: a tint of the bubble's own ink with a
+    // bar down its leading edge. Inside the bubble, so the two are one shape
+    // whichever side wrote it, and never a second grey box on a grey one
+    final quote = Padding(
+      padding: const .fromLTRB(8, 8, 8, 8),
+      child: ClipRRect(
+        borderRadius: const .all(.circular(8)),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: foreground.withValues(alpha: .14),
+            border: BorderDirectional(start: BorderSide(color: accent, width: 3)),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 32),
+            child: Padding(
+              padding: const .symmetric(horizontal: 8),
+              child: Row(
+                spacing: 6,
+                children: [
+                  Icon(_subjectIcon(subject), size: 16, color: foreground),
+                  Flexible(
+                    child: Text(
+                      words,
+                      style: textTheme.labelMedium?.copyWith(color: foreground),
+                      maxLines: 1,
+                      overflow: .ellipsis,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ],
+          ),
         ),
       ),
     );
     return switch (open) {
-      // the tab is drawn its own height and answers taps over a full
-      // target, the band above it taking the tap too
+      // with the space around it, the quote answers taps over a full target
       final VoidCallback open => Semantics(
         key: AppKeys.messageSubject,
         button: true,
         label: words,
         excludeSemantics: true,
         onTap: open,
-        child: GestureDetector(
-          behavior: .opaque,
-          onTap: open,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: kMinInteractiveDimension, minWidth: kMinInteractiveDimension),
-            child: Align(
-              alignment: switch (mine) {
-                true => .bottomRight,
-                false => .bottomLeft,
-              },
-              widthFactor: 1,
-              child: tab,
-            ),
-          ),
-        ),
+        child: GestureDetector(behavior: .opaque, onTap: open, child: quote),
       ),
-      null => KeyedSubtree(key: AppKeys.messageSubject, child: tab),
+      null => KeyedSubtree(key: AppKeys.messageSubject, child: quote),
     };
   }
 }

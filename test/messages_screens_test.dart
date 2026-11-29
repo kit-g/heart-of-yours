@@ -93,6 +93,19 @@ void main() {
     expect(find.text('About a set'), findsOneWidget);
     expect(find.text('About a workout'), findsOneWidget);
     expect(find.byKey(AppKeys.messageSubject), findsNWidgets(2), reason: "a kind this build doesn't know shows none");
+    // quoted inside its bubble, which keeps its round corners: one shape,
+    // not a tab on top of another box
+    for (final id in ['i1', 'i2']) {
+      final bubble = find.descendant(
+        of: find.byKey(AppKeys.message(id)),
+        matching: find.ancestor(of: find.byType(MessageText), matching: find.byType(DecoratedBox)),
+      );
+      expect(find.descendant(of: bubble.first, matching: find.byKey(AppKeys.messageSubject)), findsOneWidget);
+      final radius = (tester.widget<DecoratedBox>(bubble.first).decoration as BoxDecoration).borderRadius!.resolve(
+        .ltr,
+      );
+      expect([radius.topLeft, radius.topRight], everyElement(isNot(Radius.zero)));
+    }
     expect(
       find.descendant(of: find.byKey(AppKeys.messageSubject), matching: find.byType(QuietButton), matchRoot: true),
       findsNothing,
