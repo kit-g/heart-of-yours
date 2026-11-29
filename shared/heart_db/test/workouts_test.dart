@@ -810,6 +810,16 @@ void main() {
   group(
     'storeWorkoutHistory',
     () {
+      // the store already holds the exercise these workouts name; one it does
+      // not hold is learned_exercises_test's, against a real database
+      setUp(() {
+        when(txn.rawQuery(argThat(startsWith('SELECT id FROM exercises')), any)).thenAnswer(
+          (_) async => [
+            {'id': 'id-push-up'},
+          ],
+        );
+      });
+
       test(
         'stores full workout history with exercises and sets',
         () async {

@@ -101,7 +101,7 @@ class _WorkoutReviewPageState extends State<WorkoutReviewPage> {
                   AsyncSnapshot(hasError: true) => _Empty(
                     icon: Icons.cloud_off_rounded,
                     title: l.coachingReviewFailed,
-                    action: OutlinedButton(
+                    action: QuietButton(
                       onPressed: () {
                         _review = _read();
                         _attempt.value++;

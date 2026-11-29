@@ -47,6 +47,30 @@ class RemoteExerciseRenames implements RemoteExerciseRenameService {
 
   @override
   Future<Exercise> renameExercise(Exercise exercise) => _api.renameExercise(exercise);
+
+  @override
+  bool isNameTaken(Object error) => error is ExerciseNameTaken;
+}
+
+/// The mirror's mark on an own exercise whose edit the account has not had
+/// (#616), as the notifier asks for it.
+class PendingExerciseEdits implements PendingExerciseEditService {
+  final LocalDatabase _db;
+
+  const new(this._db);
+
+  @override
+  Future<Map<String, PendingExerciseEdit>> read(String userId) async {
+    return {
+      for (final MapEntry(key: id, value: renamed) in (await _db.getPendingExerciseEdits(userId)).entries)
+        id: renamed ? .renamed : .named,
+    };
+  }
+
+  @override
+  Future<void> mark(String exerciseId, String userId, PendingExerciseEdit? edit) {
+    return _db.setExerciseEditPending(exerciseId, userId, pending: edit != null, renamed: edit == .renamed);
+  }
 }
 
 /// Local pins and their account copy share the same adapter during replay.

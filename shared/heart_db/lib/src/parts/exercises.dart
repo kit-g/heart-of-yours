@@ -7,6 +7,10 @@ String? _encoded(Map<String, dynamic>? json) {
   };
 }
 
+// `exercises.pending_edit`: nothing owed, an edit, an edit that renamed
+const _editPending = 1;
+const _renamePending = 2;
+
 mixin _Exercises on _LocalDatabase
     implements ExerciseService, ExerciseHistoryService, ExercisesMetricsService, PreviousExerciseService {
   @override
@@ -15,7 +19,9 @@ mixin _Exercises on _LocalDatabase
       (txn) async {
         final rows = await txn.query(
           'exercises',
-          where: 'user_id IS NULL OR user_id = ?',
+          // one only learned from what named it is no part of the catalog
+          // yet (#776)
+          where: '(user_id IS NULL OR user_id = ?) AND learned = 0',
           whereArgs: [userId],
         );
 
@@ -114,50 +120,7 @@ mixin _Exercises on _LocalDatabase
       (txn) async {
         final batch = txn.batch();
         for (final each in exercises) {
-          var row = {
-            for (final MapEntry(:key, :value) in each.toMap().entries) key.toSnake(): value,
-          };
-          // unconditional for the same reason as the blobs below — and it has
-          // to clear as well as set: an exercise promoted from someone's
-          // custom into the shared catalog must shed its old owner on the
-          // conflict-update, or the row lands on own = 0 with a stale
-          // user_id and trips CHECK (own = 1 OR user_id IS NULL).
-          row['user_id'] = switch (each.isMine) {
-            true => userId,
-            false => null,
-          };
-          row['muscles'] = jsonEncode(each.muscles.toMap());
-          // both blobs are omitted by `toMap()` when empty, so set them
-          // unconditionally — the row is built generically from its keys, and a
-          // missing one would leave the column untouched on conflict-update.
-          row['movement'] = jsonEncode(each.movement.toMap());
-          row['health'] = jsonEncode(each.health.toMap());
-          // unconditional for a sharper reason than the blobs: `toMap()` omits
-          // the key when null, and null is a meaning, not an absence — a row
-          // demoted from reviewed copy to machine copy (or to none, when it
-          // goes library → custom) must not keep a stale flag on the
-          // conflict-update.
-          row['validated'] = switch (each.validated) {
-            true => 1,
-            false => 0,
-            null => null,
-          };
-          // same trap for the slug: absent on a custom, and a row promoted
-          // into someone's customs must shed it rather than keep a stale one
-          row['key'] = each.key;
-          // and for instructions, which an own exercise's edit can clear
-          // (#621): absent, the conflict-update kept the old text
-          row['instructions'] = each.instructions;
-          // a list is no column value, and an empty one must clear the old
-          row['aliases'] = each.aliases.isNotEmpty ? jsonEncode([...each.aliases]) : null;
-          // the unit preference is per-user (exercise_details), not a column on
-          // the shared catalog row — see setExerciseUnit / getExerciseUnits.
-          row.remove('unit_system');
-
-          // The row is built from every key the model emits, so a field added
-          // in heart_models arrives here with no column behind it — see
-          // [_fitToSchema]. This is the write that made that fatal.
-          row = await _fitToSchema(txn, _exercises, row);
+          final row = await _exerciseRow(txn, each, userId);
 
           final columns = row.keys.join(', ');
           final placeholders = List.filled(row.length, '?').join(', ');
@@ -269,6 +232,40 @@ mixin _Exercises on _LocalDatabase
         await txn.insert(_exerciseDetails, {'exercise_id': exerciseId, 'user_id': userId, 'note': note});
       }
     });
+  }
+
+  /// [userId]'s own exercises whose edit the account has not had (#616), by
+  /// id, each with whether the edit renamed it.
+  Future<Map<String, bool>> getPendingExerciseEdits(String userId) async {
+    final rows = await _db.query(
+      _exercises,
+      columns: ['id', 'pending_edit'],
+      where: 'user_id = ? AND pending_edit > 0',
+      whereArgs: [userId],
+    );
+    return {for (final row in rows) row['id'] as String: row['pending_edit'] == _renamePending};
+  }
+
+  /// Marks [userId]'s own exercise as holding an edit the account has not
+  /// had, one that [renamed] it or not, or as sent.
+  Future<void> setExerciseEditPending(
+    String exerciseId,
+    String userId, {
+    required bool pending,
+    bool renamed = false,
+  }) async {
+    await _db.update(
+      _exercises,
+      {
+        'pending_edit': switch ((pending, renamed)) {
+          (false, _) => 0,
+          (true, false) => _editPending,
+          (true, true) => _renamePending,
+        },
+      },
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [exerciseId, userId],
+    );
   }
 
   @override
@@ -504,4 +501,99 @@ mixin _Exercises on _LocalDatabase
 /// the app shows what an assistant reports.
 Map? _foldRecords(Category category, List<Map<String, dynamic>> rows) {
   return _readable(rows, RecordSet.fromRow, what: 'record set').toPersonalRecords(category);
+}
+
+/// Exercise rows, for every part that writes one: the catalog's own store and
+/// the stores of what names an exercise.
+extension _ExerciseRows on _LocalDatabase {
+  /// The row [each] is stored as, for the account [userId].
+  Future<Map<String, Object?>> _exerciseRow(DatabaseExecutor txn, Exercise each, String? userId) async {
+    var row = <String, Object?>{
+      for (final MapEntry(:key, :value) in each.toMap().entries) key.toSnake(): value,
+    };
+    // unconditional for the same reason as the blobs below — and it has
+    // to clear as well as set: an exercise promoted from someone's
+    // custom into the shared catalog must shed its old owner on the
+    // conflict-update, or the row lands on own = 0 with a stale
+    // user_id and trips CHECK (own = 1 OR user_id IS NULL).
+    row['user_id'] = switch (each.isMine) {
+      true => userId,
+      false => null,
+    };
+    row['muscles'] = jsonEncode(each.muscles.toMap());
+    // both blobs are omitted by `toMap()` when empty, so set them
+    // unconditionally — the row is built generically from its keys, and a
+    // missing one would leave the column untouched on conflict-update.
+    row['movement'] = jsonEncode(each.movement.toMap());
+    row['health'] = jsonEncode(each.health.toMap());
+    // unconditional for a sharper reason than the blobs: `toMap()` omits
+    // the key when null, and null is a meaning, not an absence — a row
+    // demoted from reviewed copy to machine copy (or to none, when it
+    // goes library → custom) must not keep a stale flag on the
+    // conflict-update.
+    row['validated'] = switch (each.validated) {
+      true => 1,
+      false => 0,
+      null => null,
+    };
+    // same trap for the slug: absent on a custom, and a row promoted
+    // into someone's customs must shed it rather than keep a stale one
+    row['key'] = each.key;
+    // and for instructions, which an own exercise's edit can clear
+    // (#621): absent, the conflict-update kept the old text
+    row['instructions'] = each.instructions;
+    // a list is no column value, and an empty one must clear the old
+    row['aliases'] = each.aliases.isNotEmpty ? jsonEncode([...each.aliases]) : null;
+    // the unit preference is per-user (exercise_details), not a column on
+    // the shared catalog row — see setExerciseUnit / getExerciseUnits.
+    row.remove('unit_system');
+    // a read of the catalog or of the account's own is the exercise itself:
+    // on the conflict-update it takes over a row that was only learned (#776)
+    row['learned'] = 0;
+
+    // The row is built from every key the model emits, so a field added
+    // in heart_models arrives here with no column behind it — see
+    // [_fitToSchema]. This is the write that made that fatal.
+    return _fitToSchema(txn, _exercises, row);
+  }
+
+  /// Stores the exercises [named] by something from the server that this
+  /// store holds no row for, as the little the payload says of them.
+  ///
+  /// A workout's or a template's exercise row points at its exercise, and the
+  /// database refuses one that points at nothing: the whole write fails, and
+  /// with it every other workout of the page (#776). The device can be behind
+  /// the server here in ordinary ways. An own exercise made on another device,
+  /// or copied in from a coach's with a program or a logged session, is read
+  /// only when the app starts, while history and programs are read again on
+  /// every return to it.
+  ///
+  /// The payload gives a name, a category and a target, and not whose the
+  /// exercise is. So the row is marked `learned` and belongs to nobody: it
+  /// lets the workout be stored and read back with its exercise named, and
+  /// [getExercises] leaves it out, so it is in no library and no picker, and
+  /// still counts as one the device has no copy of. The catalog's read, or
+  /// the account's own, is what makes it an exercise, over this row.
+  ///
+  /// Only what is missing is written, never over a row already held.
+  Future<void> _learnExercises(DatabaseExecutor txn, Iterable<Exercise> named) async {
+    final byId = {for (final each in named) each.id: each};
+    if (byId.isEmpty) return;
+
+    // one statement: a page names tens of exercises, and all the exercises
+    // there are stay far under SQLite's limit on a statement's variables
+    final rows = await txn.rawQuery(sql.heldExercises(byId.length), [...byId.keys]);
+    final held = {for (final row in rows) row['id']};
+
+    for (final MapEntry(key: id, value: exercise) in byId.entries) {
+      if (held.contains(id)) continue;
+      final row = await _exerciseRow(txn, exercise, null);
+      await txn.insert(
+        _exercises,
+        // nobody's until a read says whose: `own` with no owner is refused
+        {...row, 'own': 0, 'user_id': null, 'learned': 1},
+        conflictAlgorithm: .ignore,
+      );
+    }
+  }
 }

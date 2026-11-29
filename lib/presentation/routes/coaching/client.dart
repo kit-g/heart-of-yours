@@ -241,7 +241,7 @@ class _ClientViewState extends State<_ClientView> {
         .failed => _Empty(
           icon: Icons.cloud_off_rounded,
           title: l.coachingRosterFailed,
-          action: OutlinedButton(onPressed: _load, child: Text(l.retry)),
+          action: QuietButton(onPressed: _load, child: Text(l.retry)),
         ),
         .loaded => _Empty(icon: Icons.person_off_outlined, title: l.coachingClientGone),
       };
@@ -379,7 +379,7 @@ class _ClientViewState extends State<_ClientView> {
                 _Empty(
                   icon: Icons.cloud_off_rounded,
                   title: l.coachingClientRecordFailed,
-                  action: OutlinedButton(onPressed: () => roster.loadRecord(id), child: Text(l.retry)),
+                  action: QuietButton(onPressed: () => roster.loadRecord(id), child: Text(l.retry)),
                 ),
               ],
               (_, []) => [

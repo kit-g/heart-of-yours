@@ -148,6 +148,7 @@ class HeartApp extends StatelessWidget {
               catalogService: LocalCatalog(db),
               preferenceService: RemoteExercisePreferences(api),
               renameService: RemoteExerciseRenames(api),
+              pendingService: PendingExerciseEdits(db),
               noteService: ExerciseNotes(db, api),
               moveService: ExerciseMoves(db, api),
               remote: RemoteAccess.of(context),
@@ -165,12 +166,21 @@ class HeartApp extends StatelessWidget {
             // catalog instead, in the user's language (#612)
             api
               ..exerciseOnDevice = ((id) => switch (exercises.lookup(id)) {
-                final exercise? => (name: exercise.name, own: exercise.isMine),
+                // an own exercise's name is the server's to give, unless the
+                // device holds a rename the server has not had yet (#616)
+                final exercise? => (name: exercise.name, own: exercise.isMine && !exercises.isRenamePending(id)),
                 null => null,
               })
-              // before the catalog is in, every exercise is a miss
-              ..onUnnamedExercises = (unnamed, of) {
-                if (exercises.isInitialized) reportUnnamedExercises(unnamed, of);
+              // before the catalog is in, every exercise is a miss. After,
+              // a miss is most often an own exercise that came to be since
+              // start-up, on another device or from a coach: the own list is
+              // read again, and only what it did not bring is a gap between
+              // the catalog and the server worth a report (#776)
+              ..onUnnamedExercises = (unnamed, of) async {
+                if (!exercises.isInitialized) return;
+                await exercises.catchUpOwn();
+                final still = unnamed.where((id) => exercises.lookup(id) == null).length;
+                if (still > 0 && exercises.isInitialized) reportUnnamedExercises(still, of);
               };
             return exercises;
           },
@@ -248,6 +258,16 @@ class HeartApp extends StatelessWidget {
             );
             // which sessions are a coach's copy's, written from a revision
             templates.shared = programs;
+            // an own exercise a sync left under another name (#616): the
+            // templates and the workouts holding a copy read it again. Here
+            // because this is the first place that sees all three.
+            final workouts = Workouts.of(context);
+            Exercises.of(context).onOwnRenamed = (renamed) {
+              templates.reread();
+              for (final id in renamed) {
+                workouts.reread(id, active: true);
+              }
+            };
             return programs;
           },
         ),
@@ -790,6 +810,8 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     final exercises = Exercises.of(context)..onLocaleChanged(languageTag());
     // and a library start-up went on without (#723)
     if (exercises.libraryUnavailable) exercises.retryLibrary();
+    // an own exercise edited with the server out of reach (#616)
+    if (exercises.hasPendingEdits) exercises.sendPendingEdits();
   }
 
   /// Localized backend content (the exercise catalog) is served per request

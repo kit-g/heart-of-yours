@@ -11,7 +11,6 @@ import 'package:heart_state/heart_state.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
 
 import 'mocks.mocks.dart';
 
@@ -45,7 +44,6 @@ void main() {
   setUpAll(() {
     // a tick from the watch schedules the rest notification, as a tick on the
     // phone does; no plugin registrant runs under `flutter test`
-    tz.initializeTimeZones();
     FlutterLocalNotificationsPlatform.instance = AndroidFlutterLocalNotificationsPlugin();
   });
 

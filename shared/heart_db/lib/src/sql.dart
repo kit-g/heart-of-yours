@@ -36,6 +36,11 @@ String leaveOutDiscarded(String alias) {
   )""";
 }
 
+/// Which of [count] exercises, by id, the store holds a row for.
+String heldExercises(int count) {
+  return 'SELECT id FROM exercises WHERE id IN (${List.filled(count, '?').join(', ')})';
+}
+
 /// The session in progress *on this device*.
 ///
 /// `synced = 0` is what makes it this device's: the app never posts an
