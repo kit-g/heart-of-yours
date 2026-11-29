@@ -45,38 +45,56 @@ class _RecordsState extends State<_Records> {
     super.dispose();
   }
 
+  /// Counts the reads, so one overtaken by a later read is dropped.
+  int _reads = 0;
+
   Future<void> _refetch() async {
     final userId = Exercises.of(context).userId;
+    final read = ++_reads;
     try {
-      final records = await widget.recordsLookup(widget.exercise);
-      // nothing all-time, nothing this year either
-      final year = switch (records) {
-        null => null,
-        Map() => await _thisYear(userId),
-      };
-      if (!mounted) return;
-      _query.value = (error: null, records: records, year: year);
-    } catch (error) {
-      if (!mounted) return;
+      // asked for together, so the store answers both before any write queued
+      // behind them: a year's best read after a set was ticked would stand
+      // above an all-time record read before it
+      final (records, year) = await (widget.recordsLookup(widget.exercise), _thisYear(userId)).wait;
+      if (!mounted || read != _reads) return;
+      _query.value = (
+        error: null,
+        records: records,
+        // nothing all-time, nothing this year either
+        year: switch (records) {
+          null => null,
+          Map() => year,
+        },
+      );
+    } on ParallelWaitError<(Map?, _Year?), (AsyncError?, AsyncError?)> catch (failed) {
+      final (error, _) = failed.errors;
+      if (error != null) unawaited(reportToSentry(error.error, stacktrace: error.stackTrace));
+      if (!mounted || read != _reads) return;
       // a failed refresh keeps what the user is reading; only a failed first
       // load has nothing better to show than the error state
       if (_query.value?.records == null) {
-        _query.value = (error: error, records: null, year: null);
+        _query.value = (error: error?.error ?? failed, records: null, year: null);
       }
     }
   }
 
-  /// The year's bests (#550), or null: none provided, nobody signed in, or
-  /// the exercise not done since January.
+  /// The year's bests (#550), or null: none provided, nobody signed in, the
+  /// exercise not done since January, or the read failed. The year is an
+  /// addition: its failure is reported and leaves the all-time records up.
   Future<_Year?> _thisYear(String? userId) async {
     final yearly = _yearly;
     if (yearly == null || userId == null) return null;
 
     final year = yearly.year;
-    return switch (await yearly.of(widget.exercise, userId: userId, year: year)) {
-      Map records => (year: year, records: records),
-      null => null,
-    };
+    try {
+      return switch (await yearly.of(widget.exercise, userId: userId, year: year)) {
+        Map records => (year: year, records: records),
+        null => null,
+      };
+    } catch (error, stack) {
+      unawaited(reportToSentry(error, stacktrace: stack));
+      return null;
+    }
   }
 
   @override
@@ -314,7 +332,7 @@ class _Content extends StatelessWidget {
     final bests = [
       for (final headline in headlines)
         if (year?.records[headline.key] case Map record)
-          (headline: headline, record: record, standing: _standing(headline.key, record)),
+          (headline: headline, record: record, standing: _standing(headline, record)),
     ];
     if (bests.every((best) => best.standing)) return const [];
 
@@ -327,22 +345,19 @@ class _Content extends StatelessWidget {
             headline,
             record,
             formats,
-            more: switch (standing) {
-              true => l.allTimeRecord,
-              false => null,
-            },
+            more: standing ? l.allTimeRecord : null,
           ),
           onTap: () => onTapWorkout(record['workoutId'] as String),
         ),
     ];
   }
 
-  /// Whether the year's best is the all-time record itself. The fold credits
-  /// a record to the first workout to reach it, so the same workout holding
-  /// both means one set.
-  bool _standing(String key, Map best) {
-    return switch (records[key]) {
-      Map record => record['workoutId'] == best['workoutId'],
+  /// Whether the year's best is the all-time record: the same set (the fold
+  /// credits a record to the first workout to reach it), or one that reads
+  /// the same, a record matched again this year.
+  bool _standing(_Headline headline, Map best) {
+    return switch (records[headline.key]) {
+      Map record => record['workoutId'] == best['workoutId'] || headline.value(record) == headline.value(best),
       _ => false,
     };
   }
