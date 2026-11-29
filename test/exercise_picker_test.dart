@@ -3,6 +3,7 @@ import 'package:heart/core/utils/scrolls.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/exercises/exercises.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/sliver_reveal.dart';
 import 'package:heart/presentation/widgets/removable_chip.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
@@ -14,6 +15,9 @@ import 'mocks.mocks.dart';
 
 /// The picker shows what was done last before any typing, and ranks what a
 /// query finds by match first and recency second (#135).
+/// Past a group's fold or unfold, which is shown since the reveal.
+const _fold = Duration(milliseconds: 300);
+
 void main() {
   Exercise lift(
     String name,
@@ -258,12 +262,14 @@ void main() {
 
       await tester.tap(heading('target:chest'));
       await tester.pump();
+      await tester.pump(_fold);
 
       expect(names(tester), [barbell.name, dumbbell.name, incline.name]);
       expect(preferences.openPickerGroups.value, {'target:chest'});
 
       await tester.tap(heading('target:chest'));
       await tester.pump();
+      await tester.pump(_fold);
       expect(names(tester), isEmpty);
     });
 
@@ -477,9 +483,11 @@ void main() {
         ..togglePickerGroup('target:chest');
       await pump(tester, showsRecent: false);
 
+      // the nearest fill over the heading: the tint, which comes and goes
+      // with the fold
       Color fill() {
-        final header = find.ancestor(of: heading('target:chest'), matching: find.byType(Container)).first;
-        return (tester.widget<Container>(header).decoration! as BoxDecoration).color!;
+        final header = find.ancestor(of: heading('target:chest'), matching: find.byType(ColoredBox)).first;
+        return tester.widget<ColoredBox>(header).color;
       }
 
       final surface = Theme.of(tester.element(heading('target:chest'))).colorScheme.surface;
@@ -491,7 +499,50 @@ void main() {
       // together into one slab
       await tester.tap(heading('target:chest'));
       await tester.pump();
+      // on its way out with the rows, not gone at the tap
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(fill(), isNot(surface));
+      expect(fill().a, 1);
+      await tester.pump(_fold);
       expect(fill(), surface);
+    });
+
+    testWidgets('a group unfolds from under its heading and folds back into it', (tester) async {
+      tall(tester);
+      preferences.setPickerGrouping(.target);
+      await pump(tester, showsRecent: false);
+      double shown() => tester.renderObject<RenderSliverReveal>(find.byType(SliverReveal)).geometry!.paintExtent;
+
+      await tester.tap(heading('target:chest'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      final partly = shown();
+      await tester.pump(_fold);
+      final whole = shown();
+      expect(partly, allOf(greaterThan(0), lessThan(whole)), reason: 'part of the list first');
+      expect(tester.takeException(), isNull);
+
+      await tester.tap(heading('target:chest'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(shown(), allOf(greaterThan(0), lessThan(whole)), reason: 'and part of it on the way back');
+      await tester.pump(_fold);
+      expect(find.byType(SliverReveal), findsNothing, reason: 'gone once folded');
+    });
+
+    testWidgets('with less motion asked for, a fold is at once', (tester) async {
+      tall(tester);
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        disableAnimations: true,
+      );
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      preferences.setPickerGrouping(.target);
+      await pump(tester, showsRecent: false);
+
+      await tester.tap(heading('target:chest'));
+      await tester.pump();
+
+      expect(names(tester), [barbell.name, dumbbell.name, incline.name]);
     });
 
     testWidgets('a search out of a grouped list fades in too: it is a change of layout, not of the grouping chosen', (
@@ -595,6 +646,7 @@ void main() {
 
       await tester.tap(heading('target:chest'));
       await tester.pump();
+      await tester.pump(_fold);
 
       expect(
         tester.getSemantics(heading('target:chest')),
@@ -648,6 +700,7 @@ void main() {
 
       await tester.tap(heading('target:chest'));
       await tester.pump();
+      await tester.pump(_fold);
 
       // the folded heading where it was, and the next group straight under it
       final chest = tester.getRect(heading('target:chest'));
@@ -682,6 +735,7 @@ void main() {
 
       await tester.tap(heading('target:chest'));
       await tester.pump();
+      await tester.pump(_fold);
 
       expect(names(tester), [barbell.name, dumbbell.name, incline.name]);
       expect(notified, 0);
