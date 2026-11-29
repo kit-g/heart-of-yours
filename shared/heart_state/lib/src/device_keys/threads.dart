@@ -384,17 +384,19 @@ extension _Threads on DeviceKeys {
   Future<void> _ask(String threadId, List<ThreadCiphertext> items, String? fingerprint) async {
     final run = _run;
     if (run == null || !_remote.allowed || !(run.device?.published ?? false)) return;
+    final now = _now();
+    // someone whose devices could take no request a moment ago is not asked
+    // again with every read of a thread, each of which reads their devices:
+    // soon, and at once when a device comes to be trusted
+    bool reachable(String sender) => switch (run.unreachedAt[sender]) {
+      final DateTime at => now.isBefore(at) || now.difference(at) >= _reachAgain,
+      null => true,
+    };
+    final senders = items.map((item) => item.senderId).nonNulls.toSet().where(reachable).toList();
+    if (senders.isEmpty) return;
     final (inbound, asked) = await _serial(run, () async {
       return (await _InboundKeys.read(run, threadId), await _Asked.read(run, threadId));
     });
-    final now = _now();
-    // a request that reached no device is not asked: tried again soon, but
-    // not with every read of the thread, each of which reads their devices
-    final unreached = switch (run.unreachedAt[threadId]) {
-      final DateTime at => now.difference(at) < _reachAgain,
-      null => false,
-    };
-    if (unreached) return;
     bool wants(String sessionId) {
       if (inbound.keys.containsKey(sessionId)) return false;
       return switch (asked.at[sessionId]) {
@@ -405,7 +407,7 @@ extension _Threads on DeviceKeys {
 
     // sender → the keys of theirs this device lacks and hasn't asked for lately
     final wanted = {
-      for (final sender in items.map((item) => item.senderId).nonNulls.toSet())
+      for (final sender in senders)
         sender: {
           for (final item in items)
             if ((item.senderId, _ThreadEnvelope.decode(item.content))
@@ -422,10 +424,11 @@ extension _Threads on DeviceKeys {
       for (final batch in _batches(sessions.toList(), _keysPerAsk)) {
         final asked = await _askOnce(run, sender, threadId, batch, own ? null : fingerprint, own: own);
         // a request that reached no device, as when none of the account's own
-        // is trusted yet, is asked again soon, when one could answer it
+        // is trusted yet, is asked again soon, when one could answer it. The
+        // rest of their keys would reach no one either
         if (!asked) {
-          run.unreachedAt[threadId] = now;
-          continue;
+          run.unreachedAt[sender] = now;
+          break;
         }
         await _serial(run, () async {
           final latest = await _Asked.read(run, threadId);

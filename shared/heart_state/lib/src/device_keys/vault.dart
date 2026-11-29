@@ -41,7 +41,8 @@ class _Run {
   /// When each thread last shared its keys with every device it knew of.
   final sharedAt = <String, DateTime>{};
 
-  /// When a request for a thread's keys last reached no device, by thread.
+  /// When a request for keys last reached none of someone's devices, by
+  /// whose they are.
   final unreachedAt = <String, DateTime>{};
 
   /// Each thread's shares, one after another.

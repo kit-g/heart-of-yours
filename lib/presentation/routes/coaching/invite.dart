@@ -132,33 +132,33 @@ class _InviteFormState extends State<_InviteForm> {
           ),
         ),
         Text(l.coachingInviteNote, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
-        ValueListenableBuilder<bool>(
-          valueListenable: _named,
-          builder: (_, named, _) => Row(
-            mainAxisAlignment: .end,
-            spacing: 8,
-            children: [
-              // the Goals header's pair: the way out on the quiet fill, the
-              // way on on the accent. Each answers taps over a full target
-              PrimaryButton.shrunk(
-                backgroundColor: colorScheme.secondaryContainer,
-                hitHeight: kMinInteractiveDimension,
-                // no buzz for backing out
-                enableFeedback: false,
-                onPressed: () => Navigator.of(context).pop(),
-                child: Text(l.cancel, style: TextStyle(color: colorScheme.onSecondaryContainer)),
-              ),
-              // a link needs someone to be for. There from the start, and dead
-              // until then: a form's way on that only appears once typing
-              // begins reads as a dialog with nothing to do
-              PrimaryButton.shrunk(
+        Row(
+          mainAxisAlignment: .end,
+          spacing: 8,
+          children: [
+            // the Goals header's pair: the way out on the quiet fill, the
+            // way on on the accent. Each answers taps over a full target
+            PrimaryButton.shrunk(
+              backgroundColor: colorScheme.secondaryContainer,
+              hitHeight: kMinInteractiveDimension,
+              // no buzz for backing out
+              enableFeedback: false,
+              onPressed: () => Navigator.of(context).pop(),
+              child: Text(l.cancel, style: TextStyle(color: colorScheme.onSecondaryContainer)),
+            ),
+            // a link needs someone to be for. There from the start, and dead
+            // until then: a form's way on that only appears once typing
+            // begins reads as a dialog with nothing to do
+            ValueListenableBuilder<bool>(
+              valueListenable: _named,
+              builder: (_, named, _) => PrimaryButton.shrunk(
                 key: AppKeys.coachingMakeLink,
                 hitHeight: kMinInteractiveDimension,
                 onPressed: named ? _submit : null,
                 child: Text(l.coachingMakeLink),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ],
     );

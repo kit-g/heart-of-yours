@@ -413,7 +413,7 @@ class _Conversation extends StatelessWidget {
               null => _Note(icon: Icons.lock_outline_rounded, title: l.messagesEmpty, body: l.messagesEmptyBody),
             },
             _ => RefreshIndicator.adaptive(
-              onRefresh: () => messages.pull(threadId),
+              onRefresh: () => messages.pull(threadId, asked: true),
               child: ListView.builder(
                 key: AppKeys.thread,
                 reverse: true,
