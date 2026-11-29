@@ -200,12 +200,22 @@ class _CopyView extends StatelessWidget {
           // Add exercises: the page's way on
           Padding(
             padding: const .fromLTRB(8, 8, 8, 8),
-            child: PrimaryButton.wide(
-              key: AppKeys.coachingCopyAddSession,
-              // the house 32pt look, and a full tap target
-              hitHeight: kMinInteractiveDimension,
-              onPressed: () => edit(null),
-              child: Center(child: Text(l.programAddSession)),
+            // its own context, for the menu to open under it
+            child: Builder(
+              builder: (context) => PrimaryButton.wide(
+                key: AppKeys.coachingCopyAddSession,
+                // the house 32pt look, and a full tap target
+                hitHeight: kMinInteractiveDimension,
+                onPressed: () => _startSession(
+                  context,
+                  blank: () => edit(null),
+                  from: (template) {
+                    programs.startSessionFrom(client.studentId, program.id!, template);
+                    onEditSession(isNew: true);
+                  },
+                ),
+                child: Center(child: Text(l.programAddSession)),
+              ),
             ),
           ),
         _Heading(l.coachingCopyHistory),
@@ -219,8 +229,13 @@ class _CopyView extends StatelessWidget {
     );
   }
 
+  /// From the session's own button, [context]: a row of the list, built anew
+  /// when the list changes shape under the open menu. So what the pick needs
+  /// is held from before the menu, and nothing after it goes by [context].
   Future<void> _sessionMenu(BuildContext context, Template session) async {
     final l = L.of(context);
+    final messenger = ScaffoldMessenger.of(context);
+    final programs = ClientPrograms.of(context);
     final box = context.findRenderObject() as RenderBox?;
     final overlay = Overlay.of(context).context.findRenderObject() as RenderBox?;
     final position = switch ((box, overlay)) {
@@ -246,11 +261,10 @@ class _CopyView extends StatelessWidget {
         ),
       ],
     );
-    if (remove != true || !context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
+    if (remove != true) return;
     try {
       // no asking first: the removal is in the history, and puts back
-      await ClientPrograms.of(context).deleteSession(client.studentId, view.program.id!, session.id);
+      await programs.deleteSession(client.studentId, view.program.id!, session.id);
     } catch (error, stacktrace) {
       reportToSentry(error, stacktrace: stacktrace);
       messenger.snack(l.coachingCopyRemoveFailed);

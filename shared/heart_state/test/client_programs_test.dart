@@ -64,9 +64,12 @@ class _Server implements ClientProgramService {
   }) async {
     if (refuse case final refusal?) throw refusal;
     writes.add((session.id, baseRevision));
-    if (baseRevision != sessionRevisions[session.id]) {
+    // a session the copy doesn't hold yet is new, and starts from nothing
+    if (baseRevision != (sessionRevisions[session.id] ?? 0)) {
       throw refusedAs({'code': 'program_changed', 'revision': sessionRevisions[session.id]});
     }
+    // kept only once taken: a refused write leaves nothing on the server
+    sessions[session.id] = session;
     sessionRevisions[session.id] = baseRevision + 1;
   }
 
@@ -161,6 +164,68 @@ void main() {
     expect(programs.conflict('p1')?.unsent, isTrue);
   });
 
+  group('a session started from a template', () {
+    late Template push;
+
+    setUp(() {
+      final bench = wEx(ex('Bench Press'), sets: 2)
+        ..note = 'pause at the chest'
+        ..rest = 120;
+      bench.first
+        ..setMeasurements(weight: 60, reps: 8)
+        ..setType = .warmup;
+      push = tmpl(id: 'push', order: 4, name: 'Push', exercises: [bench, wEx(ex('Dip'))], folder: fldr());
+    });
+
+    test('is a copy under fresh ids, last in the program, and nothing is sent until it is saved', () async {
+      await programs.open('sam', 'p1');
+
+      programs.startSessionFrom('sam', 'p1', push);
+
+      final draft = programs.editable!;
+      expect(server.writes, isEmpty);
+      expect(programs.view('p1')!.sessions.map((each) => each.id), ['s1']);
+      expect(draft.name, 'Push');
+      expect(draft.order, 1, reason: 'after the one session the copy holds');
+      expect((draft.folder, draft.programId), (null, null));
+      expect(draft.map((each) => each.exercise.id), ['id-bench-press', 'id-dip']);
+      expect(draft.map((each) => each.length), [2, 1]);
+      expect((draft.first.note, draft.first.rest), ('pause at the chest', 120));
+      final ExerciseSet(:weight, :reps, :setType) = draft.first.first;
+      expect((weight, reps, setType), (60.0, 8, SetType.warmup));
+      final ids = {
+        draft.id,
+        for (final each in draft) ...[each.id, ...each.map((set) => set.id)],
+      };
+      final theirs = {
+        push.id,
+        for (final each in push) ...[each.id, ...each.map((set) => set.id)],
+      };
+      expect(ids.intersection(theirs), isEmpty);
+
+      await programs.saveEditable();
+
+      expect(server.writes, [(draft.id, 0)]);
+      expect(server.sessions[draft.id]?.map((each) => each.exercise.id), ['id-bench-press', 'id-dip']);
+      expect(programs.view('p1')!.sessions.map((each) => each.id), ['s1', draft.id]);
+      expect(programs.editable, isNull);
+    });
+
+    test('left unsaved, changes neither the program nor the template', () async {
+      await programs.open('sam', 'p1');
+
+      programs.startSessionFrom('sam', 'p1', push);
+      programs.addSet(programs.editable!.first);
+      programs.editable!.first.first.setMeasurements(weight: 100, reps: 3);
+      await programs.discardEditable();
+
+      expect(server.writes, isEmpty);
+      expect(programs.view('p1')!.sessions.map((each) => each.id), ['s1']);
+      expect(push.map((each) => each.length), [2, 1]);
+      expect(push.first.first.weight, 60);
+    });
+  });
+
   test("the program's own fields conflict the same way", () async {
     await programs.open('sam', 'p1');
     server.programRevision = 2;
@@ -228,6 +293,16 @@ void main() {
       'session_deleted',
     ]);
     expect(reported.names, everyElement('client_program_edited'));
+  });
+
+  test('a session the server refused is not among those it holds', () async {
+    await programs.open('sam', 'p1');
+    programs.editSession('sam', 'p1', session: programs.view('p1')!.sessions.single);
+    server.sessionRevisions['s1'] = 3;
+    await programs.saveEditable();
+
+    expect(server.writes, [('s1', 0)]);
+    expect(server.sessions, isEmpty);
   });
 
   group("a session laid out as the client's device would (heart-api#439)", () {

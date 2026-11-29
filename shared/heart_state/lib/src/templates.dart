@@ -344,29 +344,17 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       userId: userId,
       order: (_templates.lastOrNull?.order ?? 0) + 1,
     );
-    final copy = Template.fromWorkout(raw.id, _copyOf(template), raw.order, folder: template.folder)..name = name;
+    final copy = Template.fromWorkout(
+      raw.id,
+      Workout.fromExercises(copiedExercises(template)),
+      raw.order,
+      folder: template.folder,
+    )..name = name;
     _templates.add(copy);
     notifyListeners();
     final saved = await _save(copy);
     notifyListeners();
     return saved;
-  }
-
-  /// [template]'s exercises as fresh objects under fresh ids, with the sets'
-  /// values and types and each exercise's note — which [Template.toWorkout]
-  /// leaves behind, so this is not that. An exercise without sets is not
-  /// carried, as there.
-  static Workout _copyOf(Template template) {
-    WorkoutExercise exerciseCopy(WorkoutExercise exercise) {
-      final copy = WorkoutExercise(starter: exercise.first.copy())..note = exercise.note;
-      exercise.skip(1).map((set) => set.copy()).forEach(copy.add);
-      return copy;
-    }
-
-    return Workout.fromExercises([
-      for (final exercise in template)
-        if (exercise.isNotEmpty) exerciseCopy(exercise),
-    ]);
   }
 
   /// Keeps [template] here and in the mirror and, with the remote leg open,

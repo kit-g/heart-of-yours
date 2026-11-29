@@ -398,6 +398,15 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
     notifyListeners();
   }
 
+  /// Opens a new session of [program] in the editor, started from
+  /// [template]: a copy of it under its own ids ([sessionFrom]), last in the
+  /// program. Nothing is kept until the editor saves, as with a blank one.
+  void startSessionFrom(CoachLibraryProgram program, Template template) {
+    _drafting = program.id;
+    editable = sessionFrom(template, order: program.sessions.length);
+    notifyListeners();
+  }
+
   @override
   Future<Template> startDraft() async {
     final count = switch (_drafting) {

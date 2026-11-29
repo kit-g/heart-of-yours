@@ -5776,7 +5776,7 @@
   "coachingProgramNoSessions": "No sessions yet.",
   "@coachingProgramNoSessions": {"description": "On a library program with no sessions yet (#557)", "type": "text", "placeholders": {}},
   "coachingProgramNewSession": "New session",
-  "@coachingProgramNewSession": {"description": "Title of the editor writing a new session of a library program (#557)", "type": "text", "placeholders": {}},
+  "@coachingProgramNewSession": {"description": "Title of the editor writing a new session of a library program (#557), and the choice in the Add a session menu that opens it blank", "type": "text", "placeholders": {}},
   "coachingProgramEditSession": "Edit session",
   "@coachingProgramEditSession": {"description": "Title of the editor changing a session of a library program (#557)", "type": "text", "placeholders": {}},
   "coachingProgramSessionName": "Session name",
@@ -6386,5 +6386,9 @@
   "personNameRemove": "Remove this name",
   "@personNameRemove": {"description": "Button in the dialog where a coach names a client or a student names a coach: takes back the name the person gave, so the other shows as they did before. Only when the person gave one (#753)", "type": "text", "placeholders": {}},
   "yourCoachSince": "Coach since {date}",
-  "@yourCoachSince": {"description": "What a student sees for a coach with no name at all, so two such can be told apart (#753). {date} is when they became their coach, as 'Nov 8, 2026'", "type": "text", "placeholders": {"date": {"type": "String"}}}
+  "@yourCoachSince": {"description": "What a student sees for a coach with no name at all, so two such can be told apart (#753). {date} is when they became their coach, as 'Nov 8, 2026'", "type": "text", "placeholders": {"date": {"type": "String"}}},
+  "coachingSessionFromTemplate": "From a template",
+  "@coachingSessionFromTemplate": {"description": "Coaching space: in the menu under a program's Add a session button, starts the new session as a copy of one of the coach's own templates; also the title of the list of them", "type": "text", "placeholders": {}},
+  "coachingSessionTemplateEmpty": "No exercises to copy",
+  "@coachingSessionTemplateEmpty": {"description": "Coaching space: in the list of the coach's templates to start a session from, under a template with no exercise holding a set, which is greyed and cannot be picked", "type": "text", "placeholders": {}}
 }
