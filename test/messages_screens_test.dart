@@ -80,7 +80,7 @@ void main() {
   testWidgets('a message about something this device doesn\'t hold says what kind, and opens nothing', (tester) async {
     server.items = [
       _item('i1', 'That third set?', sender: 'whiskers', cursor: 'c1', subjectType: 'exercise_set', subjectId: 's3'),
-      _item('i2', 'And the day', sender: 'muffin', cursor: 'c2', subjectType: 'workout', subjectId: 'w9'),
+      _item('i2', 'Ok', sender: 'muffin', cursor: 'c2', subjectType: 'workout', subjectId: 'w9'),
       _item('i3', 'Later kinds', sender: 'muffin', cursor: 'c3', subjectType: 'skip', subjectId: 'k1'),
     ];
     var opened = 0;
@@ -106,6 +106,18 @@ void main() {
       );
       expect([radius.topLeft, radius.topRight], everyElement(isNot(Radius.zero)));
     }
+    // short words under a longer quote: the bubble is the quote's width, and
+    // the words are given all of it, so their time ends at the far edge
+    final short = find.descendant(
+      of: find.byKey(AppKeys.message('i2')),
+      matching: find.ancestor(of: find.byType(MessageText), matching: find.byType(DecoratedBox)),
+    );
+    final box = tester.getRect(short.first);
+    final quote = tester.getRect(find.descendant(of: short.first, matching: find.byKey(AppKeys.messageSubject)));
+    final text = tester.getRect(find.descendant(of: short.first, matching: find.byType(MessageText)));
+    expect(quote.width, box.width);
+    expect(text.right, box.right - 12);
+    expect(text.left, box.left + 14);
     expect(
       find.descendant(of: find.byKey(AppKeys.messageSubject), matching: find.byType(QuietButton), matchRoot: true),
       findsNothing,

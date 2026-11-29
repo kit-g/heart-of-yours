@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:heart/core/env/config.dart';
 import 'package:heart/core/utils/message_runs.dart';
@@ -396,7 +397,7 @@ class _Conversation extends StatelessWidget {
     final shown = thread.messages.reversed.toList();
     final newestLocked = thread.locked.lastOrNull?.id;
     final places = const MessageRuns().of([
-      for (final each in thread.messages) (at: each.at, mine: each.mine, headed: each.subject != null),
+      for (final each in thread.messages) (at: each.at, mine: each.mine),
     ]);
     return Column(
       children: [
@@ -809,23 +810,17 @@ class _Bubble extends StatelessWidget {
                   decoration: BoxDecoration(color: background, borderRadius: radius),
                   child: switch (message.subject) {
                     // what it's about, quoted at the top of the bubble: a
-                    // workout or one set, opened from there. The bubble is as
-                    // wide as the wider of the two
-                    final MessageSubject subject => IntrinsicWidth(
-                      child: Column(
-                        mainAxisSize: .min,
-                        crossAxisAlignment: .stretch,
-                        children: [
-                          _SubjectLine(
-                            subject: subject,
-                            connectionId: connectionId,
-                            foreground: quiet,
-                            accent: link,
-                            onOpenWorkout: onOpenWorkout,
-                          ),
-                          Padding(padding: const .fromLTRB(14, 0, 12, 7), child: content),
-                        ],
+                    // workout or one set, opened from there
+                    final MessageSubject subject => _Quoted(
+                      quote: _SubjectLine(
+                        subject: subject,
+                        connectionId: connectionId,
+                        ink: foreground,
+                        tint: quiet,
+                        accent: link,
+                        onOpenWorkout: onOpenWorkout,
                       ),
+                      words: Padding(padding: const .fromLTRB(14, 0, 12, 7), child: content),
                     ),
                     null => Padding(padding: const .fromLTRB(14, 8, 12, 7), child: content),
                   },
@@ -836,7 +831,10 @@ class _Bubble extends StatelessWidget {
           if (message.delivery == .closed && mine)
             Padding(
               padding: const .only(top: 2, right: 4),
-              child: Text(l.messagesNotSent, style: textTheme.labelSmall?.copyWith(color: colorScheme.error)),
+              // said once: the bubble's own label ends with it
+              child: ExcludeSemantics(
+                child: Text(l.messagesNotSent, style: textTheme.labelSmall?.copyWith(color: colorScheme.error)),
+              ),
             ),
         ],
       ),
@@ -982,8 +980,11 @@ class _SubjectLine extends StatelessWidget {
   final MessageSubject subject;
   final String connectionId;
 
-  /// The bubble's quiet ink, which the quote is written and tinted in.
-  final Color foreground;
+  /// The bubble's own ink, which the quote is written in.
+  final Color ink;
+
+  /// Its quiet ink, which tints the quote's box.
+  final Color tint;
 
   /// The bar down its leading edge: the bubble's own accent.
   final Color accent;
@@ -992,7 +993,8 @@ class _SubjectLine extends StatelessWidget {
   const new({
     required this.subject,
     required this.connectionId,
-    required this.foreground,
+    required this.ink,
+    required this.tint,
     required this.accent,
     this.onOpenWorkout,
   });
@@ -1018,22 +1020,27 @@ class _SubjectLine extends StatelessWidget {
         borderRadius: const .all(.circular(8)),
         child: DecoratedBox(
           decoration: BoxDecoration(
-            color: foreground.withValues(alpha: .14),
+            color: tint.withValues(alpha: .14),
             border: BorderDirectional(start: BorderSide(color: accent, width: 3)),
           ),
           child: ConstrainedBox(
             constraints: const BoxConstraints(minHeight: 32),
             child: Padding(
-              padding: const .symmetric(horizontal: 8),
+              // room above and below at any text size, not only the least
+              padding: const .symmetric(horizontal: 8, vertical: 5),
               child: Row(
+                // as wide as its words: the bubble decides the rest
+                mainAxisSize: .min,
                 spacing: 6,
                 children: [
-                  Icon(_subjectIcon(subject), size: 16, color: foreground),
+                  Icon(_subjectIcon(subject), size: 16, color: ink),
+                  // two lines before it is cut: the end of a set's name is
+                  // its weight and reps
                   Flexible(
                     child: Text(
                       words,
-                      style: textTheme.labelMedium?.copyWith(color: foreground),
-                      maxLines: 1,
+                      style: textTheme.labelMedium?.copyWith(color: ink),
+                      maxLines: 2,
                       overflow: .ellipsis,
                     ),
                   ),
@@ -1057,6 +1064,84 @@ class _SubjectLine extends StatelessWidget {
       null => KeyedSubtree(key: AppKeys.messageSubject, child: quote),
     };
   }
+}
+
+/// A bubble's two parts, one over the other: what it is about, quoted, and
+/// its words. As wide as the wider of the two as they are laid out, so words
+/// that wrap still hug their longest line, and a short message under a long
+/// quote is given the quote's width to end its time at.
+class _Quoted extends MultiChildRenderObjectWidget {
+  new({required Widget quote, required Widget words}) : super(children: [quote, words]);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderQuoted();
+}
+
+class _QuotedData extends ContainerBoxParentData<RenderBox>;
+
+class _RenderQuoted extends RenderBox
+    with ContainerRenderObjectMixin<RenderBox, _QuotedData>, RenderBoxContainerDefaultsMixin<RenderBox, _QuotedData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _QuotedData) child.parentData = _QuotedData();
+  }
+
+  Size _layout(BoxConstraints constraints, Size Function(RenderBox, BoxConstraints) lay, {bool place = false}) {
+    final quote = firstChild!;
+    final words = childAfter(quote)!;
+    final loose = BoxConstraints(maxWidth: constraints.maxWidth);
+    final natural = lay(words, loose);
+    // the quote at least as wide as the words, and the words then as wide as
+    // the quote where that is wider
+    final quoted = lay(quote, BoxConstraints(minWidth: natural.width, maxWidth: constraints.maxWidth));
+    final written = switch (quoted.width > natural.width) {
+      true => lay(words, BoxConstraints.tightFor(width: quoted.width)),
+      false => natural,
+    };
+    if (place) (words.parentData! as _QuotedData).offset = Offset(0, quoted.height);
+    return constraints.constrain(Size(quoted.width, quoted.height + written.height));
+  }
+
+  @override
+  void performLayout() {
+    size = _layout(constraints, (child, constraints) {
+      child.layout(constraints, parentUsesSize: true);
+      return child.size;
+    }, place: true);
+  }
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    return _layout(constraints, (child, constraints) => child.getDryLayout(constraints));
+  }
+
+  double _widest(double Function(RenderBox) of) {
+    final quote = firstChild!;
+    return math.max(of(quote), of(childAfter(quote)!));
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _widest((child) => child.getMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _widest((child) => child.getMaxIntrinsicWidth(height));
+
+  @override
+  double computeMinIntrinsicHeight(double width) => computeMaxIntrinsicHeight(width);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    final quote = firstChild!;
+    return quote.getMaxIntrinsicHeight(width) + childAfter(quote)!.getMaxIntrinsicHeight(width);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return defaultHitTestChildren(result, position: position);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
 }
 
 IconData _subjectIcon(MessageSubject subject) {
