@@ -1320,7 +1320,7 @@ class _FolderNameFormState extends State<_FolderNameForm> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
     final L(:cancel, :save, :folderName, :folderNameTaken) = L.of(context);
     // three things move the form — the text, the server's verdict on it, and
     // whether a save is in flight — and every one of them changes the same

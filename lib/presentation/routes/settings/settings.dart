@@ -6,6 +6,7 @@ import 'dart:math' as math;
 
 import 'package:app_settings/app_settings.dart';
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:clock/clock.dart';
 import 'package:feedback/feedback.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';

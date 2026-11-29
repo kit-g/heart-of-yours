@@ -101,7 +101,7 @@ class _PersonNameFormState extends State<_PersonNameForm> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
     final l = L.of(context);
     return ListenableBuilder(
       listenable: Listenable.merge([_controller, _failed, _saving]),

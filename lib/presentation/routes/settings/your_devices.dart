@@ -311,9 +311,9 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
             // from one that was, and on the server for the account's other
             // devices too; one whose vouch from here hasn't landed yet says
             // so, and the vouch is tried again on its own
-            state: _Approval(
+            approval: (
               key: AppKeys.deviceApproval(each.id),
-              approval: switch ((each.trusted, keys.owesVouch(each.id))) {
+              state: switch ((each.trusted, keys.owesVouch(each.id))) {
                 (true, false) => .everywhere,
                 (true, true) => .hereOnly,
                 (false, _) => .none,
@@ -321,10 +321,10 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
             ),
             detail: _dates(context, l, each.device),
             action: switch (canCompare && !each.trusted) {
-              true => QuietButton(
+              true => (
                 key: AppKeys.compareCodes(each.id),
+                label: l.compareCodes,
                 onPressed: () => _compare(each.id),
-                child: Text(l.compareCodes),
               ),
               false => null,
             },
@@ -336,29 +336,26 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
 
   /// When [device] was added and when it last reached the server, as one
   /// line that wraps where it has to. One not seen for two weeks carries a
-  /// quiet mark before saying so.
+  /// quiet mark before saying so, which never ends a line alone.
   Widget _dates(BuildContext context, L l, CryptoDevice device) {
     final added = l.deviceAddedOn(_day(l, device.createdAt.toLocal()));
     return switch (_seen(l, device)) {
       null => Text(added),
       (:final words, stale: false) => Text('$added · $words'),
       (:final words, stale: true) => Text.rich(
+        key: AppKeys.deviceStale(device.id),
         TextSpan(
           children: [
             TextSpan(text: '$added · '),
-            WidgetSpan(
-              alignment: .middle,
-              child: Padding(
-                padding: const .only(right: 4),
-                child: Icon(
-                  Icons.history_rounded,
-                  key: AppKeys.deviceStale(device.id),
-                  size: 14,
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
-                ),
-              ),
+            // the mark as a glyph of the line, tied to the words it marks by
+            // a no-break space: an icon set in as a widget could end a line
+            // alone, which no joiner after it prevents
+            TextSpan(
+              text: String.fromCharCode(_staleMark.codePoint),
+              style: TextStyle(fontFamily: _staleMark.fontFamily, package: _staleMark.fontPackage),
+              semanticsLabel: '',
             ),
-            TextSpan(text: words),
+            TextSpan(text: '\u00A0$words'),
           ],
         ),
       ),
@@ -452,19 +449,31 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
 /// page's capped column on a tablet, never the window's.
 const _actionBesideFrom = 560.0;
 
-/// A device on the page: its glyph, its name with what [state] says of it,
+/// What a row with its action beside its words spends on everything but
+/// the name and the action's label: its start inset and glyph (16 + 24 +
+/// 16), the mark after the name (6 + 20), the gap before the trailing side
+/// (16), the button's own inset (8 + 8), and the menu ending at 4 (48 + 4).
+const _besideChrome = 166.0;
+
+/// A row's call to action, by its words: the row has to measure them.
+typedef _RowAction = ({Key key, String label, VoidCallback onPressed});
+
+/// The mark that a device hasn't been seen lately.
+const _staleMark = Icons.history_rounded;
+
+/// A device on the page: its glyph, its name with the mark of its [approval],
 /// a line or two of [detail], and what can be done with it.
 class _DeviceRow extends StatelessWidget {
   final Widget leading;
   final String name;
 
-  /// A mark beside the name.
-  final Widget? state;
+  /// How far its approval has got, as a mark beside the name.
+  final ({Key key, _Approved state})? approval;
   final Widget detail;
 
-  /// The row's one call to action: before [menu] on a wide row, under
-  /// [detail] on a narrow one.
-  final Widget? action;
+  /// The row's one call to action: before [menu] on a row with room for it,
+  /// under [detail] on one without.
+  final _RowAction? action;
   final Widget? menu;
 
   const new({
@@ -472,7 +481,7 @@ class _DeviceRow extends StatelessWidget {
     required this.leading,
     required this.name,
     required this.detail,
-    this.state,
+    this.approval,
     this.action,
     this.menu,
   });
@@ -482,22 +491,39 @@ class _DeviceRow extends StatelessWidget {
     final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final (beside, under) = switch (constraints.maxWidth >= _actionBesideFrom) {
-          true => (action, null),
-          false => (null, action),
+        final width = constraints.maxWidth;
+        final (beside, under) = switch (action) {
+          (:final key, :final label, :final onPressed) => () {
+            final button = QuietButton(key: key, onPressed: onPressed, child: Text(label));
+            // beside only while the name still has its line, at the reader's
+            // text size: at large text the trailing side clipped the button
+            // and left the name a sliver of the row
+            final words = lineWidth(context, name, style: textTheme.titleMedium) + lineWidth(context, label);
+            final fits = width >= _actionBesideFrom && words <= width - _besideChrome;
+            return fits ? (button, null) : (null, button);
+          }(),
+          null => (null, null),
         };
         return ListTile(
-          // a menu's glyph sits 12 inside its button: ending at 4 keeps it
-          // on the page's 16
-          contentPadding: menu == null ? null : const .only(left: 16, right: 4),
+          contentPadding: switch (menu) {
+            // a menu's glyph sits 12 inside its button: ending at 4 keeps it
+            // on the page's 16
+            _? => const .only(left: 16, right: 4),
+            null => null,
+          },
           leading: leading,
-          title: Row(
-            spacing: 6,
-            children: [
-              Flexible(child: Text(name, style: textTheme.titleMedium)),
-              ?state,
-            ],
-          ),
+          title: switch (approval) {
+            (:final key, :final state) => Align(
+              alignment: AlignmentDirectional.centerStart,
+              heightFactor: 1,
+              child: _Approval(
+                key: key,
+                approval: state,
+                name: Text(name, style: textTheme.titleMedium),
+              ),
+            ),
+            null => Text(name, style: textTheme.titleMedium),
+          },
           subtitle: DefaultTextStyle.merge(
             style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
             child: Column(
@@ -521,12 +547,15 @@ class _DeviceRow extends StatelessWidget {
 /// How far another device's approval has got.
 enum _Approved { everywhere, hereOnly, none }
 
-/// Whether a device is approved, as a mark beside its name that says so in
-/// words when touched, and to a screen reader.
+/// A device's [name] with whether it is approved: a mark after it that
+/// says so in words to a screen reader, and to a touch on the name or the
+/// mark. The two answer together because a 20pt glyph is no target, and a
+/// target of its own beside the name would take the name's width on a phone.
 class _Approval extends StatelessWidget {
   final _Approved approval;
+  final Widget name;
 
-  const new({super.key, required this.approval});
+  const new({super.key, required this.approval, required this.name});
 
   @override
   Widget build(BuildContext context) {
@@ -535,7 +564,8 @@ class _Approval extends StatelessWidget {
     final (glyph, color, words) = switch (approval) {
       // settled, so quiet: the one mark with a colour is the one to act on
       .everywhere => (Icons.verified_user_outlined, colorScheme.onSurfaceVariant, l.deviceApproved),
-      .hereOnly => (Icons.safety_check_outlined, colorScheme.onSurfaceVariant, l.deviceApprovedHereOnly),
+      // on its way to the rest: no shield yet, so it is not taken for one
+      .hereOnly => (Icons.cloud_sync_outlined, colorScheme.onSurfaceVariant, l.deviceApprovedHereOnly),
       // the accent: it asks for a look, and nothing here has gone wrong
       .none => (Icons.gpp_maybe_outlined, colorScheme.tertiary, l.deviceNotApproved),
     };
@@ -543,16 +573,31 @@ class _Approval extends StatelessWidget {
       message: words,
       // a touch has no hover, and a mark is not something to hold down
       triggerMode: .tap,
+      // a sentence, in the longest of them: long enough to read
+      showDuration: const Duration(seconds: 5),
       // the glyph says it once, as its label
       excludeFromSemantics: true,
-      child: Icon(glyph, size: 20, color: color, semanticLabel: words),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: kMinInteractiveDimension,
+          minHeight: kMinInteractiveDimension,
+        ),
+        child: Row(
+          mainAxisSize: .min,
+          spacing: 6,
+          children: [
+            Flexible(child: name),
+            Icon(glyph, size: 20, color: color, semanticLabel: words),
+          ],
+        ),
+      ),
     );
   }
 }
 
 /// A day in the reader's language, without its year while that is this one.
 String _day(L l, DateTime day) {
-  final format = switch (day.year == DateTime.now().year) {
+  final format = switch (day.year == clock.now().year) {
     true => DateFormat.MMMd(l.localeName),
     false => DateFormat.yMMMd(l.localeName),
   };
@@ -581,23 +626,28 @@ class _Heading extends StatelessWidget {
 /// Two weeks unseen, a device may be one no longer used.
 const _staleAfterDays = 14;
 
-/// When [device] last reached the server, by day: today or yesterday (while
-/// the reader's day is the server's UTC one), a date, and, once `stale`,
-/// since when it hasn't. Null for one never seen.
+/// When [device] last reached the server, by day: today, yesterday, a date,
+/// and, once `stale`, since when it hasn't. Null for one never seen.
+///
+/// The server keeps a UTC day and the reader lives in a local one, so the
+/// days are counted from whichever of the two dates is the earlier now. West
+/// of UTC in the evening the server is a day ahead, and a device seen "on
+/// the 28th" was seen today, the 27th, not on a date still to come; east of
+/// it in the morning the server's today is the reader's yesterday, and a
+/// device seen a minute ago was not seen yesterday.
 ({String words, bool stale})? _seen(L l, CryptoDevice device) {
   final on = device.lastSeenOn;
   if (on == null) return null;
-  final here = DateTime.now();
-  final now = here.toUtc();
-  // both UTC days, as the server keeps them
-  final days = DateTime.utc(now.year, now.month, now.day).difference(on).inDays;
+  final here = clock.now();
+  final there = here.toUtc();
+  final local = DateTime.utc(here.year, here.month, here.day);
+  final server = DateTime.utc(there.year, there.month, there.day);
+  final days = (local.isBefore(server) ? local : server).difference(on).inDays;
   final date = _day(l, on);
-  // "today" is the reader's day: said only while it is the server's too
-  final sameDay = (here.year, here.month, here.day) == (now.year, now.month, now.day);
   return switch (days) {
     >= _staleAfterDays => (words: l.deviceNotSeenSince(date), stale: true),
-    <= 0 when sameDay => (words: l.deviceSeenToday, stale: false),
-    1 when sameDay => (words: l.deviceSeenYesterday, stale: false),
+    <= 0 => (words: l.deviceSeenToday, stale: false),
+    1 => (words: l.deviceSeenYesterday, stale: false),
     _ => (words: l.deviceSeenOn(date), stale: false),
   };
 }

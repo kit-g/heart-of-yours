@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io' show File, Platform;
 import 'dart:ui' show ImageByteFormat;
 
+import 'package:clock/clock.dart';
+
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/rendering.dart' show RenderParagraph, RenderRepaintBoundary;
@@ -250,6 +252,32 @@ void main() {
     );
   }
 
+  /// The glyph of the mark beside [deviceId]'s name.
+  IconData? mark(WidgetTester tester, String deviceId) {
+    final glyph = find.descendant(of: find.byKey(AppKeys.deviceApproval(deviceId)), matching: find.byType(Icon));
+    return tester.widget<Icon>(glyph).icon;
+  }
+
+  /// Runs [body], then fails on any layout error it raised other than the
+  /// app bar's logo stripe overflowing, which it does at large text on every
+  /// page that has one.
+  Future<void> withoutOverflow(Future<void> Function() body) async {
+    final errors = <FlutterErrorDetails>[];
+    final report = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    try {
+      await body();
+    } finally {
+      FlutterError.onError = report;
+    }
+    expect(errors.where((each) => '$each'.contains('your_devices.dart')), isEmpty);
+    expect(
+      errors.every((each) => '$each'.contains('logo.dart')),
+      isTrue,
+      reason: 'an overflow other than the logo stripe: ${errors.map((each) => each.exception).join('\n')}',
+    );
+  }
+
   /// A picture of the page to look at, when asked for one.
   Future<void> shot(WidgetTester tester, String name) async {
     final dir = Platform.environment['HEART_SHOTS'];
@@ -326,6 +354,7 @@ void main() {
     await tester.tap(find.byKey(AppKeys.closeComparison));
     await tester.pumpTimes();
     expect(approval(tablet.id, l(tester).deviceApproved), findsOneWidget);
+    expect(mark(tester, tablet.id), Icons.verified_user_outlined);
     expect(find.byKey(AppKeys.compareCodes(tablet.id)), findsNothing);
   });
 
@@ -523,20 +552,14 @@ void main() {
       // on the one line with when it was added; the stale mark sits in it
       Finder under(String id, String words) => find.descendant(
         of: find.byKey(AppKeys.deviceRow(id)),
-        matching: find.textContaining(RegExp('^${RegExp.escape('$added · ')}.?${RegExp.escape(words)}\$')),
+        matching: find.textContaining(RegExp('^${RegExp.escape('$added · ')}.{0,2}${RegExp.escape(words)}\$')),
       );
-      // "today" only while the reader's day is the server's UTC one: across
-      // midnight between them, the date is said
+      // days are counted from the earlier of the reader's date and the
+      // server's: west of UTC in the evening, the server's yesterday is today
       final here = DateTime.now();
-      final sameDay = (here.year, here.month, here.day) == (today.year, today.month, today.day);
-      expect(
-        under(today_, sameDay ? l(tester).deviceSeenToday : l(tester).deviceSeenOn(day(daysAgo(0)))),
-        findsOneWidget,
-      );
-      expect(
-        under(yesterday, sameDay ? l(tester).deviceSeenYesterday : l(tester).deviceSeenOn(day(daysAgo(1)))),
-        findsOneWidget,
-      );
+      final behind = DateTime.utc(here.year, here.month, here.day).isBefore(daysAgo(0));
+      expect(under(today_, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(yesterday, behind ? l(tester).deviceSeenToday : l(tester).deviceSeenYesterday), findsOneWidget);
       expect(under(week, l(tester).deviceSeenOn(day(daysAgo(7)))), findsOneWidget);
       expect(under(old, l(tester).deviceNotSeenSince(day(daysAgo(20)))), findsOneWidget);
       expect(find.byKey(AppKeys.deviceStale(old)), findsOneWidget);
@@ -1008,6 +1031,7 @@ void main() {
     await tester.tap(find.byKey(AppKeys.closeComparison));
     await tester.pumpTimes();
     expect(approval(tablet.id, l(tester).deviceApprovedHereOnly), findsOneWidget);
+    expect(mark(tester, tablet.id), Icons.cloud_sync_outlined, reason: 'not the shield of one approved everywhere');
     expect(approval(tablet.id, l(tester).deviceApproved), findsNothing);
   });
 
@@ -1453,9 +1477,19 @@ void main() {
     expect(said, contains(deviceName(l(tester), tablet.id)));
     expect(l(tester).deviceNotApproved.allMatches(said), hasLength(1));
     expect(find.text(l(tester).deviceNotApproved), findsNothing);
+    // a full target, though the glyph is small
+    final target = tester.getSize(find.byKey(AppKeys.deviceApproval(tablet.id)));
+    expect(target.width, greaterThanOrEqualTo(48));
+    expect(target.height, greaterThanOrEqualTo(48));
     await tester.tap(find.byKey(AppKeys.deviceApproval(tablet.id)));
     await tester.pumpTimes();
     expect(find.text(l(tester).deviceNotApproved), findsOneWidget);
+    // long enough to read: there four seconds on, gone after the fifth
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text(l(tester).deviceNotApproved), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpTimes();
+    expect(find.text(l(tester).deviceNotApproved), findsNothing);
   });
 
   testWidgets('in Russian on a 360dp phone at twice the text size, no row overflows or clips', (tester) async {
@@ -1490,13 +1524,7 @@ void main() {
         ],
       ),
     );
-    // the app bar's logo stripe overflows at this text size on every page
-    // that has one, so every overflow is collected and only the rows' asked
-    // about
-    final errors = <FlutterErrorDetails>[];
-    final report = FlutterError.onError;
-    FlutterError.onError = errors.add;
-    try {
+    await withoutOverflow(() async {
       await pump(tester, size: const Size(360, 780));
       HeartRouter.of(root(tester)).pushYourDevices(root(tester));
       await tester.pumpTimes();
@@ -1521,16 +1549,176 @@ void main() {
         }
       }
       await shot(tester, 'your_devices_ru_360_2');
-    } finally {
-      FlutterError.onError = report;
-    }
-    final ours = errors.where((each) => '$each'.contains('your_devices.dart')).toList();
-    expect(ours, isEmpty);
-    expect(
-      errors.every((each) => '$each'.contains('logo.dart')),
-      isTrue,
-      reason: 'an overflow other than the logo stripe: ${errors.map((each) => each.exception).join('\n')}',
+    });
+  });
+
+  for (final locale in const [Locale('en'), Locale('ru'), Locale('fr')]) {
+    testWidgets('in $locale on a wide row, Compare codes goes under the words once large text leaves it no room', (
+      tester,
+    ) async {
+      tester.platformDispatcher.localesTestValue = [locale];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await withoutOverflow(() async {
+        await pump(tester);
+        HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+        await tester.pumpTimes();
+        final row = find.byKey(AppKeys.deviceRow(tablet.id));
+        final name = deviceName(l(tester), tablet.id);
+        final title = find.descendant(of: row, matching: find.text(name));
+        final dates = find.descendant(
+          of: row,
+          matching: find.textContaining(day(tablet.createdAt.toLocal(), '$locale')),
+        );
+        final menu = find.byKey(AppKeys.deviceMenu(tablet.id));
+        final compare = find.byKey(AppKeys.compareCodes(tablet.id));
+        final label = find.descendant(of: compare, matching: find.text(l(tester).compareCodes));
+        expect(tester.getSize(row).width, 640);
+
+        var wentUnder = false;
+        for (final scale in const [1.0, 1.3, 1.5, 2.0, 2.35, 2.5, 3.0, 3.5]) {
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          await tester.pumpTimes(2);
+          final at = '$locale at $scale';
+          final beside = tester.getRect(compare).top < tester.getRect(dates).bottom;
+          // wherever it sits, the button is whole and the name has its line
+          expect(oneLine(tester, l(tester).compareCodes), isTrue, reason: 'the label broke, $at');
+          expect(tester.getRect(label).left, greaterThanOrEqualTo(tester.getRect(row).left + 16), reason: at);
+          expect(tester.getRect(label).right, lessThanOrEqualTo(tester.getRect(menu).right), reason: at);
+          switch (beside) {
+            case true:
+              expect(oneLine(tester, name), isTrue, reason: 'the name wrapped, $at');
+              expect(tester.getRect(compare).right, lessThanOrEqualTo(tester.getRect(menu).left), reason: at);
+              expect(tester.getRect(compare).left, greaterThanOrEqualTo(tester.getRect(title).right), reason: at);
+            case false:
+              expect(tester.getRect(compare).top, greaterThanOrEqualTo(tester.getRect(dates).bottom), reason: at);
+              expect(tester.getRect(compare).left, moreOrLessEquals(tester.getRect(title).left, epsilon: 1));
+          }
+          // beside at the size most read at, under by the size the trailing
+          // side clipped at, and never back beside as text grows
+          if (scale <= 1) expect(beside, isTrue, reason: at);
+          if (scale >= 2.35) expect(beside, isFalse, reason: at);
+          expect(beside && wentUnder, isFalse, reason: at);
+          wentUnder = !beside;
+        }
+        await shot(tester, 'your_devices_${locale}_wide_3.5');
+      });
+    });
+  }
+
+  testWidgets('the stale mark never ends a line without the words it marks', (tester) async {
+    tester.platformDispatcher
+      ..localesTestValue = [const Locale('ru')]
+      ..textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const stale = '01a1e000-0000-7000-8000-00000000ff01';
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices([
+        phone,
+        another(stale, createdAt: DateTime.utc(2026, 11, 20), lastSeenOn: DateTime.utc(2026, 10, 1)),
+      ]),
     );
+    await withoutOverflow(() async {
+      await pump(tester, size: const Size(336, 780));
+      HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+      await tester.pumpTimes();
+      final dates = find.descendant(
+        of: find.byKey(AppKeys.deviceRow(stale)),
+        matching: find.textContaining(l(tester).deviceNotSeenSince('')),
+      );
+      // every width a phone has, a point at a time: somewhere among them the
+      // line ends right after the mark's place
+      var wrapped = 0;
+      for (var width = 300.0; width <= 430; width++) {
+        tester.view.physicalSize = Size(width, 780);
+        await tester.pump();
+        final line = paragraph(tester, dates);
+        final words = line.text.toPlainText(includeSemanticsLabels: false);
+        final at = words.indexOf(String.fromCharCode(Icons.history_rounded.codePoint));
+        final first = words.indexOf(l(tester).deviceNotSeenSince('')[0], at);
+        Rect box(int offset) =>
+            line.getBoxesForSelection(TextSelection(baseOffset: offset, extentOffset: offset + 1)).first.toRect();
+        expect(box(at).center.dy, moreOrLessEquals(box(first).center.dy, epsilon: 6), reason: 'at $width');
+        if (box(at).top > 1) wrapped++;
+      }
+      expect(wrapped, greaterThan(0), reason: 'the mark never began a line: nothing was tried');
+    });
+  });
+
+  /// The page as a clock fixed at [now] shows it, the reader's own time.
+  Future<void> openAt(WidgetTester tester, DateTime now) async {
+    await withClock(Clock.fixed(now), () async {
+      await pump(tester);
+      HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+      await tester.pumpTimes();
+    });
+  }
+
+  group('a day the server names is said in the reader\'s days', () {
+    const ahead = '01a1e000-0000-7000-8000-00000000a001';
+    const same = '01a1e000-0000-7000-8000-00000000a002';
+    const before = '01a1e000-0000-7000-8000-00000000a003';
+    const earlier = '01a1e000-0000-7000-8000-00000000a004';
+
+    /// Devices last seen on the reader's [date], the UTC day after it, the
+    /// day before it and a week before it.
+    void seenAround(DateTime date) {
+      final on = DateTime.utc(date.year, date.month, date.day);
+      when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+        (_) async => CryptoDevices([
+          phone,
+          another(ahead, createdAt: DateTime.utc(2026, 11, 2), lastSeenOn: on.add(const Duration(days: 1))),
+          another(same, createdAt: DateTime.utc(2026, 11, 2), lastSeenOn: on),
+          another(before, createdAt: DateTime.utc(2026, 11, 2), lastSeenOn: on.subtract(const Duration(days: 1))),
+          another(earlier, createdAt: DateTime.utc(2026, 11, 2), lastSeenOn: on.subtract(const Duration(days: 7))),
+        ]),
+      );
+    }
+
+    Finder under(String id, String words) => find.descendant(
+      of: find.byKey(AppKeys.deviceRow(id)),
+      matching: find.textContaining(RegExp('${RegExp.escape(words)}\$')),
+    );
+
+    testWidgets('in the evening behind UTC, a device seen on the server\'s day is seen today, not tomorrow', (
+      tester,
+    ) async {
+      // Los Angeles at eight in the evening: the server is on the 28th
+      final evening = DateTime(2026, 11, 27, 20);
+      seenAround(evening);
+      await openAt(tester, evening);
+
+      expect(under(ahead, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(same, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(before, l(tester).deviceSeenYesterday), findsOneWidget);
+      expect(
+        under(earlier, l(tester).deviceSeenOn(DateFormat.MMMd('en').format(DateTime(2026, 11, 20)))),
+        findsOneWidget,
+      );
+      expect(find.textContaining(DateFormat.MMMd('en').format(DateTime(2026, 11, 28))), findsNothing);
+    });
+
+    testWidgets('on Dec 31, the server already in the new year says nothing of next year', (tester) async {
+      final evening = DateTime(2026, 12, 31, 20);
+      seenAround(evening);
+      await openAt(tester, evening);
+
+      expect(under(ahead, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(same, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(before, l(tester).deviceSeenYesterday), findsOneWidget);
+      expect(
+        under(earlier, l(tester).deviceSeenOn(DateFormat.MMMd('en').format(DateTime(2026, 12, 24)))),
+        findsOneWidget,
+      );
+      expect(find.textContaining('2027'), findsNothing);
+      final added = l(tester).deviceAddedOn(DateFormat.MMMd('en').format(DateTime.utc(2026, 11, 2).toLocal()));
+      expect(
+        find.textContaining(RegExp('^${RegExp.escape(added)} ')),
+        findsWidgets,
+        reason: 'this year, by the clock, goes unsaid',
+      );
+    });
   });
 
   testWidgets('a comparison abandoned under the sheet can no longer be answered (#668)', (tester) async {
