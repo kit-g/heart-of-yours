@@ -814,12 +814,6 @@ class _ProgramCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    final progress = switch (client) {
-      // weeks behind them: the week they are in is still to train
-      ClientSummary(programWeek: final int week, programWeeks: final int weeks) when following && weeks > 0 =>
-        ((week - 1) / weeks).clamp(0.0, 1.0),
-      _ => null,
-    };
     // what they changed since the coach last opened it here (#745)
     final preferences = Preferences.watch(context);
     final changed = switch ((preferences.programChanged(id), preferences.programSeen(id))) {
@@ -827,64 +821,41 @@ class _ProgramCard extends StatelessWidget {
       (final DateTime at, _) => at,
       _ => null,
     };
+    final paused = following && client.status == 'paused';
     return Padding(
       padding: const .symmetric(horizontal: 16, vertical: 4),
-      child: Card(
-        margin: .zero,
-        clipBehavior: .antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const .all(16),
-            child: Row(
-              spacing: 16,
+      child: ProgramCard(
+        name: name,
+        // the week is the bar's to say, where the program has a length
+        status: switch (client) {
+          _ when waiting => l.coachingCopyWaiting,
+          _ when paused => l.coachingClientPaused,
+          ClientSummary(programWeek: final int week, programWeeks: null) when following => l.programWeek(week),
+          _ => null,
+        },
+        progress: switch (client) {
+          ClientSummary(programWeek: final int week, programWeeks: final int weeks) when following && weeks > 0 =>
+            // their sessions this week aren't read here: the week alone
+            ProgramWeeksBar(week: week, weeks: weeks, done: 0, paused: paused),
+          _ => null,
+        },
+        onTap: onTap,
+        children: [
+          if (changed case final DateTime at)
+            Row(
+              key: AppKeys.coachingCopyChanged(id),
+              spacing: 6,
               children: [
-                Tooltip(message: l.coachingClientProgram, child: const Icon(Icons.event_repeat_rounded)),
+                Icon(Icons.edit_note_rounded, size: 18, color: colorScheme.tertiary),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: .start,
-                    spacing: 8,
-                    children: [
-                      Text(
-                        switch (following) {
-                          true => _programLine(l, client),
-                          false => name,
-                        },
-                        style: textTheme.bodyLarge,
-                        maxLines: 2,
-                        overflow: .ellipsis,
-                      ),
-                      if (waiting)
-                        Text(
-                          l.coachingCopyWaiting,
-                          style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                        ),
-                      if (changed case final DateTime at)
-                        Row(
-                          key: AppKeys.coachingCopyChanged(id),
-                          spacing: 6,
-                          children: [
-                            Icon(Icons.edit_note_rounded, size: 18, color: colorScheme.tertiary),
-                            Expanded(
-                              child: Text(
-                                l.coachingCopyChangedByThem(
-                                  DateFormat.MMMEd(l.localeName).add_jm().format(at.toLocal()),
-                                ),
-                                style: textTheme.bodyMedium?.copyWith(color: colorScheme.tertiary),
-                              ),
-                            ),
-                          ],
-                        ),
-                      if (progress case final double progress)
-                        LinearProgressIndicator(value: progress, borderRadius: const .all(.circular(4))),
-                    ],
+                  child: Text(
+                    l.coachingCopyChangedByThem(DateFormat.MMMEd(l.localeName).add_jm().format(at.toLocal())),
+                    style: textTheme.bodyMedium?.copyWith(color: colorScheme.tertiary),
                   ),
                 ),
-                const Icon(Icons.chevron_right_rounded),
               ],
             ),
-          ),
-        ),
+        ],
       ),
     );
   }

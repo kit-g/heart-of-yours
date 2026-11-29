@@ -10,6 +10,7 @@ import 'package:heart/presentation/routes/profile/profile.dart';
 import 'package:heart/presentation/routes/workout/workout.dart' show TemplateEditor;
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/program_progress.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart' show WorkoutDetail, WorkoutDetailKeys;
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -1604,11 +1605,12 @@ void main() {
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
 
-      // on the card alone, not over it too
-      expect(
-        find.descendant(of: find.byType(ClientPage), matching: find.text('Strength block · week 2 of 4')),
-        findsOneWidget,
-      );
+      // on the card alone, not over it too, and the week as its bar
+      final page = find.byType(ClientPage);
+      expect(find.descendant(of: page, matching: find.text('Strength block')), findsOneWidget);
+      expect(find.descendant(of: page, matching: find.textContaining('week 2')), findsNothing);
+      final weeks = tester.widget<ProgramWeeksBar>(find.descendant(of: page, matching: find.byType(ProgramWeeksBar)));
+      expect((weeks.week, weeks.weeks), (2, 4));
       for (final key in [AppKeys.coachingClientMessages, AppKeys.coachingLogFor, AppKeys.coachingClientRename]) {
         final button = find.descendant(of: find.byType(AppBar), matching: find.byKey(key));
         expect(tester.widget(button), isA<IconButton>().having((it) => it.tooltip, 'tooltip', isNotEmpty));

@@ -118,19 +118,22 @@ class _LibraryTile extends StatelessWidget {
     final l = L.of(context);
     final ThemeData(:colorScheme) = Theme.of(context);
     final date = DateFormat.yMMMd(l.localeName).format(program.updatedAt.toLocal());
-    return ListTile(
-      key: AppKeys.coachingLibraryProgram(program.id),
-      selected: selected,
-      title: Text(program.name, maxLines: 1, overflow: .ellipsis),
-      subtitle: Text(l.coachingProgramVersion(program.version, date)),
-      trailing: switch (unsaved) {
-        true => Tooltip(
-          message: l.coachingProgramUnsaved,
-          child: Icon(Icons.cloud_off_rounded, color: colorScheme.error),
-        ),
-        false => const Icon(Icons.chevron_right_rounded),
-      },
-      onTap: onTap,
+    return Padding(
+      padding: const .symmetric(horizontal: 16, vertical: 4),
+      child: ProgramCard(
+        key: AppKeys.coachingLibraryProgram(program.id),
+        name: program.name,
+        status: l.coachingProgramVersion(program.version, date),
+        selected: selected,
+        action: switch (unsaved) {
+          true => Tooltip(
+            message: l.coachingProgramUnsaved,
+            child: Icon(Icons.cloud_off_rounded, color: colorScheme.error),
+          ),
+          false => null,
+        },
+        onTap: onTap,
+      ),
     );
   }
 }
