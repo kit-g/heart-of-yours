@@ -134,23 +134,28 @@ class _SessionPicker extends StatelessWidget {
       null => null,
     };
 
-    return SingleChildScrollView(
-      child: Column(
-        mainAxisSize: .min,
-        spacing: 2,
-        children: [
-          for (final template in candidates)
-            TemplateChoice(
-              key: AppKeys.programSessionCandidate(template.id),
-              template: template,
-              name: _sessionName(copy, template),
-              taken: switch (owner(template)) {
-                final Program other => copy.programAddSessionTaken(other.name),
-                null => null,
-              },
-              onTap: () => Navigator.of(context, rootNavigator: true).pop(template),
-            ),
-        ],
+    // their cards, as the Workout tab shows them. A width of its own: a
+    // dialog asks its content how wide it would be, which a grid cannot say.
+    // A single card is no wider than a card gets
+    return SizedBox(
+      width: switch (candidates.length) {
+        1 => maxTemplateCardWidth,
+        _ => double.maxFinite,
+      },
+      child: SingleChildScrollView(
+        child: TemplateCardGrid(
+          templates: candidates.toList(),
+          card: (template) => TemplateCard(
+            key: AppKeys.programSessionCandidate(template.id),
+            template: template,
+            name: _sessionName(copy, template),
+            taken: switch (owner(template)) {
+              final Program other => copy.programAddSessionTaken(other.name),
+              null => null,
+            },
+            onTap: () => Navigator.of(context, rootNavigator: true).pop(template),
+          ),
+        ),
       ),
     );
   }

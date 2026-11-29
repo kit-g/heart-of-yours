@@ -1624,10 +1624,8 @@ void main() {
       await openCopy(tester);
       await readTemplates(tester);
 
-      await tester.ensureVisible(find.byKey(AppKeys.coachingCopyAddSession));
-      await tester.tapByKey(AppKeys.coachingCopyAddSession);
-      await tester.pumpTimes();
-      expect(find.byKey(AppKeys.coachingSessionBlank), findsOneWidget);
+      await tester.ensureVisible(find.byKey(AppKeys.coachingSessionFromTemplate));
+      expect(find.byKey(AppKeys.coachingCopyAddSession), findsOneWidget);
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingSessionTemplate('t-push'));
@@ -1687,40 +1685,22 @@ void main() {
       expect(find.byKey(AppKeys.coachingCopySession('s0')), findsOneWidget);
     }
 
-    testWidgets('the list changing under the open menu, and under the templates, loses no pick', (tester) async {
+    testWidgets('the list changing under the open list of templates loses no pick', (tester) async {
       withCopy();
       withTemplate(bench);
       await openCopy(tester);
       await readTemplates(tester);
 
-      await tester.ensureVisible(find.byKey(AppKeys.coachingCopyAddSession));
-      await tester.tapByKey(AppKeys.coachingCopyAddSession);
-      await tester.pumpTimes();
-      await growUnder(tester);
+      await tester.ensureVisible(find.byKey(AppKeys.coachingSessionFromTemplate));
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();
+      await growUnder(tester);
       expect(find.byKey(AppKeys.coachingSessionTemplate('t-push')), findsOneWidget);
       await tester.tapByKey(AppKeys.coachingSessionTemplate('t-push'));
       await tester.pumpTimes();
 
       expect(find.byType(TemplateEditor), findsOneWidget);
       expect(find.text('Bench Press'), findsWidgets);
-    });
-
-    testWidgets('the list changing under the open menu, New session still opens one', (tester) async {
-      withCopy();
-      withTemplate(bench);
-      await openCopy(tester);
-      await readTemplates(tester);
-
-      await tester.ensureVisible(find.byKey(AppKeys.coachingCopyAddSession));
-      await tester.tapByKey(AppKeys.coachingCopyAddSession);
-      await tester.pumpTimes();
-      await growUnder(tester);
-      await tester.tapByKey(AppKeys.coachingSessionBlank);
-      await tester.pumpTimes();
-
-      expect(find.byType(TemplateEditor), findsOneWidget);
     });
 
     testWidgets("the list changing under a session's open menu, Remove still removes it", (tester) async {
@@ -1743,6 +1723,11 @@ void main() {
       await readTemplates(tester);
 
       await tester.ensureVisible(find.byKey(AppKeys.coachingCopyAddSession));
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingCopyAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
       await tester.tapByKey(AppKeys.coachingCopyAddSession);
       await tester.pumpTimes();
 
@@ -2170,7 +2155,7 @@ void main() {
       expect(find.text('Day A, heavy'), findsOneWidget);
     });
 
-    testWidgets('with only a template that has nothing to copy, there is no menu either', (tester) async {
+    testWidgets('with only a template that has nothing to copy, there is the one button', (tester) async {
       withTemplates([someday()]);
       written();
       await openPrograms(tester);
@@ -2178,6 +2163,11 @@ void main() {
       await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
       await tester.pumpTimes();
 
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
       await tester.tapByKey(AppKeys.coachingAddSession);
       await tester.pumpTimes();
 
@@ -2194,16 +2184,18 @@ void main() {
       await readTemplates(tester);
       await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
       await tester.pumpTimes();
-      await tester.tapByKey(AppKeys.coachingAddSession);
-      await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();
 
       final empty = find.byKey(AppKeys.coachingSessionTemplate('t-someday'));
       expect(find.descendant(of: empty, matching: find.text('Someday')), findsOneWidget);
       expect(find.descendant(of: empty, matching: find.text('No exercises to copy')), findsOneWidget);
-      expect(tester.widget<ListTile>(find.descendant(of: empty, matching: find.byType(ListTile))).enabled, isFalse);
-      // a row is a full tap target with one line as with two
+      expect(tester.widget<InkWell>(find.descendant(of: empty, matching: find.byType(InkWell))).onTap, isNull);
+      // said to a screen reader on the node that holds the words
+      final said = tester.getSemantics(find.descendant(of: empty, matching: find.byType(InkWell)));
+      expect(said, isSemantics(isButton: true, isEnabled: false, hasEnabledState: true));
+      expect(said.label, contains('Someday'));
+      // a card is a full tap target, and as tall with a reason as with exercises
       expect(tester.getSize(empty).height, greaterThanOrEqualTo(48));
       expect(
         tester.getSize(find.byKey(AppKeys.coachingSessionTemplate('t-push'))).height,
@@ -2217,7 +2209,7 @@ void main() {
       expect(empty, findsOneWidget, reason: 'the list stays open');
     });
 
-    testWidgets('while the templates are still being read, the menu shows, and the list waits for them', (
+    testWidgets('while the templates are still being read, both buttons show, and the list waits for them', (
       tester,
     ) async {
       withTemplate(squat);
@@ -2228,9 +2220,12 @@ void main() {
       final templates = Templates.of(tester.element(find.byType(MaterialApp)));
       expect((templates.hasLoaded, templates.isEmpty), (false, true), reason: 'start-up has not got to them');
 
-      await tester.tapByKey(AppKeys.coachingAddSession);
-      await tester.pumpTimes();
-      expect(find.byType(TemplateEditor), findsNothing, reason: 'not taken for a coach with none');
+      expect(find.byKey(AppKeys.coachingAddSession), findsOneWidget);
+      expect(
+        find.byKey(AppKeys.coachingSessionFromTemplate),
+        findsOneWidget,
+        reason: 'not taken for a coach with none',
+      );
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -2251,8 +2246,6 @@ void main() {
       await openPrograms(tester);
       await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
       await tester.pumpTimes();
-      await tester.tapByKey(AppKeys.coachingAddSession);
-      await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();
 
@@ -2270,42 +2263,44 @@ void main() {
       await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
       await tester.pumpTimes();
 
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
       await tester.tapByKey(AppKeys.coachingAddSession);
       await tester.pumpTimes();
 
-      expect(find.byKey(AppKeys.coachingSessionBlank), findsNothing);
       expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
       expect(find.byType(TemplateEditor), findsOneWidget);
       expect(find.text('New session'), findsOneWidget);
     });
 
-    testWidgets('Add a session offers a blank one or one from a template; New session opens it blank', (tester) async {
+    testWidgets('New session and From a template sit side by side, each one tap from what it does', (tester) async {
       withTemplate(squat);
       written();
-      await openPrograms(tester);
+      // the test face is far wider than a real one: only a tablet's page has
+      // room for both of its labels in a row
+      await openPrograms(tester, wide: true);
       await readTemplates(tester);
       await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
       await tester.pumpTimes();
 
-      await tester.tapByKey(AppKeys.coachingAddSession);
-      await tester.pumpTimes();
-      expect(find.byType(TemplateEditor), findsNothing);
-      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsOneWidget);
-      // under the button, not over it
-      expect(
-        tester.getTopLeft(find.byKey(AppKeys.coachingSessionBlank)).dy,
-        greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(AppKeys.coachingAddSession)).dy),
-      );
+      final fresh = tester.getRect(find.byKey(AppKeys.coachingAddSession));
+      final copied = tester.getRect(find.byKey(AppKeys.coachingSessionFromTemplate));
+      expect(fresh.top, copied.top, reason: 'one row');
+      expect(fresh.right, lessThan(copied.left));
+      expect(fresh.width, moreOrLessEquals(copied.width, epsilon: 1), reason: 'halves');
+      expect(find.descendant(of: find.byKey(AppKeys.coachingAddSession), matching: find.text('New session')), findsOne);
 
-      await tester.tapByKey(AppKeys.coachingSessionBlank);
+      await tester.tapByKey(AppKeys.coachingAddSession);
       await tester.pumpTimes();
 
       expect(find.byType(TemplateEditor), findsOneWidget);
-      expect(find.text('New session'), findsOneWidget);
       expect(find.text('Squat'), findsNothing);
     });
 
-    testWidgets('the menu and the list of templates hold at the largest text on a small phone', (tester) async {
+    testWidgets('the buttons and the list of templates hold at the largest text on a small phone', (tester) async {
       withTemplate(squat);
       written();
       account(coach: true);
@@ -2322,14 +2317,17 @@ void main() {
 
       // at this size the button is below the fold, and not built until reached
       await tester.scrollUntilVisible(
-        find.byKey(AppKeys.coachingAddSession),
+        find.byKey(AppKeys.coachingSessionFromTemplate),
         200,
         scrollable: find.descendant(of: find.byType(CoachProgramPage), matching: find.byType(Scrollable)).first,
       );
-      await tester.ensureVisible(find.byKey(AppKeys.coachingAddSession));
+      await tester.ensureVisible(find.byKey(AppKeys.coachingSessionFromTemplate));
       await tester.pumpTimes();
-      await tester.tapByKey(AppKeys.coachingAddSession);
-      await tester.pumpTimes();
+      // no room for two labels of this size in a row: one over the other
+      expect(
+        tester.getRect(find.byKey(AppKeys.coachingAddSession)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byKey(AppKeys.coachingSessionFromTemplate)).top),
+      );
       expect(tester.takeException(), isNull);
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();
@@ -2346,8 +2344,6 @@ void main() {
       await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
       await tester.pumpTimes();
 
-      await tester.tapByKey(AppKeys.coachingAddSession);
-      await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();
       final choice = find.byKey(AppKeys.coachingSessionTemplate('t-push'));

@@ -1376,7 +1376,12 @@ void main() {
 
       final arms = tester.getRect(find.byKey(AppKeys.programSessionCandidate('t3')));
       final legs = tester.getRect(find.byKey(AppKeys.programSessionCandidate('t4')));
-      expect(arms.top, lessThan(legs.top), reason: "the program's folder first");
+      // cards in a grid: first is over, or before on the same row
+      expect(
+        arms.top < legs.top || (arms.top == legs.top && arms.left < legs.left),
+        isTrue,
+        reason: "the program's folder first",
+      );
       expect(
         find.byKey(AppKeys.programSessionCandidate('t1')),
         findsNothing,
