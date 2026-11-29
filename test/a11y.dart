@@ -2955,7 +2955,14 @@ void a11y({required int shard}) {
         if (screen == _Screen.coachingSessionMenu || screen == _Screen.coachingSessionTemplates) {
           // the coach's own templates, which start-up reads after a catalog
           // this harness never reads
-          when(db.getTemplates(any)).thenAnswer((_) async => [_session('t1', 0, 'Push'), _session('t2', 1, 'Pull')]);
+          // one of them named and not yet written: greyed, with nothing to copy
+          when(db.getTemplates(any)).thenAnswer(
+            (_) async => [
+              _session('t1', 0, 'Push'),
+              _session('t2', 1, 'Pull'),
+              Template.empty(id: 't3', order: 2)..name = 'Someday',
+            ],
+          );
           await Templates.of(tester.element(find.byType(MaterialApp))).init();
           await tester.pumpTimes();
           await tester.ensureVisible(find.byKey(AppKeys.coachingAddSession));
@@ -2968,6 +2975,7 @@ void a11y({required int shard}) {
           await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
           await tester.pumpTimes();
           expect(find.byKey(AppKeys.coachingSessionTemplate('t1')), findsOneWidget);
+          expect(find.byKey(AppKeys.coachingSessionTemplate('t3')), findsOneWidget);
         }
         if (screen == _Screen.coachingSendDialog) {
           await tester.tapByKey(AppKeys.coachingSendProgram);

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/src/remote.dart';
+import 'package:heart_state/src/template_drafting.dart';
 import 'package:heart_state/src/templates.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
@@ -738,6 +739,26 @@ void main() {
         verify(local.updateTemplate(copy)).called(1);
         verify(remote.saveTemplate(copy)).called(1);
         expect(probe.notifications, 2, reason: 'once with the copy in the list, once with the server\'s row');
+      });
+
+      test("a share of one occurrence's base follows it to the copy, or falls back when it isn't carried", () {
+        final squat = wEx(ex('Squat'));
+        final volume = wEx(ex('Squat'));
+        final front = wEx(ex('Front Squat'));
+        final empty = wEx(ex('Leg Press'));
+        empty.remove(empty.first);
+        volume.first.target = SetTarget(const {}, share: 0.9, of: 'id-squat', ofSlot: squat.id);
+        front.first.target = SetTarget(const {}, share: 0.6, of: 'id-leg-press', ofSlot: empty.id);
+        final legs = tmpl(id: 'legs', name: 'Legs', exercises: [squat, volume, front, empty]);
+
+        final [first, second, third] = copiedExercises(legs);
+
+        expect(second.first.target?.ofSlot, first.id, reason: "the copy's own squat, not the template's");
+        expect(second.first.target?.ofSlot, isNot(squat.id));
+        expect((second.first.target?.share, second.first.target?.of), (0.9, 'id-squat'));
+        expect(third.first.target?.ofSlot, isNull, reason: 'its occurrence has no sets, and is not carried');
+        expect((third.first.target?.share, third.first.target?.of), (0.6, 'id-leg-press'));
+        expect(volume.first.target?.ofSlot, squat.id, reason: 'the template keeps its own');
       });
 
       test('edits to the copy leave the original alone', () async {

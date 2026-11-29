@@ -31,7 +31,9 @@ class TemplateChoice extends StatelessWidget {
     };
     return ListTile(
       shape: const RoundedRectangleBorder(borderRadius: .all(.circular(8))),
-      minTileHeight: 44,
+      // a full tap target on its own: a template with no exercises has no
+      // second line to make the row any taller
+      minTileHeight: kMinInteractiveDimension,
       // a dialog's own 16 is outside it: 12 here keeps the row's ink off the
       // dialog's edge and the text near the title's line
       contentPadding: const .symmetric(horizontal: 12),

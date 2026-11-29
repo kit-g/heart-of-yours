@@ -6388,5 +6388,7 @@
   "yourCoachSince": "Coach since {date}",
   "@yourCoachSince": {"description": "What a student sees for a coach with no name at all, so two such can be told apart (#753). {date} is when they became their coach, as 'Nov 8, 2026'", "type": "text", "placeholders": {"date": {"type": "String"}}},
   "coachingSessionFromTemplate": "From a template",
-  "@coachingSessionFromTemplate": {"description": "Coaching space: in the menu under a program's Add a session button, starts the new session as a copy of one of the coach's own templates; also the title of the list of them", "type": "text", "placeholders": {}}
+  "@coachingSessionFromTemplate": {"description": "Coaching space: in the menu under a program's Add a session button, starts the new session as a copy of one of the coach's own templates; also the title of the list of them", "type": "text", "placeholders": {}},
+  "coachingSessionTemplateEmpty": "No exercises to copy",
+  "@coachingSessionTemplateEmpty": {"description": "Coaching space: in the list of the coach's templates to start a session from, under a template with no exercise holding a set, which is greyed and cannot be picked", "type": "text", "placeholders": {}}
 }

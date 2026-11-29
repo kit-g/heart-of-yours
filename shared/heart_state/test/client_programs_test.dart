@@ -64,11 +64,12 @@ class _Server implements ClientProgramService {
   }) async {
     if (refuse case final refusal?) throw refusal;
     writes.add((session.id, baseRevision));
-    sessions[session.id] = session;
     // a session the copy doesn't hold yet is new, and starts from nothing
     if (baseRevision != (sessionRevisions[session.id] ?? 0)) {
       throw refusedAs({'code': 'program_changed', 'revision': sessionRevisions[session.id]});
     }
+    // kept only once taken: a refused write leaves nothing on the server
+    sessions[session.id] = session;
     sessionRevisions[session.id] = baseRevision + 1;
   }
 
@@ -292,6 +293,16 @@ void main() {
       'session_deleted',
     ]);
     expect(reported.names, everyElement('client_program_edited'));
+  });
+
+  test('a session the server refused is not among those it holds', () async {
+    await programs.open('sam', 'p1');
+    programs.editSession('sam', 'p1', session: programs.view('p1')!.sessions.single);
+    server.sessionRevisions['s1'] = 3;
+    await programs.saveEditable();
+
+    expect(server.writes, [('s1', 0)]);
+    expect(server.sessions, isEmpty);
   });
 
   group("a session laid out as the client's device would (heart-api#439)", () {
