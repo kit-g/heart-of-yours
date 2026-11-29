@@ -76,8 +76,11 @@ class _CoachingFrameState extends State<CoachingFrame> {
           branch: 3,
         ),
       ],
-      // every tab is one page for now: tapping it again has nowhere to go back to
-      onReselect: (_, _) {},
+      // a tab tapped again is a back action, as in the user's own space: the
+      // pages open over it go, all at once, and it is at its first page
+      onReselect: (context, branch) {
+        if (GoRouter.of(context).canPop()) shell.goBranch(branch, initialLocation: true);
+      },
       railFooter: SpaceSwitch(
         key: AppKeys.coachingYourTraining,
         icon: Icons.fitness_center_rounded,

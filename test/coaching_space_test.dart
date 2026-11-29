@@ -817,6 +817,36 @@ void main() {
       expect(find.text('Client since Nov 8, 2026'), findsOneWidget);
     });
 
+    testWidgets("a tab tapped again closes the pages open over it, as in the user's own space", (tester) async {
+      withSam();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      // two pages deep: the client, then one of their workouts
+      await tester.tapByKey(AppKeys.coachingClientWorkout('w1'));
+      await tester.pumpTimes();
+      expect(find.byType(ClientPage), findsNothing, reason: 'the workout covers it');
+
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget, reason: 'the roster, in one tap');
+      expect(find.byKey(AppKeys.coachingClientWorkout('w1')), findsNothing);
+
+      // at its first page there is nothing to go back to
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget);
+
+      // another tab's pages wait for it: only its own tab closes them
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingMeStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byType(ClientPage), findsOneWidget, reason: 'as left');
+    });
+
     testWidgets('on a phone, a client opens over the roster: their week, their workouts and skips', (tester) async {
       withSam();
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
