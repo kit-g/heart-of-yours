@@ -6169,8 +6169,6 @@
   "@coachingNoteDeleteBody": {"description": "Body of the dialog that asks before a note is deleted (#556)", "type": "text", "placeholders": {}},
   "coachingLogWorkout": "Log a workout",
   "@coachingLogWorkout": {"description": "On a client's page: logs a session the coach trained with them (#560)", "type": "text", "placeholders": {}},
-  "coachingLogWorkoutBody": "One you trained together. It goes in their history.",
-  "@coachingLogWorkoutBody": {"description": "Under Log a workout on a client's page (#560)", "type": "text", "placeholders": {}},
   "coachingLoggingFor": "Logging for {name}",
   "@coachingLoggingFor": {"description": "Title of the workout a coach fills in for a client (#560)", "type": "text", "placeholders": {"name": {"type": "String"}}},
   "coachingLogNext": "Next",

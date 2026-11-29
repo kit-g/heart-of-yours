@@ -245,6 +245,16 @@ most design arguments:
   the footnote.
 - Prefer visible, clearable, session-scoped state to a persistent setting
   that becomes invisible three months later.
+- **Symbols over words.** An action with a glyph of its own is an icon
+  button named by its tooltip, not a labelled button, and sibling actions
+  take one form: never one glyph beside two labels. Say a thing once per
+  screen; a clarification is a tooltip, not a line of text.
+- **One thing, one widget.** A kind of thing looks like itself on every
+  screen that lists it, as it has one glyph. A program is `ProgramCard`
+  (`presentation/widgets/program_card.dart`) wherever one is shown as a
+  thing to open: build that, with the screen's own extras in its slots,
+  rather than a new card or row. Before a new summary widget for a thing,
+  look for the one it already has.
 
 ## Comments and leftovers
 

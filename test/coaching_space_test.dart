@@ -10,6 +10,7 @@ import 'package:heart/presentation/routes/profile/profile.dart';
 import 'package:heart/presentation/routes/workout/workout.dart' show TemplateEditor;
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/program_progress.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart' show WorkoutDetail, WorkoutDetailKeys;
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -1567,7 +1568,7 @@ void main() {
 
       await tester.ensureVisible(find.byKey(AppKeys.coachingLogFor));
       // both before a frame: the second reaches the button as it was
-      final button = tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingLogFor));
+      final button = tester.widget<IconButton>(find.byKey(AppKeys.coachingLogFor));
       button.onPressed!();
       button.onPressed!();
       await tester.pump();
@@ -1597,6 +1598,68 @@ void main() {
       await tester.tapByKey(AppKeys.coachingClientProgram);
       await tester.pumpTimes();
     }
+
+    testWidgets('their page says the program once, and what the coach does is glyphs in its bar', (tester) async {
+      withCopy();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      // on the card alone, not over it too, and the week as its bar
+      final page = find.byType(ClientPage);
+      expect(find.descendant(of: page, matching: find.text('Strength block')), findsOneWidget);
+      expect(find.descendant(of: page, matching: find.textContaining('week 2')), findsNothing);
+      final weeks = tester.widget<ProgramWeeksBar>(find.descendant(of: page, matching: find.byType(ProgramWeeksBar)));
+      expect((weeks.week, weeks.weeks), (2, 4));
+      for (final key in [AppKeys.coachingClientMessages, AppKeys.coachingLogFor, AppKeys.coachingClientRename]) {
+        final button = find.descendant(of: find.byType(AppBar), matching: find.byKey(key));
+        expect(tester.widget(button), isA<IconButton>().having((it) => it.tooltip, 'tooltip', isNotEmpty));
+      }
+      expect(find.byTooltip('Log a workout'), findsOneWidget);
+      // named under the bar, with room for all of the name
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Sam')), findsNothing);
+      expect(find.descendant(of: find.byType(ClientPage), matching: find.text('Sam')), findsOneWidget);
+
+      // the log starts from the bar as it does from the pane
+      await tester.tapByKey(AppKeys.coachingLogFor);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingLogSession('s1')), findsOneWidget);
+    });
+
+    testWidgets('a program with no length says its week in words, and a paused client beside it', (tester) async {
+      withCopy(
+        client: ClientSummary(
+          connectionId: 'c-sam',
+          studentId: 'sam',
+          name: 'Sam',
+          status: 'paused',
+          programId: 'p1',
+          programName: 'Strength block',
+          programWeek: 7,
+        ),
+      );
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      final card = find.byKey(AppKeys.coachingClientProgram);
+      expect(find.descendant(of: card, matching: find.text('Week 7 · Paused')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byType(ProgramWeeksBar)), findsNothing);
+    });
+
+    testWidgets('in the tablet pane the glyphs are in the header, and the name is theirs to change there', (
+      tester,
+    ) async {
+      withCopy();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, wide: true);
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      final pane = find.byKey(AppKeys.coachingClientPane);
+      await tester.tap(find.descendant(of: pane, matching: find.byKey(AppKeys.coachingClientRename)));
+      await tester.pumpTimes();
+      expect(find.byType(TextField), findsWidgets, reason: 'the name, to change');
+    });
 
     testWidgets('from their page: the sessions, and what changed, newest first, by whom', (tester) async {
       withCopy();

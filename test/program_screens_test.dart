@@ -181,16 +181,14 @@ void main() {
 
       final band = find.byKey(AppKeys.programBand('p1'));
       expect(band, findsOneWidget);
-      // the week, and when the program would end at this pace (#F33)
-      // the week, and on a line of its own when the program would end at
-      // this pace (#F33, #F42): never cut short
-      final status = find.byKey(AppKeys.programBandStatus('p1'));
+      // the week, and under the name when the program would end at this
+      // pace (#F33, #F42): never cut short
       // of so many weeks is the bar's to say, and the count the rings'
       expect(find.text('Week 1 of 8'), findsNothing);
       final weeks = tester.widget<ProgramWeeksBar>(find.byKey(AppKeys.programBandWeeks('p1')));
       expect((weeks.week, weeks.weeks, weeks.done), (1, 8, 0));
       expect(find.bySemanticsLabel(RegExp('Week 1 of 8')), findsWidgets);
-      expect(find.descendant(of: status, matching: find.textContaining(RegExp(r'^ends '))), findsOneWidget);
+      expect(find.descendant(of: band, matching: find.textContaining(RegExp(r'^ends '))), findsOneWidget);
       final count = tester.widget<WeekCount>(find.descendant(of: band, matching: find.byType(WeekCount)));
       expect((count.done, count.target), (0, 3));
       expect(find.bySemanticsLabel(RegExp('0 of 3 this week')), findsWidgets);
@@ -714,7 +712,7 @@ void main() {
       await openWorkoutTab(tester);
 
       final end = find.descendant(
-        of: find.byKey(AppKeys.programBandStatus('p1')),
+        of: find.byKey(AppKeys.programBand('p1')),
         matching: find.textContaining(RegExp(r'^ends ')),
       );
       final text = tester.widget<Text>(end);
@@ -731,7 +729,7 @@ void main() {
       final card = tester.getRect(band);
 
       final week = tester.getRect(find.byKey(AppKeys.programBandWeeks('p1')));
-      expect(start.right, closeTo(card.right - 12, 1));
+      expect(start.right, closeTo(card.right - 16, 1));
       expect(start.right, closeTo(week.right, 1));
     });
 

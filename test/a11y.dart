@@ -468,17 +468,17 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     (
       _Screen.libraryStartDays,
       guideline,
-      'Skip is a dialog TextButton (lib/presentation/routes/workout/program_library.dart:684) and Start a PrimaryButton.shrunk at the house 32pt (program_library.dart:691, lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
+      'Skip is a dialog TextButton (lib/presentation/routes/workout/program_library.dart:658) and Start a PrimaryButton.shrunk at the house 32pt (program_library.dart:666, lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
     ),
     (
       _Screen.libraryProgram,
       guideline,
-      'Start program is PrimaryButton.wide (lib/presentation/routes/workout/program_library.dart:770) at the house 32pt (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight), and a claim with several sources keeps a link each (program_library.dart:1142), a line of small text — visual-density change, out of scope',
+      'Start program is PrimaryButton.wide (lib/presentation/routes/workout/program_library.dart:745) at the house 32pt (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight), and a claim with several sources keeps a link each (program_library.dart:1115), a line of small text — visual-density change, out of scope',
     ),
     (
       _Screen.programs,
       guideline,
-      'the Workout tab\'s own header buttons (36pt, lib/presentation/routes/workout/templates.dart:101), the band\'s Not today (40pt TextButton, lib/presentation/routes/workout/programs.dart:424) and its Start (programs.dart:433) at the house 32pt, and a waiting coach program\'s Start (40pt FilledButton, lib/presentation/routes/workout/program_sent.dart) (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
+      'the Workout tab\'s own header buttons (36pt, lib/presentation/routes/workout/templates.dart:101), the band\'s Not today (40pt TextButton, lib/presentation/routes/workout/programs.dart:432) and its Start (programs.dart:441) at the house 32pt, and a waiting coach program\'s Start (40pt FilledButton, lib/presentation/routes/workout/program_sent.dart) (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
     ),
     (
       _Screen.programPage,

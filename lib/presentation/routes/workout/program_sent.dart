@@ -100,41 +100,49 @@ class _WaitingCard extends StatelessWidget {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final muted = textTheme.bodyMedium?.copyWith(color: colorScheme.onSecondaryContainer);
     final lines = [?_sentBy(context, program), copy.programWaiting];
+    final start = PrimaryButton.shrunk(
+      key: AppKeys.programStartSent(program.id!),
+      onPressed: () => _startSent(context, program),
+      child: Text(copy.programStartIt),
+    );
+    // among the user's programs it is one of them, with the way to start it
+    if (onOpen case final VoidCallback onOpen) {
+      return Padding(
+        padding: const .only(bottom: 12),
+        child: _Banded(
+          child: ProgramCard(
+            key: AppKeys.programWaiting(program.id!),
+            name: program.name,
+            status: lines.join(' · '),
+            onTap: onOpen,
+            // under the name, which keeps the card's width in any language
+            children: [Align(alignment: AlignmentDirectional.centerEnd, child: start)],
+          ),
+        ),
+      );
+    }
+    // on its own page, a notice over it
     return Card(
       key: AppKeys.programWaiting(program.id!),
       margin: const .only(bottom: 12),
       color: colorScheme.secondaryContainer,
       clipBehavior: .antiAlias,
-      child: InkWell(
-        onTap: onOpen,
-        child: Padding(
-          padding: const .fromLTRB(16, 12, 12, 12),
-          child: Row(
-            spacing: 12,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: .start,
-                  spacing: 2,
-                  children: [
-                    if (onOpen != null)
-                      Text(
-                        program.name,
-                        style: textTheme.titleMedium?.copyWith(color: colorScheme.onSecondaryContainer),
-                        maxLines: 1,
-                        overflow: .ellipsis,
-                      ),
-                    Text(lines.join(' · '), style: muted),
-                  ],
-                ),
+      child: Padding(
+        padding: const .fromLTRB(16, 12, 12, 12),
+        child: Row(
+          spacing: 12,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: .start,
+                spacing: 2,
+                children: [
+                  Text(lines.join(' · '), style: muted),
+                ],
               ),
-              PrimaryButton.shrunk(
-                key: AppKeys.programStartSent(program.id!),
-                onPressed: () => _startSent(context, program),
-                child: Text(copy.programStartIt),
-              ),
-            ],
-          ),
+            ),
+            start,
+          ],
         ),
       ),
     );
