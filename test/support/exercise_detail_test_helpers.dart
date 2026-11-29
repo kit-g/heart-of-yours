@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/core/utils/year_records.dart';
 import 'package:heart/presentation/routes/exercises/exercises.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
@@ -158,6 +159,7 @@ Future<ExerciseDetailState> pumpExerciseDetail(
   TargetPlatform? platform,
   Size size = const Size(390, 844),
   ExerciseDetailState? state,
+  YearRecords? yearRecords,
 }) async {
   final resolved = state ?? await buildExerciseDetailState();
 
@@ -177,6 +179,8 @@ Future<ExerciseDetailState> pumpExerciseDetail(
         ChangeNotifierProvider<Preferences>.value(value: resolved.preferences),
         ChangeNotifierProvider<Charts>.value(value: resolved.charts),
         ChangeNotifierProvider<Goals>.value(value: resolved.goals),
+        // the bests of the year (#550): absent, the tab shows all-time alone
+        if (yearRecords != null) Provider<YearRecords>.value(value: yearRecords),
       ],
       child: MaterialApp(
         locale: const Locale('en'),

@@ -48,6 +48,7 @@ import 'package:heart/core/utils/upsync.dart';
 import 'package:heart/core/utils/headers.dart';
 import 'package:heart/core/utils/lifecycle.dart';
 import 'package:heart/core/utils/scrolls.dart';
+import 'package:heart/core/utils/year_records.dart';
 import 'package:heart/presentation/navigation/coaching.dart';
 import 'package:heart/presentation/navigation/entry_review.dart';
 import 'package:heart/presentation/navigation/goals_widget.dart';
@@ -181,6 +182,7 @@ class HeartApp extends StatelessWidget {
           },
         ),
         Provider<RecordBook>(create: (_) => RecordBook(asOf: db.getRecordAsOf)),
+        Provider<YearRecords>(create: (_) => YearRecords(since: db.getRecordSince)),
         ChangeNotifierProvider<LiveRecords>(
           create: (_) => LiveRecords(without: db.getRecordWithout, onError: reportToSentry),
         ),
