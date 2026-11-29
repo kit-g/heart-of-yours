@@ -27,12 +27,13 @@ class _AddSession extends StatelessWidget {
 
   const new({required this.blankKey, required this.blank, required this.from});
 
-  /// Between the two buttons, either way they lie.
+  /// Between the two buttons in a row. One over the other they need none:
+  /// each draws 8 inside the band that takes its taps.
   static const _gap = 8.0;
 
   /// What a button spends beside its label: its inset on both sides, its
   /// glyph and the gap after it.
-  static const _chrome = 8.0 + 8.0 + 20.0 + 6.0;
+  static final _chrome = primaryButtonPadding.horizontal + 20.0 + 6.0;
 
   @override
   Widget build(BuildContext context) {
@@ -79,7 +80,7 @@ class _AddSession extends StatelessWidget {
               Expanded(child: copied),
             ],
           ),
-          false => Column(spacing: _gap, mainAxisSize: .min, children: [fresh, copied]),
+          false => Column(mainAxisSize: .min, children: [fresh, copied]),
         };
       },
     );
@@ -103,6 +104,14 @@ class _AddSession extends StatelessWidget {
   }
 }
 
+/// How wide a dialog of [count] template cards is: all it may be, but for a
+/// single card, which is no wider than a card gets. A dialog asks its content
+/// how wide it would be, which a grid cannot say.
+double _cardsWidth(int count) => switch (count) {
+  1 => maxTemplateCardWidth,
+  _ => double.maxFinite,
+};
+
 /// The coach's own templates, as on their Workout tab, to start a session
 /// from. The samples are not among them: they are Heart's, not the coach's.
 /// One with nothing to copy is there, greyed, saying so: seen and not taken
@@ -116,10 +125,9 @@ Future<Template?> _pickTemplate(BuildContext context) {
     icon: Icon(Icons.playlist_add_rounded, color: colorScheme.onPrimaryContainer),
     content: Builder(
       builder: (context) => switch (Templates.watch(context)) {
-        // their cards, as the Workout tab shows them. Full width: a dialog
-        // asks its content how wide it would be, which a grid cannot say
+        // their cards, as the Workout tab shows them
         Templates(isEmpty: false) && final templates => SizedBox(
-          width: double.maxFinite,
+          width: _cardsWidth(templates.length),
           child: SingleChildScrollView(
             child: TemplateCardGrid(
               templates: templates.toList(),

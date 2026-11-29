@@ -1723,6 +1723,11 @@ void main() {
       await readTemplates(tester);
 
       await tester.ensureVisible(find.byKey(AppKeys.coachingCopyAddSession));
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingCopyAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
       await tester.tapByKey(AppKeys.coachingCopyAddSession);
       await tester.pumpTimes();
 
@@ -2158,6 +2163,11 @@ void main() {
       await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
       await tester.pumpTimes();
 
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
       await tester.tapByKey(AppKeys.coachingAddSession);
       await tester.pumpTimes();
 
@@ -2181,6 +2191,10 @@ void main() {
       expect(find.descendant(of: empty, matching: find.text('Someday')), findsOneWidget);
       expect(find.descendant(of: empty, matching: find.text('No exercises to copy')), findsOneWidget);
       expect(tester.widget<InkWell>(find.descendant(of: empty, matching: find.byType(InkWell))).onTap, isNull);
+      // said to a screen reader on the node that holds the words
+      final said = tester.getSemantics(find.descendant(of: empty, matching: find.byType(InkWell)));
+      expect(said, isSemantics(isButton: true, isEnabled: false, hasEnabledState: true));
+      expect(said.label, contains('Someday'));
       // a card is a full tap target, and as tall with a reason as with exercises
       expect(tester.getSize(empty).height, greaterThanOrEqualTo(48));
       expect(
@@ -2206,7 +2220,12 @@ void main() {
       final templates = Templates.of(tester.element(find.byType(MaterialApp)));
       expect((templates.hasLoaded, templates.isEmpty), (false, true), reason: 'start-up has not got to them');
 
-      expect(find.byType(TemplateEditor), findsNothing, reason: 'not taken for a coach with none');
+      expect(find.byKey(AppKeys.coachingAddSession), findsOneWidget);
+      expect(
+        find.byKey(AppKeys.coachingSessionFromTemplate),
+        findsOneWidget,
+        reason: 'not taken for a coach with none',
+      );
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();
       expect(find.byType(CircularProgressIndicator), findsOneWidget);
@@ -2244,6 +2263,11 @@ void main() {
       await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
       await tester.pumpTimes();
 
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
       await tester.tapByKey(AppKeys.coachingAddSession);
       await tester.pumpTimes();
 
@@ -2304,7 +2328,6 @@ void main() {
         tester.getRect(find.byKey(AppKeys.coachingAddSession)).bottom,
         lessThanOrEqualTo(tester.getRect(find.byKey(AppKeys.coachingSessionFromTemplate)).top),
       );
-      expect(tester.takeException(), isNull);
       expect(tester.takeException(), isNull);
       await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
       await tester.pumpTimes();

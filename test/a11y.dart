@@ -1123,7 +1123,7 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     'the Send PrimaryButton.wide is 32pt tall by design (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
   ),
 
-  // Add a session's menu on a library program, and the coach's templates it
+  // Add a session's two buttons on a library program, and the coach's templates it
   // leads to: a session started from one
   (_Screen.coachingSessionButtons, _Guideline.labeledTapTarget, null),
   (_Screen.coachingSessionButtons, _Guideline.textContrastLight, null),

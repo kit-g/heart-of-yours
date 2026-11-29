@@ -50,67 +50,74 @@ class TemplateCard extends StatelessWidget {
     final card = Card(
       color: colorScheme.surfaceContainer,
       shape: templateCardShape,
-      child: InkWell(
-        onTap: switch (taken) {
-          null => onTap,
-          _ => null,
-        },
-        customBorder: templateCardShape,
-        child: Column(
-          crossAxisAlignment: .start,
-          children: [
-            switch (trailing) {
-              final Widget trailing => Padding(
-                padding: const .only(left: 8),
-                child: Row(
-                  spacing: 8,
-                  mainAxisAlignment: .spaceBetween,
-                  children: [
-                    Expanded(child: title),
-                    trailing,
-                  ],
+      // a bare ink is no button to a screen reader, and a card is a node of
+      // its own: the role and whether it can be picked go on the node that
+      // holds the words
+      child: Semantics(
+        button: true,
+        enabled: taken == null,
+        child: InkWell(
+          onTap: switch (taken) {
+            null => onTap,
+            _ => null,
+          },
+          customBorder: templateCardShape,
+          child: Column(
+            crossAxisAlignment: .start,
+            children: [
+              switch (trailing) {
+                final Widget trailing => Padding(
+                  padding: const .only(left: 8),
+                  child: Row(
+                    spacing: 8,
+                    mainAxisAlignment: .spaceBetween,
+                    children: [
+                      Expanded(child: title),
+                      trailing,
+                    ],
+                  ),
                 ),
-              ),
-              // the row is as tall with nothing ending it: the cards of a
-              // grid share one height
-              null => ConstrainedBox(
-                constraints: const .new(minHeight: _menuButtonHeight),
-                child: Padding(
-                  padding: const .symmetric(horizontal: 8),
-                  child: Align(alignment: .centerLeft, heightFactor: 1, child: title),
-                ),
-              ),
-            },
-            Padding(
-              padding: const .symmetric(horizontal: 8),
-              child: switch (taken) {
-                final String reason => Text(reason, style: style, maxLines: 2, overflow: .ellipsis),
-                null => Column(
-                  children: [
-                    for (final exercise in template.take(_maxPerCard))
-                      Row(
-                        spacing: 8,
-                        mainAxisAlignment: .spaceBetween,
-                        children: [
-                          Expanded(
-                            child: Text(exercise.exercise.name, style: style, maxLines: 1, overflow: .ellipsis),
-                          ),
-                          Text('${exercise.length}x', style: style),
-                        ],
-                      ),
-                    if (template.length > _maxPerCard) Text('...', style: style),
-                  ],
+                // the row is as tall with nothing ending it: the cards of a
+                // grid share one height
+                null => ConstrainedBox(
+                  constraints: const .new(minHeight: _menuButtonHeight),
+                  child: Padding(
+                    padding: const .symmetric(horizontal: 8),
+                    child: Align(alignment: .centerLeft, heightFactor: 1, child: title),
+                  ),
                 ),
               },
-            ),
-          ],
+              Padding(
+                padding: const .symmetric(horizontal: 8),
+                child: switch (taken) {
+                  final String reason => Text(reason, style: style, maxLines: 2, overflow: .ellipsis),
+                  null => Column(
+                    children: [
+                      for (final exercise in template.take(_maxPerCard))
+                        Row(
+                          spacing: 8,
+                          mainAxisAlignment: .spaceBetween,
+                          children: [
+                            Expanded(
+                              child: Text(exercise.exercise.name, style: style, maxLines: 1, overflow: .ellipsis),
+                            ),
+                            Text('${exercise.length}x', style: style),
+                          ],
+                        ),
+                      if (template.length > _maxPerCard) Text('...', style: style),
+                    ],
+                  ),
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
     return switch (taken) {
       null => card,
-      // greyed as a disabled row is, and said to be so
-      _ => Semantics(enabled: false, child: Opacity(opacity: .5, child: card)),
+      // greyed as a disabled row is
+      _ => Opacity(opacity: .5, child: card),
     };
   }
 }

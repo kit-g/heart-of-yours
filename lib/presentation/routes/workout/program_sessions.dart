@@ -134,10 +134,14 @@ class _SessionPicker extends StatelessWidget {
       null => null,
     };
 
-    // their cards, as the Workout tab shows them. Full width: a dialog asks
-    // its content how wide it would be, which a grid cannot say
+    // their cards, as the Workout tab shows them. A width of its own: a
+    // dialog asks its content how wide it would be, which a grid cannot say.
+    // A single card is no wider than a card gets
     return SizedBox(
-      width: double.maxFinite,
+      width: switch (candidates.length) {
+        1 => maxTemplateCardWidth,
+        _ => double.maxFinite,
+      },
       child: SingleChildScrollView(
         child: TemplateCardGrid(
           templates: candidates.toList(),
