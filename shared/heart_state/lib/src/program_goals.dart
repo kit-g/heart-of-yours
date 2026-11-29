@@ -145,7 +145,7 @@ bool pausedByPrograms(Goal goal, Iterable<Program> running) {
 num? weeklyGain(GrowthRule rule) {
   return switch (rule) {
     AddWeight(:final step) => step,
-    RangeThenWeight(:final step) => step / 2,
+    RangeThenWeight(:final step) || EffortThenWeight(:final step) => step / 2,
     ShareOfMax(:final step, :final waves) when waves.isNotEmpty => step / waves.length,
     _ => null,
   };
@@ -225,7 +225,7 @@ double _adherence(Program program, ProgramPosition position, int sessionsDone) {
 GoalMetric? _metricOf(GrowthRule rule) {
   return switch (rule) {
     ShareOfMax() => .estimatedOneRepMax,
-    AddWeight() || RangeThenWeight() => .topSetWeight,
+    AddWeight() || RangeThenWeight() || EffortThenWeight() => .topSetWeight,
     _ => null,
   };
 }
@@ -235,7 +235,7 @@ GoalMetric? _metricOf(GrowthRule rule) {
 num? _target(GrowthRule rule, num base) {
   final (value, step) = switch (rule) {
     ShareOfMax(:final step) => (base / _maxShare, step),
-    AddWeight(:final step) || RangeThenWeight(:final step) => (base, step),
+    AddWeight(:final step) || RangeThenWeight(:final step) || EffortThenWeight(:final step) => (base, step),
     _ => (null, null),
   };
   if (value == null || step == null || step <= 0) return null;

@@ -6390,5 +6390,7 @@
   "coachingSessionFromTemplate": "From a template",
   "@coachingSessionFromTemplate": {"description": "Coaching space: in the menu under a program's Add a session button, starts the new session as a copy of one of the coach's own templates; also the title of the list of them", "type": "text", "placeholders": {}},
   "coachingSessionTemplateEmpty": "No exercises to copy",
-  "@coachingSessionTemplateEmpty": {"description": "Coaching space: in the list of the coach's templates to start a session from, under a template with no exercise holding a set, which is greyed and cannot be picked", "type": "text", "placeholders": {}}
+  "@coachingSessionTemplateEmpty": {"description": "Coaching space: in the list of the coach's templates to start a session from, under a template with no exercise holding a set, which is greyed and cannot be picked", "type": "text", "placeholders": {}},
+  "ruleEffortThenWeight": "Up {step} once every set tops its range at the effort asked",
+  "@ruleEffortThenWeight": {"description": "Growth rule: the weight goes up by a step once every set reaches the top of its rep range at or under the effort the set asks for (reps in reserve); step includes its unit", "type": "text", "placeholders": {"step": {}}}
 }

@@ -2049,7 +2049,7 @@ DateTime? projectedEnd(Program program, ProgramPosition position, {required Date
 GrowthRule? _inheritedRule(Program program) {
   final counts = <String, (GrowthRule, int)>{};
   for (final rule in program.rules.values) {
-    if (rule case AddWeight() || RangeThenWeight()) {
+    if (rule case AddWeight() || RangeThenWeight() || EffortThenWeight()) {
       final key = jsonEncode(rule.toMap());
       counts[key] = (rule, (counts[key]?.$2 ?? 0) + 1);
     }
