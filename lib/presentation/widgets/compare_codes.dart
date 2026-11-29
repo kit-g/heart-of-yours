@@ -5,15 +5,35 @@ import 'package:heart/core/utils/visual.dart' show dialogWidth, lineWidth;
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_language/heart_language.dart';
+import 'package:heart_models/heart_models.dart' show DeviceKind;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// A device's name as screens show it: the end of its id, which is random,
-/// where its start is the time it was made and alike between devices made
-/// days apart.
-String deviceName(L l, String id) {
+/// A device's name as screens show it: what [kind] it said it is (#785),
+/// and the end of its id to tell two of a kind apart. The end, which is
+/// random, where its start is the time it was made and alike between devices
+/// made days apart.
+String deviceName(L l, String id, {required DeviceKind? kind}) {
   final hex = id.replaceAll('-', '').toUpperCase();
-  return l.deviceName(hex.substring(hex.length < 6 ? 0 : hex.length - 6));
+  final end = hex.substring(hex.length < 6 ? 0 : hex.length - 6);
+  return switch (kind) {
+    .iphone => l.deviceNameIphone(end),
+    .ipad => l.deviceNameIpad(end),
+    .androidPhone => l.deviceNameAndroidPhone(end),
+    .androidTablet => l.deviceNameAndroidTablet(end),
+    null => l.deviceName(end),
+  };
+}
+
+/// The glyph of a device of [kind], and of one that never said.
+IconData deviceIcon(DeviceKind? kind) {
+  return switch (kind) {
+    .iphone => Icons.phone_iphone_rounded,
+    .ipad => Icons.tablet_mac_rounded,
+    .androidPhone => Icons.phone_android_rounded,
+    .androidTablet => Icons.tablet_android_rounded,
+    null => Icons.devices_other_rounded,
+  };
 }
 
 /// The comparison whose sheet is up, whichever screen opened it, or null:
@@ -208,7 +228,9 @@ class _ComparisonSheetState extends State<_ComparisonSheet> {
         Text(
           switch (comparison.role) {
             .initiator => l.compareCodesWaiting,
-            .responder => l.compareCodesAsked(deviceName(l, comparison.deviceId)),
+            .responder => l.compareCodesAsked(
+              deviceName(l, comparison.deviceId, kind: DeviceKeys.of(context).kindOf(comparison.deviceId)),
+            ),
           },
           textAlign: .center,
         ),

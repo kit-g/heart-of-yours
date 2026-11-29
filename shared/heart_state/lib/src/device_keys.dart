@@ -137,6 +137,11 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   /// heard of, rather than when notes are next read or written here: not
   /// while notes are off. Always, when not given.
   final bool Function()? sharesNoteKeys;
+
+  /// What kind of device this is, asked as it publishes (#785): an iPhone, an
+  /// iPad, an Android phone or tablet, and nothing finer. Null where it can't
+  /// tell, and the device is listed without one.
+  final DeviceKind? Function()? _kind;
   final String Function() _newId;
   final DateTime Function() _now;
 
@@ -146,6 +151,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     RemoteAccess? remote,
     this.onError,
     this.sharesNoteKeys,
+    this._kind,
     String Function()? newId,
     DateTime Function()? now,
   }) : _remote = remote ?? RemoteAccess(),
@@ -622,6 +628,16 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   /// The account's devices removed lately, newest first, each with when and
   /// by which device, as last read.
   List<CryptoDevice> get removedLately => [...?_run?.ownListing?.removed];
+
+  /// What kind [deviceId], one of the account's own, said it is (#785), as
+  /// last read: in use, waiting or removed lately. Null for one that never
+  /// said, and for one the list doesn't hold.
+  DeviceKind? kindOf(String deviceId) {
+    final listing = _run?.ownListing;
+    if (listing == null) return null;
+    final listed = [listing.devices, listing.waiting, listing.removed].expand((each) => each);
+    return listed.where((each) => each.id == deviceId).firstOrNull?.kind;
+  }
 
   /// When this device may remove [target], another of the account's: a device
   /// added after this one at once, one added before it once this one has been

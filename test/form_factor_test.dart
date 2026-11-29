@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/utils/form_factor.dart';
+import 'package:heart_models/heart_models.dart' show DeviceKind;
 import 'package:heart_state/heart_state.dart' show FormFactor;
 
 /// The phone-or-tablet split, read off the display and kept true as a folding
@@ -112,5 +113,23 @@ void main() {
     await watch.start();
 
     expect(locks, hasLength(2));
+  });
+
+  testWidgets('the device names its kind by the same split and its platform, and none where it cannot tell (#785)', (
+    tester,
+  ) async {
+    tester.view.display.devicePixelRatio = 3;
+    addTearDown(tester.view.display.reset);
+    final display = tester.view.display;
+
+    display.size = closed;
+    expect(FormFactorWatch.kind(display, .iOS), DeviceKind.iphone);
+    expect(FormFactorWatch.kind(display, .android), DeviceKind.androidPhone);
+    display.size = open;
+    expect(FormFactorWatch.kind(display, .iOS), DeviceKind.ipad);
+    expect(FormFactorWatch.kind(display, .android), DeviceKind.androidTablet);
+    expect(FormFactorWatch.kind(display, .macOS), isNull, reason: 'neither of the four');
+    display.size = Size.zero;
+    expect(FormFactorWatch.kind(display, .iOS), isNull, reason: 'no size yet: it does not guess');
   });
 }

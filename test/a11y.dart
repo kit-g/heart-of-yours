@@ -2083,6 +2083,7 @@ void a11y({required int shard}) {
             signingKey: anyNamed('signingKey'),
             fallbackKey: anyNamed('fallbackKey'),
             vouch: anyNamed('vouch'),
+            kind: anyNamed('kind'),
           ),
         ).thenAnswer(
           (invocation) async => published = CryptoDevice(

@@ -17,6 +17,7 @@ class RemoteDeviceKeys implements RemoteKeyService {
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   }) {
     return _api.publishCryptoDevice(
       id: id,
@@ -24,6 +25,7 @@ class RemoteDeviceKeys implements RemoteKeyService {
       signingKey: signingKey,
       fallbackKey: fallbackKey,
       vouch: vouch,
+      kind: kind,
     );
   }
 

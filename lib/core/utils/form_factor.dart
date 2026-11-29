@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:ui' show Display, Size;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:heart_models/heart_models.dart' show DeviceKind;
 import 'package:heart_state/heart_state.dart' show FormFactor;
 
 /// Whether this device is a phone, and what that allows: phones stay portrait,
@@ -126,4 +128,21 @@ class FormFactorWatch with WidgetsBindingObserver {
       final display => display.size.shortestSide / display.devicePixelRatio < 600,
     };
   }
+
+  /// What kind of device this is, for the list of the account's devices
+  /// (#785): the same split as [isPhone], named for the [platform]. Null on a
+  /// display with no size yet, and where the app is neither.
+  static DeviceKind? kind(Display? display, TargetPlatform platform) {
+    return switch ((isPhone(display), platform)) {
+      (null, _) => null,
+      (true, .iOS) => .iphone,
+      (false, .iOS) => .ipad,
+      (true, .android) => .androidPhone,
+      (false, .android) => .androidTablet,
+      (_, .fuchsia || .linux || .macOS || .windows) => null,
+    };
+  }
+
+  /// [kind] of the device the app runs on, as it stands now.
+  static DeviceKind? thisDevice() => kind(_display(), defaultTargetPlatform);
 }

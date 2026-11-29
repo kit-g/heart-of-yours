@@ -73,6 +73,7 @@ extension _OwnKeys on DeviceKeys {
         identityKey: keys.identityKey,
         signingKey: keys.signingKey,
         fallbackKey: device.fallbackKey,
+        kind: _kind?.call(),
       );
     } catch (error) {
       if (error case ServerRefusal(code: 'device_removed')) {

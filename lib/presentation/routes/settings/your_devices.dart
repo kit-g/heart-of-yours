@@ -168,7 +168,7 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
     if (picked != .remove || !mounted) return;
     final sure = await confirmDestructive(
       context,
-      title: l.deviceRemoveTitle(deviceName(l, deviceId)),
+      title: l.deviceRemoveTitle(deviceName(l, deviceId, kind: device.kind)),
       body: l.deviceRemoveBody,
       confirm: l.deviceRemove,
       cancel: l.cancel,
@@ -280,21 +280,18 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
     // comparing a code travels through the queue, which needs this device's
     // keys on the server
     final canCompare = keys.status == .published;
-    // the one device the app knows the shape of is the one it runs on: the
-    // display's short edge, as the orientation lock reads it, never the window
-    final here = switch ((FormFactorWatch.isPhone(View.of(context).display), platform)) {
-      (true || null, _) => Icons.smartphone_rounded,
-      (false, .iOS || .macOS) => Icons.tablet_mac_rounded,
-      (false, .android || .fuchsia || .linux || .windows) => Icons.tablet_android_rounded,
-    };
+    // a device says its kind as it joins, so one from before that (#785)
+    // has none. The one the app runs on it can still tell: the display's
+    // short edge, as the orientation lock reads it, never the window
+    final here = FormFactorWatch.kind(View.of(context).display, platform);
     return [
       for (final each in devices)
         switch (each.id == self) {
           // this device is never approved or removed from here
           true => _DeviceRow(
             key: AppKeys.deviceRow(each.id),
-            leading: Icon(here),
-            name: deviceName(l, each.id),
+            leading: Icon(deviceIcon(each.device.kind ?? here)),
+            name: deviceName(l, each.id, kind: each.device.kind ?? here),
             detail: Column(
               crossAxisAlignment: .start,
               children: [
@@ -305,8 +302,8 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
           ),
           false => _DeviceRow(
             key: AppKeys.deviceRow(each.id),
-            leading: const Icon(Icons.devices_other_rounded),
-            name: deviceName(l, each.id),
+            leading: Icon(deviceIcon(each.device.kind)),
+            name: deviceName(l, each.id, kind: each.device.kind),
             // approved: trusted from here, by a compared code or a vouch
             // from one that was, and on the server for the account's other
             // devices too; one whose vouch from here hasn't landed yet says
@@ -401,8 +398,13 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
       for (final each in waiting)
         _DeviceRow(
           key: AppKeys.waitingRow(each.id),
-          leading: const Icon(Icons.hourglass_empty_rounded),
-          name: deviceName(l, each.id),
+          // its kind when it said one: the heading and the line under the
+          // name say it waits
+          leading: Icon(switch (each.kind) {
+            null => Icons.hourglass_empty_rounded,
+            final kind => deviceIcon(kind),
+          }),
+          name: deviceName(l, each.id, kind: each.kind),
           detail: Text(l.deviceWaitingSince(_day(l, each.createdAt.toLocal()))),
           menu: _menu(l, keys, each),
         ),
@@ -429,12 +431,15 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
               semanticLabel: l.deviceRemovedElsewhere,
             ),
           },
-          name: deviceName(l, each.id),
+          name: deviceName(l, each.id, kind: each.kind),
           detail: Text(switch ((each.removedBy, each.removedAt)) {
             (final String by, final DateTime at) when by == keys.deviceId => l.deviceRemovedByThis(
               _day(l, at.toLocal()),
             ),
-            (final String by, final DateTime at) => l.deviceRemovedBy(deviceName(l, by), _day(l, at.toLocal())),
+            (final String by, final DateTime at) => l.deviceRemovedBy(
+              deviceName(l, by, kind: keys.kindOf(by)),
+              _day(l, at.toLocal()),
+            ),
             (null, final DateTime at) => l.deviceRemovedOn(_day(l, at.toLocal())),
             (_, null) => l.deviceRemovedUnknown,
           }),
