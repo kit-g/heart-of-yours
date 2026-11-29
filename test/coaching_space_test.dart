@@ -842,6 +842,8 @@ void main() {
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingMeStack);
       await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingMeStack);
+      await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingClientsStack);
       await tester.pumpTimes();
       expect(find.byType(ClientPage), findsOneWidget, reason: 'as left');
@@ -1682,6 +1684,21 @@ void main() {
       // set number and the tick leave, as on one's own (padding 8 a side)
       final row = tester.getSize(find.byType(WorkoutDetail)).width - 16 - 44 - 32;
       expect(tester.getSize(weight).width, moreOrLessEquals(row / 5));
+    });
+
+    testWidgets('the tab tapped again asks before a session with changes goes, and stops there', (tester) async {
+      withCopy();
+      await openCopy(tester);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      // the editor's own question, and nothing under it gone meanwhile
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
     });
 
     testWidgets('Add a session offers a template of the coach\'s own, and its copy is what is sent', (tester) async {

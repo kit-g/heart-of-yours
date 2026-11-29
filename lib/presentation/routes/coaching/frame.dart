@@ -76,11 +76,7 @@ class _CoachingFrameState extends State<CoachingFrame> {
           branch: 3,
         ),
       ],
-      // a tab tapped again is a back action, as in the user's own space: the
-      // pages open over it go, all at once, and it is at its first page
-      onReselect: (context, branch) {
-        if (GoRouter.of(context).canPop()) shell.goBranch(branch, initialLocation: true);
-      },
+      onReselect: (context, _) => _backOut(context),
       railFooter: SpaceSwitch(
         key: AppKeys.coachingYourTraining,
         icon: Icons.fitness_center_rounded,
@@ -95,6 +91,25 @@ class _CoachingFrameState extends State<CoachingFrame> {
         },
       ),
     );
+  }
+}
+
+/// A tab tapped again is a back action, as in the user's own space: on one
+/// pane, the pages open over the tab go, back to its first.
+///
+/// Each goes as the back button would take it, so a page with unsaved work
+/// asks its question and stays, with what is under it, until answered. Where
+/// pages sit beside their list, nothing covers it and what is open is left
+/// alone.
+Future<void> _backOut(BuildContext context) async {
+  if (LayoutProvider.of(context) != .compact) return;
+  final router = GoRouter.of(context);
+  final delegate = router.routerDelegate;
+  while (router.canPop()) {
+    final before = delegate.currentConfiguration;
+    await delegate.popRoute();
+    // refused, or asking first: the rest wait with it
+    if (delegate.currentConfiguration == before) return;
   }
 }
 
