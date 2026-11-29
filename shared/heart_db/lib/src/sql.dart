@@ -595,6 +595,28 @@ WHERE workouts.user_id = ?
 ORDER BY workouts.start, workouts.id;
 ''';
 
+/// [recordSets] from one moment on: the sets a best of the year is the best
+/// of (#550). The moment is a UTC instant in ISO 8601, as `start` is stored.
+const recordSetsSince = '''
+SELECT
+    sets.weight,
+    sets.reps,
+    sets.duration,
+    sets.distance,
+    workouts.id AS workout_id,
+    workouts.start AS start
+FROM sets
+INNER JOIN workout_exercises we ON sets.exercise_id = we.id
+INNER JOIN workouts ON we.workout_id = workouts.id
+WHERE workouts.user_id = ?
+  AND we.exercise_id = ?
+  AND workouts.start >= ?
+  AND sets.completed
+  AND sets.set_type IS NOT 'warmup'
+  /*discarded:sets*/
+ORDER BY workouts.start, workouts.id;
+''';
+
 const getWeightHistory = '''
 SELECT
     MAX(sets.weight) AS "value",
