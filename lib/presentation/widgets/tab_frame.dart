@@ -313,20 +313,19 @@ class SpaceSwitch extends StatelessWidget {
           button: true,
           label: label,
           excludeSemantics: true,
-          child: InkWell(
+          child: _SwitchInk(
             onTap: onPressed,
-            borderRadius: const .all(.circular(12)),
             child: ConstrainedBox(
               // two lines rather than a wider rail: the rail is as wide on
               // both sides, so the tabs don't shift on the way across
               constraints: const BoxConstraints(minWidth: 72, maxWidth: 88, minHeight: 56),
               child: Padding(
-                padding: const .symmetric(horizontal: 4, vertical: 8),
+                padding: const .symmetric(horizontal: 4, vertical: _SwitchInk.above),
                 child: Column(
                   mainAxisSize: .min,
                   spacing: 4,
                   children: [
-                    Icon(icon),
+                    Icon(icon, size: _SwitchInk.glyph),
                     Text(label, style: Theme.of(context).textTheme.labelMedium, textAlign: .center),
                   ],
                 ),
@@ -335,6 +334,31 @@ class SpaceSwitch extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// The ink of a [SpaceSwitch]: where the rail's own tabs draw theirs, in the
+/// indicator's shape around the icon, and not over the label too. The whole
+/// button still answers the tap.
+class _SwitchInk extends InkResponse {
+  const new({super.onTap, super.child})
+    : super(containedInkWell: true, highlightShape: .rectangle, customBorder: const CircleBorder());
+
+  /// The padding above the icon, and the icon's size.
+  static const above = 8.0;
+  static const glyph = 24.0;
+
+  /// The rail's indicator, as Material sizes it: the theme's circle is the
+  /// one that fits inside.
+  static const _indicator = Size(56, 32);
+
+  @override
+  RectCallback? getRectCallback(RenderBox referenceBox) {
+    return () => Rect.fromCenter(
+      center: Offset(referenceBox.size.width / 2, above + glyph / 2),
+      width: _indicator.width,
+      height: _indicator.height,
     );
   }
 }
