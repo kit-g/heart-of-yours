@@ -28,7 +28,10 @@ class RemoteRoster implements RosterService {
   }
 
   @override
-  Future<List<TrainingSkip>> getClientSkips(String studentId) => _api.getClientSkips(studentId);
+  Future<({({List<Workout> items, String? cursor}) workouts, List<Program> programs, List<TrainingSkip> skips})>
+  getClientRecord(String studentId) {
+    return _api.getClientRecord(studentId);
+  }
 
   @override
   Future<Workout> getClientWorkout(String studentId, String workoutId) {

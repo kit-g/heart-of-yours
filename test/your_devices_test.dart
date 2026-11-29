@@ -109,18 +109,11 @@ void main() {
     when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => CryptoDevices([phone, tablet]));
     when(api.claimKeys('muffin', deviceIds: anyNamed('deviceIds'))).thenAnswer((_) async => [tablet]);
     when(
-      api.enqueueKeyItem(
-        id: anyNamed('id'),
-        recipientDeviceId: anyNamed('recipientDeviceId'),
-        senderDeviceId: anyNamed('senderDeviceId'),
-        kind: anyNamed('kind'),
-        content: anyNamed('content'),
-      ),
+      api.enqueueKeyItems(senderDeviceId: anyNamed('senderDeviceId'), items: anyNamed('items')),
     ).thenAnswer((invocation) async {
-      sent.add((
-        kind: invocation.namedArguments[#kind] as String,
-        content: invocation.namedArguments[#content] as String,
-      ));
+      final items = invocation.namedArguments[#items] as List<OutgoingItem>;
+      sent.addAll([for (final item in items) (kind: item.kind, content: item.content)]);
+      return [for (final item in items) EnqueuedItem(item.id)];
     });
     when(api.getKeyQueue(any)).thenAnswer((_) async => [...queue]);
     when(api.confirmKeyItems(any, any)).thenAnswer((invocation) async {

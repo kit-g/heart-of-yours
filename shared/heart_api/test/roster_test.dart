@@ -223,6 +223,76 @@ void main() {
       expect(skip.reason, isNull);
     });
 
+    test('their record is the three reads in one: workouts with a cursor, programs, skips (heart-api#499)', () async {
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.clientRecord(studentId),
+        statusCode: 200,
+        body: {
+          'workouts': {
+            'workouts': [
+              {
+                'id': workoutId,
+                'name': 'Pull',
+                'start': '2026-11-26T18:00:00.000Z',
+                'end': '2026-11-26T19:00:00.000Z',
+                'note': null,
+                'pauses': [],
+                'exercises': [],
+                'images': [],
+              },
+            ],
+            'cursor': workoutId,
+          },
+          'programs': {
+            'programs': [
+              {
+                'id': '01a224ec-0c40-7051-893d-390ea53199e1',
+                'name': 'Strength block',
+                'weeks': 8,
+                'rules': {},
+                'archived': false,
+                'sessions': [],
+                'createdAt': '2026-11-29T01:29:39.135730Z',
+                'coachId': 'CoachDanaUid778910',
+                'revision': 0,
+                'sessionRevisions': {},
+              },
+            ],
+          },
+          'skips': {
+            'skips': [
+              {'id': '01a224ec-0c4d-7fbe-9c71-d5d29dc16b75', 'at': '2026-11-25T18:00:00.000Z'},
+            ],
+          },
+        },
+      );
+
+      final record = await api.getClientRecord(studentId);
+
+      expect(record.workouts.items.single.name, 'Pull');
+      expect(record.workouts.cursor, workoutId);
+      expect(record.programs.single.name, 'Strength block');
+      expect(record.skips.single.at, DateTime.utc(2026, 11, 25, 18));
+      verify(client.get(any, headers: anyNamed('headers'))).called(1);
+    });
+
+    test('a record missing a part is unreadable, never half a record', () async {
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.clientRecord(studentId),
+        statusCode: 200,
+        body: {
+          'workouts': {'workouts': []},
+          'programs': {'programs': []},
+        },
+      );
+
+      await expectLater(api.getClientRecord(studentId), throwsA(isA<UnreadableAnswer>()));
+    });
+
     test("a workout's plan, and none for a workout without one", () async {
       respond(
         client: client,

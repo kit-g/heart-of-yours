@@ -626,20 +626,26 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       final arrived = <StoredItem>[];
       switch (newest?.item.cursor) {
         case final String cursor:
-          var since = cursor;
-          var next = newest!.position! + 1;
-          while (true) {
-            final page = await _readSince(threadId, since);
-            for (final item in page.items) {
-              arrived.add((item: item, position: known[item.id]?.position ?? next++, pending: false));
-            }
-            if (page.cursor case final String more when page.items.isNotEmpty) {
-              since = more;
-            } else {
-              break;
+          // opened again since the app started: whether more wait before what
+          // is held is not known yet, and the newest page says that and what
+          // arrived, in one read
+          final read = !_older.containsKey(threadId) && await _reopen(threadId, placed, known, arrived);
+          if (!read) {
+            var since = cursor;
+            var next = newest!.position! + 1;
+            while (true) {
+              final page = await _readSince(threadId, since);
+              for (final item in page.items) {
+                arrived.add((item: item, position: known[item.id]?.position ?? next++, pending: false));
+              }
+              if (page.cursor case final String more when page.items.isNotEmpty) {
+                since = more;
+              } else {
+                break;
+              }
             }
           }
-          // opened again since the app started: one item asks whether more wait
+          // one item asks whether more wait, where the newest page couldn't say
           if (!_older.containsKey(threadId)) {
             _older[threadId] = switch (placed.map((each) => each.item.cursor).nonNulls.firstOrNull) {
               final String oldest => (await _service.getThreadItems(
@@ -693,6 +699,35 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       _lookedFor(threadId);
       onError?.call(error, stacktrace: stacktrace);
     }
+  }
+
+  /// Reads the newest page of [threadId] for a device that holds [placed] of
+  /// it, in order, and hasn't asked this run whether older messages wait:
+  /// one read for both (#778).
+  ///
+  /// Answers whether the page reaches back to the newest held: what came
+  /// after it then goes into [arrived]. Not when more than a page arrived
+  /// since, which is read from the newest held on, as ever. [_older] is set
+  /// when the page holds the oldest held too, and so says what waits before
+  /// it; a device that holds further back than a page still has to ask.
+  Future<bool> _reopen(
+    String threadId,
+    List<StoredItem> placed,
+    Map<String, StoredItem> known,
+    List<StoredItem> arrived,
+  ) async {
+    final page = await _service.getThreadItems(threadId, limit: _page);
+    // newest first, as read
+    final ids = [for (final item in page.items) item.id];
+    final (newest, oldest) = (ids.indexOf(placed.last.item.id), ids.indexOf(placed.first.item.id));
+    if (oldest >= 0) _older[threadId] = oldest < ids.length - 1 || page.cursor != null;
+    if (newest < 0) return false;
+    final after = placed.last.position! + 1;
+    arrived.addAll([
+      for (final (index, item) in page.items.take(newest).toList().reversed.indexed)
+        (item: item, position: known[item.id]?.position ?? after + index, pending: false),
+    ]);
+    return true;
   }
 
   /// A page after [since], or, when the server no longer knows that cursor,

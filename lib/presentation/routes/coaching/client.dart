@@ -209,11 +209,11 @@ class _ClientViewState extends State<_ClientView> {
       case final ClientSummary client when _former(client):
         if (messages.status == .idle) await messages.load();
       case final ClientSummary client:
-        final (_, _, managed) = await (
-          roster.load(),
-          roster.loadRecord(client.studentId),
-          programs.loadManaged(client.studentId),
-        ).wait;
+        // the roster only when the one they were opened from is no longer
+        // fresh, and their workouts, skips and the copies sent them in one
+        // read, which hands the copies to [programs] (#784)
+        await (roster.loadStale(), roster.loadRecord(client.studentId)).wait;
+        final managed = roster.recordStatus(client.studentId) == .loaded;
         // what they changed, kept for the cards until each is opened (#745):
         // read while the row still says so, before the look below clears it
         if (!current()) return;

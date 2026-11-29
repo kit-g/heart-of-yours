@@ -46,12 +46,23 @@ class _Server implements RosterService {
 
   @override
   Future<({List<Workout> items, String? cursor})> getClientWorkouts(String studentId, {String? cursor}) async {
+    recordReads.add('workouts $studentId $cursor');
     if (refuse case final refusal?) throw refusal;
     return _page(workouts, cursor);
   }
 
+  final programs = <Program>[];
+
+  /// Every read about one client, by route.
+  final recordReads = <String>[];
+
   @override
-  Future<List<TrainingSkip>> getClientSkips(String studentId) async => skips;
+  Future<({({List<Workout> items, String? cursor}) workouts, List<Program> programs, List<TrainingSkip> skips})>
+  getClientRecord(String studentId) async {
+    recordReads.add('record $studentId');
+    if (refuse case final refusal?) throw refusal;
+    return (workouts: _page(workouts, null), programs: programs, skips: skips);
+  }
 
   @override
   Future<Workout> getClientWorkout(String studentId, String workoutId) async {
@@ -361,6 +372,36 @@ void main() {
     expect(errors, hasLength(1));
   });
 
+  test('pinned: a roster read a moment ago is not read again for a page opened from it (#784)', () async {
+    var now = DateTime.utc(2026, 11, 28, 9);
+    roster = Roster(service: server, now: () => now);
+    server.clients.add(_client('muffin'));
+
+    // never read: read
+    await roster.loadStale();
+    expect(server.reads, 1);
+
+    now = now.add(const Duration(seconds: 59));
+    await roster.loadStale();
+    expect(server.reads, 1);
+
+    now = now.add(const Duration(seconds: 1));
+    await roster.loadStale();
+    expect(server.reads, 2);
+
+    // a read that failed stands for nothing
+    server.refuse = const ServerFailed();
+    await roster.load();
+    server.refuse = null;
+    await roster.loadStale();
+    expect(server.reads, 4);
+
+    // nor one from before a sign-out
+    roster.onSignOut();
+    await roster.loadStale();
+    expect(server.reads, 5);
+  });
+
   test('former clients only when asked for', () async {
     server.former.add(_client('pepper'));
     expect(roster.formerStatus, CoachingStatus.idle);
@@ -443,6 +484,38 @@ void main() {
       expect(roster.workoutsOf('muffin').map((each) => each.id), ['w3', 'w2', 'w1']);
       expect(roster.hasMoreOf('muffin'), isFalse);
       expect(roster.recordStatus('muffin'), CoachingStatus.loaded);
+    });
+
+    test(
+      'pinned: one read brings workouts, skips and the copies sent them, and an older page its own (#784)',
+      () async {
+        final kept = <String, List<Program>>{};
+        roster = Roster(service: server, onPrograms: (studentId, programs) => kept[studentId] = programs);
+        server.workouts.addAll([
+          _workout('w3', DateTime.utc(2026, 11, 9)),
+          _workout('w2', DateTime.utc(2026, 11, 8)),
+          _workout('w1', DateTime.utc(2026, 11, 7)),
+        ]);
+        server.programs.add(Program(id: 'p1', name: 'Strength block', perWeek: 2, weeks: 4));
+
+        await roster.loadRecord('muffin');
+        expect(server.recordReads, ['record muffin']);
+        expect(kept['muffin']?.single.id, 'p1');
+
+        await roster.moreRecord('muffin');
+        expect(server.recordReads, ['record muffin', 'workouts muffin 2']);
+      },
+    );
+
+    test('a record that could not be read hands no copies on', () async {
+      final kept = <String, List<Program>>{};
+      roster = Roster(service: server, onPrograms: (studentId, programs) => kept[studentId] = programs);
+      server.refuse = const ServerFailed();
+
+      await roster.loadRecord('muffin');
+
+      expect(roster.recordStatus('muffin'), CoachingStatus.failed);
+      expect(kept, isEmpty);
     });
 
     test('a workout logged for them (#560) is theirs on the server, and first in their record', () async {

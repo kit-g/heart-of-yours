@@ -43,13 +43,10 @@ abstract interface class RemoteKeyService {
   /// removed, is left out of the answer.
   Future<List<CryptoDevice>> claimKeys(String userId, {List<String>? deviceIds});
 
-  Future<void> enqueueKeyItem({
-    required String id,
-    required String recipientDeviceId,
-    required String senderDeviceId,
-    required String kind,
-    required String content,
-  });
+  /// Sends [items] from [senderDeviceId], each to its own device, in one
+  /// request (heart-api#497). Answers what became of each, in their order:
+  /// one the server didn't take says why, and costs the others nothing.
+  Future<List<EnqueuedItem>> enqueueKeyItems({required String senderDeviceId, required List<OutgoingItem> items});
 
   Future<List<QueuedItem>> getKeyQueue(String deviceId);
 

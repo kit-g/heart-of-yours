@@ -129,21 +129,16 @@ class ClientPrograms with ChangeNotifier, TemplateDrafting implements SignOutSta
 
   ProgramConflict? conflict(String programId) => _conflicts[programId];
 
-  /// The copies the coach sent [studentId], once [loadManaged] has read them.
+  /// The copies the coach sent [studentId], once their record was read
+  /// ([keepManaged]).
   List<Program> managed(String studentId) => List.unmodifiable(_managed[studentId] ?? const <Program>[]);
 
-  /// Reads which copies the coach sent [studentId]: they're the coach's to
-  /// change, waiting or followed. Answers whether they were read.
-  Future<bool> loadManaged(String studentId) async {
-    if (!_remote.allowed) return false;
-    try {
-      _managed[studentId] = (await _service.getClientPrograms(studentId)).where((each) => !each.archived).toList();
-      notifyListeners();
-      return true;
-    } catch (error, stacktrace) {
-      onError?.call(error, stacktrace: stacktrace);
-      return false;
-    }
+  /// Keeps [programs] as the copies the coach sent [studentId], the archived
+  /// ones aside: they're the coach's to change, waiting or followed. They
+  /// come with the client's record, which `Roster.loadRecord` reads.
+  void keepManaged(String studentId, Iterable<Program> programs) {
+    _managed[studentId] = programs.where((each) => !each.archived).toList();
+    notifyListeners();
   }
 
   /// Whether the coach may change [programId]: a copy they sent, while the
