@@ -679,6 +679,8 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
       await _keys._serial(run, () => run.saveCompared(device.id, _keysOf(device)));
       // every share reads the devices again, and reaches this one
       run.sharedAt.clear();
+      // and a request for keys may reach it now
+      run.unreachedAt.clear();
       // vouched for on the server too, for the account's other devices and
       // for the people it shares keys with: by whichever side finds it not
       // vouched for yet

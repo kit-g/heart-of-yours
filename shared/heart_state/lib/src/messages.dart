@@ -682,7 +682,13 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
             ),
       ];
       if (locked.isNotEmpty) {
-        await _cipher.receive();
+        // once in a while a thread, not with every read of it: a key that
+        // comes says so with a push, and this is for the push that didn't
+        final asked = _queueRead[threadId];
+        if (asked == null || _now().difference(asked) >= _queueAgain) {
+          _queueRead[threadId] = _now();
+          await _cipher.receive();
+        }
         if (userId != _userId) return;
         // what it opened is shown before the rest counts as locked
         await _show(threadId);
@@ -1031,6 +1037,12 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// When the queue was last read for a thread with something locked.
+  final _queueRead = <String, DateTime>{};
+
+  /// How long before a thread still locked reads the queue again.
+  static const _queueAgain = Duration(minutes: 1);
+
   /// Every message locked in [threadId] now is one whose key was looked for.
   void _lookedFor(String threadId) {
     if (!_views.containsKey(threadId)) return;
@@ -1088,6 +1100,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
 
   @override
   void onSignOut() {
+    _queueRead.clear();
     _forget();
     _userId = null;
     notifyListeners();

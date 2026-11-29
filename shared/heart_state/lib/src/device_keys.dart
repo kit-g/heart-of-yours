@@ -498,6 +498,8 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     if (_run == null || !_remote.allowed) return;
     // every thread shares again before its next message
     _run?.sharedAt.clear();
+    // and one of theirs may answer a request for keys now
+    _run?.unreachedAt.clear();
     try {
       await devicesOf(userId);
       final run = _run;
@@ -840,9 +842,10 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
         if (each.trusted) each.id,
     };
     run.peers[peer.userId] = peer;
-    if (peer.userId == run.userId && peer.devices.any((each) => each.trusted && !before.contains(each.id))) {
-      _redispatch(run);
-    }
+    final trustedNow = peer.devices.any((each) => each.trusted && !before.contains(each.id));
+    // someone's device newly trusted may answer a request none could before
+    if (trustedNow) run.unreachedAt.clear();
+    if (peer.userId == run.userId && trustedNow) _redispatch(run);
   }
 
   /// Whether this device compared a code with [deviceId] and its vouch hasn't

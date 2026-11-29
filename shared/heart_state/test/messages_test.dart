@@ -17,6 +17,7 @@ void main() {
   late List<Object> errors;
   late Messages messages;
   var ids = 0;
+  var clock = DateTime.utc(2026, 11, 12, 9);
 
   const me = 'muffin';
   const coach = 'whiskers';
@@ -31,12 +32,13 @@ void main() {
       onError: (error, {stacktrace}) => errors.add(error),
       fingerprintFor: (thread) => 'print-${thread.connectionId}',
       newId: () => 'mine-${ids++}',
-      now: () => DateTime.utc(2026, 11, 12, 9),
+      now: () => clock,
     )..userId = me;
   }
 
   setUp(() {
     ids = 0;
+    clock = DateTime.utc(2026, 11, 12, 9);
     server = _Server();
     store = _Store();
     cipher = _Cipher();
@@ -235,6 +237,23 @@ void main() {
 
       expect(cipher.receives, 1);
       expect(messages.thread(threadId).messages.single.text, 'queued');
+    });
+
+    test('one that stays locked reads the queue once in a while, not with every read of its thread', () async {
+      clock = DateTime.utc(2026, 11, 12, 9);
+      server.items = [_item('stuck', cursor: 'c1')];
+      cipher.missing.add('stuck');
+      await messages.load();
+
+      await messages.open(threadId);
+      await messages.pull(threadId);
+      await messages.pull(threadId);
+      await pumpEventQueue();
+      expect(cipher.receives, 1);
+
+      clock = clock.add(const Duration(minutes: 1));
+      await messages.pull(threadId);
+      expect(cipher.receives, 2);
     });
 
     test('one counts as locked only once its key was looked for', () async {

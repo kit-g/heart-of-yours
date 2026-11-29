@@ -132,8 +132,6 @@ class _InviteFormState extends State<_InviteForm> {
           ),
         ),
         Text(l.coachingInviteNote, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
-        // the whole row rebuilds, so Cancel's right edge meets the field's
-        // while Make a link is absent, rather than a gap's width short of it
         ValueListenableBuilder<bool>(
           valueListenable: _named,
           builder: (_, named, _) => Row(
@@ -150,14 +148,15 @@ class _InviteFormState extends State<_InviteForm> {
                 onPressed: () => Navigator.of(context).pop(),
                 child: Text(l.cancel, style: TextStyle(color: colorScheme.onSecondaryContainer)),
               ),
-              // a link needs someone to be for: absent rather than dead until then
-              if (named)
-                PrimaryButton.shrunk(
-                  key: AppKeys.coachingMakeLink,
-                  hitHeight: kMinInteractiveDimension,
-                  onPressed: _submit,
-                  child: Text(l.coachingMakeLink),
-                ),
+              // a link needs someone to be for. There from the start, and dead
+              // until then: a form's way on that only appears once typing
+              // begins reads as a dialog with nothing to do
+              PrimaryButton.shrunk(
+                key: AppKeys.coachingMakeLink,
+                hitHeight: kMinInteractiveDimension,
+                onPressed: named ? _submit : null,
+                child: Text(l.coachingMakeLink),
+              ),
             ],
           ),
         ),
