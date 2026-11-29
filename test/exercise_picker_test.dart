@@ -1,3 +1,4 @@
+import 'package:flutter/rendering.dart' show RenderSliver;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/utils/scrolls.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
@@ -13,11 +14,11 @@ import 'package:mockito/mockito.dart';
 
 import 'mocks.mocks.dart';
 
-/// The picker shows what was done last before any typing, and ranks what a
-/// query finds by match first and recency second (#135).
 /// Past a group's fold or unfold, which is shown since the reveal.
 const _fold = Duration(milliseconds: 300);
 
+/// The picker shows what was done last before any typing, and ranks what a
+/// query finds by match first and recency second (#135).
 void main() {
   Exercise lift(
     String name,
@@ -511,7 +512,7 @@ void main() {
       tall(tester);
       preferences.setPickerGrouping(.target);
       await pump(tester, showsRecent: false);
-      double shown() => tester.renderObject<RenderSliverReveal>(find.byType(SliverReveal)).geometry!.paintExtent;
+      double shown() => tester.renderObject<RenderSliver>(find.byType(SliverReveal)).geometry!.paintExtent;
 
       await tester.tap(heading('target:chest'));
       await tester.pump();
@@ -527,22 +528,48 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       expect(shown(), allOf(greaterThan(0), lessThan(whole)), reason: 'and part of it on the way back');
       await tester.pump(_fold);
-      expect(find.byType(SliverReveal), findsNothing, reason: 'gone once folded');
+      // a folded list draws nothing, which default finders skip: off stage too
+      expect(find.byType(SliverReveal, skipOffstage: false), findsNothing, reason: 'gone once folded');
+      expect(find.byType(ExerciseItem, skipOffstage: false), findsNothing);
     });
 
-    testWidgets('with less motion asked for, a fold is at once', (tester) async {
-      tall(tester);
-      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
-        disableAnimations: true,
-      );
-      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    for (final (flag, asked) in const [
+      ('disableAnimations', FakeAccessibilityFeatures(disableAnimations: true)),
+      ('reduceMotion', FakeAccessibilityFeatures(reduceMotion: true)),
+    ]) {
+      testWidgets('with less motion asked for ($flag), a fold and an unfold are at once', (tester) async {
+        tall(tester);
+        tester.platformDispatcher.accessibilityFeaturesTestValue = asked;
+        addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+        preferences.setPickerGrouping(.target);
+        await pump(tester, showsRecent: false);
+
+        await tester.tap(heading('target:chest'));
+        await tester.pump();
+        expect(names(tester), [barbell.name, dumbbell.name, incline.name]);
+
+        await tester.tap(heading('target:chest'));
+        await tester.pump();
+        expect(find.byType(ExerciseItem, skipOffstage: false), findsNothing);
+      });
+    }
+
+    testWidgets('a group longer than the screen unfolds over what can be seen, not all at once', (tester) async {
+      // run over the list's whole length, the reveal was past the bottom of
+      // the screen after one frame, and a fold sat still until its last
+      tall(tester, height: 190);
       preferences.setPickerGrouping(.target);
       await pump(tester, showsRecent: false);
+      RenderSliver reveal() => tester.renderObject<RenderSliver>(find.byType(SliverReveal));
 
       await tester.tap(heading('target:chest'));
       await tester.pump();
-
-      expect(names(tester), [barbell.name, dumbbell.name, incline.name]);
+      await tester.pump(const Duration(milliseconds: 16));
+      final early = reveal().geometry!.paintExtent;
+      await tester.pump(_fold);
+      final settled = reveal().geometry!.paintExtent;
+      expect(settled, lessThan(reveal().geometry!.scrollExtent), reason: 'the group runs off the screen');
+      expect(early, lessThan(settled * .6), reason: 'the first frame shows a part of what fits');
     });
 
     testWidgets('a search out of a grouped list fades in too: it is a change of layout, not of the grouping chosen', (

@@ -312,6 +312,9 @@ class SpaceSwitch extends StatelessWidget {
         child: Semantics(
           button: true,
           label: label,
+          // the ink's own tap is excluded with the rest: without this the
+          // button is announced and cannot be pressed
+          onTap: onPressed,
           excludeSemantics: true,
           child: _SwitchInk(
             onTap: onPressed,
@@ -355,7 +358,7 @@ class _SwitchInk extends InkResponse {
 
   @override
   RectCallback? getRectCallback(RenderBox referenceBox) {
-    return () => Rect.fromCenter(
+    return () => .fromCenter(
       center: Offset(referenceBox.size.width / 2, above + glyph / 2),
       width: _indicator.width,
       height: _indicator.height,

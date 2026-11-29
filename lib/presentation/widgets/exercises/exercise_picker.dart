@@ -420,7 +420,7 @@ class ExercisePicker extends StatelessWidget with HasHaptic<ExercisePicker> {
                     },
                     if (onCreateExercise case final create? when searching && found.isEmpty)
                       SliverToBoxAdapter(
-                        child: _CreateExercise(name: value.text.trim(), onCreate: create),
+                        child: _CreateExercise(name: value.text.trim(), onCreate: create, rounded: rounded),
                       ),
                   ],
                 ),
@@ -605,8 +605,9 @@ class _LibraryUnavailable extends StatelessWidget {
 class _CreateExercise extends StatelessWidget {
   final String name;
   final void Function(String name) onCreate;
+  final bool rounded;
 
-  const new({required this.name, required this.onCreate});
+  const new({required this.name, required this.onCreate, this.rounded = false});
 
   @override
   Widget build(BuildContext context) {
@@ -615,6 +616,7 @@ class _CreateExercise extends StatelessWidget {
 
     return ListTile(
       key: AppKeys.pickerCreateExercise,
+      shape: rounded ? const RoundedRectangleBorder(borderRadius: ExerciseItem.corners) : null,
       leading: Icon(Icons.add_circle_outline_rounded, color: colorScheme.primary),
       title: Text(
         pickerCreateExercise(name),

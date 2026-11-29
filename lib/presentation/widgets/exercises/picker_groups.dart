@@ -141,7 +141,11 @@ class _ExerciseGroupSliverState extends State<_ExerciseGroupSliver> with SingleT
     super.didUpdateWidget(old);
     if (old.open == widget.open) return;
     if (widget.open) _present.value = true;
-    switch ((widget.open, lessMotion(context))) {
+    // shown at once where nothing would be seen moving: less motion asked
+    // for, or a picker off screen, whose ticker is muted and would only start
+    // the fold when the user came back to it
+    final still = lessMotion(context) || !TickerMode.valuesOf(context).enabled;
+    switch ((widget.open, still)) {
       case (final open, true):
         _fold.value = open ? 1 : 0;
       case (true, false):

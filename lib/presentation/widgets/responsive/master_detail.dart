@@ -32,22 +32,29 @@ class MasterDetail extends StatelessWidget {
   /// How wide the list stays with the pane open, from the page's own width.
   final double Function(double width) masterWidth;
 
-  /// How wide the list grows with the page to itself: a list of rows past
-  /// this only puts distance between a row's name and its values.
+  /// How wide the list is as a column centred on the page: a list of rows
+  /// past this only puts distance between a row's name and its values. A
+  /// page too little wider than this to leave a margin ([centres]) gives
+  /// the list all of itself, so the list can be a little wider than this.
   final double maxMasterWidth;
+
+  /// [maxMasterWidth] where a page names none.
+  static const defaultMaxMasterWidth = 720.0;
 
   const new({
     super.key,
     required this.master,
     required this.masterWidth,
     this.detail,
-    this.maxMasterWidth = 720,
+    this.maxMasterWidth = defaultMaxMasterWidth,
   });
 
   /// Whether a list alone on a page [width] wide is a column centred on it,
   /// clear of both edges, and not the whole page: what a list asks to know
   /// whether its rows reach the edges.
-  static bool centres(double width, {double maxMasterWidth = 720}) => width - maxMasterWidth >= 2 * _leastMargin;
+  static bool centres(double width, {double maxMasterWidth = defaultMaxMasterWidth}) {
+    return width - maxMasterWidth >= 2 * _leastMargin;
+  }
 
   @override
   Widget build(BuildContext context) {
