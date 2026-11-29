@@ -154,12 +154,24 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
               // an icon before each, as a workout's own menu has
               PopupMenuItem(
                 value: .edit,
-                child: Row(spacing: 6, children: [const Icon(Icons.edit_rounded), Text(l.editProgram)]),
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    const Icon(Icons.edit_rounded),
+                    Flexible(child: Text(l.editProgram)),
+                  ],
+                ),
               ),
               PopupMenuItem(
                 key: AppKeys.coachingDeleteProgram,
                 value: .delete,
-                child: Row(spacing: 6, children: [const Icon(Icons.delete_rounded), Text(l.programDelete)]),
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    const Icon(Icons.delete_rounded),
+                    Flexible(child: Text(l.programDelete)),
+                  ],
+                ),
               ),
             ],
           ),

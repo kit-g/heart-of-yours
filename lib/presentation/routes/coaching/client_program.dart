@@ -233,7 +233,18 @@ class _CopyView extends StatelessWidget {
     final remove = await showMenu<bool>(
       context: context,
       position: position,
-      items: [PopupMenuItem(value: true, child: Text(l.coachingCopyRemoveSession))],
+      items: [
+        PopupMenuItem(
+          value: true,
+          child: Row(
+            spacing: 6,
+            children: [
+              const Icon(Icons.remove_circle_outline_rounded),
+              Flexible(child: Text(l.coachingCopyRemoveSession)),
+            ],
+          ),
+        ),
+      ],
     );
     if (remove != true || !context.mounted) return;
     final messenger = ScaffoldMessenger.of(context);

@@ -840,9 +840,29 @@ class _Bubble extends StatelessWidget {
       context: context,
       position: menuAt(context, at),
       items: [
-        PopupMenuItem(value: .copy, child: Text(l.messagesCopy)),
+        PopupMenuItem(
+          value: .copy,
+          child: Row(
+            spacing: 6,
+            children: [
+              const Icon(Icons.content_copy_rounded),
+              Flexible(child: Text(l.messagesCopy)),
+            ],
+          ),
+        ),
         // only what the other person wrote is theirs to answer for
-        if (!message.mine) PopupMenuItem(key: AppKeys.messageReport, value: .report, child: Text(l.messagesReport)),
+        if (!message.mine)
+          PopupMenuItem(
+            key: AppKeys.messageReport,
+            value: .report,
+            child: Row(
+              spacing: 6,
+              children: [
+                const Icon(Icons.flag_outlined),
+                Flexible(child: Text(l.messagesReport)),
+              ],
+            ),
+          ),
       ],
     );
     switch (picked) {

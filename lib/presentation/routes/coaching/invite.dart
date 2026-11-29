@@ -223,8 +223,26 @@ class _WaitingInvitations extends StatelessWidget {
       context: context,
       position: position,
       items: [
-        PopupMenuItem(value: .shareAgain, child: Text(l.coachingShareAgain)),
-        PopupMenuItem(value: .cancel, child: Text(l.coachingCancelInvite)),
+        PopupMenuItem(
+          value: .shareAgain,
+          child: Row(
+            spacing: 6,
+            children: [
+              const Icon(Icons.ios_share_rounded),
+              Flexible(child: Text(l.coachingShareAgain)),
+            ],
+          ),
+        ),
+        PopupMenuItem(
+          value: .cancel,
+          child: Row(
+            spacing: 6,
+            children: [
+              const Icon(Icons.cancel_outlined),
+              Flexible(child: Text(l.coachingCancelInvite)),
+            ],
+          ),
+        ),
       ],
     );
     if (!context.mounted) return;
