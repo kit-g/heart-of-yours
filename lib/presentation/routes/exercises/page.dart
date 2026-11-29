@@ -43,7 +43,7 @@ class _ExercisesPageState extends State<ExercisesPage> {
     final exercises = Exercises.watch(context);
     final L(exercises: exCopy, :exerciseOptions) = L.of(context);
     final layout = LayoutProvider.of(context);
-    final listview = ExercisePicker(
+    Widget list({required bool rounded}) => ExercisePicker(
       // the library, not a picker: no recently done above it
       showsRecent: false,
       appBar: SliverAppBar(
@@ -88,17 +88,21 @@ class _ExercisesPageState extends State<ExercisesPage> {
       // the search that found nothing is the name the new one most likely
       // has; created, it is what that search finds (#529)
       onCreateExercise: (name) => showNewExerciseDialog(context, name: name),
+      rounded: rounded,
     );
 
     return Scaffold(
       body: SafeArea(
         child: switch (layout) {
-          .compact => listview,
+          .compact => list(rounded: false),
           // nothing picked, the list has the page; a pick opens beside it
-          .wide => MasterDetail(
-            masterWidth: (width) => width * 2 / 5,
-            master: listview,
-            detail: widget.detail,
+          .wide => LayoutBuilder(
+            builder: (context, constraints) => MasterDetail(
+              masterWidth: (width) => width * 2 / 5,
+              // alone and centred, its rows stand clear of the page's edges
+              master: list(rounded: widget.detail == null && MasterDetail.centres(constraints.maxWidth)),
+              detail: widget.detail,
+            ),
           ),
         },
       ),

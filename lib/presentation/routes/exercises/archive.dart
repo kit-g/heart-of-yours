@@ -34,7 +34,7 @@ class ExerciseArchive extends StatelessWidget {
     final archived = Exercises.watch(context).archived.toList();
     final preferences = Preferences.watch(context);
     final goEasy = goEasyOn(context);
-    final list = Scaffold(
+    Widget list({required bool rounded}) => Scaffold(
       appBar: AppBar(
         leading: leading,
         title: Text(archivedExercises),
@@ -48,6 +48,7 @@ class ExerciseArchive extends StatelessWidget {
             goEasy: goEasy,
             selected: false,
             highlighted: each.id == selectedId,
+            rounded: rounded,
             onExerciseSelected: onExercise,
           );
         },
@@ -55,14 +56,17 @@ class ExerciseArchive extends StatelessWidget {
       ),
     );
     return switch (LayoutProvider.of(context)) {
-      .compact => list,
+      .compact => list(rounded: false),
       // nothing picked, the list has the page; a pick opens beside it
       .wide => Scaffold(
         body: SafeArea(
-          child: MasterDetail(
-            masterWidth: (width) => width * 2 / 5,
-            master: list,
-            detail: detail,
+          child: LayoutBuilder(
+            builder: (context, constraints) => MasterDetail(
+              masterWidth: (width) => width * 2 / 5,
+              // alone and centred, its rows stand clear of the page's edges
+              master: list(rounded: detail == null && MasterDetail.centres(constraints.maxWidth)),
+              detail: detail,
+            ),
           ),
         ),
         floatingActionButton: switch (onOpenActiveWorkout) {

@@ -21,6 +21,11 @@ class ExerciseItem extends StatelessWidget {
   /// the list, greyed, and a tap shows this instead of picking it.
   final String? refusal;
 
+  /// Whether the row stands clear of the page's edges, as in a list centred
+  /// on a wide page: its fill and its ink are rounded then. Edge to edge,
+  /// they are square.
+  final bool rounded;
+
   bool get enabled => refusal == null;
 
   const new({
@@ -30,9 +35,14 @@ class ExerciseItem extends StatelessWidget {
     required this.goEasy,
     required this.selected,
     this.highlighted = false,
+    this.rounded = false,
     this.refusal,
     this.onExerciseSelected,
   });
+
+  /// The corners of a row, and of a group's heading, that stands clear of
+  /// the page's edges.
+  static const corners = BorderRadius.all(.circular(8));
 
   @override
   Widget build(BuildContext context) {
@@ -50,7 +60,12 @@ class ExerciseItem extends StatelessWidget {
           false => Colors.transparent,
         },
       ),
-      builder: (_, color, child) => Material(color: color, child: child),
+      builder: (_, color, child) => Material(
+        color: color,
+        borderRadius: rounded ? corners : null,
+        clipBehavior: rounded ? .antiAlias : .none,
+        child: child,
+      ),
       child: InkWell(
         // a refused row leaves the tap to its tooltip
         onTapDown: switch (enabled) {

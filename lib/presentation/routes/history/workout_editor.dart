@@ -190,8 +190,9 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
                       duration: const Duration(milliseconds: 200),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                        // the page's one way on, in the accent: a muted fill read as
+                        // switched off
                         child: PrimaryButton.shrunk(
-                          backgroundColor: colorScheme.secondaryContainer,
                           onPressed: switch (enabled) {
                             // an edit saves as it stands: nothing is
                             // discarded or ticked, so there is nothing to ask.

@@ -64,7 +64,12 @@ final class ShownPickerGrouping {
 /// One group of a grouped picker: its heading, pinned while its exercises
 /// scroll under it, and the exercises when it is open. Folded until opened,
 /// and remembered either way on this device.
-class _ExerciseGroupSliver extends StatelessWidget {
+///
+/// A fold and an unfold are shown: the exercises come out from under the
+/// heading and go back into it ([SliverReveal]), and the heading's tint
+/// comes and goes with them. A group already open when the picker is built
+/// is simply there.
+class _ExerciseGroupSliver extends StatefulWidget {
   final ExerciseGroup group;
   final int count;
   final bool open;
@@ -72,6 +77,10 @@ class _ExerciseGroupSliver extends StatelessWidget {
   /// Whose thumbnail the heading wears (#711): [representativeOf] the group.
   final Exercise? picture;
   final Color? backgroundColor;
+
+  /// Whether the heading stands clear of the page's edges
+  /// ([ExerciseItem.rounded]).
+  final bool rounded;
   final Widget list;
 
   const new({
@@ -81,6 +90,7 @@ class _ExerciseGroupSliver extends StatelessWidget {
     required this.open,
     this.picture,
     this.backgroundColor,
+    this.rounded = false,
     required this.list,
   });
 
@@ -98,30 +108,114 @@ class _ExerciseGroupSliver extends StatelessWidget {
   /// The heading's padding above and below its one line.
   static const _verticalPadding = 8.0;
 
+  /// How long a fold or an unfold takes: the chevron's turn, a little longer
+  /// for the distance the rows travel.
+  static const _foldTime = Duration(milliseconds: 220);
+
+  @override
+  State<_ExerciseGroupSliver> createState() => _ExerciseGroupSliverState();
+}
+
+class _ExerciseGroupSliverState extends State<_ExerciseGroupSliver> with SingleTickerProviderStateMixin {
+  /// How far open the group is. It starts where the group stands: only a
+  /// change made while it is on screen is shown.
+  late final _fold = AnimationController(
+    vsync: this,
+    duration: _ExerciseGroupSliver._foldTime,
+    value: widget.open ? 1 : 0,
+  );
+  late final _eased = CurvedAnimation(parent: _fold, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+
+  /// Whether the exercises are in the list at all: while open, and while
+  /// they fold away.
+  late final _present = ValueNotifier(widget.open);
+
+  @override
+  void initState() {
+    super.initState();
+    _fold.addStatusListener(_onFold);
+  }
+
+  @override
+  void didUpdateWidget(_ExerciseGroupSliver old) {
+    super.didUpdateWidget(old);
+    if (old.open == widget.open) return;
+    if (widget.open) _present.value = true;
+    // shown at once where nothing would be seen moving: less motion asked
+    // for, or a picker off screen, whose ticker is muted and would only start
+    // the fold when the user came back to it
+    final still = lessMotion(context) || !TickerMode.valuesOf(context).enabled;
+    switch ((widget.open, still)) {
+      case (final open, true):
+        _fold.value = open ? 1 : 0;
+      case (true, false):
+        _fold.forward();
+      case (false, false):
+        _fold.reverse();
+    }
+  }
+
+  void _onFold(AnimationStatus status) {
+    if (status == .dismissed) _present.value = false;
+  }
+
+  @override
+  void dispose() {
+    _eased.dispose();
+    _fold.dispose();
+    _present.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     // measured, not fixed: at the largest text sizes one line of the heading
     // is taller than a tap target, and a fixed extent clipped it
     final line = lineExtent(textTheme.titleSmall, MediaQuery.textScalerOf(context));
+    final fill = widget.backgroundColor ?? colorScheme.surface;
 
     return SliverMainAxisGroup(
       slivers: [
         SliverPersistentHeader(
           pinned: true,
           delegate: FixedHeightHeaderDelegate(
-            height: math.max(_minHeight, line + 2 * _verticalPadding),
-            // blended rather than translucent: rows scroll under a pinned
-            // heading, and must not show through it
-            backgroundColor: Color.alphaBlend(
-              colorScheme.primary.withValues(alpha: open ? _tint : 0),
-              backgroundColor ?? colorScheme.surface,
-            ),
+            height: math.max(_ExerciseGroupSliver._minHeight, line + 2 * _ExerciseGroupSliver._verticalPadding),
+            // the delegate's own fill is the picker's: the tint is drawn over
+            // it, so it can come and go with the fold
+            backgroundColor: fill,
             padding: .zero,
-            child: _GroupHeading(group: group, count: count, open: open, picture: picture),
+            child: AnimatedBuilder(
+              animation: _eased,
+              // blended rather than translucent: rows scroll under a pinned
+              // heading, and must not show through it
+              builder: (context, child) => DecoratedBox(
+                decoration: BoxDecoration(
+                  color: Color.alphaBlend(
+                    colorScheme.primary.withValues(alpha: _ExerciseGroupSliver._tint * _eased.value),
+                    fill,
+                  ),
+                  borderRadius: widget.rounded ? ExerciseItem.corners : null,
+                ),
+                child: child,
+              ),
+              child: _GroupHeading(
+                group: widget.group,
+                count: widget.count,
+                open: widget.open,
+                picture: widget.picture,
+                rounded: widget.rounded,
+              ),
+            ),
           ),
         ),
-        if (open) list,
+        ValueListenableBuilder(
+          valueListenable: _present,
+          builder: (context, present, _) => switch (present) {
+            true => SliverReveal(factor: _eased, sliver: widget.list),
+            false => const SliverToBoxAdapter(child: SizedBox.shrink()),
+          },
+        ),
       ],
     );
   }
@@ -132,8 +226,9 @@ class _GroupHeading extends StatelessWidget {
   final int count;
   final bool open;
   final Exercise? picture;
+  final bool rounded;
 
-  const new({required this.group, required this.count, required this.open, this.picture});
+  const new({required this.group, required this.count, required this.open, this.picture, this.rounded = false});
 
   @override
   Widget build(BuildContext context) {
@@ -167,6 +262,7 @@ class _GroupHeading extends StatelessWidget {
         type: .transparency,
         child: InkWell(
           onTap: toggle,
+          borderRadius: rounded ? ExerciseItem.corners : null,
           child: Padding(
             padding: const .symmetric(horizontal: 16),
             child: Row(
@@ -187,7 +283,7 @@ class _GroupHeading extends StatelessWidget {
                 ),
                 AnimatedRotation(
                   turns: open ? 0 : -0.25,
-                  duration: lessMotion(context) ? Duration.zero : const Duration(milliseconds: 150),
+                  duration: lessMotion(context) ? Duration.zero : _ExerciseGroupSliver._foldTime,
                   child: Icon(Icons.expand_more_rounded, color: colorScheme.onSurfaceVariant),
                 ),
               ],

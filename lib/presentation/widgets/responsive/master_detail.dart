@@ -4,11 +4,16 @@ import 'package:material_ui/material_ui.dart';
 /// How long the detail pane takes to open or close.
 const _duration = Duration(milliseconds: 280);
 
+/// The least a centred list keeps clear on each side. Narrower than this, the
+/// list has the whole page.
+const _leastMargin = 48.0;
+
 /// A list and, once something in it is picked, its detail beside it (#685):
 /// the app's one way of showing a selection on a page wide enough for two.
 ///
 /// Nothing picked, the list has the page to itself, centred and no wider
-/// than [maxMasterWidth]; there is no empty pane waiting for a choice.
+/// than [maxMasterWidth] where that leaves it a margin, the whole page where
+/// it would not; there is no empty pane waiting for a choice.
 /// Picking moves the list to the leading edge as it narrows to
 /// [masterWidth], and slides the pane in beside it; clearing the pick slides
 /// it back out.
@@ -27,17 +32,29 @@ class MasterDetail extends StatelessWidget {
   /// How wide the list stays with the pane open, from the page's own width.
   final double Function(double width) masterWidth;
 
-  /// How wide the list grows with the page to itself: a list of rows past
-  /// this only puts distance between a row's name and its values.
+  /// How wide the list is as a column centred on the page: a list of rows
+  /// past this only puts distance between a row's name and its values. A
+  /// page too little wider than this to leave a margin ([centres]) gives
+  /// the list all of itself, so the list can be a little wider than this.
   final double maxMasterWidth;
+
+  /// [maxMasterWidth] where a page names none.
+  static const defaultMaxMasterWidth = 720.0;
 
   const new({
     super.key,
     required this.master,
     required this.masterWidth,
     this.detail,
-    this.maxMasterWidth = 720,
+    this.maxMasterWidth = defaultMaxMasterWidth,
   });
+
+  /// Whether a list alone on a page [width] wide is a column centred on it,
+  /// clear of both edges, and not the whole page: what a list asks to know
+  /// whether its rows reach the edges.
+  static bool centres(double width, {double maxMasterWidth = defaultMaxMasterWidth}) {
+    return width - maxMasterWidth >= 2 * _leastMargin;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -46,7 +63,10 @@ class MasterDetail extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        final alone = maxMasterWidth.clamp(0.0, width);
+        // capped only where the cap leaves a margin worth the name: a page
+        // a few points wider than the cap would set the list, and the ink of
+        // every row in it, a sliver in from both edges
+        final alone = centres(width, maxMasterWidth: maxMasterWidth) ? maxMasterWidth : width;
         // never wider beside the pane than on its own
         final narrow = masterWidth(width).clamp(0.0, alone);
         return TweenAnimationBuilder<double>(
