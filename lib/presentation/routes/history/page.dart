@@ -340,11 +340,15 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                       TrainingSkip skip => _SkipItem(skip: skip, onTap: widget.onTapSkip),
                       _ => const SizedBox.shrink(),
                     };
+                    // a column of its own width in the middle of a wide page:
+                    // held to the start, it left half the page empty beside it
                     return Align(
-                      alignment: AlignmentDirectional.centerStart,
+                      alignment: .topCenter,
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: _rowWidth),
-                        child: row,
+                        // the month's heading takes the column's width too,
+                        // and so starts where its cards do
+                        child: SizedBox(width: double.infinity, child: row),
                       ),
                     );
                   },
