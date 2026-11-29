@@ -33,15 +33,11 @@ class ClientPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = L.of(context);
     final client = Roster.watch(context).client(connectionId);
     return Scaffold(
+      // the header under it names them, with room for all of the name
       appBar: AppBar(
-        title: Text(switch (client) {
-          final ClientSummary client => clientLabel(l, client),
-          null => '',
-        }),
-        // what the coach does with them, as glyphs beside their name
+        // what the coach does with them, as glyphs
         actions: [
           if (client != null)
             _ClientActions(
@@ -285,8 +281,8 @@ class _ClientViewState extends State<_ClientView> {
     ]..sort((a, b) => b.at.compareTo(a.at));
     final status = roster.recordStatus(id);
     final desk = widget.desk;
-    // what they follow, and every copy the coach sent them: on cards here,
-    // but for a tablet on its side, where the program is beside them in full
+    // what they follow, and every copy the coach sent them, on cards: upright
+    // on a tablet they are only beside them
     final programs = _programsOf(client, ClientPrograms.watch(context).managed(id));
     final carded = programs.isNotEmpty && (desk == null || _DeskShape.of(context));
     // on a tablet the newest workout is in full at the top (#693)
@@ -315,13 +311,12 @@ class _ClientViewState extends State<_ClientView> {
           padding: const .only(bottom: 24),
           children: [
             ?widget.leading,
-            // a page names them in its title, and holds what the coach does
-            // with them in its bar (#686)
+            // a page holds what the coach does with them in its bar (#686)
             _ClientHeader(
               client: client,
-              named: widget.leading != null,
-              // said once: on the card under this, where there is one
-              program: !carded,
+              // said once: on the card of the program they follow, where
+              // there is one. A copy's card says only its own name
+              program: !(carded && programs.any((each) => each.$1 == client.programId)),
               actions: switch (widget.acts) {
                 true => _ClientActions(
                   client: client,
@@ -442,9 +437,6 @@ class _ClientViewState extends State<_ClientView> {
 class _ClientHeader extends StatelessWidget {
   final ClientSummary client;
 
-  /// Whether to say who they are, where nothing above does.
-  final bool named;
-
   /// No longer coached: said in place of their program, week and reasons.
   final bool former;
 
@@ -456,7 +448,6 @@ class _ClientHeader extends StatelessWidget {
 
   const new({
     required this.client,
-    this.named = false,
     this.former = false,
     this.program = true,
     this.actions,
@@ -470,11 +461,13 @@ class _ClientHeader extends StatelessWidget {
     final quiet = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
     // the words, close together as one thing
     final words = [
-      if (named) Text(clientLabel(l, client), style: textTheme.titleLarge, maxLines: 1, overflow: .ellipsis),
+      // all of it: what tells two people apart may be its end (#753)
+      Text(clientLabel(l, client), style: textTheme.titleLarge, maxLines: 2, overflow: .ellipsis),
       ...switch (former) {
         true => [Text(l.coachingClientFormer, key: AppKeys.coachingClientFormer, style: quiet)],
         false => [
-          if (program) Text(_programLine(l, client), style: quiet, maxLines: 1, overflow: .ellipsis),
+          // its end is the week, and whether they are paused
+          if (program) Text(_programLine(l, client), style: quiet, maxLines: 2, overflow: .ellipsis),
           if (reasons.isNotEmpty)
             Text(reasons.join(' · '), style: textTheme.bodyMedium?.copyWith(color: colorScheme.tertiary)),
         ],
@@ -482,7 +475,10 @@ class _ClientHeader extends StatelessWidget {
     ];
     return Padding(
       // glyphs carry their own room at the edge
-      padding: .fromLTRB(16, 16, actions == null ? 16 : 4, 0),
+      padding: .fromLTRB(16, 16, switch (actions) {
+        Widget() => 4,
+        null => 16,
+      }, 0),
       child: Row(
         spacing: 12,
         children: [
@@ -495,7 +491,7 @@ class _ClientHeader extends StatelessWidget {
               // week is a thing of its own
               spacing: 10,
               children: [
-                if (words.isNotEmpty) Column(crossAxisAlignment: .start, spacing: 2, children: words),
+                Column(crossAxisAlignment: .start, spacing: 2, children: words),
                 if (!former) _WeekDots(client: client),
               ],
             ),
@@ -529,18 +525,18 @@ class _ClientActions extends StatelessWidget {
       mainAxisSize: .min,
       children: [
         if (onMessage case final VoidCallback onMessage)
-          // the Messages tab's own badge: one count, one look
-          UnreadBadge(
-            count: Messages.watch(context).threadOf(client.connectionId)?.unread ?? 0,
-            child: IconButton(
-              key: AppKeys.coachingClientMessages,
-              tooltip: switch (client.name?.trim()) {
-                final String name when name.isNotEmpty => l.messagesWith(name),
-                _ => l.coachingMessages,
-              },
-              icon: const Icon(Icons.forum_outlined),
-              onPressed: onMessage,
+          IconButton(
+            key: AppKeys.coachingClientMessages,
+            tooltip: switch (client.name?.trim()) {
+              final String name when name.isNotEmpty => l.messagesWith(name),
+              _ => l.coachingMessages,
+            },
+            // the Messages tab's own badge, on the glyph: one count, one look
+            icon: UnreadBadge(
+              count: Messages.watch(context).threadOf(client.connectionId)?.unread ?? 0,
+              child: const Icon(Icons.forum_outlined),
             ),
+            onPressed: onMessage,
           ),
         if (onLog case final ValueChanged<PastWorkout> onLog) _LogForButton(client: client, onLog: onLog),
         // the coach's own name for them, current or former
@@ -585,7 +581,7 @@ class _FormerView extends StatelessWidget {
 
   const new({
     required this.client,
-    required this.leading,
+    this.leading,
     required this.onMessage,
     required this.onNotes,
     this.tiles = true,
@@ -606,7 +602,6 @@ class _FormerView extends StatelessWidget {
           ?leading,
           _ClientHeader(
             client: client,
-            named: leading != null,
             former: true,
             actions: acts ? _ClientActions(client: client) : null,
           ),

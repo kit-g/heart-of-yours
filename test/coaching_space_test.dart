@@ -1614,6 +1614,28 @@ void main() {
         expect(tester.widget(button), isA<IconButton>().having((it) => it.tooltip, 'tooltip', isNotEmpty));
       }
       expect(find.byTooltip('Log a workout'), findsOneWidget);
+      // named under the bar, with room for all of the name
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Sam')), findsNothing);
+      expect(find.descendant(of: find.byType(ClientPage), matching: find.text('Sam')), findsOneWidget);
+
+      // the log starts from the bar as it does from the pane
+      await tester.tapByKey(AppKeys.coachingLogFor);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingLogSession('s1')), findsOneWidget);
+    });
+
+    testWidgets('in the tablet pane the glyphs are in the header, and the name is theirs to change there', (
+      tester,
+    ) async {
+      withCopy();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, wide: true);
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      final pane = find.byKey(AppKeys.coachingClientPane);
+      await tester.tap(find.descendant(of: pane, matching: find.byKey(AppKeys.coachingClientRename)));
+      await tester.pumpTimes();
+      expect(find.byType(TextField), findsWidgets, reason: 'the name, to change');
     });
 
     testWidgets('from their page: the sessions, and what changed, newest first, by whom', (tester) async {
