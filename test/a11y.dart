@@ -95,6 +95,7 @@ enum _Screen {
   entryReview,
   skipPage,
   notTodaySheet,
+  notTodayOffer,
   calendar,
   calendarMonth,
   calendarDay,
@@ -881,6 +882,22 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     'bottom nav bar items are below 44x44 (tapTargetSize/VisualDensity) — visual-density change, out of scope',
   ),
 
+  // The one ask for "Not today" (#445, lib/presentation/routes/workout/not_today.dart):
+  // on the Workout tab, once a program's session went undone past its day.
+  (_Screen.notTodayOffer, _Guideline.labeledTapTarget, null),
+  (_Screen.notTodayOffer, _Guideline.textContrastLight, null),
+  (_Screen.notTodayOffer, _Guideline.textContrastDark, null),
+  (
+    _Screen.notTodayOffer,
+    _Guideline.androidTapTarget,
+    'bottom nav bar items, and the offer\'s two buttons at the house 32pt (lib/presentation/widgets/feature_offer.dart:80 and :85; lib/presentation/widgets/buttons.dart:109 primaryButtonMinHeight), are below 48x48 — visual-density change, out of scope',
+  ),
+  (
+    _Screen.notTodayOffer,
+    _Guideline.iosTapTarget,
+    'bottom nav bar items, and the offer\'s two buttons at the house 32pt (lib/presentation/widgets/feature_offer.dart:80 and :85; lib/presentation/widgets/buttons.dart:109 primaryButtonMinHeight), are below 44x44 — visual-density change, out of scope',
+  ),
+
   (_Screen.exercises, _Guideline.labeledTapTarget, null),
   (_Screen.exercises, _Guideline.textContrastLight, null),
   (_Screen.exercises, _Guideline.textContrastDark, null),
@@ -944,7 +961,7 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   ),
 
   // Account management (lib/presentation/routes/settings/account.dart),
-  // reached from Settings' "Account control" row for a signed-in,
+  // reached from Settings' "Manage account" row for a signed-in,
   // non-anonymous user.
   (_Screen.accountManagement, _Guideline.labeledTapTarget, null),
   (_Screen.accountManagement, _Guideline.textContrastLight, null),
@@ -2069,7 +2086,7 @@ void a11y({required int shard}) {
         when(api.countOneTimeKeys(any)).thenAnswer((_) async => 50);
         when(api.getKeyQueue(any)).thenAnswer((_) async => []);
         when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
-          (_) async => [
+          (_) async => CryptoDevices([
             ?published,
             CryptoDevice(
               id: '01a1e000-0000-7000-8000-00000000ab12',
@@ -2079,7 +2096,7 @@ void a11y({required int shard}) {
               fallbackKey: 'tablet-fallback',
               createdAt: DateTime.utc(2026, 11, 2),
             ),
-          ],
+          ]),
         );
       case _Screen.restTimers:
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [_bench]));
@@ -2102,7 +2119,8 @@ void a11y({required int shard}) {
           _Screen.goEasy ||
           _Screen.skipPage ||
           _Screen.historyFilterTemplates ||
-          _Screen.notTodaySheet:
+          _Screen.notTodaySheet ||
+          _Screen.notTodayOffer:
         // things to go easy on (#396): the whole map, a knee listed
         when(cdn.getGoEasy(etag: anyNamed('etag'))).thenAnswer((_) async => (body: _goEasy, etag: null));
         when(db.getGoEasy(any)).thenAnswer((_) async => {'knee'});
@@ -2134,6 +2152,7 @@ void a11y({required int shard}) {
             _Screen.programPage ||
             _Screen.historyNotToday ||
             _Screen.historyFilterTemplates ||
+            _Screen.notTodayOffer ||
             _Screen.skipPage => [
               _session('t1', 0, 'Push', programId: 'p1'),
               _session('t2', 1, 'Pull', programId: 'p1'),
@@ -2154,6 +2173,11 @@ void a11y({required int shard}) {
           _Screen.historyNotToday ||
           _Screen.historyFilterTemplates ||
           _Screen.skipPage => [_program],
+          // on every day of the week, so that yesterday's session went undone
+          // whenever this runs: what raises the ask (#445)
+          _Screen.notTodayOffer => [
+            _program.copyWith(days: const {1, 2, 3, 4, 5, 6, 7}),
+          ],
           _ => <Program>[],
         };
         final skips = switch (screen) {
@@ -2169,7 +2193,15 @@ void a11y({required int shard}) {
         when(api.getPrograms()).thenAnswer((_) async => programs);
         when(db.getProgramActions(any, programId: anyNamed('programId'))).thenAnswer((_) async => []);
         when(db.getProgramBases(any, programId: anyNamed('programId'))).thenAnswer((_) async => []);
-        when(db.getProgramMarks(any, any)).thenAnswer((_) async => []);
+        when(db.getProgramMarks(any, any)).thenAnswer(
+          (_) async => switch (screen) {
+            // begun, then a day gone by with nothing: what raises the ask (#445)
+            _Screen.notTodayOffer => [
+              ProgramMark(templateId: 't1', at: DateTime.now().subtract(const Duration(days: 3)), isWorkout: true),
+            ],
+            _ => <ProgramMark>[],
+          },
+        );
         when(db.storePrograms(any, any)).thenAnswer((_) async {});
         when(db.storeProgramActions(any, any)).thenAnswer((_) async {});
         when(db.storeProgramBases(any, any)).thenAnswer((_) async {});
@@ -2434,7 +2466,7 @@ void a11y({required int shard}) {
         await tester.pumpTimes();
         await tester.tapByKey(WorkoutDetailKeys.setTypeFor(_bench.id, 1));
         await tester.pumpTimes();
-        await tester.tap(find.byTooltip('About Warm up'));
+        await tester.tap(find.byTooltip('About Warm-up'));
       case _Screen.setTargetDialog:
         final template = Template.empty(id: 'template-aimed', order: 0)
           ..name = 'Aimed'
@@ -2510,7 +2542,8 @@ void a11y({required int shard}) {
           _Screen.libraryStartDays ||
           _Screen.goEasy ||
           _Screen.skipPage ||
-          _Screen.notTodaySheet:
+          _Screen.notTodaySheet ||
+          _Screen.notTodayOffer:
         await tester.tapByKey(AppKeys.workoutStack);
         await tester.pumpTimes();
         // read here for the reason the upsync run is started here: `_initApp`
@@ -2576,6 +2609,9 @@ void a11y({required int shard}) {
             await tester.tapByKey(AppKeys.notTodayDay);
             await tester.pumpTimes();
             expect(find.byKey(AppKeys.skipSheet), findsOneWidget);
+          case _Screen.notTodayOffer:
+            // the screen is only honest if the ask is on it
+            expect(find.byKey(AppKeys.notTodayOffer), findsOneWidget);
           default:
             break;
         }
@@ -2744,7 +2780,7 @@ void a11y({required int shard}) {
           await tester.enterText(find.byKey(WorkoutDetailKeys.repsFor(_bench.id, 1)), '5');
           FocusManager.instance.primaryFocus?.unfocus();
           await tester.pumpTimes();
-          expect(find.text('Log Workout'), findsOneWidget);
+          expect(find.text('Log workout'), findsOneWidget);
         }
       case _Screen.entryReviewOffer || _Screen.entryReview:
         // read here for the reason the upsync run is started here: `_initApp`
@@ -2807,7 +2843,7 @@ void a11y({required int shard}) {
       case _Screen.accountManagement:
         await tester.tap(find.byIcon(Icons.settings_rounded));
         await tester.pumpTimes();
-        await tester.tap(find.text('Account control'));
+        await tester.tap(find.text('Manage account'));
       case _Screen.moveHistoryDialog:
         // the catalog the way start-up would read it (see the upsync case)
         unawaited(Exercises.of(tester.element(find.byType(MaterialApp))).init());
