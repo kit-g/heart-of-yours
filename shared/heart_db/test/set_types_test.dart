@@ -259,6 +259,26 @@ void main() {
     expect(await local.getPreviousSetsInTemplate(user, 'never'), isEmpty);
   });
 
+  test("a year's records count the workouts started since, and no earlier (#550)", () async {
+    await local.storeWorkoutHistory([
+      server('last-year', start: '2025-12-31T23:59:59.000Z', sets: [set('s1', weight: 140)]),
+      server('new-year', start: '2026-01-01T00:00:00.000Z', sets: [set('s2', weight: 100)]),
+      server('spring', start: '2026-04-02T08:00:00.000Z', sets: [set('s3', weight: 120)]),
+    ], user);
+
+    final allTime = (await local.getRecord(user, benchPress))!;
+    expect((allTime['heaviest'] as Map)['workoutId'], 'last-year');
+
+    final year = (await local.getRecordSince(user, benchPress, DateTime.utc(2026)))!;
+    expect((year['heaviest'] as Map)['workoutId'], 'spring');
+    expect(year['sessions'], 2);
+    // a moment given in another zone is the same moment
+    final shifted = await local.getRecordSince(user, benchPress, DateTime.utc(2026).toLocal());
+    expect((shifted!['heaviest'] as Map)['workoutId'], 'spring');
+
+    expect(await local.getRecordSince(user, benchPress, DateTime.utc(2027)), isNull);
+  });
+
   group('warm-ups are no record', () {
     final exercise = benchPress;
 
