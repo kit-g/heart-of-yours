@@ -145,6 +145,8 @@ void main() {
       store = DeviceHealthStore(health: health);
       when(health.configure()).thenAnswer((_) async {});
       when(health.isDataTypeAvailable(any)).thenReturn(true);
+      // tests run as Android, where a read asks first what it may read
+      when(health.hasPermissions(any)).thenAnswer((_) async => true);
       when(health.getHealthConnectSdkStatus()).thenAnswer((_) async => plugin.HealthConnectSdkStatus.sdkAvailable);
     });
 
@@ -167,6 +169,7 @@ void main() {
     }
 
     test('maps a point into a sample, keeping its source', () async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
       final samples = await readReturning([
         _point(
           type: plugin.HealthDataType.WEIGHT,
@@ -339,6 +342,53 @@ void main() {
       expect(samples, isEmpty);
     }
 
+    // The contract stores a device model on iOS only; health 14 offers one on
+    // Android too.
+    test('keeps no device model on Android', () async {
+      final [sample] = await readReturning([
+        _point(
+          type: plugin.HealthDataType.WEIGHT,
+          value: plugin.NumericHealthValue(numericValue: 82.5),
+          unit: plugin.HealthDataUnit.KILOGRAM,
+          deviceModel: 'Pixel Watch 2',
+        ),
+      ]);
+
+      expect(sample.source.deviceModel, isNull);
+    });
+
+    // Since health 14 a type Heart may write but not read answers with Heart's
+    // own records: a watch's readings would become a card for someone who
+    // declined the reads.
+    test('on Android, reads only what it was allowed to read', () async {
+      when(health.hasPermissions([plugin.HealthDataType.STEPS])).thenAnswer((_) async => false);
+
+      await readReturning(const []);
+
+      final [List<plugin.HealthDataType> asked] = verify(
+        health.getHealthDataFromTypes(
+          types: captureAnyNamed('types'),
+          startTime: anyNamed('startTime'),
+          endTime: anyNamed('endTime'),
+        ),
+      ).captured.cast<List<plugin.HealthDataType>>();
+      expect(asked, isNot(contains(plugin.HealthDataType.STEPS)));
+      expect(asked, contains(plugin.HealthDataType.WEIGHT));
+    });
+
+    test('on Android, reads nothing when nothing may be read', () async {
+      when(health.hasPermissions(any)).thenAnswer((_) async => false);
+
+      expect(await readReturning(const []), isEmpty);
+      verifyNever(
+        health.getHealthDataFromTypes(
+          types: anyNamed('types'),
+          startTime: anyNamed('startTime'),
+          endTime: anyNamed('endTime'),
+        ),
+      );
+    });
+
     // On iOS this is what a launch looks like before anyone has been asked, and
     // what it keeps looking like if they decline. Six of them at WARNING on
     // every cold start is us reporting the ordinary case as a fault.
@@ -356,6 +406,20 @@ void main() {
       expect(records, isNotEmpty, reason: 'still worth a trace when chasing why nothing arrived');
       // a debug console prints an error in red, like a fault
       expect(records.map((each) => each.error), everyElement(isNull));
+    });
+
+    // health 14 names the refusals it recognises, whatever their message says
+    test('nor is a read the plugin reports as a refused permission', () async {
+      final records = await logsFrom(
+        () => readFailingWith(
+          plugin.HealthPlatformException(
+            plugin.HealthDataType.STEPS,
+            PlatformException(code: 'PERMISSION_DENIED', message: 'No access to this type'),
+          ),
+        ),
+      );
+
+      expect(records.where((each) => each.level >= Level.WARNING), isEmpty);
     });
 
     test('anything else still is', () async {
