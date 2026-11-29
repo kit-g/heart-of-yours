@@ -702,7 +702,9 @@ void main() {
       setUp(() {
         clearInteractions(local);
         clearInteractions(remote);
-        final bench = wEx(ex('Bench Press'), sets: 2)..note = 'pause at the chest';
+        final bench = wEx(ex('Bench Press'), sets: 2)
+          ..note = 'pause at the chest'
+          ..rest = 120;
         bench.first
           ..setMeasurements(weight: 60, reps: 8)
           ..setType = .warmup;
@@ -727,6 +729,7 @@ void main() {
         expect(copy.map((e) => e.length), [2, 1]);
         // Template.toWorkout drops the note; a copy must not
         expect(copy.first.note, 'pause at the chest');
+        expect(copy.first.rest, 120, reason: 'the plan around the sets comes too');
         final ExerciseSet(:weight, :reps, :setType) = copy.first.first;
         expect((weight, reps, setType), (60.0, 8, SetType.warmup));
         expect(copy.first.id, isNot(original.first.id));

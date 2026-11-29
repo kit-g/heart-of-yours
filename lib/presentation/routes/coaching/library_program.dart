@@ -173,15 +173,27 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
                     // the page's way on, as Add exercises is a workout's
                     Padding(
                       padding: const .fromLTRB(8, 8, 8, 24),
-                      child: PrimaryButton.wide(
-                        key: AppKeys.coachingAddSession,
-                        // the house 32pt look, and a full tap target
-                        hitHeight: kMinInteractiveDimension,
-                        onPressed: () {
-                          library.editSession(program);
-                          widget.onEditSession(isNew: true);
-                        },
-                        child: Center(child: Text(l.programAddSession)),
+                      // its own context, for the menu to open under it
+                      child: Builder(
+                        builder: (context) => PrimaryButton.wide(
+                          key: AppKeys.coachingAddSession,
+                          // the house 32pt look, and a full tap target
+                          hitHeight: kMinInteractiveDimension,
+                          onPressed: () => _startSession(
+                            context,
+                            blank: () {
+                              library.editSession(program);
+                              widget.onEditSession(isNew: true);
+                            },
+                            from: (template) {
+                              // as the program is now: a save may have landed
+                              // while the template was being picked
+                              library.startSessionFrom(library.lookup(program.id) ?? program, template);
+                              widget.onEditSession(isNew: true);
+                            },
+                          ),
+                          child: Center(child: Text(l.programAddSession)),
+                        ),
                       ),
                     ),
                     ValueListenableBuilder(

@@ -200,12 +200,22 @@ class _CopyView extends StatelessWidget {
           // Add exercises: the page's way on
           Padding(
             padding: const .fromLTRB(8, 8, 8, 8),
-            child: PrimaryButton.wide(
-              key: AppKeys.coachingCopyAddSession,
-              // the house 32pt look, and a full tap target
-              hitHeight: kMinInteractiveDimension,
-              onPressed: () => edit(null),
-              child: Center(child: Text(l.programAddSession)),
+            // its own context, for the menu to open under it
+            child: Builder(
+              builder: (context) => PrimaryButton.wide(
+                key: AppKeys.coachingCopyAddSession,
+                // the house 32pt look, and a full tap target
+                hitHeight: kMinInteractiveDimension,
+                onPressed: () => _startSession(
+                  context,
+                  blank: () => edit(null),
+                  from: (template) {
+                    programs.startSessionFrom(client.studentId, program.id!, template);
+                    onEditSession(isNew: true);
+                  },
+                ),
+                child: Center(child: Text(l.programAddSession)),
+              ),
             ),
           ),
         _Heading(l.coachingCopyHistory),

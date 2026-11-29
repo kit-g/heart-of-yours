@@ -127,10 +127,8 @@ class _SessionPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final copy = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final programs = Programs.of(context);
     final candidates = Templates.watch(context).candidatesFor(program);
-    final muted = textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
     Program? owner(Template template) => switch (template.programId) {
       final String id => programs.lookup(id),
       null => null,
@@ -142,29 +140,16 @@ class _SessionPicker extends StatelessWidget {
         spacing: 2,
         children: [
           for (final template in candidates)
-            switch (owner(template)) {
-              final Program other => ListTile(
-                key: AppKeys.programSessionCandidate(template.id),
-                shape: _shape,
-                minTileHeight: 44,
-                contentPadding: const .symmetric(horizontal: 12),
-                enabled: false,
-                title: Text(_sessionName(copy, template), maxLines: 1, overflow: .ellipsis),
-                subtitle: Text(copy.programAddSessionTaken(other.name), maxLines: 1, overflow: .ellipsis),
-              ),
-              null => ListTile(
-                key: AppKeys.programSessionCandidate(template.id),
-                shape: _shape,
-                minTileHeight: 44,
-                contentPadding: const .symmetric(horizontal: 12),
-                title: Text(_sessionName(copy, template), maxLines: 1, overflow: .ellipsis),
-                subtitle: switch (template.map((exercise) => exercise.exercise.name).join(', ')) {
-                  '' => null,
-                  final names => Text(names, maxLines: 1, overflow: .ellipsis, style: muted),
-                },
-                onTap: () => Navigator.of(context, rootNavigator: true).pop(template),
-              ),
-            },
+            TemplateChoice(
+              key: AppKeys.programSessionCandidate(template.id),
+              template: template,
+              name: _sessionName(copy, template),
+              taken: switch (owner(template)) {
+                final Program other => copy.programAddSessionTaken(other.name),
+                null => null,
+              },
+              onTap: () => Navigator.of(context, rootNavigator: true).pop(template),
+            ),
         ],
       ),
     );

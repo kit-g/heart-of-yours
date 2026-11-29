@@ -239,6 +239,15 @@ class ClientPrograms with ChangeNotifier, TemplateDrafting implements SignOutSta
     notifyListeners();
   }
 
+  /// Opens a new session of the copy in the editor, started from [template]:
+  /// a copy of it under its own ids ([sessionFrom]), last in the program.
+  /// Nothing is sent until the editor saves, as with a blank one.
+  void startSessionFrom(String studentId, String programId, Template template) {
+    _drafting = (studentId: studentId, programId: programId);
+    editable = sessionFrom(template, order: _views[programId]?.sessions.length ?? 0);
+    notifyListeners();
+  }
+
   @override
   Future<Template> startDraft() async {
     final count = switch (_drafting) {

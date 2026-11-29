@@ -1278,6 +1278,41 @@ void main() {
     });
   });
 
+  /// Push, a template of the coach's own, as on their Workout tab: [exercise]
+  /// for two sets of eight at 60, with a note.
+  Template withTemplate(Exercise exercise) {
+    final push = Template.empty(id: 't-push', order: 0)..name = 'Push';
+    final lift = push.add(exercise)..note = 'pause at the bottom';
+    lift
+      ..first.setMeasurements(weight: 60, reps: 8)
+      ..add(lift.first.copy());
+    when(cdn.getSampleTemplates()).thenAnswer((_) async => <Template>[]);
+    // the samples are the rows of no user
+    when(db.getTemplates(any)).thenAnswer(
+      (invocation) async => [if (invocation.positionalArguments.single != null) push],
+    );
+    when(api.getTemplates()).thenAnswer((_) async => null);
+    return push;
+  }
+
+  /// Reads the coach's templates, as start-up does once the catalog is in:
+  /// this harness never reads the catalog by itself, so nothing after it runs.
+  Future<void> readTemplates(WidgetTester tester) async {
+    await Templates.of(tester.element(find.byType(MaterialApp))).init();
+    await tester.pumpTimes();
+  }
+
+  /// Every id a template is made of: its own, its exercises' and their sets'.
+  Set<String> idsOf(Map template) {
+    return {
+      template['id'] as String,
+      for (final exercise in (template['exercises'] as List).cast<Map>()) ...[
+        exercise['id'] as String,
+        for (final set in (exercise['sets'] as List).cast<Map>()) set['id'] as String,
+      ],
+    };
+  }
+
   group("a client's copy, edited by both (#558)", () {
     final bench = Exercise(name: 'Bench Press', category: .barbell, target: .chest);
     final sam = ClientSummary(
@@ -1573,6 +1608,61 @@ void main() {
       // set number and the tick leave, as on one's own (padding 8 a side)
       final row = tester.getSize(find.byType(WorkoutDetail)).width - 16 - 44 - 32;
       expect(tester.getSize(weight).width, moreOrLessEquals(row / 5));
+    });
+
+    testWidgets('Add a session offers a template of the coach\'s own, and its copy is what is sent', (tester) async {
+      withCopy();
+      final push = withTemplate(bench);
+      await openCopy(tester);
+      await readTemplates(tester);
+
+      await tester.ensureVisible(find.byKey(AppKeys.coachingCopyAddSession));
+      await tester.tapByKey(AppKeys.coachingCopyAddSession);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingSessionBlank), findsOneWidget);
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingSessionTemplate('t-push'));
+      await tester.pumpTimes();
+
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('Push'), findsOneWidget);
+      expect(find.text('Bench Press'), findsWidgets);
+      verifyNever(
+        api.editClientSession(any, any, any, baseRevision: anyNamed('baseRevision'), changeId: anyNamed('changeId')),
+      );
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpTimes();
+
+      final sent =
+          verify(
+                api.editClientSession(
+                  'sam',
+                  'p1',
+                  captureAny,
+                  baseRevision: 0,
+                  changeId: anyNamed('changeId'),
+                ),
+              ).captured.single
+              as Template;
+      expect(sent.name, 'Push');
+      expect(sent.single.exercise.id, bench.id);
+      expect(sent.single.map((set) => (set.weight, set.reps)), [(60.0, 8), (60.0, 8)]);
+      expect(sent.single.note, 'pause at the bottom');
+      expect(idsOf(sent.toMap()).intersection(idsOf(push.toMap())), isEmpty);
+    });
+
+    testWidgets("with no templates of the coach's own, Add a session opens a blank one at once", (tester) async {
+      withCopy();
+      await openCopy(tester);
+
+      await tester.ensureVisible(find.byKey(AppKeys.coachingCopyAddSession));
+      await tester.tapByKey(AppKeys.coachingCopyAddSession);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(find.byType(TemplateEditor), findsOneWidget);
     });
 
     testWidgets("their own program they see, and can't change: no editing, nothing to put back", (tester) async {
@@ -1993,6 +2083,119 @@ void main() {
       expect(((session['exercises'] as List).single as Map)['exercise'], squat.id);
       expect(find.byType(CoachProgramPage), findsOneWidget);
       expect(find.text('Day A, heavy'), findsOneWidget);
+    });
+
+    testWidgets("with no templates of the coach's own, Add a session opens a blank one at once", (tester) async {
+      written();
+      await openPrograms(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingAddSession);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingSessionBlank), findsNothing);
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('New session'), findsOneWidget);
+    });
+
+    testWidgets('Add a session offers a blank one or one from a template; New session opens it blank', (tester) async {
+      withTemplate(squat);
+      written();
+      await openPrograms(tester);
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingAddSession);
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsNothing);
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsOneWidget);
+      // under the button, not over it
+      expect(
+        tester.getTopLeft(find.byKey(AppKeys.coachingSessionBlank)).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(find.byKey(AppKeys.coachingAddSession)).dy),
+      );
+
+      await tester.tapByKey(AppKeys.coachingSessionBlank);
+      await tester.pumpTimes();
+
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('New session'), findsOneWidget);
+      expect(find.text('Squat'), findsNothing);
+    });
+
+    testWidgets('the menu and the list of templates hold at the largest text on a small phone', (tester) async {
+      withTemplate(squat);
+      written();
+      account(coach: true);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, size: const Size(360, 780));
+      await Exercises.of(tester.element(find.byType(ClientsPage))).init();
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingProgramsStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+      tester.platformDispatcher.textScaleFactorTestValue = 3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpTimes();
+
+      // at this size the button is below the fold, and not built until reached
+      await tester.scrollUntilVisible(
+        find.byKey(AppKeys.coachingAddSession),
+        200,
+        scrollable: find.descendant(of: find.byType(CoachProgramPage), matching: find.byType(Scrollable)).first,
+      );
+      await tester.ensureVisible(find.byKey(AppKeys.coachingAddSession));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingAddSession);
+      await tester.pumpTimes();
+      expect(tester.takeException(), isNull);
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(AppKeys.coachingSessionTemplate('t-push')), findsOneWidget);
+    });
+
+    testWidgets('a template picked opens the editor on its copy, and saving adds it to the program', (tester) async {
+      final push = withTemplate(squat);
+      written();
+      await openPrograms(tester);
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingAddSession);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+      final choice = find.byKey(AppKeys.coachingSessionTemplate('t-push'));
+      expect(find.descendant(of: choice, matching: find.text('Push')), findsOneWidget);
+      expect(find.descendant(of: choice, matching: find.text('Squat')), findsOneWidget);
+      expect(tester.getSize(choice).width, lessThanOrEqualTo(560));
+      await tester.tap(choice);
+      await tester.pumpTimes();
+
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('New session'), findsOneWidget);
+      expect(find.text('Push'), findsOneWidget, reason: "the template's name, in the name field");
+      expect(find.text('Squat'), findsWidgets);
+      verifyNever(api.saveLibraryProgram(any, any));
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpTimes();
+
+      final body = verify(api.saveLibraryProgram(programId, captureAny)).captured.single as Map;
+      final [first as Map, last as Map] = body['sessions'] as List;
+      expect((first['name'], last['name']), ('Day A', 'Push'));
+      final exercise = (last['exercises'] as List).single as Map;
+      expect((exercise['exercise'], exercise['note']), (squat.id, 'pause at the bottom'));
+      expect([for (final set in exercise['sets'] as List) ((set as Map)['weight'], set['reps'])], [(60, 8), (60, 8)]);
+      expect(idsOf(last).intersection(idsOf(push.toMap())), isEmpty);
+      expect(find.byType(CoachProgramPage), findsOneWidget);
+      expect(find.text('Push'), findsOneWidget);
     });
 
     testWidgets("the kg header fills nothing from the coach's own last squat (#591)", (tester) async {

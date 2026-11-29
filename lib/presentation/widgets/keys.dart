@@ -499,6 +499,12 @@ abstract final class AppKeys {
   static const coachingNewProgram = Key('Coaching.newProgram');
   static const coachingNewProgramEmpty = Key('Coaching.newProgram.empty');
   static const coachingAddSession = Key('Coaching.addSession');
+
+  /// What Add a session offers, on a library program and on a client's copy:
+  /// a blank session, or one started from a template of the coach's own.
+  static const coachingSessionBlank = Key('Coaching.session.blank');
+  static const coachingSessionFromTemplate = Key('Coaching.session.fromTemplate');
+  static Key coachingSessionTemplate(String templateId) => Key('Coaching.session.template.$templateId');
   static const coachingSendProgram = Key('Coaching.sendProgram');
   static const coachingSendConfirm = Key('Coaching.sendProgram.confirm');
   static const coachingProgramMenu = Key('Coaching.programMenu');

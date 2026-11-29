@@ -129,6 +129,8 @@ enum _Screen {
   coachingPrograms,
   coachingProgram,
   coachingSendDialog,
+  coachingSessionMenu,
+  coachingSessionTemplates,
   coachingMe,
   coachingInviteDialog,
   invitation,
@@ -1120,6 +1122,19 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     'the Send PrimaryButton.wide is 32pt tall by design (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
   ),
 
+  // Add a session's menu on a library program, and the coach's templates it
+  // leads to: a session started from one
+  (_Screen.coachingSessionMenu, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingSessionMenu, _Guideline.textContrastLight, null),
+  (_Screen.coachingSessionMenu, _Guideline.textContrastDark, null),
+  (_Screen.coachingSessionMenu, _Guideline.androidTapTarget, null),
+  (_Screen.coachingSessionMenu, _Guideline.iosTapTarget, null),
+  (_Screen.coachingSessionTemplates, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingSessionTemplates, _Guideline.textContrastLight, null),
+  (_Screen.coachingSessionTemplates, _Guideline.textContrastDark, null),
+  (_Screen.coachingSessionTemplates, _Guideline.androidTapTarget, null),
+  (_Screen.coachingSessionTemplates, _Guideline.iosTapTarget, null),
+
   (_Screen.coachingMe, _Guideline.labeledTapTarget, null),
   (_Screen.coachingMe, _Guideline.textContrastLight, null),
   (_Screen.coachingMe, _Guideline.textContrastDark, null),
@@ -1554,6 +1569,8 @@ void a11y({required int shard}) {
       _Screen.coachingPrograms: AppKeys.coachingProgramsStack,
       _Screen.coachingProgram: AppKeys.coachingProgramsStack,
       _Screen.coachingSendDialog: AppKeys.coachingProgramsStack,
+      _Screen.coachingSessionMenu: AppKeys.coachingProgramsStack,
+      _Screen.coachingSessionTemplates: AppKeys.coachingProgramsStack,
       _Screen.coachingMe: AppKeys.coachingMeStack,
       _Screen.coachingInviteDialog: AppKeys.coachingClientsStack,
     };
@@ -2880,6 +2897,8 @@ void a11y({required int shard}) {
           _Screen.coachingPrograms ||
           _Screen.coachingProgram ||
           _Screen.coachingSendDialog ||
+          _Screen.coachingSessionMenu ||
+          _Screen.coachingSessionTemplates ||
           _Screen.coachingMe ||
           _Screen.coachingInviteDialog:
         await tester.tapByKey(AppKeys.coachingButton);
@@ -2926,9 +2945,29 @@ void a11y({required int shard}) {
           await tester.tapByKey(AppKeys.coachingClientWorkout('w1'));
           await tester.pumpTimes();
         }
-        if (screen == _Screen.coachingProgram || screen == _Screen.coachingSendDialog) {
+        if (screen == _Screen.coachingProgram ||
+            screen == _Screen.coachingSendDialog ||
+            screen == _Screen.coachingSessionMenu ||
+            screen == _Screen.coachingSessionTemplates) {
           await tester.tapByKey(AppKeys.coachingLibraryProgram('p1'));
           await tester.pumpTimes();
+        }
+        if (screen == _Screen.coachingSessionMenu || screen == _Screen.coachingSessionTemplates) {
+          // the coach's own templates, which start-up reads after a catalog
+          // this harness never reads
+          when(db.getTemplates(any)).thenAnswer((_) async => [_session('t1', 0, 'Push'), _session('t2', 1, 'Pull')]);
+          await Templates.of(tester.element(find.byType(MaterialApp))).init();
+          await tester.pumpTimes();
+          await tester.ensureVisible(find.byKey(AppKeys.coachingAddSession));
+          await tester.tapByKey(AppKeys.coachingAddSession);
+          await tester.pumpTimes();
+          // the screen is only honest with the menu, then the list, open on it
+          expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsOneWidget);
+        }
+        if (screen == _Screen.coachingSessionTemplates) {
+          await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+          await tester.pumpTimes();
+          expect(find.byKey(AppKeys.coachingSessionTemplate('t1')), findsOneWidget);
         }
         if (screen == _Screen.coachingSendDialog) {
           await tester.tapByKey(AppKeys.coachingSendProgram);
