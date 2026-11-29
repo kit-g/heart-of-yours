@@ -160,30 +160,38 @@ void main() {
   group('runs', () {
     final noon = DateTime(2026, 11, 12, 12);
 
-    test('one writer within a few minutes is one run', () {
-      final places = const MessageRuns().of([
-        (at: noon, mine: true),
-        (at: noon.add(const Duration(minutes: 1)), mine: true),
-        (at: noon.add(const Duration(minutes: 2)), mine: true),
-      ]);
+    RunMessage at(int minutes, {bool mine = true, bool headed = false}) {
+      return (at: noon.add(Duration(minutes: minutes)), mine: mine, headed: headed);
+    }
+
+    test('one writer within a few minutes is one run, opened by its first and closed by its last', () {
+      final places = const MessageRuns().of([at(0), at(1), at(2)]);
 
       expect(places, [
-        (newDay: true, firstOfRun: true),
-        (newDay: false, firstOfRun: false),
-        (newDay: false, firstOfRun: false),
+        (newDay: true, firstOfRun: true, lastOfRun: false),
+        (newDay: false, firstOfRun: false, lastOfRun: false),
+        (newDay: false, firstOfRun: false, lastOfRun: true),
       ]);
     });
 
     test('the other person, a pause, or a new day breaks it', () {
       final places = const MessageRuns().of([
-        (at: noon, mine: true),
-        (at: noon.add(const Duration(minutes: 1)), mine: false),
-        (at: noon.add(const Duration(minutes: 30)), mine: false),
-        (at: noon.add(const Duration(hours: 13)), mine: false),
+        at(0),
+        at(1, mine: false),
+        at(30, mine: false),
+        at(13 * 60, mine: false),
       ]);
 
       expect(places.map((each) => each.firstOfRun), [true, true, true, true]);
+      expect(places.map((each) => each.lastOfRun), [true, true, true, true]);
       expect(places.map((each) => each.newDay), [true, false, false, true]);
+    });
+
+    test('a message with a line of its own above it opens a run, and closes the one before', () {
+      final places = const MessageRuns().of([at(0), at(1, headed: true), at(2)]);
+
+      expect(places.map((each) => each.firstOfRun), [true, true, false]);
+      expect(places.map((each) => each.lastOfRun), [true, false, true]);
     });
   });
 }

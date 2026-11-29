@@ -288,7 +288,7 @@ abstract final class AppKeys {
   static const copyApiToken = Key('NewApiToken.copy');
   static const apiTokenStored = Key('NewApiToken.stored');
 
-  /// Account control's sign-ins (#323): one row per provider, by its id, and
+  /// Manage account's sign-ins (#323): one row per provider, by its id, and
   /// the button on it.
   static Key signInRow(String provider) => Key('SignIns.row.$provider');
   static Key connectSignIn(String provider) => Key('SignIns.connect.$provider');
@@ -345,6 +345,9 @@ abstract final class AppKeys {
   /// aside.
   static const notTodayDay = Key('Workout.notToday');
   static const notTodayUndo = Key('Workout.notToday.undo');
+  static const notTodayOffer = Key('Workout.notToday.offer');
+  static const notTodayAccept = Key('Workout.notToday.offer.accept');
+  static const notTodayDecline = Key('Workout.notToday.offer.decline');
 
   /// The sheet after a skip (#312): its reason chips, and its Undo.
   static const skipSheet = Key('Skip.sheet');
@@ -543,6 +546,7 @@ abstract final class AppKeys {
   static const messageBox = Key('Messages.box');
   static const messageSend = Key('Messages.send');
   static const messagesLockedLine = Key('Messages.locked');
+  static const messagesNoPlace = Key('Messages.noPlace');
   static const messagesYourDevices = Key('Messages.locked.devices');
   static const messagesCopyDevicesLink = Key('Messages.locked.copyLink');
   static const coachingClientMessages = Key('Coaching.clientMessages');

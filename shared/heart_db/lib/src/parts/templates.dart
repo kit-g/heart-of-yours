@@ -135,6 +135,9 @@ mixin _Templates on _LocalDatabase implements TemplateService {
   Future<void> storeTemplates(Iterable<Template> templates, {String? userId}) {
     return _db.transaction(
       (txn) async {
+        // an exercise the server knows and this store does not yet (#776)
+        await _learnExercises(txn, templates.expand((each) => each.map((exercise) => exercise.exercise)));
+
         // The insert below replaces the row, and with it what the row owes
         // the server (#448). Not every caller stores the server's copy (a
         // program files its sessions through here), so the mark is carried
@@ -213,7 +216,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
           }
         }
 
-        batch.commit(noResult: true);
+        await batch.commit(noResult: true);
       },
     );
   }

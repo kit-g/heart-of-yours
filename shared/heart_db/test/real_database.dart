@@ -174,7 +174,13 @@ const _schema = [
   // v34 (#560)
   addWorkoutLoggedBy,
   addWorkoutLoggedByName,
-  // v37 (#448)
+  // v35 (#616)
+  addExerciseEditPending,
+  // v36 (#776)
+  addExerciseLearned,
+  // v37 (#445)
+  createSkipSnapshots,
+  // v38 (#448)
   addTemplatePendingBase,
   addTemplateAssignedBy,
   addTemplateSource,

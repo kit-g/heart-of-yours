@@ -254,15 +254,24 @@ void main() {
       expectSaid("Some messages can't be opened any more.");
     });
 
-    testWidgets('on a device waiting for a place say so, and no link is offered: it removes one itself (#750)', (
-      tester,
-    ) async {
+    /// What stands where the box would be on a device with no place among
+    /// the account's, said once: not also beside the locked messages.
+    void expectNoPlace(String words, {bool link = false}) {
+      final notice = find.byKey(AppKeys.messagesNoPlace);
+      expect(find.descendant(of: notice, matching: find.text(words)), findsOneWidget);
+      expect(find.byKey(AppKeys.messageBox), findsNothing, reason: 'what it wrote would only wait');
+      expect(line, findsNothing, reason: 'said once');
+      expect(copy, link ? findsOneWidget : findsNothing);
+    }
+
+    testWidgets('on a device waiting for a place the box gives way to why, and no link is offered: it removes one '
+        'itself (#750)', (tester) async {
       keys
         ..status = .waiting
         ..others = {'tablet': .pinned};
       await open(tester, from: ['muffin', 'whiskers']);
-      expectSaid(
-        "This device can't open messages yet: your account has as many devices as it can hold. "
+      expectNoPlace(
+        "This device can't send or open messages yet: your account has as many devices as it can hold. "
         'Remove one you no longer use in Your devices.',
       );
     });
@@ -274,17 +283,47 @@ void main() {
         ..status = .full
         ..others = {'tablet': .pinned};
       await open(tester, from: ['muffin', 'whiskers']);
-      expectSaid(
-        "This device can't open messages yet: your account has as many devices as it can hold. "
+      expectNoPlace(
+        "This device can't send or open messages yet: your account has as many devices as it can hold. "
         'Remove one you no longer use from another of your devices.',
-        buttons: true,
+        link: true,
       );
     });
 
     testWidgets('on a device the account removed say so, with no link (#750)', (tester) async {
       keys.status = .removed;
       await open(tester, from: ['muffin', 'whiskers']);
-      expectSaid("This device was removed from your account and can't open messages. Use it again from Your devices.");
+      expectNoPlace(
+        "This device was removed from your account and can't send or open messages. Use it again from Your devices.",
+      );
+    });
+
+    testWidgets('at the largest text on a small phone it scrolls, and leaves the messages their room', (
+      tester,
+    ) async {
+      keys
+        ..status = .full
+        ..others = {'tablet': .pinned};
+      await open(tester, from: ['muffin', 'whiskers'], size: const Size(360, 640), textScale: 2);
+
+      expect(tester.takeException(), isNull, reason: 'nothing overflows');
+      final notice = tester.getSize(find.byKey(AppKeys.messagesNoPlace));
+      expect(notice.height, lessThanOrEqualTo(220));
+      expect(tester.getSize(find.byKey(AppKeys.thread)).height, greaterThan(100));
+      await tester.ensureVisible(copy);
+      expect(copy.hitTestable(), findsOneWidget, reason: 'the link is reached by scrolling the notice');
+    });
+
+    testWidgets('with nothing locked to say it beside, a device with no place still has no box', (tester) async {
+      // a message written here was sealed for nobody and hung as "Not sent
+      // yet", with no word of why
+      keys.status = .waiting;
+      store.items.clear();
+      await open(tester, from: []);
+      expectNoPlace(
+        "This device can't send or open messages yet: your account has as many devices as it can hold. "
+        'Remove one you no longer use in Your devices.',
+      );
     });
 
     testWidgets("over, with only the other person's locked, a full account isn't the reason (#750)", (tester) async {

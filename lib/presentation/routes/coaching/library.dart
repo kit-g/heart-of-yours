@@ -67,7 +67,7 @@ class _CoachProgramsPageState extends State<CoachProgramsPage> {
           (.failed, []) => _Empty(
             icon: Icons.cloud_off_rounded,
             title: l.coachingProgramsFailed,
-            action: OutlinedButton(onPressed: library.load, child: Text(l.retry)),
+            action: QuietButton(onPressed: library.load, child: Text(l.retry)),
           ),
           (_, []) => _Empty(
             icon: Icons.event_repeat_rounded,

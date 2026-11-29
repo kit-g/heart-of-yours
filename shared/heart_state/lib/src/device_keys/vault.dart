@@ -319,8 +319,11 @@ class _Stopped extends StateError {
 
 /// What a step throws once the server removed this device (#750): stopped
 /// the same way, quietly, until it starts over.
-class _Removed extends _Stopped {
+class _Removed extends _Stopped implements KeysNotPublished {
   new() : super('this device was removed');
+
+  @override
+  DeviceKeysStatus get status => .removed;
 }
 
 /// A pairwise session with one device, and that device's identity key.

@@ -111,7 +111,7 @@ void main() {
           final counted = <(int, int)>[];
           api
             ..exerciseOnDevice = onDevice
-            ..onUnnamedExercises = (unnamed, of) => counted.add((unnamed, of));
+            ..onUnnamedExercises = (unnamed, of) => counted.add((unnamed.length, of));
           respond(
             client: client,
             method: 'GET',
@@ -138,7 +138,7 @@ void main() {
         final counted = <(int, int)>[];
         api
           ..exerciseOnDevice = onDevice
-          ..onUnnamedExercises = (unnamed, of) => counted.add((unnamed, of));
+          ..onUnnamedExercises = (unnamed, of) => counted.add((unnamed.length, of));
         respond(
           client: client,
           method: 'GET',
@@ -175,7 +175,7 @@ void main() {
         final counted = <(int, int)>[];
         api
           ..exerciseOnDevice = onDevice
-          ..onUnnamedExercises = (unnamed, of) => counted.add((unnamed, of));
+          ..onUnnamedExercises = (unnamed, of) => counted.add((unnamed.length, of));
         respond(
           client: client,
           method: 'GET',

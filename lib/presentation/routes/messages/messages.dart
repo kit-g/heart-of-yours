@@ -315,7 +315,7 @@ class _ThreadViewState extends State<ThreadView> {
             (.failed, _) => _Note(
               icon: Icons.cloud_off_rounded,
               title: l.messagesFailed,
-              action: OutlinedButton(onPressed: _open, child: Text(l.retry)),
+              action: QuietButton(onPressed: _open, child: Text(l.retry)),
             ),
             _ => const Center(child: CircularProgressIndicator.adaptive()),
           },
@@ -356,7 +356,9 @@ class _Conversation extends StatelessWidget {
     // newest at the bottom, where the eye and the box are
     final shown = thread.messages.reversed.toList();
     final newestLocked = thread.locked.lastOrNull?.id;
-    final places = const MessageRuns().of([for (final each in thread.messages) (at: each.at, mine: each.mine)]);
+    final places = const MessageRuns().of([
+      for (final each in thread.messages) (at: each.at, mine: each.mine, headed: each.subject != null),
+    ]);
     return Column(
       children: [
         Expanded(
@@ -365,7 +367,7 @@ class _Conversation extends StatelessWidget {
             ([], .failed) => _Note(
               icon: Icons.cloud_off_rounded,
               title: l.messagesFailed,
-              action: OutlinedButton(onPressed: () => messages.refresh(threadId), child: Text(l.retry)),
+              action: QuietButton(onPressed: () => messages.refresh(threadId), child: Text(l.retry)),
             ),
             ([], _) => switch (cleared) {
               final String cleared => _Note(icon: Icons.delete_sweep_outlined, title: cleared),
@@ -418,9 +420,12 @@ class _Conversation extends StatelessWidget {
             ),
           },
         ),
-        switch (closed) {
-          true => _Closed(),
-          false => _Composer(connectionId: connectionId, text: text, onSend: onSend),
+        switch ((closed, _noPlace(context.select<DeviceKeys?, DeviceKeysStatus?>((keys) => keys?.status)))) {
+          (true, _) => _Closed(),
+          // nothing this device seals would reach anyone: a message written
+          // here would only wait, so the box gives way to why
+          (false, final DeviceKeysStatus status?) => _NoPlace(status: status),
+          (false, null) => _Composer(connectionId: connectionId, text: text, onSend: onSend),
         },
       ],
     );
@@ -464,14 +469,14 @@ class _LockedLine extends StatelessWidget {
       deviceId: keys?.deviceId,
     );
     if (reason == null) return const SizedBox.shrink();
+    // said once, where the box would be: see [_NoPlace]
+    if (!closed && _noPlace(keys?.status) != null && (reason == .full || reason == .removed)) {
+      return const SizedBox.shrink();
+    }
     final words = switch (reason) {
       .elsewhere => l.messagesLockedElsewhere,
-      // with nowhere even to wait, a device is removed from another one
-      .full => switch (keys?.status == .full) {
-        true => l.messagesLockedFullElsewhere,
-        false => l.messagesLockedFull,
-      },
-      .removed => l.messagesLockedRemoved,
+      .full => _noPlaceWords(l, full: keys?.status == .full, removed: false),
+      .removed => _noPlaceWords(l, full: false, removed: true),
       .approve => l.messagesLockedApprove,
       .others => switch (_knownName(context, inbox, connectionId: connectionId)) {
         final String name => l.messagesLockedOthers(name),
@@ -511,6 +516,73 @@ class _LockedLine extends StatelessWidget {
     );
   }
 }
+
+/// The status of a device that has no place among the account's: waiting
+/// for one, with nowhere to wait, or removed (#750). Null for any other.
+DeviceKeysStatus? _noPlace(DeviceKeysStatus? status) {
+  return switch (status) {
+    final DeviceKeysStatus status when status.hasNoPlace => status,
+    _ => null,
+  };
+}
+
+/// What a device with no place says of its messages. With nowhere even to
+/// wait ([full]), a device is removed from another one.
+String _noPlaceWords(L l, {required bool full, required bool removed}) {
+  return switch ((removed, full)) {
+    (true, _) => l.messagesLockedRemoved,
+    (false, true) => l.messagesLockedFullElsewhere,
+    (false, false) => l.messagesLockedFull,
+  };
+}
+
+/// In place of the box on a device with no place among the account's: what
+/// it writes would be sealed for nobody and wait, so it says why it can't
+/// send or open, and where that is put right.
+class _NoPlace extends StatelessWidget {
+  final DeviceKeysStatus status;
+
+  const new({required this.status});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    // a footer under the conversation, so it is capped and scrolls: at the
+    // largest text the sentence and its buttons are taller than a small
+    // phone has to give, and would push the messages out and themselves off
+    return ConstrainedBox(
+      key: AppKeys.messagesNoPlace,
+      constraints: const BoxConstraints(maxHeight: _noPlaceHeight),
+      child: SingleChildScrollView(
+        padding: const .fromLTRB(16, 8, 16, 12),
+        child: Column(
+          crossAxisAlignment: .start,
+          children: [
+            Row(
+              spacing: 12,
+              children: [
+                Icon(Icons.key_rounded, size: 20, color: colorScheme.onSurfaceVariant),
+                Expanded(
+                  child: Text(
+                    _noPlaceWords(l, full: status == .full, removed: status == .removed),
+                    style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+            // Your devices is there only while coaching runs. Removed from
+            // another device: the link is for that one
+            if (pushesOn(context, listen: true)) _DevicesButtons(link: status == .full),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The most of the screen [_NoPlace] takes before it scrolls.
+const _noPlaceHeight = 220.0;
 
 /// The way to Your devices, and with [link] its link for the device that
 /// approves.
@@ -636,14 +708,20 @@ class _Bubble extends StatelessWidget {
       (true, .closed) => (null, l.messagesNotSent),
     };
     // on the writer's side a run reads as one: the corners that meet a
-    // neighbour of the same run are tight, and so is the last one's bottom,
-    // the run's tail
+    // neighbour of the same run are tight, and the run's first and last are
+    // round where nothing follows. Under what it is about, the corner the
+    // tab sits on is square: the two are one piece
     const round = Radius.circular(18);
     const tight = Radius.circular(6);
-    final top = place.firstOfRun ? round : tight;
+    final top = switch ((message.subject, place.firstOfRun)) {
+      (MessageSubject(), _) => Radius.zero,
+      (null, true) => round,
+      (null, false) => tight,
+    };
+    final bottom = place.lastOfRun ? round : tight;
     final radius = switch (mine) {
-      true => BorderRadius.only(topLeft: round, bottomLeft: round, topRight: top, bottomRight: tight),
-      false => BorderRadius.only(topRight: round, bottomRight: round, topLeft: top, bottomLeft: tight),
+      true => BorderRadius.only(topLeft: round, bottomLeft: round, topRight: top, bottomRight: bottom),
+      false => BorderRadius.only(topRight: round, bottomRight: round, topLeft: top, bottomLeft: bottom),
     };
     return Padding(
       key: AppKeys.message(message.id),
@@ -661,7 +739,7 @@ class _Bubble extends StatelessWidget {
         children: [
           // what it's about, above it: a workout or one set, opened from here
           if (message.subject case final MessageSubject subject)
-            _SubjectLine(subject: subject, connectionId: connectionId, onOpenWorkout: onOpenWorkout),
+            _SubjectLine(subject: subject, connectionId: connectionId, mine: mine, onOpenWorkout: onOpenWorkout),
           LayoutBuilder(
             builder: (context, constraints) => ConstrainedBox(
               // a bubble a hand can follow: never across the whole pane
@@ -831,9 +909,12 @@ typedef WorkoutOpeners = ({ValueChanged<String>? client, ValueChanged<String>? o
 class _SubjectLine extends StatelessWidget {
   final MessageSubject subject;
   final String connectionId;
+
+  /// Whose message it heads: the tab sits on that side's edge.
+  final bool mine;
   final WorkoutOpeners? onOpenWorkout;
 
-  const new({required this.subject, required this.connectionId, this.onOpenWorkout});
+  const new({required this.subject, required this.connectionId, required this.mine, this.onOpenWorkout});
 
   @override
   Widget build(BuildContext context) {
@@ -848,34 +929,60 @@ class _SubjectLine extends StatelessWidget {
       _ => null,
     };
     final style = textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant);
-    return Padding(
-      padding: const .only(top: 4),
-      child: switch (open) {
-        final VoidCallback open => QuietButton(
-          key: AppKeys.messageSubject,
-          onPressed: open,
-          icon: _subjectIcon(subject),
-          iconSize: 16,
-          plain: true,
-          color: colorScheme.onSurfaceVariant,
-          child: Text(words, maxLines: 1, overflow: .ellipsis, style: style),
+    // a folder's tab on the bubble it belongs to: a light box flush on the
+    // bubble's top, on its writer's edge, square where the two meet. It may
+    // be wider than a short message, so its other bottom corner is round
+    const corner = Radius.circular(10);
+    final tab = DecoratedBox(
+      decoration: BoxDecoration(
+        // the design system's light fill: surfaceContainerHigh is the page
+        color: colorScheme.surfaceContainerHighest,
+        borderRadius: switch (mine) {
+          true => const .only(topLeft: corner, topRight: corner, bottomLeft: corner),
+          false => const .only(topLeft: corner, topRight: corner, bottomRight: corner),
+        },
+      ),
+      child: Padding(
+        padding: const .fromLTRB(10, 5, 10, 5),
+        child: Row(
+          mainAxisSize: .min,
+          spacing: 6,
+          children: [
+            Icon(_subjectIcon(subject), size: 16, color: colorScheme.onSurfaceVariant),
+            Flexible(
+              child: Text(words, style: style, maxLines: 1, overflow: .ellipsis),
+            ),
+          ],
         ),
-        null => Padding(
-          key: AppKeys.messageSubject,
-          padding: const .symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            mainAxisSize: .min,
-            spacing: 6,
-            children: [
-              Icon(_subjectIcon(subject), size: 16, color: colorScheme.onSurfaceVariant),
-              Flexible(
-                child: Text(words, style: style, maxLines: 1, overflow: .ellipsis),
-              ),
-            ],
+      ),
+    );
+    return switch (open) {
+      // the tab is drawn its own height and answers taps over a full
+      // target, the band above it taking the tap too
+      final VoidCallback open => Semantics(
+        key: AppKeys.messageSubject,
+        button: true,
+        label: words,
+        excludeSemantics: true,
+        onTap: open,
+        child: GestureDetector(
+          behavior: .opaque,
+          onTap: open,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: kMinInteractiveDimension, minWidth: kMinInteractiveDimension),
+            child: Align(
+              alignment: switch (mine) {
+                true => .bottomRight,
+                false => .bottomLeft,
+              },
+              widthFactor: 1,
+              child: tab,
+            ),
           ),
         ),
-      },
-    );
+      ),
+      null => KeyedSubtree(key: AppKeys.messageSubject, child: tab),
+    };
   }
 }
 

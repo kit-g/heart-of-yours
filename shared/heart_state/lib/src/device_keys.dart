@@ -46,6 +46,17 @@ class KeysUnclaimed implements Exception {
   String toString() => 'KeysUnclaimed($userId, $count)';
 }
 
+/// Asked to send through the queue from a device the server holds no keys
+/// for, with the [status] that left it so. Where the device has no place
+/// among the account's ([DeviceKeysStatus.hasNoPlace]) that is a state it is
+/// in and says on screen, and what waits on it waits without a report. Not
+/// published yet, or a publish that failed, is still worth one.
+class KeysNotPublished extends StateError {
+  final DeviceKeysStatus status;
+
+  new(this.status) : super('device keys are not published');
+}
+
 /// A failure inside the encryption library, by its code alone: what it says
 /// beyond that never leaves the device, since it may name a key.
 class KeyFailure implements Exception {
@@ -87,7 +98,17 @@ enum DeviceKeysStatus {
   /// The server removed this device, from another or from this one's
   /// account elsewhere (#750). Every key it held is forgotten, and it comes
   /// back only when asked, as a new device ([DeviceKeys.startOver]).
-  removed,
+  removed;
+
+  /// Whether the device has no place among the account's: waiting for one,
+  /// with nowhere to wait, or removed. Nothing it seals reaches anyone, and
+  /// nothing is sent to it, until that changes.
+  bool get hasNoPlace {
+    return switch (this) {
+      waiting || full || removed => true,
+      off || local || published || failed => false,
+    };
+  }
 }
 
 /// This device's keys for end-to-end encryption, and carrying sealed items
@@ -310,7 +331,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     }
     return _serial(run, () async {
       final own = await _local(run);
-      if (!own.published || !_remote.allowed) throw StateError('device keys are not published');
+      if (!own.published || !_remote.allowed) throw KeysNotPublished(run.status);
       if (device.id == own.id) throw StateError('a device does not vouch for itself');
       final signature = _guard(() => run.sealbox.sign(own.account, vouchMessage(device)));
       final vouched = await run.service
@@ -663,12 +684,12 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     bool Function(PeerDevice device)? to,
   }) async {
     final run = _run;
-    if (run == null) throw StateError('device keys are not published');
+    if (run == null) throw KeysNotPublished(.off);
     return _serial(run, () async {
       // read first: a device removed on the way here answers nothing
       final device = await _local(run);
       if (!device.published || !_remote.allowed) {
-        throw StateError('device keys are not published');
+        throw KeysNotPublished(run.status);
       }
       final listed = await _listed(run, userId);
       final peer = await _check(run, userId, listed, fingerprint: fingerprint);
