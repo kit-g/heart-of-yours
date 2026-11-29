@@ -1671,6 +1671,9 @@ void a11y({required int shard}) {
               commitment: 'c',
               tag: 't',
               tagKey: 'k',
+              // about something, so the quote in its bubble is read too
+              subjectType: 'workout',
+              subjectId: 'w9',
               at: DateTime.utc(2026, 11, 7, 18),
               createdAt: DateTime.utc(2026, 11, 7, 18),
               cursor: 'c1',
