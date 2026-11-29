@@ -18,8 +18,9 @@ class _Records extends StatefulWidget {
 class _RecordsState extends State<_Records> {
   /// null until the first lookup lands; then the error, or the records map —
   /// itself null when the exercise has never been performed.
-  final _query = ValueNotifier<({Object? error, Map? records})?>(null);
+  final _query = ValueNotifier<({Object? error, Map? records, _Year? year})?>(null);
   Workouts? _workouts;
+  YearRecords? _yearly;
 
   @override
   void didChangeDependencies() {
@@ -28,6 +29,7 @@ class _RecordsState extends State<_Records> {
     // editor a record opens sits right on top of this tab, and backing out
     // must not land on a record the edit already outdated.
     final workouts = Workouts.of(context);
+    _yearly = YearRecords.maybeOf(context);
     if (!identical(_workouts, workouts)) {
       _workouts?.removeListener(_refetch);
       _workouts = workouts..addListener(_refetch);
@@ -44,18 +46,37 @@ class _RecordsState extends State<_Records> {
   }
 
   Future<void> _refetch() async {
+    final userId = Exercises.of(context).userId;
     try {
       final records = await widget.recordsLookup(widget.exercise);
+      // nothing all-time, nothing this year either
+      final year = switch (records) {
+        null => null,
+        Map() => await _thisYear(userId),
+      };
       if (!mounted) return;
-      _query.value = (error: null, records: records);
+      _query.value = (error: null, records: records, year: year);
     } catch (error) {
       if (!mounted) return;
       // a failed refresh keeps what the user is reading; only a failed first
       // load has nothing better to show than the error state
       if (_query.value?.records == null) {
-        _query.value = (error: error, records: null);
+        _query.value = (error: error, records: null, year: null);
       }
     }
+  }
+
+  /// The year's bests (#550), or null: none provided, nobody signed in, or
+  /// the exercise not done since January.
+  Future<_Year?> _thisYear(String? userId) async {
+    final yearly = _yearly;
+    if (yearly == null || userId == null) return null;
+
+    final year = yearly.year;
+    return switch (await yearly.of(widget.exercise, userId: userId, year: year)) {
+      Map records => (year: year, records: records),
+      null => null,
+    };
   }
 
   @override
@@ -67,15 +88,16 @@ class _RecordsState extends State<_Records> {
           null => const Center(
             child: CircularProgressIndicator(),
           ),
-          (error: Object _, records: _) => const _ErrorState(),
-          (error: null, records: null) => const Column(
+          (error: Object _, records: _, year: _) => const _ErrorState(),
+          (error: null, records: null, year: _) => const Column(
             children: [
               _EmptyState(),
             ],
           ),
-          (error: null, records: Map records) => _Content(
+          (error: null, records: Map records, :final year) => _Content(
             exercise: widget.exercise,
             records: records,
+            year: year,
             onTapWorkout: widget.onTapWorkout,
           ),
         };
@@ -84,14 +106,30 @@ class _RecordsState extends State<_Records> {
   }
 }
 
+/// One calendar year's records, shaped as the all-time map is.
+typedef _Year = ({int year, Map records});
+
+/// One headline record's place on the tab: its key in the records map, its
+/// name, its value, and the set it happened on.
+typedef _Headline = ({
+  String key,
+  String label,
+  String Function(Map record) value,
+  String Function(Map record)? detail,
+});
+
 class _Content extends StatelessWidget {
   final Exercise exercise;
   final Map records;
+
+  /// This year's bests, null when the exercise has not been done this year.
+  final _Year? year;
   final Future<void> Function(String) onTapWorkout;
 
   const new({
     required this.exercise,
     required this.records,
+    required this.year,
     required this.onTapWorkout,
   });
 
@@ -102,7 +140,9 @@ class _Content extends StatelessWidget {
     final unit = Exercises.watch(context).unitFor(exercise.id);
     final formats = RecordFormats(l: l, prefs: prefs, unit: unit, category: exercise.category);
 
-    final tiles = _tiles(l, formats);
+    final headlines = _headlines(l, formats);
+    final tiles = _tiles(headlines, formats);
+    final yearRows = _yearRows(l, headlines, formats);
     final lifetime = _lifetime(l, formats);
     final repMaxes = switch (records['repMaxes']) {
       List rows => rows.cast<Map>(),
@@ -129,6 +169,15 @@ class _Content extends StatelessWidget {
             );
           },
         ),
+        if (year case (:final year, records: _) when yearRows.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _SectionTitle(l.bestOfYear('$year')),
+          Card(
+            margin: .zero,
+            clipBehavior: .antiAlias,
+            child: Column(children: yearRows),
+          ),
+        ],
         if (repMaxes case final rows?) ...[
           const SizedBox(height: 16),
           _SectionTitle(l.repMaxes),
@@ -166,27 +215,9 @@ class _Content extends StatelessWidget {
     );
   }
 
-  List<_RecordTile> _tiles(L l, RecordFormats formats) {
-    _RecordTile? tile(
-      String key,
-      String label,
-      String Function(Map record) value, {
-      String Function(Map record)? detail,
-    }) {
-      return switch (records[key]) {
-        Map record => _RecordTile(
-          label: label,
-          value: value(record),
-          detail: [
-            if (detail?.call(record) case final context? when context.isNotEmpty) context,
-            formats.date(record['at'] as String),
-          ].join(' · '),
-          onTap: () => onTapWorkout(record['workoutId'] as String),
-        ),
-        _ => null,
-      };
-    }
-
+  /// The headline records an exercise can hold, in the order the tab shows
+  /// them, all-time and this year alike.
+  List<_Headline> _headlines(L l, RecordFormats formats) {
     String setContext(Map record) {
       return switch ((record['weight'], record['reps'])) {
         (num weight, num reps) => '${formats.weight(weight)} × ${reps.toInt()}',
@@ -205,10 +236,10 @@ class _Content extends StatelessWidget {
     }
 
     return [
-      ?tile(
-        'heaviest',
-        l.maxWeight,
-        (r) => formats.weight(r['weight'] as num),
+      (
+        key: 'heaviest',
+        label: l.maxWeight,
+        value: (r) => formats.weight(r['weight'] as num),
         detail: (r) => switch (r) {
           {'reps': num reps} => '× ${reps.toInt()}',
           // a carry's or a hold's load went with a distance or a time
@@ -217,30 +248,103 @@ class _Content extends StatelessWidget {
           _ => '',
         },
       ),
-      ?tile('oneRepMax', l.estimatedOneRepMax, (r) => formats.weight(r['value'] as num), detail: setContext),
-      ?tile('bestVolume', l.bestSetVolume, (r) => formats.weight(r['value'] as num), detail: setContext),
-      ?tile(
-        'mostReps',
-        l.mostReps,
-        (r) => '${(r['reps'] as num).toInt()}',
+      (
+        key: 'oneRepMax',
+        label: l.estimatedOneRepMax,
+        value: (r) => formats.weight(r['value'] as num),
+        detail: setContext,
+      ),
+      (key: 'bestVolume', label: l.bestSetVolume, value: (r) => formats.weight(r['value'] as num), detail: setContext),
+      (
+        key: 'mostReps',
+        label: l.mostReps,
+        value: (r) => '${(r['reps'] as num).toInt()}',
         detail: (r) => switch (r['weight']) {
           num weight => formats.weight(weight),
           _ => '',
         },
       ),
-      ?tile(
-        'lightestAssistance',
-        l.leastAssistance,
-        (r) => formats.weight(r['weight'] as num),
+      (
+        key: 'lightestAssistance',
+        label: l.leastAssistance,
+        value: (r) => formats.weight(r['weight'] as num),
         detail: (r) => switch (r['reps']) {
           num reps => '× ${reps.toInt()}',
           _ => '',
         },
       ),
-      ?tile('longestDistance', l.maxDistance, (r) => formats.distance(r['distance'] as num), detail: loaded),
-      ?tile('longestDuration', l.maxDuration, (r) => formats.time(r['duration'] as num), detail: loaded),
-      ?tile('bestPace', l.bestPace, (r) => formats.pace(r['pace'] as num)),
+      (
+        key: 'longestDistance',
+        label: l.maxDistance,
+        value: (r) => formats.distance(r['distance'] as num),
+        detail: loaded,
+      ),
+      (key: 'longestDuration', label: l.maxDuration, value: (r) => formats.time(r['duration'] as num), detail: loaded),
+      (key: 'bestPace', label: l.bestPace, value: (r) => formats.pace(r['pace'] as num), detail: null),
     ];
+  }
+
+  /// What a record's second line says of it: the set it happened on, where
+  /// the value alone does not say, and anything [more], with the day.
+  String _detail(_Headline headline, Map record, RecordFormats formats, {String? more}) {
+    return [
+      if (headline.detail?.call(record) case final context? when context.isNotEmpty) context,
+      formats.date(record['at'] as String),
+      ?more,
+    ].join(' · ');
+  }
+
+  List<_RecordTile> _tiles(List<_Headline> headlines, RecordFormats formats) {
+    return [
+      for (final headline in headlines)
+        if (records[headline.key] case Map record)
+          _RecordTile(
+            label: headline.label,
+            value: headline.value(record),
+            detail: _detail(headline, record, formats),
+            onTap: () => onTapWorkout(record['workoutId'] as String),
+          ),
+    ];
+  }
+
+  /// The year's best of each headline record (#550), beside the all-time
+  /// ones. Empty when every one of them is the all-time record itself, set
+  /// this year: the tiles above already say all of it, dates included.
+  List<Widget> _yearRows(L l, List<_Headline> headlines, RecordFormats formats) {
+    final bests = [
+      for (final headline in headlines)
+        if (year?.records[headline.key] case Map record)
+          (headline: headline, record: record, standing: _standing(headline.key, record)),
+    ];
+    if (bests.every((best) => best.standing)) return const [];
+
+    return [
+      for (final (:headline, :record, :standing) in bests)
+        _YearRow(
+          label: headline.label,
+          value: headline.value(record),
+          detail: _detail(
+            headline,
+            record,
+            formats,
+            more: switch (standing) {
+              true => l.allTimeRecord,
+              false => null,
+            },
+          ),
+          onTap: () => onTapWorkout(record['workoutId'] as String),
+        ),
+    ];
+  }
+
+  /// Whether the year's best is the all-time record itself. The fold credits
+  /// a record to the first workout to reach it, so the same workout holding
+  /// both means one set.
+  bool _standing(String key, Map best) {
+    return switch (records[key]) {
+      Map record => record['workoutId'] == best['workoutId'],
+      _ => false,
+    };
   }
 
   List<(String, String)> _lifetime(L l, RecordFormats formats) {
@@ -308,6 +412,54 @@ class _RecordTile extends StatelessWidget {
                 ),
               ],
             ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One best of the year (#550), in the rep-max table's language: quieter
+/// than the all-time tiles above it, and it opens its workout the same way.
+class _YearRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final String detail;
+  final VoidCallback onTap;
+
+  const new({
+    required this.label,
+    required this.value,
+    required this.detail,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData(:textTheme) = Theme.of(context);
+
+    return Tooltip(
+      message: L.of(context).goToWorkout,
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const .symmetric(horizontal: 12, vertical: 8),
+          child: Row(
+            children: [
+              // as in _LifetimeRow: the words give way, the number doesn't
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: .start,
+                  spacing: 2,
+                  children: [
+                    Text(label, style: textTheme.titleSmall),
+                    Text(detail, style: textTheme.bodySmall),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(value, style: textTheme.bodyLarge),
+            ],
           ),
         ),
       ),
