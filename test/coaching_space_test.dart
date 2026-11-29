@@ -818,6 +818,38 @@ void main() {
       expect(find.text('Client since Nov 8, 2026'), findsOneWidget);
     });
 
+    testWidgets("a tab tapped again closes the pages open over it, as in the user's own space", (tester) async {
+      withSam();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      // two pages deep: the client, then one of their workouts
+      await tester.tapByKey(AppKeys.coachingClientWorkout('w1'));
+      await tester.pumpTimes();
+      expect(find.byType(ClientPage), findsNothing, reason: 'the workout covers it');
+
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget, reason: 'the roster, in one tap');
+      expect(find.byKey(AppKeys.coachingClientWorkout('w1')), findsNothing);
+
+      // at its first page there is nothing to go back to
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget);
+
+      // another tab's pages wait for it: only its own tab closes them
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingMeStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingMeStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byType(ClientPage), findsOneWidget, reason: 'as left');
+    });
+
     testWidgets('on a phone, a client opens over the roster: their week, their workouts and skips', (tester) async {
       withSam();
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
@@ -1715,6 +1747,21 @@ void main() {
       // set number and the tick leave, as on one's own (padding 8 a side)
       final row = tester.getSize(find.byType(WorkoutDetail)).width - 16 - 44 - 32;
       expect(tester.getSize(weight).width, moreOrLessEquals(row / 5));
+    });
+
+    testWidgets('the tab tapped again asks before a session with changes goes, and stops there', (tester) async {
+      withCopy();
+      await openCopy(tester);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      // the editor's own question, and nothing under it gone meanwhile
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
     });
 
     testWidgets('Add a session offers a template of the coach\'s own, and its copy is what is sent', (tester) async {
