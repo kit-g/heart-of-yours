@@ -1567,7 +1567,7 @@ void main() {
 
       await tester.ensureVisible(find.byKey(AppKeys.coachingLogFor));
       // both before a frame: the second reaches the button as it was
-      final button = tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingLogFor));
+      final button = tester.widget<IconButton>(find.byKey(AppKeys.coachingLogFor));
       button.onPressed!();
       button.onPressed!();
       await tester.pump();
@@ -1597,6 +1597,24 @@ void main() {
       await tester.tapByKey(AppKeys.coachingClientProgram);
       await tester.pumpTimes();
     }
+
+    testWidgets('their page says the program once, and what the coach does is glyphs in its bar', (tester) async {
+      withCopy();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      // on the card alone, not over it too
+      expect(
+        find.descendant(of: find.byType(ClientPage), matching: find.text('Strength block · week 2 of 4')),
+        findsOneWidget,
+      );
+      for (final key in [AppKeys.coachingClientMessages, AppKeys.coachingLogFor, AppKeys.coachingClientRename]) {
+        final button = find.descendant(of: find.byType(AppBar), matching: find.byKey(key));
+        expect(tester.widget(button), isA<IconButton>().having((it) => it.tooltip, 'tooltip', isNotEmpty));
+      }
+      expect(find.byTooltip('Log a workout'), findsOneWidget);
+    });
 
     testWidgets('from their page: the sessions, and what changed, newest first, by whom', (tester) async {
       withCopy();

@@ -41,6 +41,16 @@ class ClientPage extends StatelessWidget {
           final ClientSummary client => clientLabel(l, client),
           null => '',
         }),
+        // what the coach does with them, as glyphs beside their name
+        actions: [
+          if (client != null)
+            _ClientActions(
+              client: client,
+              onMessage: _former(client) ? null : () => onMessage(connectionId),
+              onLog: _former(client) ? null : (past) => onLog(connectionId, past),
+            ),
+          const SizedBox(width: 4),
+        ],
       ),
       body: Align(
         alignment: .topCenter,
@@ -53,6 +63,7 @@ class ClientPage extends StatelessWidget {
             onMessage: onMessage,
             onNotes: onNotes,
             onLog: onLog,
+            acts: false,
           ),
         ),
       ),
@@ -102,6 +113,10 @@ class _ClientView extends StatefulWidget {
   /// On a tablet, what this view leaves to the column beside it (#693).
   final _Desk? desk;
 
+  /// Whether the header holds what the coach does with them: not on a page,
+  /// whose bar does.
+  final bool acts;
+
   const new({
     super.key,
     required this.connectionId,
@@ -113,6 +128,7 @@ class _ClientView extends StatefulWidget {
     this.leading,
     this.looks = true,
     this.desk,
+    this.acts = true,
   });
 
   @override
@@ -249,6 +265,7 @@ class _ClientViewState extends State<_ClientView> {
       return _FormerView(
         client: client,
         leading: widget.leading,
+        acts: widget.acts,
         // beside them on a tablet
         tiles: widget.desk == null,
         onMessage: widget.onMessage,
@@ -268,6 +285,10 @@ class _ClientViewState extends State<_ClientView> {
     ]..sort((a, b) => b.at.compareTo(a.at));
     final status = roster.recordStatus(id);
     final desk = widget.desk;
+    // what they follow, and every copy the coach sent them: on cards here,
+    // but for a tablet on its side, where the program is beside them in full
+    final programs = _programsOf(client, ClientPrograms.watch(context).managed(id));
+    final carded = programs.isNotEmpty && (desk == null || _DeskShape.of(context));
     // on a tablet the newest workout is in full at the top (#693)
     final latest = switch (desk) {
       _Desk() => entries.whereType<_Trained>().firstOrNull?.workout,
@@ -294,25 +315,28 @@ class _ClientViewState extends State<_ClientView> {
           padding: const .only(bottom: 24),
           children: [
             ?widget.leading,
-            // a page names them in its title
-            _ClientHeader(client: client, named: widget.leading != null),
-            // what the coach does with them, then what there is of them,
-            // each under its heading (#686)
-            _ClientActions(
+            // a page names them in its title, and holds what the coach does
+            // with them in its bar (#686)
+            _ClientHeader(
               client: client,
-              // beside them on a tablet
-              onMessage: switch (desk) {
-                _Desk() => null,
-                null => () => widget.onMessage(client.connectionId),
+              named: widget.leading != null,
+              // said once: on the card under this, where there is one
+              program: !carded,
+              actions: switch (widget.acts) {
+                true => _ClientActions(
+                  client: client,
+                  // beside them on a tablet
+                  onMessage: switch (desk) {
+                    _Desk() => null,
+                    null => () => widget.onMessage(client.connectionId),
+                  },
+                  // a session they trained together, logged as theirs (#560)
+                  onLog: (past) => widget.onLog(client.connectionId, past),
+                ),
+                false => null,
               },
-              // a session they trained together, logged as theirs (#560)
-              onLog: (past) => widget.onLog(client.connectionId, past),
             ),
-            // what they follow, and every copy the coach sent them, waiting
-            // or not: the ones both of them edit (#558)
-            // upright on a tablet, it is only beside them
-            if (_programsOf(client, ClientPrograms.watch(context).managed(id)) case final programs
-                when programs.isNotEmpty && (desk == null || _DeskShape.of(context))) ...[
+            if (carded) ...[
               _Heading(l.coachingClientProgram),
               for (final (id, name, waiting) in programs)
                 _ProgramCard(
@@ -411,8 +435,10 @@ class _ClientViewState extends State<_ClientView> {
   }
 }
 
-/// Who the client is to the coach: their photo and name, their program and
-/// week, the last seven days, and why they may need a word.
+/// Who the client is to the coach: their photo and name, why they may need
+/// a word, and the last seven days; then what the coach does with them, as
+/// glyphs. Their program and week are said here only where no card under
+/// this says them.
 class _ClientHeader extends StatelessWidget {
   final ClientSummary client;
 
@@ -422,64 +448,120 @@ class _ClientHeader extends StatelessWidget {
   /// No longer coached: said in place of their program, week and reasons.
   final bool former;
 
-  const new({required this.client, this.named = false, this.former = false});
+  /// Whether to say their program and week: not where a card does.
+  final bool program;
+
+  /// What the coach does with them, where no bar above holds it.
+  final Widget? actions;
+
+  const new({
+    required this.client,
+    this.named = false,
+    this.former = false,
+    this.program = true,
+    this.actions,
+  });
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final reasons = _reasonsInWords(l, client);
+    final quiet = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
+    // the words, close together as one thing
+    final words = [
+      if (named) Text(clientLabel(l, client), style: textTheme.titleLarge, maxLines: 1, overflow: .ellipsis),
+      ...switch (former) {
+        true => [Text(l.coachingClientFormer, key: AppKeys.coachingClientFormer, style: quiet)],
+        false => [
+          if (program) Text(_programLine(l, client), style: quiet, maxLines: 1, overflow: .ellipsis),
+          if (reasons.isNotEmpty)
+            Text(reasons.join(' · '), style: textTheme.bodyMedium?.copyWith(color: colorScheme.tertiary)),
+        ],
+      },
+    ];
     return Padding(
-      padding: const .fromLTRB(16, 16, 4, 0),
+      // glyphs carry their own room at the edge
+      padding: .fromLTRB(16, 16, actions == null ? 16 : 4, 0),
       child: Row(
-        crossAxisAlignment: .start,
-        spacing: 16,
+        spacing: 12,
         children: [
           Avatar(remote: client.avatar, radius: 28),
           Expanded(
             child: Column(
               crossAxisAlignment: .start,
-              spacing: 6,
+              mainAxisSize: .min,
+              // further from the words than they are from each other: the
+              // week is a thing of its own
+              spacing: 10,
               children: [
-                if (named) Text(clientLabel(l, client), style: textTheme.titleLarge),
-                ...switch (former) {
-                  true => [
-                    Text(
-                      l.coachingClientFormer,
-                      key: AppKeys.coachingClientFormer,
-                      style: textTheme.bodyLarge?.copyWith(color: colorScheme.onSurfaceVariant),
-                    ),
-                  ],
-                  false => [
-                    Text(_programLine(l, client), style: textTheme.bodyLarge),
-                    _WeekDots(client: client),
-                    if (reasons.isNotEmpty)
-                      Text(reasons.join(' · '), style: textTheme.bodyMedium?.copyWith(color: colorScheme.tertiary)),
-                  ],
-                },
+                if (words.isNotEmpty) Column(crossAxisAlignment: .start, spacing: 2, children: words),
+                if (!former) _WeekDots(client: client),
               ],
             ),
           ),
-          // the coach's own name for them, current or former (#753)
-          IconButton(
-            key: AppKeys.coachingClientRename,
-            tooltip: l.coachingClientRename,
-            icon: const Icon(Icons.edit_outlined),
-            onPressed: () => renamePerson(
-              context,
-              connectionId: client.connectionId,
-              // an invitation's name reads as one the coach gave too
-              given: switch (client) {
-                ClientSummary(namedByYou: true, :final name?) => name,
-                _ => null,
-              },
-              removable: client.nameSetByYou,
-              // the roster's rows hold the name too
-              onNamed: Roster.of(context).renamed,
-            ),
-          ),
+          ?actions,
         ],
       ),
+    );
+  }
+}
+
+/// What the coach does with a client, each a glyph that says itself when
+/// held: write to them, log a session they trained together (#560), and
+/// name them (#753). Three of a kind.
+class _ClientActions extends StatelessWidget {
+  final ClientSummary client;
+
+  /// Opens the conversation; none where it is beside them already (#693),
+  /// or for someone no longer coached.
+  final VoidCallback? onMessage;
+
+  /// Logs a session as theirs; none for someone no longer coached.
+  final ValueChanged<PastWorkout>? onLog;
+
+  const new({required this.client, this.onMessage, this.onLog});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    return Row(
+      mainAxisSize: .min,
+      children: [
+        if (onMessage case final VoidCallback onMessage)
+          // the Messages tab's own badge: one count, one look
+          UnreadBadge(
+            count: Messages.watch(context).threadOf(client.connectionId)?.unread ?? 0,
+            child: IconButton(
+              key: AppKeys.coachingClientMessages,
+              tooltip: switch (client.name?.trim()) {
+                final String name when name.isNotEmpty => l.messagesWith(name),
+                _ => l.coachingMessages,
+              },
+              icon: const Icon(Icons.forum_outlined),
+              onPressed: onMessage,
+            ),
+          ),
+        if (onLog case final ValueChanged<PastWorkout> onLog) _LogForButton(client: client, onLog: onLog),
+        // the coach's own name for them, current or former
+        IconButton(
+          key: AppKeys.coachingClientRename,
+          tooltip: l.coachingClientRename,
+          icon: const Icon(Icons.edit_outlined),
+          onPressed: () => renamePerson(
+            context,
+            connectionId: client.connectionId,
+            // an invitation's name reads as one the coach gave too
+            given: switch (client) {
+              ClientSummary(namedByYou: true, :final name?) => name,
+              _ => null,
+            },
+            removable: client.nameSetByYou,
+            // the roster's rows hold the name too
+            onNamed: Roster.of(context).renamed,
+          ),
+        ),
+      ],
     );
   }
 }
@@ -498,12 +580,16 @@ class _FormerView extends StatelessWidget {
   /// this view already (#693).
   final bool tiles;
 
+  /// Whether the header holds the way to name them: not on a page.
+  final bool acts;
+
   const new({
     required this.client,
     required this.leading,
     required this.onMessage,
     required this.onNotes,
     this.tiles = true,
+    this.acts = true,
   });
 
   @override
@@ -518,7 +604,12 @@ class _FormerView extends StatelessWidget {
         padding: const .only(bottom: 24),
         children: [
           ?leading,
-          _ClientHeader(client: client, named: leading != null, former: true),
+          _ClientHeader(
+            client: client,
+            named: leading != null,
+            former: true,
+            actions: acts ? _ClientActions(client: client) : null,
+          ),
           // an ended connection takes no new message: only one to read back
           if (tiles && _holdsConversation(context, client.connectionId))
             _MessagesTile(client: client, onTap: () => onMessage(client.connectionId)),
@@ -697,60 +788,6 @@ class _Heading extends StatelessWidget {
       child: Semantics(
         header: true,
         child: Text(text, style: Theme.of(context).textTheme.titleMedium),
-      ),
-    );
-  }
-}
-
-/// What the coach does with a client, as buttons under who they are:
-/// write to them, and log a session they trained together (#686).
-class _ClientActions extends StatelessWidget {
-  final ClientSummary client;
-
-  /// Opens the conversation; none where it is beside them already (#693).
-  final VoidCallback? onMessage;
-  final ValueChanged<PastWorkout> onLog;
-
-  const new({required this.client, required this.onLog, this.onMessage});
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final unread = Messages.watch(context).threadOf(client.connectionId)?.unread ?? 0;
-    final message = PrimaryButton.shrunk(
-      key: AppKeys.coachingClientMessages,
-      onPressed: onMessage,
-      // the house 32pt look, and a full tap target
-      hitHeight: kMinInteractiveDimension,
-      child: Row(
-        mainAxisSize: .min,
-        spacing: 8,
-        children: [
-          const Icon(Icons.forum_outlined, size: 18),
-          // a long name gives way rather than overflow
-          Flexible(
-            child: Text(
-              switch (client.name?.trim()) {
-                final String name when name.isNotEmpty => l.messagesWith(name),
-                _ => l.coachingMessages,
-              },
-              maxLines: 1,
-              overflow: .ellipsis,
-            ),
-          ),
-        ],
-      ),
-    );
-    return Padding(
-      padding: const .fromLTRB(16, 16, 16, 0),
-      child: Wrap(
-        spacing: 8,
-        runSpacing: 8,
-        children: [
-          // the Messages tab's own badge: one count, one look
-          if (onMessage != null) UnreadBadge(count: unread, child: message),
-          _LogForButton(client: client, onLog: onLog),
-        ],
       ),
     );
   }
