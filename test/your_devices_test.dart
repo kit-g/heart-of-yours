@@ -4,6 +4,7 @@ import 'dart:io' show File, Platform;
 import 'dart:ui' show ImageByteFormat;
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/rendering.dart' show RenderParagraph, RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -230,6 +231,39 @@ void main() {
     await tester.pumpTimes();
   }
 
+  /// A day as the page says it: without its year while that is this one.
+  String day(DateTime on, [String locale = 'en']) {
+    final format = on.year == DateTime.now().year ? DateFormat.MMMd(locale) : DateFormat.yMMMd(locale);
+    return format.format(on);
+  }
+
+  /// The mark beside [deviceId]'s name that says [words]: to a reader as its
+  /// label, and to a touch as its tooltip.
+  Finder approval(String deviceId, String words) {
+    final mark = find.byKey(AppKeys.deviceApproval(deviceId));
+    return find.descendant(
+      of: find.descendant(
+        of: mark,
+        matching: find.byWidgetPredicate((each) => each is Tooltip && each.message == words),
+      ),
+      matching: find.byWidgetPredicate((each) => each is Icon && each.semanticLabel == words),
+    );
+  }
+
+  /// A picture of the page to look at, when asked for one.
+  Future<void> shot(WidgetTester tester, String name) async {
+    final dir = Platform.environment['HEART_SHOTS'];
+    if (dir == null) return;
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.ancestor(of: find.byType(YourDevicesPage), matching: find.byType(RepaintBoundary)).first,
+    );
+    await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: 2);
+      final bytes = await image.toByteData(format: ImageByteFormat.png);
+      File('$dir/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+    });
+  }
+
   Future<void> openDevices(WidgetTester tester) async {
     await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pumpTimes();
@@ -244,7 +278,8 @@ void main() {
     await openDevices(tester);
 
     expect(find.text(l(tester).thisDevice), findsOneWidget);
-    expect(find.text(l(tester).deviceNotApproved), findsOneWidget);
+    expect(approval(tablet.id, l(tester).deviceNotApproved), findsOneWidget);
+    expect(find.byKey(AppKeys.deviceApproval(phone.id)), findsNothing, reason: 'it is this device');
     expect(find.byKey(AppKeys.compareCodes(phone.id)), findsNothing);
 
     await tester.tap(find.byKey(AppKeys.compareCodes(tablet.id)));
@@ -290,7 +325,7 @@ void main() {
 
     await tester.tap(find.byKey(AppKeys.closeComparison));
     await tester.pumpTimes();
-    expect(find.text(l(tester).deviceApproved), findsOneWidget);
+    expect(approval(tablet.id, l(tester).deviceApproved), findsOneWidget);
     expect(find.byKey(AppKeys.compareCodes(tablet.id)), findsNothing);
   });
 
@@ -483,24 +518,27 @@ void main() {
       );
       await pump(tester);
       await openDevices(tester);
-      final format = DateFormat.yMMMd('en');
+      final added = l(tester).deviceAddedOn(day(DateTime.utc(2026, 11, 2).toLocal()));
 
-      Finder under(String id, String words) =>
-          find.descendant(of: find.byKey(AppKeys.deviceRow(id)), matching: find.text(words));
+      // on the one line with when it was added; the stale mark sits in it
+      Finder under(String id, String words) => find.descendant(
+        of: find.byKey(AppKeys.deviceRow(id)),
+        matching: find.textContaining(RegExp('^${RegExp.escape('$added · ')}.?${RegExp.escape(words)}\$')),
+      );
       // "today" only while the reader's day is the server's UTC one: across
       // midnight between them, the date is said
       final here = DateTime.now();
       final sameDay = (here.year, here.month, here.day) == (today.year, today.month, today.day);
       expect(
-        under(today_, sameDay ? l(tester).deviceSeenToday : l(tester).deviceSeenOn(format.format(daysAgo(0)))),
+        under(today_, sameDay ? l(tester).deviceSeenToday : l(tester).deviceSeenOn(day(daysAgo(0)))),
         findsOneWidget,
       );
       expect(
-        under(yesterday, sameDay ? l(tester).deviceSeenYesterday : l(tester).deviceSeenOn(format.format(daysAgo(1)))),
+        under(yesterday, sameDay ? l(tester).deviceSeenYesterday : l(tester).deviceSeenOn(day(daysAgo(1)))),
         findsOneWidget,
       );
-      expect(under(week, l(tester).deviceSeenOn(format.format(daysAgo(7)))), findsOneWidget);
-      expect(under(old, l(tester).deviceNotSeenSince(format.format(daysAgo(20)))), findsOneWidget);
+      expect(under(week, l(tester).deviceSeenOn(day(daysAgo(7)))), findsOneWidget);
+      expect(under(old, l(tester).deviceNotSeenSince(day(daysAgo(20)))), findsOneWidget);
       expect(find.byKey(AppKeys.deviceStale(old)), findsOneWidget);
       expect(find.byKey(AppKeys.deviceStale(week)), findsNothing);
     });
@@ -534,7 +572,6 @@ void main() {
       when(removal()).thenAnswer((_) async {});
       await pump(tester);
       await openDevices(tester);
-      final format = DateFormat.yMMMd('en');
 
       expect(find.text(l(tester).yourDevicesWaiting), findsOneWidget);
       expect(find.byKey(AppKeys.waitingRow(waitingId)), findsOneWidget);
@@ -542,7 +579,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(AppKeys.removedRow(mineId)),
-          matching: find.text(l(tester).deviceRemovedByThis(format.format(DateTime.utc(2026, 11, 24, 12).toLocal()))),
+          matching: find.text(l(tester).deviceRemovedByThis(day(DateTime.utc(2026, 11, 24, 12).toLocal()))),
         ),
         findsOneWidget,
       );
@@ -551,7 +588,7 @@ void main() {
         find.descendant(
           of: find.byKey(AppKeys.removedRow(theirsId)),
           matching: find.text(
-            l(tester).deviceRemovedBy(tabletName, format.format(DateTime.utc(2026, 11, 22, 12).toLocal())),
+            l(tester).deviceRemovedBy(tabletName, day(DateTime.utc(2026, 11, 22, 12).toLocal())),
           ),
         ),
         findsOneWidget,
@@ -970,8 +1007,8 @@ void main() {
     expect(find.text(l(tester).compareCodesVouchOwed), findsOneWidget);
     await tester.tap(find.byKey(AppKeys.closeComparison));
     await tester.pumpTimes();
-    expect(find.text(l(tester).deviceApprovedHereOnly), findsOneWidget);
-    expect(find.text(l(tester).deviceApproved), findsNothing);
+    expect(approval(tablet.id, l(tester).deviceApprovedHereOnly), findsOneWidget);
+    expect(approval(tablet.id, l(tester).deviceApproved), findsNothing);
   });
 
   testWidgets('a second tap on Compare codes starts nothing more', (tester) async {
@@ -1287,17 +1324,213 @@ void main() {
     // that has one, rows or not: not this test's to answer
     tester.takeException();
 
-    // a picture to look at, when asked for one
-    if (Platform.environment['HEART_SHOTS'] case final String dir) {
-      final boundary = tester.renderObject<RenderRepaintBoundary>(
-        find.ancestor(of: find.byType(YourDevicesPage), matching: find.byType(RepaintBoundary)).first,
-      );
-      await tester.runAsync(() async {
-        final image = await boundary.toImage(pixelRatio: 2);
-        final bytes = await image.toByteData(format: ImageByteFormat.png);
-        File('$dir/your_devices_ru_360_1.3.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+    await shot(tester, 'your_devices_ru_360_1.3');
+  });
+
+  /// Another of the account's devices, not approved from here.
+  CryptoDevice another(String id, {required DateTime createdAt, DateTime? lastSeenOn}) => CryptoDevice(
+    id: id,
+    userId: 'muffin',
+    identityKey: tablet.identityKey,
+    signingKey: tablet.signingKey,
+    fallbackKey: tablet.fallbackKey,
+    createdAt: createdAt,
+    lastSeenOn: lastSeenOn,
+  );
+
+  /// The glyph leading [deviceId]'s row.
+  IconData? leading(WidgetTester tester, String deviceId) {
+    final tile = find.descendant(of: find.byKey(AppKeys.deviceRow(deviceId)), matching: find.byType(ListTile));
+    return (tester.widget<ListTile>(tile).leading! as Icon).icon;
+  }
+
+  group('this device looks like what it is', () {
+    // the display in points, which the window in these tests is not: it
+    // stays as wide as a tablet's each time, and decides nothing
+    const displays = {
+      'a phone': (Size(402, 874), TargetPlatform.iOS, Icons.smartphone_rounded),
+      'an iPad': (Size(1032, 1376), TargetPlatform.iOS, Icons.tablet_mac_rounded),
+      'an Android tablet': (Size(800, 1280), TargetPlatform.android, Icons.tablet_android_rounded),
+    };
+    for (final MapEntry(key: device, value: (size, platform, glyph)) in displays.entries) {
+      testWidgets('on $device', (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          await pump(tester);
+          tester.view.display.size = size;
+          addTearDown(tester.view.display.reset);
+          HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+          await tester.pumpTimes();
+
+          expect(leading(tester, phone.id), glyph);
+          expect(leading(tester, tablet.id), Icons.devices_other_rounded, reason: 'nothing says what another is');
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
       });
     }
+  });
+
+  testWidgets('a row says its dates on one line, with the year only when it is not this one', (tester) async {
+    final now = DateTime.now();
+    final today = DateTime.utc(now.toUtc().year, now.toUtc().month, now.toUtc().day);
+    final thisYear = DateTime(now.year, 1, 15, 12);
+    final lastYear = DateTime(now.year - 1, 3, 9, 12);
+    const recent = '01a1e000-0000-7000-8000-00000000dd01';
+    const older = '01a1e000-0000-7000-8000-00000000dd02';
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices([
+        phone,
+        another(recent, createdAt: thisYear.toUtc(), lastSeenOn: today.subtract(const Duration(days: 5))),
+        another(older, createdAt: lastYear.toUtc()),
+      ]),
+    );
+    await pump(tester);
+    await openDevices(tester);
+
+    Finder under(String id, String words) =>
+        find.descendant(of: find.byKey(AppKeys.deviceRow(id)), matching: find.text(words));
+    final seen = today.subtract(const Duration(days: 5));
+    final seenOn = (seen.year == now.year ? DateFormat.MMMd('en') : DateFormat.yMMMd('en')).format(seen);
+    final dates = under(
+      recent,
+      '${l(tester).deviceAddedOn(DateFormat.MMMd('en').format(thisYear))} · ${l(tester).deviceSeenOn(seenOn)}',
+    );
+    expect(dates, findsOneWidget);
+    expect(paragraph(tester, dates).size.height, paragraph(tester, dates).getMaxIntrinsicHeight(double.infinity));
+    expect(under(older, l(tester).deviceAddedOn(DateFormat.yMMMd('en').format(lastYear))), findsOneWidget);
+    // this device keeps its own line over its date
+    expect(under(phone.id, l(tester).thisDevice), findsOneWidget);
+    expect(under(phone.id, l(tester).deviceAddedOn(day(phone.createdAt.toLocal()))), findsOneWidget);
+    // the name, the state and the dates are told apart by more than their place
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(tester.element(dates));
+    final name = paragraph(tester, under(recent, deviceName(l(tester), recent))).text.style!;
+    final small = paragraph(tester, dates).text.style!;
+    expect(name.fontSize, textTheme.titleMedium!.fontSize);
+    expect(small.fontSize, textTheme.bodySmall!.fontSize);
+    expect(small.color, colorScheme.onSurfaceVariant);
+    expect(name.color, isNot(small.color));
+    await shot(tester, 'your_devices_en_wide');
+  });
+
+  testWidgets('Compare codes sits before the menu on a wide row, and under the words on a narrow one', (
+    tester,
+  ) async {
+    await pump(tester);
+    HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+    await tester.pumpTimes();
+    final row = find.byKey(AppKeys.deviceRow(tablet.id));
+    final title = find.descendant(of: row, matching: find.text(deviceName(l(tester), tablet.id)));
+    final dates = find.descendant(of: row, matching: find.textContaining(l(tester).deviceAddedOn('')));
+    final menu = find.byKey(AppKeys.deviceMenu(tablet.id));
+    final compare = find.byKey(AppKeys.compareCodes(tablet.id));
+
+    // the page caps its column, so the row is 640 of the window's 1200
+    expect(tester.getSize(row).width, 640);
+    expect(tester.getRect(compare).right, lessThanOrEqualTo(tester.getRect(menu).left));
+    expect(tester.getRect(compare).left, greaterThan(tester.getRect(dates).right));
+    expect(tester.getRect(compare).center.dy, moreOrLessEquals(tester.getRect(menu).center.dy, epsilon: 1));
+    // the menu's glyph on the page's 16
+    expect(tester.getRect(row).right - tester.getRect(menu).right, 4);
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpTimes();
+    expect(tester.getRect(compare).top, greaterThanOrEqualTo(tester.getRect(dates).bottom));
+    expect(tester.getRect(compare).left, moreOrLessEquals(tester.getRect(title).left, epsilon: 1));
+    expect(tester.getRect(row).right - tester.getRect(menu).right, 4);
+    await tester.tap(compare);
+    await tester.pumpTimes();
+    expect(find.text(l(tester).compareCodesWaiting), findsOneWidget);
+  });
+
+  testWidgets('the mark of approval says what it means when touched', (tester) async {
+    await pump(tester);
+    await openDevices(tester);
+
+    expect(approval(tablet.id, l(tester).deviceNotApproved), findsOneWidget);
+    // said to a reader once, with the name it is about
+    final said = tester.getSemantics(find.byKey(AppKeys.deviceApproval(tablet.id))).label;
+    expect(said, contains(deviceName(l(tester), tablet.id)));
+    expect(l(tester).deviceNotApproved.allMatches(said), hasLength(1));
+    expect(find.text(l(tester).deviceNotApproved), findsNothing);
+    await tester.tap(find.byKey(AppKeys.deviceApproval(tablet.id)));
+    await tester.pumpTimes();
+    expect(find.text(l(tester).deviceNotApproved), findsOneWidget);
+  });
+
+  testWidgets('in Russian on a 360dp phone at twice the text size, no row overflows or clips', (tester) async {
+    tester.platformDispatcher
+      ..localesTestValue = [const Locale('ru')]
+      ..textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const stale = '01a1e000-0000-7000-8000-00000000ee01';
+    const waiting = '01a1e000-0000-7000-8000-00000000ee02';
+    const removed = '01a1e000-0000-7000-8000-00000000ee03';
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices(
+        [
+          phone,
+          tablet,
+          // the longest line the page has: a year in both dates, and the mark
+          another(stale, createdAt: DateTime.utc(2024, 9, 20), lastSeenOn: DateTime.utc(2024, 12, 1)),
+        ],
+        waiting: [another(waiting, createdAt: DateTime.utc(2026, 11, 20))],
+        removed: [
+          CryptoDevice(
+            id: removed,
+            userId: 'muffin',
+            identityKey: tablet.identityKey,
+            signingKey: tablet.signingKey,
+            fallbackKey: tablet.fallbackKey,
+            createdAt: DateTime.utc(2026, 11, 20),
+            removedAt: DateTime.utc(2026, 11, 22),
+            removedBy: tablet.id,
+          ),
+        ],
+      ),
+    );
+    // the app bar's logo stripe overflows at this text size on every page
+    // that has one, so every overflow is collected and only the rows' asked
+    // about
+    final errors = <FlutterErrorDetails>[];
+    final report = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    try {
+      await pump(tester, size: const Size(360, 780));
+      HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+      await tester.pumpTimes();
+      final rows = [
+        AppKeys.deviceRow(phone.id),
+        AppKeys.deviceRow(tablet.id),
+        AppKeys.deviceRow(stale),
+        AppKeys.waitingRow(waiting),
+        AppKeys.removedRow(removed),
+      ];
+      for (final key in rows) {
+        await tester.ensureVisible(find.byKey(key));
+        await tester.pumpTimes(2);
+        final row = tester.getRect(find.byKey(key));
+        final texts = find.descendant(of: find.byKey(key), matching: find.byType(RichText));
+        expect(texts, findsWidgets);
+        for (final each in tester.renderObjectList<RenderParagraph>(texts)) {
+          final at = each.localToGlobal(Offset.zero) & each.size;
+          expect(at.left, greaterThanOrEqualTo(row.left), reason: '$key');
+          expect(at.right, lessThanOrEqualTo(row.right - 4), reason: '$key');
+          expect(each.didExceedMaxLines, isFalse, reason: '$key');
+        }
+      }
+      await shot(tester, 'your_devices_ru_360_2');
+    } finally {
+      FlutterError.onError = report;
+    }
+    final ours = errors.where((each) => '$each'.contains('your_devices.dart')).toList();
+    expect(ours, isEmpty);
+    expect(
+      errors.every((each) => '$each'.contains('logo.dart')),
+      isTrue,
+      reason: 'an overflow other than the logo stripe: ${errors.map((each) => each.exception).join('\n')}',
+    );
   });
 
   testWidgets('a comparison abandoned under the sheet can no longer be answered (#668)', (tester) async {

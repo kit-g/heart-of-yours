@@ -238,10 +238,12 @@ abstract final class AppKeys {
   static const loginName = Key('Login.name');
   static const loginPassword = Key('Login.password');
 
-  /// Your devices (#555): the Settings row, each device's row and its
-  /// Compare codes button, and the comparison sheet's answers.
+  /// Your devices (#555): the Settings row, each device's row, the mark of
+  /// its approval and its Compare codes button, and the comparison sheet's
+  /// answers.
   static const yourDevices = Key('Settings.yourDevices');
   static Key deviceRow(String id) => Key('YourDevices.row.$id');
+  static Key deviceApproval(String id) => Key('YourDevices.approval.$id');
   static Key compareCodes(String id) => Key('YourDevices.compare.$id');
 
   /// Removing a device (#750): its menu, the menu's item, the dialog's

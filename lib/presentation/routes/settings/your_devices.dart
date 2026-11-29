@@ -267,7 +267,7 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
 
   List<Widget> _rows(BuildContext context, L l, DeviceKeys keys, Peer peer) {
     final self = keys.deviceId;
-    final format = DateFormat.yMMMd(l.localeName);
+    final ThemeData(:colorScheme, :textTheme, :platform) = Theme.of(context);
     // this device first, then the others newest first
     final devices = [...peer.devices]
       ..sort(
@@ -280,48 +280,89 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
     // comparing a code travels through the queue, which needs this device's
     // keys on the server
     final canCompare = keys.status == .published;
-    final seen = _Seen(l, format);
+    // the one device the app knows the shape of is the one it runs on: the
+    // display's short edge, as the orientation lock reads it, never the window
+    final here = switch ((FormFactorWatch.isPhone(View.of(context).display), platform)) {
+      (true || null, _) => Icons.smartphone_rounded,
+      (false, .iOS || .macOS) => Icons.tablet_mac_rounded,
+      (false, .android || .fuchsia || .linux || .windows) => Icons.tablet_android_rounded,
+    };
     return [
       for (final each in devices)
-        ListTile(
-          key: AppKeys.deviceRow(each.id),
-          leading: Icon(each.id == self ? Icons.smartphone_rounded : Icons.devices_other_rounded),
-          title: Text(deviceName(l, each.id)),
-          subtitle: Column(
-            crossAxisAlignment: .start,
-            children: [
-              // approved: trusted from here, by a compared code or a vouch
-              // from one that was, and on the server for the account's other
-              // devices too; one whose vouch from here hasn't landed yet says
-              // so, and the vouch is tried again on its own
-              Text(switch ((each.id == self, each.trusted, keys.owesVouch(each.id))) {
-                (true, _, _) => l.thisDevice,
-                (false, true, false) => l.deviceApproved,
-                (false, true, true) => l.deviceApprovedHereOnly,
-                (false, false, _) => l.deviceNotApproved,
-              }),
-              Text(l.deviceAddedOn(format.format(each.device.createdAt.toLocal()))),
-              if (each.id != self) ?seen.line(context, each.device),
-              // under the words, so the title keeps the row's width in every
-              // language and at large text
-              if (canCompare && each.id != self && !each.trusted)
-                Padding(
-                  padding: const .only(top: 8),
-                  child: QuietButton(
-                    key: AppKeys.compareCodes(each.id),
-                    onPressed: () => _compare(each.id),
-                    child: Text(l.compareCodes),
-                  ),
-                ),
-            ],
+        switch (each.id == self) {
+          // this device is never approved or removed from here
+          true => _DeviceRow(
+            key: AppKeys.deviceRow(each.id),
+            leading: Icon(here),
+            name: deviceName(l, each.id),
+            detail: Column(
+              crossAxisAlignment: .start,
+              children: [
+                Text(l.thisDevice, style: textTheme.labelMedium?.copyWith(color: colorScheme.primary)),
+                Text(l.deviceAddedOn(_day(l, each.device.createdAt.toLocal()))),
+              ],
+            ),
           ),
-          // this device is never removed from here
-          trailing: switch (each.id == self) {
-            true => null,
-            false => _menu(l, keys, each.device),
-          },
-        ),
+          false => _DeviceRow(
+            key: AppKeys.deviceRow(each.id),
+            leading: const Icon(Icons.devices_other_rounded),
+            name: deviceName(l, each.id),
+            // approved: trusted from here, by a compared code or a vouch
+            // from one that was, and on the server for the account's other
+            // devices too; one whose vouch from here hasn't landed yet says
+            // so, and the vouch is tried again on its own
+            state: _Approval(
+              key: AppKeys.deviceApproval(each.id),
+              approval: switch ((each.trusted, keys.owesVouch(each.id))) {
+                (true, false) => .everywhere,
+                (true, true) => .hereOnly,
+                (false, _) => .none,
+              },
+            ),
+            detail: _dates(context, l, each.device),
+            action: switch (canCompare && !each.trusted) {
+              true => QuietButton(
+                key: AppKeys.compareCodes(each.id),
+                onPressed: () => _compare(each.id),
+                child: Text(l.compareCodes),
+              ),
+              false => null,
+            },
+            menu: _menu(l, keys, each.device),
+          ),
+        },
     ];
+  }
+
+  /// When [device] was added and when it last reached the server, as one
+  /// line that wraps where it has to. One not seen for two weeks carries a
+  /// quiet mark before saying so.
+  Widget _dates(BuildContext context, L l, CryptoDevice device) {
+    final added = l.deviceAddedOn(_day(l, device.createdAt.toLocal()));
+    return switch (_seen(l, device)) {
+      null => Text(added),
+      (:final words, stale: false) => Text('$added · $words'),
+      (:final words, stale: true) => Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(text: '$added · '),
+            WidgetSpan(
+              alignment: .middle,
+              child: Padding(
+                padding: const .only(right: 4),
+                child: Icon(
+                  Icons.history_rounded,
+                  key: AppKeys.deviceStale(device.id),
+                  size: 14,
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            TextSpan(text: words),
+          ],
+        ),
+      ),
+    };
   }
 
   /// [device]'s menu, while this device may sign a removal at all: the server
@@ -358,16 +399,15 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
   List<Widget> _waiting(BuildContext context, L l, DeviceKeys keys) {
     final waiting = keys.waiting;
     if (waiting.isEmpty) return const [];
-    final format = DateFormat.yMMMd(l.localeName);
     return [
       _Heading(key: AppKeys.yourDevicesWaiting, words: l.yourDevicesWaiting),
       for (final each in waiting)
-        ListTile(
+        _DeviceRow(
           key: AppKeys.waitingRow(each.id),
           leading: const Icon(Icons.hourglass_empty_rounded),
-          title: Text(deviceName(l, each.id)),
-          subtitle: Text(l.deviceWaitingSince(format.format(each.createdAt.toLocal()))),
-          trailing: _menu(l, keys, each),
+          name: deviceName(l, each.id),
+          detail: Text(l.deviceWaitingSince(_day(l, each.createdAt.toLocal()))),
+          menu: _menu(l, keys, each),
         ),
     ];
   }
@@ -378,12 +418,11 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
   List<Widget> _removedLately(BuildContext context, L l, DeviceKeys keys) {
     final removed = keys.removedLately;
     if (removed.isEmpty) return const [];
-    final format = DateFormat.yMMMd(l.localeName);
     final colorScheme = Theme.of(context).colorScheme;
     return [
       _Heading(key: AppKeys.yourDevicesRemovedLately, words: l.yourDevicesRemovedLately),
       for (final each in removed)
-        ListTile(
+        _DeviceRow(
           key: AppKeys.removedRow(each.id),
           leading: switch (each.removedBy == keys.deviceId) {
             true => Icon(Icons.remove_circle_outline_rounded, color: colorScheme.onSurfaceVariant),
@@ -393,18 +432,131 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
               semanticLabel: l.deviceRemovedElsewhere,
             ),
           },
-          title: Text(deviceName(l, each.id)),
-          subtitle: Text(switch ((each.removedBy, each.removedAt)) {
+          name: deviceName(l, each.id),
+          detail: Text(switch ((each.removedBy, each.removedAt)) {
             (final String by, final DateTime at) when by == keys.deviceId => l.deviceRemovedByThis(
-              format.format(at.toLocal()),
+              _day(l, at.toLocal()),
             ),
-            (final String by, final DateTime at) => l.deviceRemovedBy(deviceName(l, by), format.format(at.toLocal())),
-            (null, final DateTime at) => l.deviceRemovedOn(format.format(at.toLocal())),
+            (final String by, final DateTime at) => l.deviceRemovedBy(deviceName(l, by), _day(l, at.toLocal())),
+            (null, final DateTime at) => l.deviceRemovedOn(_day(l, at.toLocal())),
             (_, null) => l.deviceRemovedUnknown,
           }),
         ),
     ];
   }
+}
+
+/// From this width a row has room for its action beside its words; under it
+/// (a phone), the action goes below them, so the name keeps the row's width
+/// in every language and at large text. The row's own width, which is the
+/// page's capped column on a tablet, never the window's.
+const _actionBesideFrom = 560.0;
+
+/// A device on the page: its glyph, its name with what [state] says of it,
+/// a line or two of [detail], and what can be done with it.
+class _DeviceRow extends StatelessWidget {
+  final Widget leading;
+  final String name;
+
+  /// A mark beside the name.
+  final Widget? state;
+  final Widget detail;
+
+  /// The row's one call to action: before [menu] on a wide row, under
+  /// [detail] on a narrow one.
+  final Widget? action;
+  final Widget? menu;
+
+  const new({
+    super.key,
+    required this.leading,
+    required this.name,
+    required this.detail,
+    this.state,
+    this.action,
+    this.menu,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final (beside, under) = switch (constraints.maxWidth >= _actionBesideFrom) {
+          true => (action, null),
+          false => (null, action),
+        };
+        return ListTile(
+          // a menu's glyph sits 12 inside its button: ending at 4 keeps it
+          // on the page's 16
+          contentPadding: menu == null ? null : const .only(left: 16, right: 4),
+          leading: leading,
+          title: Row(
+            spacing: 6,
+            children: [
+              Flexible(child: Text(name, style: textTheme.titleMedium)),
+              ?state,
+            ],
+          ),
+          subtitle: DefaultTextStyle.merge(
+            style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+            child: Column(
+              crossAxisAlignment: .start,
+              children: [
+                detail,
+                if (under != null) Padding(padding: const .only(top: 8), child: under),
+              ],
+            ),
+          ),
+          trailing: switch ((beside, menu)) {
+            (null, null) => null,
+            (final beside, final menu) => Row(mainAxisSize: .min, children: [?beside, ?menu]),
+          },
+        );
+      },
+    );
+  }
+}
+
+/// How far another device's approval has got.
+enum _Approved { everywhere, hereOnly, none }
+
+/// Whether a device is approved, as a mark beside its name that says so in
+/// words when touched, and to a screen reader.
+class _Approval extends StatelessWidget {
+  final _Approved approval;
+
+  const new({super.key, required this.approval});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
+    final (glyph, color, words) = switch (approval) {
+      // settled, so quiet: the one mark with a colour is the one to act on
+      .everywhere => (Icons.verified_user_outlined, colorScheme.onSurfaceVariant, l.deviceApproved),
+      .hereOnly => (Icons.safety_check_outlined, colorScheme.onSurfaceVariant, l.deviceApprovedHereOnly),
+      // the accent: it asks for a look, and nothing here has gone wrong
+      .none => (Icons.gpp_maybe_outlined, colorScheme.tertiary, l.deviceNotApproved),
+    };
+    return Tooltip(
+      message: words,
+      // a touch has no hover, and a mark is not something to hold down
+      triggerMode: .tap,
+      // the glyph says it once, as its label
+      excludeFromSemantics: true,
+      child: Icon(glyph, size: 20, color: color, semanticLabel: words),
+    );
+  }
+}
+
+/// A day in the reader's language, without its year while that is this one.
+String _day(L l, DateTime day) {
+  final format = switch (day.year == DateTime.now().year) {
+    true => DateFormat.MMMd(l.localeName),
+    false => DateFormat.yMMMd(l.localeName),
+  };
+  return format.format(day);
 }
 
 /// A section's heading on the page.
@@ -426,41 +578,28 @@ class _Heading extends StatelessWidget {
   }
 }
 
-/// When a device last reached the server, by day: today or yesterday (while
-/// the reader's day is the server's UTC one), a date,
-/// and, past [_stale], since when it hasn't, with a quiet mark.
-class _Seen {
-  final L l;
-  final DateFormat format;
+/// Two weeks unseen, a device may be one no longer used.
+const _staleAfterDays = 14;
 
-  const new(this.l, this.format);
-
-  static const _stale = 14;
-
-  Widget? line(BuildContext context, CryptoDevice device) {
-    final on = device.lastSeenOn;
-    if (on == null) return null;
-    final here = DateTime.now();
-    final now = here.toUtc();
-    // both UTC days, as the server keeps them
-    final days = DateTime.utc(now.year, now.month, now.day).difference(on).inDays;
-    final date = format.format(on);
-    // "today" is the reader's day: said only while it is the server's too
-    final sameDay = (here.year, here.month, here.day) == (now.year, now.month, now.day);
-    return switch (days) {
-      >= _stale => Row(
-        key: AppKeys.deviceStale(device.id),
-        spacing: 4,
-        children: [
-          Icon(Icons.history_rounded, size: 16, color: Theme.of(context).colorScheme.onSurfaceVariant),
-          Flexible(child: Text(l.deviceNotSeenSince(date))),
-        ],
-      ),
-      <= 0 when sameDay => Text(l.deviceSeenToday),
-      1 when sameDay => Text(l.deviceSeenYesterday),
-      _ => Text(l.deviceSeenOn(date)),
-    };
-  }
+/// When [device] last reached the server, by day: today or yesterday (while
+/// the reader's day is the server's UTC one), a date, and, once `stale`,
+/// since when it hasn't. Null for one never seen.
+({String words, bool stale})? _seen(L l, CryptoDevice device) {
+  final on = device.lastSeenOn;
+  if (on == null) return null;
+  final here = DateTime.now();
+  final now = here.toUtc();
+  // both UTC days, as the server keeps them
+  final days = DateTime.utc(now.year, now.month, now.day).difference(on).inDays;
+  final date = _day(l, on);
+  // "today" is the reader's day: said only while it is the server's too
+  final sameDay = (here.year, here.month, here.day) == (now.year, now.month, now.day);
+  return switch (days) {
+    >= _staleAfterDays => (words: l.deviceNotSeenSince(date), stale: true),
+    <= 0 when sameDay => (words: l.deviceSeenToday, stale: false),
+    1 when sameDay => (words: l.deviceSeenYesterday, stale: false),
+    _ => (words: l.deviceSeenOn(date), stale: false),
+  };
 }
 
 /// This device was removed and forgot its keys (#750): said, with the one

@@ -74,7 +74,7 @@ class FormFactorWatch with WidgetsBindingObserver {
     };
     if (measured != null && measured == _measured && _applied != null) return;
     _measured = measured;
-    final phone = _isPhone(display);
+    final phone = isPhone(display);
     if (phone == null) {
       if (_deferred) return;
       _deferred = true;
@@ -119,7 +119,7 @@ class FormFactorWatch with WidgetsBindingObserver {
   /// was a number believed too early, so it defers rather than guesses. That
   /// happens before the first frame; mid-session the lock stays as it was
   /// until the display has a size again.
-  static bool? _isPhone(Display? display) {
+  static bool? isPhone(Display? display) {
     return switch (display) {
       null => false,
       final display when display.size.isEmpty => null,
