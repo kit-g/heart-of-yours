@@ -17,6 +17,7 @@ void main() {
   late List<Object> errors;
   late Messages messages;
   var ids = 0;
+  var clock = DateTime.utc(2026, 11, 12, 9);
 
   const me = 'muffin';
   const coach = 'whiskers';
@@ -31,12 +32,13 @@ void main() {
       onError: (error, {stacktrace}) => errors.add(error),
       fingerprintFor: (thread) => 'print-${thread.connectionId}',
       newId: () => 'mine-${ids++}',
-      now: () => DateTime.utc(2026, 11, 12, 9),
+      now: () => clock,
     )..userId = me;
   }
 
   setUp(() {
     ids = 0;
+    clock = DateTime.utc(2026, 11, 12, 9);
     server = _Server();
     store = _Store();
     cipher = _Cipher();
@@ -235,6 +237,56 @@ void main() {
 
       expect(cipher.receives, 1);
       expect(messages.thread(threadId).messages.single.text, 'queued');
+    });
+
+    test('one that stays locked reads the queue once in a while, not with every read of its thread', () async {
+      clock = DateTime.utc(2026, 11, 12, 9);
+      server.items = [_item('stuck', cursor: 'c1')];
+      cipher.missing.add('stuck');
+      await messages.load();
+
+      await messages.open(threadId);
+      await messages.pull(threadId);
+      await messages.pull(threadId);
+      await pumpEventQueue();
+      expect(cipher.receives, 1);
+
+      clock = clock.add(const Duration(minutes: 1));
+      await messages.pull(threadId);
+      expect(cipher.receives, 2);
+    });
+
+    test('a read the user asked for, and one for a message locked since, read the queue at once', () async {
+      server.items = [_item('stuck', cursor: 'c1')];
+      cipher.missing.add('stuck');
+      await messages.load();
+      await messages.open(threadId);
+      await pumpEventQueue();
+      expect(cipher.receives, 1);
+
+      await messages.pull(threadId, asked: true);
+      expect(cipher.receives, 2);
+
+      server.items = [_item('stuck', cursor: 'c1'), _item('newer', cursor: 'c2')];
+      cipher.missing.add('newer');
+      await messages.pull(threadId);
+      expect(cipher.receives, 3);
+      await messages.pull(threadId);
+      expect(cipher.receives, 3);
+    });
+
+    test('a queue read that failed is not counted: the next read of the thread reads it again', () async {
+      server.items = [_item('stuck', cursor: 'c1')];
+      cipher.missing.add('stuck');
+      await messages.load();
+      cipher.receiveFails = StateError('offline');
+
+      await messages.open(threadId);
+      await pumpEventQueue();
+      expect(cipher.receives, 1);
+
+      await messages.pull(threadId);
+      expect(cipher.receives, 2);
     });
 
     test('one counts as locked only once its key was looked for', () async {
@@ -1154,6 +1206,9 @@ class _Cipher implements ThreadCipher {
   Set<String> queued = {};
   int receives = 0;
 
+  /// What the next [receive] throws.
+  Object? receiveFails;
+
   /// Holds [receive] until completed.
   Completer<void>? holdReceive;
 
@@ -1163,6 +1218,10 @@ class _Cipher implements ThreadCipher {
   Future<void> receive() async {
     receives++;
     await holdReceive?.future;
+    if (receiveFails case final Object failure) {
+      receiveFails = null;
+      throw failure;
+    }
     if (queued.isEmpty) return;
     missing.clear();
     for (final each in queued) {

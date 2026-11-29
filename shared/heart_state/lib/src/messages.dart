@@ -602,7 +602,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
   /// Reads [threadId] again, as [open] does, for a screen already showing it.
   Future<void> refresh(String threadId) async {
     await _show(threadId);
-    await pull(threadId);
+    await pull(threadId, asked: true);
     await flush(threadId);
     await markRead(threadId);
   }
@@ -610,9 +610,14 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
   /// Reads what arrived in [threadId] since the newest this device holds, or
   /// the newest page when it holds none. One read at a time per thread; a
   /// call during one gets another after it.
-  Future<void> pull(String threadId) => _pulls(threadId, () => _pull(threadId));
+  ///
+  /// [asked] is a read the user asked for, by pulling or with Retry: it reads
+  /// the key queue for what is locked however lately that was done.
+  Future<void> pull(String threadId, {bool asked = false}) {
+    return _pulls(threadId, () => _pull(threadId, asked: asked));
+  }
 
-  Future<void> _pull(String threadId) async {
+  Future<void> _pull(String threadId, {bool asked = false}) async {
     final userId = _userId;
     if (userId == null) return;
     // nothing can be asked: what is locked stays so
@@ -682,11 +687,23 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
             ),
       ];
       if (locked.isNotEmpty) {
-        await _cipher.receive();
-        if (userId != _userId) return;
-        // what it opened is shown before the rest counts as locked
-        await _show(threadId);
-        if (userId != _userId) return;
+        // once in a while for the same locked messages, not with every read
+        // of their thread: a key that comes says so with a push, and this
+        // is for the push that didn't. One locked since is read for at once
+        final ids = {for (final each in locked) each.id};
+        final lately = switch (_queueRead[threadId]) {
+          (:final at, ids: final read) => _within(at, _queueAgain) && read.containsAll(ids),
+          null => false,
+        };
+        if (asked || !lately) {
+          await _cipher.receive();
+          if (userId != _userId) return;
+          // counted only once it answered: one that failed is read again
+          _queueRead[threadId] = (at: _now(), ids: ids);
+          // what it opened is shown before the rest counts as locked
+          await _show(threadId);
+          if (userId != _userId) return;
+        }
         _lookedFor(threadId);
         // nothing here waits on it: the answer comes as a key, whenever it does
         if (lookup(threadId) case final Thread thread) {
@@ -1031,6 +1048,20 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// When the queue was last read for a thread with something locked, and
+  /// for which messages.
+  final _queueRead = <String, ({DateTime at, Set<String> ids})>{};
+
+  /// Whether [at] is less than [span] ago. A time ahead of the clock, which
+  /// a clock set back leaves behind, is not.
+  bool _within(DateTime at, Duration span) {
+    final since = _now().difference(at);
+    return !since.isNegative && since < span;
+  }
+
+  /// How long before a thread still locked reads the queue again.
+  static const _queueAgain = Duration(minutes: 1);
+
   /// Every message locked in [threadId] now is one whose key was looked for.
   void _lookedFor(String threadId) {
     if (!_views.containsKey(threadId)) return;
@@ -1070,6 +1101,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
   }
 
   void _forget() {
+    _queueRead.clear();
     for (final timer in _retries.values) {
       timer.cancel();
     }

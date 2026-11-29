@@ -263,7 +263,8 @@ void main() {
 
       await tester.tapByKey(AppKeys.coachingInvite);
       await tester.pumpTimes();
-      expect(find.byKey(AppKeys.coachingMakeLink), findsNothing, reason: 'no one to make it for yet');
+      // there from the start, and dead until there is someone to make it for
+      expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingMakeLink)).onPressed, isNull);
       await tester.enterText(find.byKey(AppKeys.coachingInviteName), '  Biscuit ');
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingMakeLink);

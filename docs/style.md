@@ -227,6 +227,9 @@ row at a time. A literal in a widget is a finding.
   exception is a primary action whose absence would leave the user guessing
   why (a library program's Start when its sessions don't fit the template
   allowance): it stays, disabled, with the reason and the way out beside it.
+  So does a form's way on: a dialog's Save or Make a link is there from the
+  start and disabled until the form can be sent, never appearing as the user
+  types.
 
 ## UX
 

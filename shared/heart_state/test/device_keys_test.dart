@@ -1890,6 +1890,48 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test('a request no device could take is not tried with every read of the thread', () async {
+      var now = DateTime.utc(2026, 11, 15, 9);
+      final phone = device('dana');
+      await phone.start('dana');
+      final sealed = await phone.seal(thread, 'from the phone');
+      // not trusted, so none of the account's can be asked
+      final tablet = device('dana', now: () => now);
+      await tablet.start('dana');
+      final items = [item('m1', sealed, 'dana')];
+      int reads() => server.calls.where((each) => each.startsWith('devices')).length;
+
+      await tablet.ask(thread, items);
+      final first = reads();
+      await tablet.ask(thread, items);
+      await tablet.ask(thread, items);
+      expect(reads(), first, reason: 'tried a moment ago');
+
+      now = now.add(const Duration(minutes: 1));
+      await tablet.ask(thread, items);
+      expect(reads(), greaterThan(first));
+    });
+
+    test('one sender no device answers for does not stop a request to another who can', () async {
+      final phone = device('dana');
+      final student = device('sam');
+      await phone.start('dana');
+      await student.start('sam');
+      final own = await phone.seal(thread, 'from the phone');
+      final theirs = await student.seal(thread, 'from sam');
+      await student.share(thread, userId: 'dana');
+      final requests = answering(student);
+      // not trusted: none of the account's can be asked
+      final tablet = device('dana');
+      await tablet.start('dana');
+
+      await tablet.ask(thread, [item('m1', own, 'dana')]);
+      await tablet.ask(thread, [item('m1', own, 'dana'), item('m2', theirs, 'sam')]);
+      await student.receive();
+
+      expect(requests.map((each) => each.deviceId), [tablet.deviceId]);
+    });
+
     test('a key asked for stays asked for across a relaunch', () async {
       final vault = _Vault();
       final coach = device('dana');
