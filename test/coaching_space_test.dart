@@ -21,7 +21,11 @@ import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 
 import 'mocks.mocks.dart';
+
+import 'package:heart/core/env/push.dart' show PushClient;
+
 import 'support/harness.dart';
+import 'support/push_client.dart';
 
 class _FakeShare extends SharePlatform with MockPlatformInterfaceMixin {
   final shared = <ShareParams>[];
@@ -101,6 +105,7 @@ void main() {
     Size? size,
     KeyVault? keyVault,
     AnalyticsService? analytics,
+    PushClient? pushClient,
   }) async {
     tester.view.physicalSize = size ?? (wide ? const Size(1200, 2400) : const Size(1179, 2556));
     tester.view.devicePixelRatio = (wide || size != null) ? 1 : 3;
@@ -117,6 +122,7 @@ void main() {
         signedIn: true,
       ),
       keyVault: keyVault,
+      pushClient: pushClient,
       analytics: switch (analytics) {
         final AnalyticsService service => Analytics(service: service),
         null => null,
@@ -1109,6 +1115,25 @@ void main() {
       final day = DateFormat.MMMEd('en');
       expect(find.text('About Day A, ${day.format(dayA.start.toLocal())}'), findsOneWidget);
       expect(find.text('About Day B, ${day.format(older.start.toLocal())}'), findsOneWidget);
+    });
+
+    testWidgets('a conversation opened on a device never asked for notifications asks, in context', (tester) async {
+      // a second phone, a reinstall: neither sent an invitation nor took one
+      final client = FakePushClient();
+      withThread([about('i1', 'workout', 'w1')]);
+      await pump(
+        tester,
+        {'feature-coachPeople': 'on', 'coachingSpace': true},
+        keyVault: MemoryKeyVault(),
+        pushClient: client,
+      );
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      expect(client.calls, isNot(contains('ask')), reason: 'not before anything that pushes is opened');
+
+      await tester.tapByKey(AppKeys.coachingClientMessages);
+      await tester.pumpTimes();
+      expect(client.calls, contains('ask'));
     });
 
     testWidgets("a workout opened from the conversation's subject sends its message back there, not over it", (
