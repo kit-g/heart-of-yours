@@ -158,12 +158,17 @@ List<Connection> coachesToWrite(Coaching coaching) {
 /// A coach as their student names them: as their connection does, which
 /// carries a name the student gave once the server keeps one (heart-api#480)
 /// and else what the coach goes by in Heart, else as their invitation did on
-/// this device. The one place a coach's name is decided.
-String coachName(BuildContext context, Connection coach) {
+/// this device.
+String coachName(BuildContext context, Connection coach) => knownCoachName(context, coach) ?? L.of(context).yourCoach;
+
+/// [coach]'s name where there is one, by the same rule: the one place a
+/// coach's name is decided. Null for one with no name anywhere, so a
+/// sentence can say "your coach" in its own words.
+String? knownCoachName(BuildContext context, Connection coach) {
   return switch ((coach.name?.trim(), coach.connectionId)) {
     (final String name, _) when name.isNotEmpty => name,
-    (_, final String id) => Preferences.of(context).coachName(id) ?? L.of(context).yourCoach,
-    _ => L.of(context).yourCoach,
+    (_, final String id) => Preferences.of(context).coachName(id),
+    _ => null,
   };
 }
 
@@ -171,12 +176,7 @@ String coachName(BuildContext context, Connection coach) {
 /// inside the sentence for one with no name anywhere.
 String messageCoach(BuildContext context, Connection coach) {
   final l = L.of(context);
-  final known = switch ((coach.name?.trim(), coach.connectionId)) {
-    (final String name, _) when name.isNotEmpty => name,
-    (_, final String id) => Preferences.of(context).coachName(id),
-    _ => null,
-  };
-  return switch (known) {
+  return switch (knownCoachName(context, coach)) {
     final String name => l.messagesWith(name),
     null => l.messagesYourCoach,
   };
@@ -187,12 +187,7 @@ String messageCoach(BuildContext context, Connection coach) {
 /// person's coach, so two such can be told apart (#753).
 String coachLabel(BuildContext context, Connection coach) {
   final l = L.of(context);
-  final known = switch ((coach.name?.trim(), coach.connectionId)) {
-    (final String name, _) when name.isNotEmpty => name,
-    (_, final String id) => Preferences.of(context).coachName(id),
-    _ => null,
-  };
-  return switch ((known, coach.acceptedAt)) {
+  return switch ((knownCoachName(context, coach), coach.acceptedAt)) {
     (final String name, _) => name,
     (null, final DateTime since) => l.yourCoachSince(DateFormat.yMMMd(l.localeName).format(since.toLocal())),
     (null, null) => l.yourCoach,

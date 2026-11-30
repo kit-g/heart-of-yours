@@ -60,7 +60,7 @@ class _CoachRow extends StatelessWidget {
     final unread = context.select<Messages, int>((messages) => messages.unreadIn([coach.connectionId]));
     return Row(
       children: [
-        Flexible(child: Text(coachLabel(context, coach))),
+        Expanded(child: Text(coachLabel(context, coach))),
         if (unread > 0)
           Padding(
             padding: const .only(left: 12),
