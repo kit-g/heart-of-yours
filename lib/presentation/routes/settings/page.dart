@@ -402,7 +402,6 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                           showBrandedDialog(
                             context,
                             title: Text(leaveFeedback),
-                            titleTextStyle: textTheme.titleMedium,
                             icon: Icon(
                               Icons.feedback_rounded,
                               color: onPrimaryContainer,

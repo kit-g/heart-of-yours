@@ -163,7 +163,11 @@ Future<T?> showBrandedDialog<T>(
         contentPadding: padding,
         // one margin for the title, the body and the buttons: the dialog's
         // own defaults put each on a different one
-        titlePadding: const .fromLTRB(16, 20, 16, 12),
+        // an icon above brings its own space over the title
+        titlePadding: switch (icon) {
+          null => const .fromLTRB(16, 20, 16, 12),
+          _ => const .fromLTRB(16, 0, 16, 12),
+        },
         actionsPadding: const .fromLTRB(16, 0, 16, 8),
         icon: icon,
         title: title,
