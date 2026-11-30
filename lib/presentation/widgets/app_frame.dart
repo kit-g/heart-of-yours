@@ -4,6 +4,7 @@ import 'package:heart/core/utils/scrolls.dart';
 import 'package:heart/presentation/navigation/keep_awake.dart';
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/navigation/pushes.dart' show coachingSpaceRuns;
+import 'package:heart/presentation/routes/messages/messages.dart' show coachesToWrite;
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/responsive/responsive_builder.dart';
 import 'package:heart/presentation/widgets/tab_frame.dart';
@@ -59,10 +60,7 @@ class AppFrame extends StatelessWidget {
     final destinations = <TabDestination>[
       (
         label: profile,
-        icon: (_) => const Icon(
-          Icons.person_rounded,
-          key: AppKeys.profileStack,
-        ),
+        icon: (_) => const _ProfileIcon(),
         branch: _profile,
       ),
       (
@@ -221,4 +219,31 @@ bool _coachingOn(BuildContext context) {
   final byPreferences = context.select<Preferences, bool>((it) => coachingSpaceRuns(it, auth));
   final byAuth = context.select<Auth, bool>((it) => coachingSpaceRuns(preferences, it));
   return byPreferences && byAuth;
+}
+
+/// Profile's place in the bar, with a dot while a coach's message waits
+/// unread: the way to it is on Profile, and the bar is what shows from
+/// every other tab. The same dot as the Settings gear's.
+class _ProfileIcon extends StatelessWidget {
+  const new();
+
+  @override
+  Widget build(BuildContext context) {
+    const icon = Icon(Icons.person_rounded, key: AppKeys.profileStack);
+    if (!Preferences.watch(context).isOn(.yourCoach)) return icon;
+    final coaches = coachesToWrite(Coaching.watch(context));
+    final unread = context.select<Messages, int>(
+      (messages) => messages.unreadIn(coaches.map((each) => each.connectionId)),
+    );
+    if (unread == 0) return icon;
+    return Semantics(
+      label: L.of(context).messagesUnread(unread),
+      child: Badge(
+        key: AppKeys.profileUnread,
+        smallSize: 8,
+        backgroundColor: Theme.of(context).colorScheme.tertiary,
+        child: icon,
+      ),
+    );
+  }
 }

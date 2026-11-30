@@ -4333,7 +4333,7 @@
     "type": "text",
     "placeholders": {}
   },
-  "setStopwatchSubtitle": "Time a set, then stop to log it.",
+  "setStopwatchSubtitle": "Time a set, then stop to log it",
   "@setStopwatchSubtitle": {
     "description": "One line under the set stopwatch's switch in Settings › Features",
     "type": "text",
@@ -6059,6 +6059,8 @@
   "@messagesUnread": {"description": "Accessibility label of the unread count on a conversation (#556)", "type": "text", "placeholders": {"count": {"type": "int"}}},
   "messagesWith": "Message {name}",
   "@messagesWith": {"description": "Button that opens the conversation with someone (#556)", "type": "text", "placeholders": {"name": {"type": "String"}}},
+  "messagesYourCoach": "Message your coach",
+  "@messagesYourCoach": {"description": "Button that opens the conversation with a coach whose name is not known (#556)", "type": "text", "placeholders": {}},
   "messagesPick": "Pick a conversation",
   "@messagesPick": {"description": "Beside the list of conversations on a wide screen, before one is picked (#556)", "type": "text", "placeholders": {}},
   "messagesSent": "Sent",

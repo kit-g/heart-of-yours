@@ -66,17 +66,18 @@ class ThreadPage extends StatelessWidget {
   }
 }
 
-/// [child] with how many messages wait unread, as the inbox shows them, the
-/// count said as unread to a screen reader. Nothing over it at none.
+/// How many messages wait unread, as the inbox shows them, the count said as
+/// unread to a screen reader: over [child], or standing alone without one.
+/// Nothing at none.
 class UnreadBadge extends StatelessWidget {
   final int count;
-  final Widget child;
+  final Widget? child;
 
-  const new({super.key, required this.count, required this.child});
+  const new({super.key, required this.count, this.child});
 
   @override
   Widget build(BuildContext context) {
-    if (count == 0) return child;
+    if (count == 0) return child ?? const SizedBox.shrink();
     final colorScheme = Theme.of(context).colorScheme;
     return Badge(
       label: Text('$count', semanticsLabel: L.of(context).messagesUnread(count)),
@@ -163,6 +164,21 @@ String coachName(BuildContext context, Connection coach) {
     (final String name, _) when name.isNotEmpty => name,
     (_, final String id) => Preferences.of(context).coachName(id) ?? L.of(context).yourCoach,
     _ => L.of(context).yourCoach,
+  };
+}
+
+/// The words on the way to [coach]'s conversation: by name, or "your coach"
+/// inside the sentence for one with no name anywhere.
+String messageCoach(BuildContext context, Connection coach) {
+  final l = L.of(context);
+  final known = switch ((coach.name?.trim(), coach.connectionId)) {
+    (final String name, _) when name.isNotEmpty => name,
+    (_, final String id) => Preferences.of(context).coachName(id),
+    _ => null,
+  };
+  return switch (known) {
+    final String name => l.messagesWith(name),
+    null => l.messagesYourCoach,
   };
 }
 

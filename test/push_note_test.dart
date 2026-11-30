@@ -164,6 +164,7 @@ void main() {
       go(tester, '/profile');
       await tester.pumpTimes();
       expect(find.descendant(of: find.byKey(AppKeys.profileMessages), matching: find.text('1')), findsNothing);
+      expect(find.byKey(AppKeys.profileUnread), findsNothing);
 
       unread = 1;
       await arrive(tester, {'topic': 'coaching.message', 'threadId': 't-dana'}, title: 'Server words');
@@ -175,6 +176,7 @@ void main() {
         find.descendant(of: find.byKey(AppKeys.profileMessages), matching: find.byType(UnreadBadge)),
       );
       expect(badge.count, 1, reason: 'the inbox was read again as the push arrived');
+      expect(find.byKey(AppKeys.profileUnread), findsOneWidget, reason: 'and the bar says so from any tab');
     });
 
     testWidgets('with two coaches, the menu says which of them wrote', (tester) async {
@@ -199,6 +201,7 @@ void main() {
 
       Finder row(String name) => find.ancestor(of: find.text(name), matching: find.byType(PopupMenuItem<String>));
       expect(find.descendant(of: row('Rex'), matching: find.text('2')), findsOneWidget);
+      expect(row('Dana'), findsOneWidget);
       expect(find.descendant(of: row('Dana'), matching: find.byType(Badge)), findsNothing);
     });
 

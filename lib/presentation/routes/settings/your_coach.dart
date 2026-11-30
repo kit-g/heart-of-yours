@@ -114,7 +114,7 @@ class _CoachCard extends StatelessWidget {
                 key: AppKeys.yourCoachMessage(id),
                 onPressed: () => HeartRouter.of(context).openThread(id),
                 icon: Icons.forum_outlined,
-                child: Text(l.messagesWith(name)),
+                child: Text(messageCoach(context, coach)),
               ),
             ),
           Align(

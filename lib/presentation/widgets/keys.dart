@@ -594,6 +594,7 @@ abstract final class AppKeys {
   static const reportBlock = Key('Report.block');
   static const reportSend = Key('Report.send');
   static const profileMessages = Key('Profile.messages');
+  static const profileUnread = Key('Profile.unread');
 
   static Key reportReason(String reason) => Key('Report.reason.$reason');
 }
