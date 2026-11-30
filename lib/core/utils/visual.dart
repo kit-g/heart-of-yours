@@ -140,15 +140,18 @@ const dialogWidth = 560.0;
 /// calendar view (#609) centres itself in whatever is wider.
 const calendarWidth = 400.0;
 
+/// The house dialog: a title, a body and buttons on one margin.
+///
+/// [actionsPadding] is for buttons that bring space of their own, as a pair
+/// of [QuietButton]s does with the band that takes their taps.
 Future<T?> showBrandedDialog<T>(
   BuildContext context, {
   required Widget title,
   Widget? content,
   Widget? icon,
-  TextStyle? titleTextStyle,
-  TextStyle? contentTextStyle,
   List<Widget>? actions,
   EdgeInsetsGeometry padding = const .only(left: 16, right: 16, bottom: 12),
+  EdgeInsets actionsPadding = const .fromLTRB(16, 0, 16, 16),
   bool scrollable = false,
 }) {
   return showDialog<T>(
@@ -158,20 +161,30 @@ Future<T?> showBrandedDialog<T>(
       // system dark-mode flip, a preset switch — repaints the title with it
       // rather than leaving it in the colours it opened under
       final ThemeData(:textTheme) = Theme.of(context);
+      final titleStyle = textTheme.titleMedium;
+      // the dialog narrows the title's and the body's side padding as text
+      // grows, and leaves the buttons' alone: they follow here, so the three
+      // stay on one margin at any text size
+      final size = titleStyle?.fontSize ?? 16;
+      final grown = (MediaQuery.textScalerOf(context).scale(size) / size).clamp(1.0, 2.0);
+      final narrowed = 1 - (grown - 1) * 2 / 3;
       return AlertDialog(
         shape: const RoundedRectangleBorder(borderRadius: .all(.circular(8))),
         contentPadding: padding,
         // one margin for the title, the body and the buttons: the dialog's
-        // own defaults put each on a different one
-        // an icon above brings its own space over the title
+        // own defaults put each on a different one. An icon above brings its
+        // own space over the title
         titlePadding: switch (icon) {
           null => const .fromLTRB(16, 20, 16, 12),
           _ => const .fromLTRB(16, 0, 16, 12),
         },
-        actionsPadding: const .fromLTRB(16, 0, 16, 8),
+        actionsPadding: actionsPadding.copyWith(
+          left: actionsPadding.left * narrowed,
+          right: actionsPadding.right * narrowed,
+        ),
         icon: icon,
         title: title,
-        titleTextStyle: titleTextStyle ?? textTheme.titleMedium,
+        titleTextStyle: titleStyle,
         // An AlertDialog is as wide as its widest part, so content that wants
         // to expand — a picker, a list — dragged the whole dialog out to the
         // screen edge.
@@ -182,7 +195,6 @@ Future<T?> showBrandedDialog<T>(
             child: c,
           ),
         },
-        contentTextStyle: contentTextStyle,
         actions: actions,
         // content that can outgrow a short screen, or a large text size,
         // scrolls under the title rather than overflowing it

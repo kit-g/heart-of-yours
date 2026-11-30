@@ -146,7 +146,7 @@ Future<bool> askReplaceInProgram(
 }
 
 Future<void> showFinishWorkoutDialog(BuildContext context, Workouts workouts, {VoidCallback? onFinish}) async {
-  final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+  final ThemeData(:colorScheme) = Theme.of(context);
   final Workouts(:activeWorkout) = workouts;
   final Workout(:isValid, :isStarted) = activeWorkout!;
   final L(
@@ -384,7 +384,7 @@ void saveAskingUnticked(BuildContext context, Workout workout, VoidCallback save
 }
 
 Future<void> showCancelWorkoutDialog(BuildContext context, {VoidCallback? onFinish}) {
-  final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+  final ThemeData(:colorScheme) = Theme.of(context);
   final L(
     :cancelWorkoutBody,
     :cancelWorkoutTitle,

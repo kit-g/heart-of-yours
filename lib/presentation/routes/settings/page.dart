@@ -464,12 +464,9 @@ class SettingsPage extends StatelessWidget with HasHaptic {
         eraseDataTitle,
         textAlign: TextAlign.center,
       ),
-      content: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: Text(
-          eraseDataBody,
-          textAlign: TextAlign.center,
-        ),
+      content: Text(
+        eraseDataBody,
+        textAlign: TextAlign.center,
       ),
       icon: Icon(
         Icons.delete_forever_rounded,
