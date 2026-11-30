@@ -161,6 +161,10 @@ Future<T?> showBrandedDialog<T>(
       return AlertDialog(
         shape: const RoundedRectangleBorder(borderRadius: .all(.circular(8))),
         contentPadding: padding,
+        // one margin for the title, the body and the buttons: the dialog's
+        // own defaults put each on a different one
+        titlePadding: const .fromLTRB(16, 20, 16, 12),
+        actionsPadding: const .fromLTRB(16, 0, 16, 8),
         icon: icon,
         title: title,
         titleTextStyle: titleTextStyle ?? textTheme.titleMedium,
