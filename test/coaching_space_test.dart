@@ -1113,6 +1113,68 @@ void main() {
       );
     }
 
+    for (final wide in [false, true]) {
+      testWidgets('a conversation deleted closes, and is gone from the inbox (wide: $wide)', (tester) async {
+        withThread([about('i1', 'workout', 'w1')]);
+        var cleared = false;
+        Thread thread() => Thread(
+          id: 't-sam',
+          connectionId: 'c-sam',
+          otherId: 'sam',
+          otherName: 'Sam',
+          lastAt: cleared ? null : DateTime.utc(2026, 11, 8, 9),
+          clearedAt: cleared ? DateTime.utc(2026, 11, 9) : null,
+          clearedBy: cleared ? 'muffin' : null,
+        );
+        when(api.getThreads()).thenAnswer((_) async => [thread()]);
+        when(api.clearThread('t-sam')).thenAnswer((_) async => cleared = true);
+        await pump(
+          tester,
+          {'feature-coachPeople': 'on', 'coachingSpace': true},
+          keyVault: MemoryKeyVault(),
+          wide: wide,
+        );
+        await tester.tapByKey(AppKeys.coachingMessagesStack);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.inboxThread('t-sam'));
+        await tester.pumpTimes();
+        // a page of its own on a phone, beside the list on a tablet
+        expect(find.byType(ThreadPage), wide ? findsNothing : findsOneWidget);
+        expect(find.byType(ThreadView), findsOneWidget);
+
+        await tester.tapByKey(AppKeys.threadMenu);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.threadDelete);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.threadDeleteConfirm);
+        await tester.pumpTimes();
+
+        expect(find.byType(ThreadView), findsNothing, reason: 'nothing left to stay on');
+        expect(find.byKey(AppKeys.inboxThread('t-sam')), findsNothing, reason: 'until someone writes in it again');
+        expect(find.text('No messages yet'), findsOneWidget);
+      });
+    }
+
+    testWidgets('the inbox lists a conversation never written in, and not one a deletion emptied', (tester) async {
+      withThread([]);
+      Thread thread(String id, {DateTime? clearedAt}) => Thread(
+        id: 't-$id',
+        connectionId: 'c-$id',
+        otherId: id,
+        otherName: id,
+        clearedAt: clearedAt,
+        clearedBy: clearedAt == null ? null : id,
+      );
+      when(api.getThreads())
+          .thenAnswer((_) async => [thread('sam'), thread('pip', clearedAt: DateTime.utc(2026, 11, 9))]);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, keyVault: MemoryKeyVault());
+      await tester.tapByKey(AppKeys.coachingMessagesStack);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.inboxThread('t-sam')), findsOneWidget, reason: 'where the first message is written');
+      expect(find.byKey(AppKeys.inboxThread('t-pip')), findsNothing);
+    });
+
     testWidgets("opened straight from Messages, a client's subjects are read, a workout further back by itself", (
       tester,
     ) async {

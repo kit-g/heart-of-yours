@@ -446,6 +446,38 @@ void main() {
       expect(messages.lookup(threadId)!.lastAt, DateTime.utc(2026, 11, 12, 9));
     });
 
+    test('one written in after a deletion and still waiting keeps its time through an inbox read', () async {
+      await messages.load();
+      server.clearedAt = DateTime.utc(2026, 11, 11);
+      await messages.clear(threadId);
+      access.account = false;
+      await messages.send(threadId, 'one more thing');
+      access.account = true;
+
+      // the server has the deletion and no message since
+      await messages.load();
+
+      expect(messages.lookup(threadId)!.lastAt, DateTime.utc(2026, 11, 12, 9));
+      expect(messages.holding.map((each) => each.id), [threadId]);
+    });
+
+    test('a deletion by the other person after the last message here takes its time', () async {
+      await messages.load();
+      server.threads = [
+        Thread(
+          id: threadId,
+          connectionId: 'c1',
+          otherId: coach,
+          clearedAt: DateTime.utc(2026, 11, 13),
+          clearedBy: coach,
+        ),
+      ];
+
+      await messages.load();
+
+      expect(messages.lookup(threadId)!.lastAt, isNull);
+    });
+
     test('deleting them all goes at once, reads the inbox once, and counts what failed', () async {
       server.threads = [
         ...server.threads,

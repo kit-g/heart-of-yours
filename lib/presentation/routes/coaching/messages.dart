@@ -60,7 +60,14 @@ class _CoachMessagesPageState extends State<CoachMessagesPage> {
           final beside = constraints.maxWidth >= _besideWidth;
           return ValueListenableBuilder(
             valueListenable: _open,
-            builder: (context, open, _) {
+            builder: (context, picked, _) {
+              // one deleted, here or anywhere else, leaves the pane as it
+              // leaves the list
+              final messages = Messages.watch(context);
+              final open = switch (picked) {
+                final String id when messages.threads.any((each) => each.connectionId == id && _listed(each)) => id,
+                _ => null,
+              };
               final inbox = _Inbox(
                 selected: switch (beside) {
                   true => open,
@@ -124,6 +131,13 @@ class _CoachMessagesPageState extends State<CoachMessagesPage> {
   }
 }
 
+/// Whether the inbox lists [thread]: one under a connection, and not one
+/// emptied by a deletion, either person's, which is gone until someone writes
+/// in it again. One never written in stays: it is where the first is written.
+bool _listed(Thread thread) {
+  return thread.connectionId != null && !(thread.lastAt == null && thread.clearedAt != null);
+}
+
 /// Who the conversation beside the inbox is with, and what can be done to
 /// it: what a page of its own says in its app bar.
 class _ThreadHeader extends StatelessWidget {
@@ -163,7 +177,7 @@ class _Inbox extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final messages = Messages.watch(context);
-    final threads = messages.threads.where((each) => each.connectionId != null).toList();
+    final threads = messages.threads.where(_listed).toList();
     if (threads.isEmpty) {
       return switch (messages.status) {
         .idle || .loading => const Center(child: CircularProgressIndicator.adaptive()),

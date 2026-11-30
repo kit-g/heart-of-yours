@@ -44,10 +44,13 @@ class ThreadPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final thread = Messages.watch(context).threadOf(connectionId);
+    final route = ModalRoute.of(context);
     return Scaffold(
       appBar: AppBar(
         title: Text(threadName(context, thread, connectionId: connectionId, fallback: name, listen: true)),
-        actions: [ThreadMenu(connectionId: connectionId)],
+        // deleted, there is no conversation to stay on: back to where it was
+        // opened from, if this is still the page in front
+        actions: [ThreadMenu(connectionId: connectionId, onDeleted: () => popIfCurrent(route))],
       ),
       body: SafeArea(
         top: false,
