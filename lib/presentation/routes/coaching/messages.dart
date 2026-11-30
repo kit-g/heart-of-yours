@@ -93,7 +93,8 @@ class _CoachMessagesPageState extends State<CoachMessagesPage> {
                           child: Column(
                             crossAxisAlignment: .stretch,
                             children: [
-                              _ThreadHeader(connectionId: id),
+                              // deleted, it leaves the pane as it leaves the list
+                              _ThreadHeader(connectionId: id, onDeleted: () => _open.value = null),
                               Expanded(
                                 child: ThreadView(
                                   key: ValueKey(id),
@@ -128,8 +129,9 @@ class _CoachMessagesPageState extends State<CoachMessagesPage> {
 /// it: what a page of its own says in its app bar.
 class _ThreadHeader extends StatelessWidget {
   final String connectionId;
+  final VoidCallback onDeleted;
 
-  const new({required this.connectionId});
+  const new({required this.connectionId, required this.onDeleted});
 
   @override
   Widget build(BuildContext context) {
@@ -146,7 +148,7 @@ class _ThreadHeader extends StatelessWidget {
               style: Theme.of(context).textTheme.titleMedium,
             ),
           ),
-          ThreadMenu(connectionId: connectionId),
+          ThreadMenu(connectionId: connectionId, onDeleted: onDeleted),
         ],
       ),
     );
@@ -163,7 +165,11 @@ class _Inbox extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final messages = Messages.watch(context);
-    final threads = messages.threads.where((each) => each.connectionId != null).toList();
+    // one the coach deleted is gone from the list until someone writes in it
+    // again. One the other person emptied stays, so that is not silent
+    final threads = messages.threads
+        .where((each) => each.connectionId != null && !(each.lastAt == null && each.clearedBy == messages.userId))
+        .toList();
     if (threads.isEmpty) {
       return switch (messages.status) {
         .idle || .loading => const Center(child: CircularProgressIndicator.adaptive()),

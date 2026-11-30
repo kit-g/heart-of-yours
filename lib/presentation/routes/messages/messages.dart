@@ -47,7 +47,9 @@ class ThreadPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: Text(threadName(context, thread, connectionId: connectionId, fallback: name, listen: true)),
-        actions: [ThreadMenu(connectionId: connectionId)],
+        // deleted, there is no conversation to stay on: back to where it was
+        // opened from
+        actions: [ThreadMenu(connectionId: connectionId, onDeleted: () => Navigator.of(context).maybePop())],
       ),
       body: SafeArea(
         top: false,
