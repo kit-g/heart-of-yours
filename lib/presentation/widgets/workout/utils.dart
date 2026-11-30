@@ -146,7 +146,7 @@ Future<bool> askReplaceInProgram(
 }
 
 Future<void> showFinishWorkoutDialog(BuildContext context, Workouts workouts, {VoidCallback? onFinish}) async {
-  final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+  final ThemeData(:colorScheme) = Theme.of(context);
   final Workouts(:activeWorkout) = workouts;
   final Workout(:isValid, :isStarted) = activeWorkout!;
   final L(
@@ -202,7 +202,6 @@ Future<void> showFinishWorkoutDialog(BuildContext context, Workouts workouts, {V
     return showBrandedDialog(
       context,
       title: Text(finishWorkoutTitle),
-      titleTextStyle: textTheme.titleMedium,
       icon: Icon(
         Icons.check_circle_outline_rounded,
         color: colorScheme.onPrimaryContainer,
@@ -258,7 +257,6 @@ Future<void> showFinishWorkoutDialog(BuildContext context, Workouts workouts, {V
     return showBrandedDialog(
       context,
       title: Text(finishWorkoutWarningTitle),
-      titleTextStyle: textTheme.titleMedium,
       icon: Icon(
         Icons.error_outline_rounded,
         color: colorScheme.error,
@@ -296,7 +294,6 @@ Future<void> _showUntickedSetsDialog(
   return showBrandedDialog(
     context,
     title: Text(l.untickedSetsTitle),
-    titleTextStyle: textTheme.titleMedium,
     icon: Icon(Icons.checklist_rounded, color: colorScheme.error),
     content: switch (planned) {
       [] => Text(body, textAlign: .center),
@@ -387,7 +384,7 @@ void saveAskingUnticked(BuildContext context, Workout workout, VoidCallback save
 }
 
 Future<void> showCancelWorkoutDialog(BuildContext context, {VoidCallback? onFinish}) {
-  final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+  final ThemeData(:colorScheme) = Theme.of(context);
   final L(
     :cancelWorkoutBody,
     :cancelWorkoutTitle,
@@ -399,7 +396,6 @@ Future<void> showCancelWorkoutDialog(BuildContext context, {VoidCallback? onFini
   return showBrandedDialog(
     context,
     title: Text(cancelWorkoutTitle),
-    titleTextStyle: textTheme.titleMedium,
     content: Text(
       cancelWorkoutBody,
       textAlign: .center,
@@ -652,7 +648,6 @@ Future<void> _showFinishAtLastSetDialog(BuildContext context, Workouts workouts,
   return showBrandedDialog(
     context,
     title: Text(l.finishedAtTitle(DateFormat.jm(l.localeName).format(at.toLocal()))),
-    titleTextStyle: Theme.of(context).textTheme.titleMedium,
     // the colours read inside the dialog, so a theme switched under it follows
     icon: Builder(
       builder: (context) {
@@ -718,7 +713,6 @@ Future<void> showDeleteImageDialog(
   return showBrandedDialog(
     context,
     title: Text(deleteImageDialogTitle),
-    titleTextStyle: textTheme.titleMedium,
     content: Text(
       deleteImageDialogBody,
       textAlign: .center,

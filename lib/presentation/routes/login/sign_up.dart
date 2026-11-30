@@ -307,7 +307,6 @@ class _SignUpPageState extends State<SignUpPage>
     return showBrandedDialog(
       context,
       title: Text(emailExistsTitle),
-      titleTextStyle: textTheme.titleMedium,
       content: Text(
         emailExistsBody(email),
         textAlign: TextAlign.center,
