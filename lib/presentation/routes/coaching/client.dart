@@ -650,7 +650,7 @@ class _MessagesTile extends StatelessWidget {
       ),
       trailing: switch (Messages.watch(context).threadOf(client.connectionId)?.unread ?? 0) {
         0 => const Icon(Icons.chevron_right_rounded),
-        final int count => Badge(label: Text('$count', semanticsLabel: l.messagesUnread(count))),
+        final int count => UnreadBadge(count: count),
       },
       onTap: onTap,
     );

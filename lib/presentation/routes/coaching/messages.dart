@@ -212,8 +212,7 @@ class _InboxRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final ThemeData(:textTheme) = Theme.of(context);
     final locale = Localizations.localeOf(context).toString();
     final last = switch (thread.lastAt?.toLocal()) {
       final DateTime at when DateUtils.isSameDay(at, clock.now()) => DateFormat.jm(locale).format(at),
@@ -239,11 +238,7 @@ class _InboxRow extends StatelessWidget {
       },
       trailing: switch (thread.unread) {
         0 => null,
-        final int count => Badge(
-          label: Text('$count', semanticsLabel: l.messagesUnread(count)),
-          backgroundColor: colorScheme.primary,
-          textColor: colorScheme.onPrimary,
-        ),
+        final int count => UnreadBadge(count: count),
       },
       onTap: () => onOpen(thread.connectionId!),
     );

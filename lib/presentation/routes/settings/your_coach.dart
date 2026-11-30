@@ -43,7 +43,6 @@ class _CoachCard extends StatelessWidget {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     // a name an invitation showed is kept there
     Preferences.watch(context);
-    final name = coachName(context, coach);
     // on its own line here, so one with no name says since when
     final title = coachLabel(context, coach);
     final paused = coach.status == .paused;
@@ -114,7 +113,7 @@ class _CoachCard extends StatelessWidget {
                 key: AppKeys.yourCoachMessage(id),
                 onPressed: () => HeartRouter.of(context).openThread(id),
                 icon: Icons.forum_outlined,
-                child: Text(l.messagesWith(name)),
+                child: Text(messageCoach(context, coach)),
               ),
             ),
           Align(
@@ -122,7 +121,7 @@ class _CoachCard extends StatelessWidget {
             child: QuietButton(
               plain: true,
               danger: true,
-              onPressed: () => _leave(context, name),
+              onPressed: () => _leave(context, knownCoachName(context, coach)),
               child: Text(l.yourCoachLeave),
             ),
           ),
@@ -132,11 +131,14 @@ class _CoachCard extends StatelessWidget {
   }
 
   /// Leaving is immediate and can't be taken back, so it is asked once.
-  Future<void> _leave(BuildContext context, String name) async {
+  Future<void> _leave(BuildContext context, String? name) async {
     final l = L.of(context);
     final sure = await showBrandedDialog<bool>(
       context,
-      title: Text(l.yourCoachLeaveTitle(name)),
+      title: Text(switch (name) {
+        final String name => l.yourCoachLeaveTitle(name),
+        null => l.yourCoachLeaveUnnamed,
+      }),
       content: Text(l.yourCoachLeaveBody),
       actions: [
         QuietButton(

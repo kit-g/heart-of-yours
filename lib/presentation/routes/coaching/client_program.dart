@@ -199,7 +199,7 @@ class _CopyView extends StatelessWidget {
           // the same button as in the coach's own library, and a workout's
           // Add exercises: the page's way on
           Padding(
-            padding: const .fromLTRB(8, 8, 8, 8),
+            padding: const .fromLTRB(16, 8, 16, 8),
             child: _AddSession(
               blankKey: AppKeys.coachingCopyAddSession,
               blank: () => edit(null),

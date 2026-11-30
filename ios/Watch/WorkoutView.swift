@@ -964,7 +964,7 @@ extension WorkoutView {
             energy: "Active energy",
             kcal: "kcal",
             finish: "Finish",
-            finishTitle: "Complete Your Workout?",
+            finishTitle: "Complete your workout?",
             finishConfirm: "Yes, I'm done!",
             finishCancel: "No, one more set!",
             save: "Save",

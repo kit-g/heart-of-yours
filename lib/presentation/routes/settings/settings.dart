@@ -28,7 +28,7 @@ import 'package:heart/core/utils/whats_new.dart';
 import 'package:heart/presentation/navigation/pushes.dart' show coachingRuns, pushesOn;
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/routes/coaching/coaching.dart' show clientLabel, coachingSpaceOn;
-import 'package:heart/presentation/routes/messages/messages.dart' show coachLabel, coachName;
+import 'package:heart/presentation/routes/messages/messages.dart' show coachLabel, knownCoachName, messageCoach;
 import 'package:heart/presentation/widgets/person_name.dart';
 import 'package:heart/presentation/widgets/avatar.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
