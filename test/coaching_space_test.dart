@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:heart/core/env/push.dart' show PushClient;
 import 'package:heart/presentation/routes/coaching/coaching.dart';
 import 'package:heart/presentation/routes/history/history.dart' show WorkoutEditor;
 import 'package:heart/presentation/routes/messages/messages.dart' show ThreadPage, ThreadView;
@@ -22,6 +23,7 @@ import 'package:share_plus_platform_interface/share_plus_platform_interface.dart
 
 import 'mocks.mocks.dart';
 import 'support/harness.dart';
+import 'support/push_client.dart';
 
 class _FakeShare extends SharePlatform with MockPlatformInterfaceMixin {
   final shared = <ShareParams>[];
@@ -101,6 +103,7 @@ void main() {
     Size? size,
     KeyVault? keyVault,
     AnalyticsService? analytics,
+    PushClient? pushClient,
   }) async {
     tester.view.physicalSize = size ?? (wide ? const Size(1200, 2400) : const Size(1179, 2556));
     tester.view.devicePixelRatio = (wide || size != null) ? 1 : 3;
@@ -117,6 +120,7 @@ void main() {
         signedIn: true,
       ),
       keyVault: keyVault,
+      pushClient: pushClient,
       analytics: switch (analytics) {
         final AnalyticsService service => Analytics(service: service),
         null => null,
@@ -244,8 +248,8 @@ void main() {
   });
 
   group('inviting someone (#553)', () {
-    Invitation invitation({String? token, String status = 'pending'}) => Invitation(
-      id: 'i1',
+    Invitation invitation({String? token, String status = 'pending', String id = 'i1'}) => Invitation(
+      id: id,
       name: 'Biscuit',
       status: status,
       role: 'COACH',
@@ -254,6 +258,29 @@ void main() {
       createdAt: DateTime.utc(2026, 11, 8),
       token: token,
     );
+
+    testWidgets('the notification permission is asked once per install, however many links are made', (tester) async {
+      final client = FakePushClient();
+      account(coach: true);
+      var made = 0;
+      when(api.createInvitation(any, programId: anyNamed('programId')))
+          .thenAnswer((_) async => invitation(token: 'abc', id: 'i${++made}'));
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, wide: true, pushClient: client);
+      expect(client.calls, isNot(contains('ask')), reason: 'never at launch');
+
+      // the empty tab's own button, then the bar's once someone waits there
+      for (final (name, button) in [('Biscuit', AppKeys.coachingInvite), ('Pip', AppKeys.coachingInviteAction)]) {
+        await tester.tapByKey(button);
+        await tester.pumpTimes();
+        await tester.enterText(find.byKey(AppKeys.coachingInviteName), name);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.coachingMakeLink);
+        await tester.pumpTimes();
+      }
+
+      // Android shows its dialog again after a no: the app asks it once
+      expect(client.calls.where((call) => call == 'ask'), hasLength(1));
+    });
 
     testWidgets('a name makes a link, which goes to the share sheet and waits on Clients', (tester) async {
       account(coach: true);

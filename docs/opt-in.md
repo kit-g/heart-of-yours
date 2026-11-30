@@ -136,7 +136,8 @@ ticket doesn't say:
   Android channel shows in the system's settings; turning one off drops the
   token. The OS's notification permission is asked by the first thing that
   would push (a coach's first invitation sent, a student's invitation
-  accepted), after that feature's own yes. Settings › Notification settings
+  accepted, a message sent from a device that did neither), after that
+  feature's own yes, and once per install whichever comes first. Settings › Notification settings
   opens the app's own page only while pushes run, and the system's otherwise,
   as it always did.
 

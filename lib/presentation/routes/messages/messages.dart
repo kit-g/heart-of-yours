@@ -13,7 +13,7 @@ import 'package:heart/core/env/config.dart';
 import 'package:heart/core/utils/message_runs.dart';
 import 'package:heart/core/utils/records.dart';
 import 'package:heart/core/utils/visual.dart';
-import 'package:heart/presentation/navigation/pushes.dart' show pushesOn;
+import 'package:heart/presentation/navigation/pushes.dart' show askForPushes, pushesOn;
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/confirm.dart';
@@ -326,6 +326,10 @@ class _ThreadViewState extends State<ThreadView> {
     _text.clear();
     try {
       await _messages.send(threadId, text);
+      // the answer to what was just written comes by push: the OS's own
+      // ask, on a device that never sent or took the invitation (a second
+      // phone, a reinstall) and so was never asked
+      if (mounted) unawaited(askForPushes(context));
     } catch (_) {
       // nothing was kept: the words go back where they were written
       if (_text.text.isEmpty) _text.text = text;
