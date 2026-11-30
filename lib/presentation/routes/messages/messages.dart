@@ -284,12 +284,7 @@ class _ThreadViewState extends State<ThreadView> {
       _text.text = _messages.draft(thread.id);
       _opening.value = .open;
       await _messages.open(thread.id);
-      if (!mounted) return;
-      unawaited(_readSubjects(thread.id));
-      // what is written here reaches the other by push: the OS's own ask,
-      // once, on a device that never sent or took the invitation (a second
-      // phone, a reinstall) and so was never asked
-      unawaited(askForPushes(context));
+      if (mounted) unawaited(_readSubjects(thread.id));
     } catch (_) {
       if (mounted) _opening.value = .failed;
     }
@@ -331,6 +326,10 @@ class _ThreadViewState extends State<ThreadView> {
     _text.clear();
     try {
       await _messages.send(threadId, text);
+      // the answer to what was just written comes by push: the OS's own
+      // ask, on a device that never sent or took the invitation (a second
+      // phone, a reinstall) and so was never asked
+      if (mounted) unawaited(askForPushes(context));
     } catch (_) {
       // nothing was kept: the words go back where they were written
       if (_text.text.isEmpty) _text.text = text;

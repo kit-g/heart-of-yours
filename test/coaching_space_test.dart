@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:heart/core/env/push.dart' show PushClient;
 import 'package:heart/presentation/routes/coaching/coaching.dart';
 import 'package:heart/presentation/routes/history/history.dart' show WorkoutEditor;
 import 'package:heart/presentation/routes/messages/messages.dart' show ThreadPage, ThreadView;
@@ -21,9 +22,6 @@ import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 import 'package:share_plus_platform_interface/share_plus_platform_interface.dart';
 
 import 'mocks.mocks.dart';
-
-import 'package:heart/core/env/push.dart' show PushClient;
-
 import 'support/harness.dart';
 import 'support/push_client.dart';
 
@@ -250,8 +248,8 @@ void main() {
   });
 
   group('inviting someone (#553)', () {
-    Invitation invitation({String? token, String status = 'pending'}) => Invitation(
-      id: 'i1',
+    Invitation invitation({String? token, String status = 'pending', String id = 'i1'}) => Invitation(
+      id: id,
       name: 'Biscuit',
       status: status,
       role: 'COACH',
@@ -260,6 +258,29 @@ void main() {
       createdAt: DateTime.utc(2026, 11, 8),
       token: token,
     );
+
+    testWidgets('the notification permission is asked once per install, however many links are made', (tester) async {
+      final client = FakePushClient();
+      account(coach: true);
+      var made = 0;
+      when(api.createInvitation(any, programId: anyNamed('programId')))
+          .thenAnswer((_) async => invitation(token: 'abc', id: 'i${++made}'));
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, wide: true, pushClient: client);
+      expect(client.calls, isNot(contains('ask')), reason: 'never at launch');
+
+      // the empty tab's own button, then the bar's once someone waits there
+      for (final (name, button) in [('Biscuit', AppKeys.coachingInvite), ('Pip', AppKeys.coachingInviteAction)]) {
+        await tester.tapByKey(button);
+        await tester.pumpTimes();
+        await tester.enterText(find.byKey(AppKeys.coachingInviteName), name);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.coachingMakeLink);
+        await tester.pumpTimes();
+      }
+
+      // Android shows its dialog again after a no: the app asks it once
+      expect(client.calls.where((call) => call == 'ask'), hasLength(1));
+    });
 
     testWidgets('a name makes a link, which goes to the share sheet and waits on Clients', (tester) async {
       account(coach: true);
@@ -1115,25 +1136,6 @@ void main() {
       final day = DateFormat.MMMEd('en');
       expect(find.text('About Day A, ${day.format(dayA.start.toLocal())}'), findsOneWidget);
       expect(find.text('About Day B, ${day.format(older.start.toLocal())}'), findsOneWidget);
-    });
-
-    testWidgets('a conversation opened on a device never asked for notifications asks, in context', (tester) async {
-      // a second phone, a reinstall: neither sent an invitation nor took one
-      final client = FakePushClient();
-      withThread([about('i1', 'workout', 'w1')]);
-      await pump(
-        tester,
-        {'feature-coachPeople': 'on', 'coachingSpace': true},
-        keyVault: MemoryKeyVault(),
-        pushClient: client,
-      );
-      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
-      await tester.pumpTimes();
-      expect(client.calls, isNot(contains('ask')), reason: 'not before anything that pushes is opened');
-
-      await tester.tapByKey(AppKeys.coachingClientMessages);
-      await tester.pumpTimes();
-      expect(client.calls, contains('ask'));
     });
 
     testWidgets("a workout opened from the conversation's subject sends its message back there, not over it", (
