@@ -192,7 +192,7 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
                   children: [
                     // the page's way on, as Add exercises is a workout's
                     Padding(
-                      padding: const .fromLTRB(8, 8, 8, 24),
+                      padding: const .fromLTRB(16, 8, 16, 24),
                       child: _AddSession(
                         blankKey: AppKeys.coachingAddSession,
                         blank: () {

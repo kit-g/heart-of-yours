@@ -29,6 +29,7 @@ class _CoachMessages extends StatelessWidget {
 
   Future<void> _open(BuildContext context, List<Connection> coaches) async {
     final router = HeartRouter.of(context);
+    final messages = Messages.of(context);
     final picked = switch (coaches) {
       [final coach] => coach.connectionId,
       _ => await showMenu<String>(
@@ -36,7 +37,24 @@ class _CoachMessages extends StatelessWidget {
         position: menuUnder(context),
         items: [
           for (final coach in coaches)
-            PopupMenuItem(value: coach.connectionId, child: Text(coachLabel(context, coach))),
+            PopupMenuItem(
+              value: coach.connectionId,
+              // which of them wrote: the button's count is all of theirs
+              child: Row(
+                spacing: 12,
+                children: [
+                  Flexible(child: Text(coachLabel(context, coach), maxLines: 1, overflow: .ellipsis)),
+                  switch (messages.unreadIn([coach.connectionId])) {
+                    0 => const SizedBox.shrink(),
+                    final int count => Badge(
+                      label: Text('$count', semanticsLabel: L.of(context).messagesUnread(count)),
+                      backgroundColor: Theme.of(context).colorScheme.primary,
+                      textColor: Theme.of(context).colorScheme.onPrimary,
+                    ),
+                  },
+                ],
+              ),
+            ),
         ],
       ),
     };

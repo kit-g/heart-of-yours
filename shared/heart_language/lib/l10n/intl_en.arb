@@ -947,13 +947,13 @@
       }
     }
   },
-  "finishWorkoutTitle": "Finish Workout?",
+  "finishWorkoutTitle": "Finish workout?",
   "@finishWorkoutTitle": {
     "description": "Workout completion confirmation dialog",
     "type": "text",
     "placeholders": {}
   },
-  "finishWorkoutWarningTitle": "Complete Your Workout?",
+  "finishWorkoutWarningTitle": "Complete your workout?",
   "@finishWorkoutWarningTitle": {
     "description": "Workout completion confirmation dialog",
     "type": "text",

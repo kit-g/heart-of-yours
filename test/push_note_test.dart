@@ -177,6 +177,31 @@ void main() {
       expect(badge.count, 1, reason: 'the inbox was read again as the push arrived');
     });
 
+    testWidgets('with two coaches, the menu says which of them wrote', (tester) async {
+      when(api.getConnections()).thenAnswer(
+        (_) async => [
+          connection('dana', role: .student, name: 'Dana'),
+          connection('rex', role: .student, name: 'Rex'),
+        ],
+      );
+      when(api.getThreads()).thenAnswer(
+        (_) async => [
+          Thread(id: 't-dana', connectionId: 'c-dana', otherId: 'dana', otherName: 'Dana'),
+          Thread(id: 't-rex', connectionId: 'c-rex', otherId: 'rex', otherName: 'Rex', unread: 2),
+        ],
+      );
+      await pump(tester, on);
+      go(tester, '/profile');
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.profileMessages);
+      await tester.pumpTimes();
+
+      Finder row(String name) => find.ancestor(of: find.text(name), matching: find.byType(PopupMenuItem<String>));
+      expect(find.descendant(of: row('Rex'), matching: find.text('2')), findsOneWidget);
+      expect(find.descendant(of: row('Dana'), matching: find.byType(Badge)), findsNothing);
+    });
+
     testWidgets('a tap opens the conversation, as the push itself would', (tester) async {
       await pump(tester, on);
 
