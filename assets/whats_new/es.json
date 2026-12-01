@@ -1,5 +1,55 @@
 [
   {
+    "version": "1.18.0",
+    "items": [
+      {
+        "id": "coaching",
+        "title": "Entrenador, en beta",
+        "body": "Trabaja con un entrenador, por invitación. Antes de responder ves exactamente qué verá y qué no verá nunca, y eliges qué más compartir. Tu entrenador te envía programas, ve los entrenamientos que registras frente al plan y lo ajusta sobre la marcha.\n\nEs una primera versión: todo lo que lleva la etiqueta **Beta** recibe tu opinión con un toque. ¿Quieres entrenar a otros? Escribe a info\\@heart-of.me."
+      },
+      {
+        "id": "coach-messages",
+        "title": "Mensajes con tu entrenador",
+        "body": "Cifrados de extremo a extremo: Heart no puede leerlos. Un mensaje puede tratar de un entrenamiento o de una de sus series. Un segundo dispositivo entra comparando un código."
+      },
+      {
+        "id": "history-calendar",
+        "title": "El historial es un calendario",
+        "body": "Avanza mes a mes o salta a una fecha. Toca un día para registrar un entrenamiento, empezar uno o copiarlo de una plantilla o de un entrenamiento anterior. El historial recuerda la vista en la que lo dejas."
+      },
+      {
+        "id": "history-filter",
+        "title": "Filtra tu historial",
+        "body": "Por plantilla, por fecha o por ambas."
+      },
+      {
+        "id": "picker-groups",
+        "title": "Agrupa el selector de ejercicios",
+        "body": "Por categoría, músculo objetivo o movimiento, cada grupo bajo un encabezado que se pliega."
+      },
+      {
+        "id": "exercise-instructions",
+        "title": "Instrucciones en tus ejercicios",
+        "body": "Preparación, indicaciones, qué máquina: se escriben una vez y están ahí cada vez que abres el ejercicio."
+      },
+      {
+        "id": "last-time",
+        "title": "La última vez, a un toque",
+        "body": "Al editar una serie ves lo que hiciste en la sesión anterior, y un toque lo rellena."
+      },
+      {
+        "id": "live-goals",
+        "title": "Metas, en el momento en que las alcanzas",
+        "body": "Una serie que alcanza una meta recibe la misma nota discreta que un récord, y un poco de confeti."
+      },
+      {
+        "id": "exercises-tab",
+        "title": "Quita la pestaña Ejercicios",
+        "body": "¿No la usas? Desactívala y la barra queda con tres pestañas. Sigues eligiendo y creando ejercicios dentro de un entrenamiento."
+      }
+    ]
+  },
+  {
     "version": "1.17.0",
     "items": [
       {
