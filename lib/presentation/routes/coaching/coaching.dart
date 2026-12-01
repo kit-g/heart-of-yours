@@ -18,6 +18,7 @@ import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
 import 'package:heart/presentation/routes/messages/messages.dart';
 import 'package:heart/presentation/widgets/avatar.dart';
+import 'package:heart/presentation/widgets/beta.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/menu.dart';

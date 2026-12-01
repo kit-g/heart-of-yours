@@ -171,6 +171,30 @@ void main() {
     expect(Preferences.of(tester.element(find.byType(ProfilePage))).inCoachingSpace, isFalse);
   });
 
+  testWidgets('every page of the space says beta, and the tag takes feedback', (tester) async {
+    account(coach: true);
+    await pump(tester, {'feature-coachPeople': 'on'});
+    await tester.tapByKey(AppKeys.coachingButton);
+    await tester.pumpTimes();
+
+    for (final tab in [
+      AppKeys.coachingClientsStack,
+      AppKeys.coachingMessagesStack,
+      AppKeys.coachingProgramsStack,
+      AppKeys.coachingMeStack,
+    ]) {
+      await tester.tapByKey(tab);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.betaTag), findsOneWidget, reason: '$tab');
+    }
+
+    await tester.tapByKey(AppKeys.betaTag);
+    await tester.pumpTimes();
+    expect(find.text('Coaching is in beta'), findsOneWidget);
+    expect(find.byKey(AppKeys.betaMail), findsOneWidget);
+    expect(find.byKey(AppKeys.betaFeedback), findsNothing, reason: 'this build runs without the feedback tool');
+  });
+
   testWidgets("Me's rows line up with the page's edges: the tile's own inset, not the list's on top", (tester) async {
     account(coach: true);
     await pump(tester, {'feature-coachPeople': 'on'});

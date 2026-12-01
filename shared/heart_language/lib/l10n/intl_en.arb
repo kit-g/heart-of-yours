@@ -1654,6 +1654,14 @@
     "type": "text",
     "placeholders": {}
   },
+  "beta": "Beta",
+  "@beta": {"description": "A small tag beside coaching and what is around it: the feature is early. The same word in every language", "type": "text", "placeholders": {}},
+  "betaTitle": "Coaching is in beta",
+  "@betaTitle": {"description": "Title of the dialog the Beta tag opens, and the tag's tooltip", "type": "text", "placeholders": {}},
+  "betaBody": "It's early, and it will change. Tell us what works and what's missing: we're building it with the people who use it.",
+  "@betaBody": {"description": "Body of the dialog the Beta tag opens. Under it sit a button that opens feedback and one that writes an email", "type": "text", "placeholders": {}},
+  "betaMail": "Email us",
+  "@betaMail": {"description": "Tooltip of the envelope button in the Beta dialog: opens an email to the makers", "type": "text", "placeholders": {}},
   "leaveFeedback": "Leave feedback",
   "@leaveFeedback": {
     "description": "Settings item",

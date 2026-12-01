@@ -15,6 +15,7 @@ import 'package:heart/core/utils/records.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/navigation/pushes.dart' show askForPushes, pushesOn;
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
+import 'package:heart/presentation/widgets/beta.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
@@ -50,7 +51,10 @@ class ThreadPage extends StatelessWidget {
         title: Text(threadName(context, thread, connectionId: connectionId, fallback: name, listen: true)),
         // deleted, there is no conversation to stay on: back to where it was
         // opened from, if this is still the page in front
-        actions: [ThreadMenu(connectionId: connectionId, onDeleted: () => popIfCurrent(route))],
+        actions: [
+          const BetaTag(),
+          ThreadMenu(connectionId: connectionId, onDeleted: () => popIfCurrent(route)),
+        ],
       ),
       body: SafeArea(
         top: false,

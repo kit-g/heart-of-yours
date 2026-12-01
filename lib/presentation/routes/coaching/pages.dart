@@ -98,7 +98,19 @@ class _CoachingPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        // still early, and said on every page of the space
+        title: LayoutBuilder(
+          builder: (context, constraints) => Row(
+            mainAxisSize: .min,
+            spacing: 4,
+            children: [
+              Flexible(child: Text(title, maxLines: 1, overflow: .ellipsis)),
+              // the largest text on a small phone leaves the title a sliver:
+              // it keeps that, and the tag is on the space's other pages
+              if (constraints.maxWidth >= _tagRoom) const BetaTag(),
+            ],
+          ),
+        ),
         actions: [
           ...actions,
           if (LayoutProvider.of(context) == .compact) _YourTrainingButton(onPressed: onYourTraining),
@@ -115,6 +127,9 @@ class _CoachingPage extends StatelessWidget {
     );
   }
 }
+
+/// The least a title's room has to be for the Beta tag to sit beside it.
+const _tagRoom = 72.0;
 
 /// What a tab says before there is anything in it.
 class _Empty extends StatelessWidget {

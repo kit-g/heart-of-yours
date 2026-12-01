@@ -426,7 +426,10 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                                 child: Center(
                                   child: Text(toFeedback),
                                 ),
-                                onPressed: () => _openFeedback(context),
+                                onPressed: () {
+                                  Navigator.of(context, rootNavigator: true).pop();
+                                  openFeedback(context);
+                                },
                               ),
                             ],
                           );
@@ -494,39 +497,6 @@ class SettingsPage extends StatelessWidget with HasHaptic {
     await eraseState(context);
     if (!context.mounted) return;
     onErased();
-  }
-
-  void _openFeedback(BuildContext context) {
-    Navigator.of(context, rootNavigator: true).pop();
-    final L(:feedbackReceived, :feedbackFailed) = L.of(context);
-    final heart = AppTheme.of(context).heart();
-
-    final messenger = ScaffoldMessenger.of(context);
-
-    BetterFeedback.of(context).show(
-      (feedback) {
-        Api.instance
-            .submitFeedback(
-              feedback: feedback.text,
-              screenshot: feedback.screenshot,
-              mimeType: 'image/jpg',
-            )
-            .then(
-              (success) {
-                if (success) {
-                  messenger.showSnackBar(
-                    SnackBar(content: Text('$feedbackReceived $heart')),
-                  );
-                }
-              },
-              // what the user wrote did not arrive: said so, and reported
-              onError: (Object error, StackTrace stacktrace) {
-                messenger.snack(feedbackFailed);
-                reportToSentry(error, stacktrace: stacktrace);
-              },
-            );
-      },
-    );
   }
 }
 

@@ -241,7 +241,17 @@ class const _FeatureSwitch(final Feature feature, {final VoidCallback? onSwitche
     final toggle = SwitchListTile.adaptive(
       key: ValueKey('feature-${feature.value}'),
       secondary: Icon(feature.icon),
-      title: Text(feature.title(l, Theme.of(context).platform)),
+      title: switch (feature) {
+        // still early: the word alone, since the row is the switch's
+        .coachPeople || .yourCoach => Row(
+          spacing: 8,
+          children: [
+            Flexible(child: Text(feature.title(l, Theme.of(context).platform))),
+            const BetaTag.mark(),
+          ],
+        ),
+        _ => Text(feature.title(l, Theme.of(context).platform)),
+      },
       subtitle: Text(feature.subtitle(l, Theme.of(context).platform)),
       value: on,
       // the lock-screen switch's colors: the accent as a fill, and a
