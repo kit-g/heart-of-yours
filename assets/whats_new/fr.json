@@ -5,7 +5,7 @@
       {
         "id": "coaching",
         "title": "Le coaching, en bêta",
-        "body": "Travaillez avec un coach, sur invitation. Avant de répondre, vous voyez exactement ce qu’il verra et ce qu’il ne verra jamais, et vous choisissez quoi partager en plus. Votre coach vous envoie des programmes, voit les séances que vous notez face au plan et l’ajuste en cours de route.\n\nC’est une première version : tout ce qui porte l’étiquette **Beta** prend votre avis en un geste. Envie de coacher ? Écrivez à info\\@heart-of.me."
+        "body": "Travaillez avec un coach, sur invitation. Avant de répondre, vous voyez exactement ce qu’il verra et ce qu’il ne verra jamais, et vous choisissez quoi partager en plus. Votre coach vous envoie des programmes, voit les séances que vous enregistrez face au plan et l’ajuste en cours de route. Nécessite un compte.\n\nC’est une première version : touchez **Beta** à côté pour nous dire ce qui marche et ce qui manque. Envie de coacher ? Écrivez à info\\@heart-of.me."
       },
       {
         "id": "coach-messages",
@@ -15,12 +15,17 @@
       {
         "id": "history-calendar",
         "title": "L’historique est un calendrier",
-        "body": "Avancez mois par mois ou allez à une date. Touchez un jour pour noter une séance, en lancer une, ou la copier depuis un modèle ou une séance passée. L’historique retient la vue sur laquelle vous le quittez."
+        "body": "Avancez mois par mois ou allez à une date, chaque jour aux couleurs des muscles travaillés. Touchez aujourd’hui pour lancer une séance. L’historique retient la vue sur laquelle vous le quittez."
+      },
+      {
+        "id": "calendar-log",
+        "title": "Enregistrez sur un jour passé",
+        "body": "Touchez un jour passé vide du calendrier pour y enregistrer une séance, ou la copier depuis un modèle ou une séance passée. Fait partie de Séances passées."
       },
       {
         "id": "history-filter",
         "title": "Filtrez votre historique",
-        "body": "Par modèle, par date, ou les deux."
+        "body": "Par groupe musculaire, modèle ou date. Les cartes de l’historique peuvent aussi être compactes."
       },
       {
         "id": "picker-groups",
@@ -34,8 +39,8 @@
       },
       {
         "id": "last-time",
-        "title": "La dernière fois, en un geste",
-        "body": "En modifiant une série, vous voyez ce que vous avez fait à la dernière séance, et un geste le reprend."
+        "title": "La dernière fois, sur votre montre",
+        "body": "Sur Apple Watch ou Wear OS, en modifiant une série, vous voyez ce que vous avez fait à la dernière séance, et un geste le reprend."
       },
       {
         "id": "live-goals",
