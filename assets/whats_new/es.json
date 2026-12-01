@@ -5,7 +5,7 @@
       {
         "id": "coaching",
         "title": "Entrenador, en beta",
-        "body": "Trabaja con un entrenador, por invitación. Antes de responder ves exactamente qué verá y qué no verá nunca, y eliges qué más compartir. Tu entrenador te envía programas, ve los entrenamientos que registras frente al plan y lo ajusta sobre la marcha.\n\nEs una primera versión: todo lo que lleva la etiqueta **Beta** recibe tu opinión con un toque. ¿Quieres entrenar a otros? Escribe a info\\@heart-of.me."
+        "body": "Trabaja con un entrenador, por invitación. Antes de responder ves exactamente qué verá y qué no verá nunca, y eliges qué más compartir. Tu entrenador te envía programas, ve los entrenamientos que registras frente al plan y lo ajusta sobre la marcha. Requiere una cuenta.\n\nEs una primera versión: toca **Beta** junto a ella para contarnos qué funciona y qué falta. ¿Quieres entrenar a otros? Escribe a info\\@heart-of.me."
       },
       {
         "id": "coach-messages",
@@ -15,12 +15,17 @@
       {
         "id": "history-calendar",
         "title": "El historial es un calendario",
-        "body": "Avanza mes a mes o salta a una fecha. Toca un día para registrar un entrenamiento, empezar uno o copiarlo de una plantilla o de un entrenamiento anterior. El historial recuerda la vista en la que lo dejas."
+        "body": "Avanza mes a mes o salta a una fecha, con cada día en los colores de los músculos que entrenaste. Toca hoy para empezar un entrenamiento. El historial recuerda la vista en la que lo dejas."
+      },
+      {
+        "id": "calendar-log",
+        "title": "Registra en un día pasado",
+        "body": "Toca un día pasado vacío del calendario para registrar un entrenamiento en él, o cópialo de una plantilla o de un entrenamiento anterior. Forma parte de Entrenamientos pasados."
       },
       {
         "id": "history-filter",
         "title": "Filtra tu historial",
-        "body": "Por plantilla, por fecha o por ambas."
+        "body": "Por grupo muscular, plantilla o fecha. Las tarjetas del historial también pueden ser compactas."
       },
       {
         "id": "picker-groups",
@@ -34,13 +39,13 @@
       },
       {
         "id": "last-time",
-        "title": "La última vez, a un toque",
-        "body": "Al editar una serie ves lo que hiciste en la sesión anterior, y un toque lo rellena."
+        "title": "La última vez, en tu reloj",
+        "body": "En Apple Watch o Wear OS, al editar una serie ves lo que hiciste en la sesión anterior, y un toque lo rellena."
       },
       {
         "id": "live-goals",
         "title": "Metas, en el momento en que las alcanzas",
-        "body": "Una serie que alcanza una meta recibe la misma nota discreta que un récord, y un poco de confeti."
+        "body": "Una serie que alcanza una meta recibe un aviso discreto, como un récord, y un poco de confeti."
       },
       {
         "id": "exercises-tab",

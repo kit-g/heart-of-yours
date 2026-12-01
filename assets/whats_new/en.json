@@ -6,7 +6,7 @@
       {
         "id": "coaching",
         "title": "Coaching, in beta",
-        "body": "Work with a coach, by invitation. Before you answer you see exactly what they'll see and what they never will, and you choose what else to share. Your coach sends you programs, sees the workouts you log against the plan and adjusts as you go.\n\nIt's early: anything marked **Beta** takes your feedback in one tap. Want to coach? Write to info\\@heart-of.me."
+        "body": "Work with a coach, by invitation. Before you answer you see exactly what they'll see and what they never will, and you choose what else to share. Your coach sends you programs, sees the workouts you log against the plan and adjusts as you go. Needs an account.\n\nIt's early: tap **Beta** beside it to tell us what works and what's missing. Want to coach? Write to info\\@heart-of.me."
       },
       {
         "id": "coach-messages",
@@ -16,12 +16,18 @@
       {
         "id": "history-calendar",
         "title": "History is a calendar",
-        "body": "Go a month at a time or jump to a date. Tap a day to log a workout, start one, or copy one from a template or a past workout. History remembers the view you leave it on."
+        "body": "Go a month at a time or jump to a date, with each day in the colours of the muscles you trained. Tap today to start a workout. History remembers the view you leave it on."
+      },
+      {
+        "id": "calendar-log",
+        "title": "Log on a past day",
+        "body": "Tap an empty past day on the calendar to log a workout on it, or copy one from a template or a past workout. Part of Past workouts.",
+        "feature": "pastWorkouts"
       },
       {
         "id": "history-filter",
         "title": "Filter your history",
-        "body": "By template, by date, or both."
+        "body": "By muscle group, template or date. History cards can be compact, too."
       },
       {
         "id": "picker-groups",
@@ -35,8 +41,8 @@
       },
       {
         "id": "last-time",
-        "title": "Last time, one tap away",
-        "body": "Editing a set shows what you did last session, and one tap fills it in."
+        "title": "Last time, on your watch",
+        "body": "On Apple Watch or Wear OS, editing a set shows what you did last session, and one tap fills it in."
       },
       {
         "id": "live-goals",
