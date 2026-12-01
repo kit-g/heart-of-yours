@@ -171,9 +171,10 @@ void main() {
     expect(Preferences.of(tester.element(find.byType(ProfilePage))).inCoachingSpace, isFalse);
   });
 
-  testWidgets('every page of the space says beta, and the tag takes feedback', (tester) async {
+  testWidgets('every page of the space says beta, and the tag opens the ways to answer', (tester) async {
     account(coach: true);
-    await pump(tester, {'feature-coachPeople': 'on'});
+    // room for the titles in the test's square letters: the tag never cuts one short
+    await pump(tester, {'feature-coachPeople': 'on'}, size: const Size(560, 900));
     await tester.tapByKey(AppKeys.coachingButton);
     await tester.pumpTimes();
 
@@ -188,9 +189,14 @@ void main() {
       expect(find.byKey(AppKeys.betaTag), findsOneWidget, reason: '$tab');
     }
 
+    expect(find.byKey(AppKeys.coachingBeta), findsOneWidget, reason: 'on Me whatever the titles have room for');
+
     await tester.tapByKey(AppKeys.betaTag);
     await tester.pumpTimes();
-    expect(find.text('Coaching is in beta'), findsOneWidget);
+    expect(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('Coaching is in beta')),
+      findsOneWidget,
+    );
     expect(find.byKey(AppKeys.betaMail), findsOneWidget);
     expect(find.byKey(AppKeys.betaFeedback), findsNothing, reason: 'this build runs without the feedback tool');
   });

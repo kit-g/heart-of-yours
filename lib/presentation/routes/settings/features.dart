@@ -115,7 +115,7 @@ class _CoachPeopleSwitch extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return switch (Auth.watch(context).user?.mayCoach ?? false) {
-      true => const _FeatureSwitch(.coachPeople),
+      true => const _FeatureSwitch(.coachPeople, beta: true),
       false => const SizedBox.shrink(),
     };
   }
@@ -134,7 +134,7 @@ class _YourCoachSwitch extends StatelessWidget {
       .pending || .on || .off => const Column(
         crossAxisAlignment: .stretch,
         children: [
-          _FeatureSwitch(.yourCoach),
+          _FeatureSwitch(.yourCoach, beta: true),
           // each coach, whatever the switch says: leaving needs no switch on
           Padding(padding: .symmetric(horizontal: 16), child: _YourCoaches()),
           // a block made from an invitation outlives a no to it
@@ -221,8 +221,12 @@ class _SpotlightState extends State<_Spotlight> {
 /// is on, what unfolds under it (#213): the parts of the feature the user can
 /// leave out, and the notes worth knowing about it. Off, they fold away with
 /// the feature.
-class const _FeatureSwitch(final Feature feature, {final VoidCallback? onSwitched, final Widget? extra})
-    extends StatelessWidget {
+class const _FeatureSwitch(
+  final Feature feature, {
+  final VoidCallback? onSwitched,
+  final Widget? extra,
+  final bool beta = false,
+}) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -241,16 +245,16 @@ class const _FeatureSwitch(final Feature feature, {final VoidCallback? onSwitche
     final toggle = SwitchListTile.adaptive(
       key: ValueKey('feature-${feature.value}'),
       secondary: Icon(feature.icon),
-      title: switch (feature) {
+      title: switch (beta) {
         // still early: the word alone, since the row is the switch's
-        .coachPeople || .yourCoach => Row(
+        true => Row(
           spacing: 8,
           children: [
             Flexible(child: Text(feature.title(l, Theme.of(context).platform))),
             const BetaTag.mark(),
           ],
         ),
-        _ => Text(feature.title(l, Theme.of(context).platform)),
+        false => Text(feature.title(l, Theme.of(context).platform)),
       },
       subtitle: Text(feature.subtitle(l, Theme.of(context).platform)),
       value: on,

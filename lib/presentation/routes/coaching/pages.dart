@@ -55,6 +55,15 @@ class CoachMePage extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: onSettings,
           ),
+          // the one place it is said whatever the titles have room for
+          ListTile(
+            key: AppKeys.coachingBeta,
+            contentPadding: const .symmetric(horizontal: 16),
+            leading: const Icon(Icons.science_outlined),
+            title: Text(l.betaTitle),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => showBeta(context),
+          ),
           ListTile(
             key: AppKeys.coachingLogOut,
             contentPadding: const .symmetric(horizontal: 16),
@@ -99,18 +108,7 @@ class _CoachingPage extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         // still early, and said on every page of the space
-        title: LayoutBuilder(
-          builder: (context, constraints) => Row(
-            mainAxisSize: .min,
-            spacing: 4,
-            children: [
-              Flexible(child: Text(title, maxLines: 1, overflow: .ellipsis)),
-              // the largest text on a small phone leaves the title a sliver:
-              // it keeps that, and the tag is on the space's other pages
-              if (constraints.maxWidth >= _tagRoom) const BetaTag(),
-            ],
-          ),
-        ),
+        title: BetaTitle(title),
         actions: [
           ...actions,
           if (LayoutProvider.of(context) == .compact) _YourTrainingButton(onPressed: onYourTraining),
@@ -127,9 +125,6 @@ class _CoachingPage extends StatelessWidget {
     );
   }
 }
-
-/// The least a title's room has to be for the Beta tag to sit beside it.
-const _tagRoom = 72.0;
 
 /// What a tab says before there is anything in it.
 class _Empty extends StatelessWidget {
