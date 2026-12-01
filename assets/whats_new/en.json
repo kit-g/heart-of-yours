@@ -1,5 +1,58 @@
 [
   {
+    "version": "1.18.0",
+    "date": null,
+    "items": [
+      {
+        "id": "coaching",
+        "title": "Coaching, in beta",
+        "body": "Work with a coach, by invitation. Before you answer you see exactly what they'll see and what they never will, and you choose what else to share. Your coach sends you programs, sees the workouts you log against the plan and adjusts as you go.\n\nIt's early: anything marked **Beta** takes your feedback in one tap. Want to coach? Write to info\\@heart-of.me."
+      },
+      {
+        "id": "coach-messages",
+        "title": "Messages with your coach",
+        "body": "End-to-end encrypted: Heart can't read them. A message can be about a workout or one set of it. A second device is let in by comparing a code."
+      },
+      {
+        "id": "history-calendar",
+        "title": "History is a calendar",
+        "body": "Go a month at a time or jump to a date. Tap a day to log a workout, start one, or copy one from a template or a past workout. History remembers the view you leave it on."
+      },
+      {
+        "id": "history-filter",
+        "title": "Filter your history",
+        "body": "By template, by date, or both."
+      },
+      {
+        "id": "picker-groups",
+        "title": "Group the exercise picker",
+        "body": "By category, target muscle or movement, each group under a heading that folds."
+      },
+      {
+        "id": "exercise-instructions",
+        "title": "Instructions on your own exercises",
+        "body": "Setup, cues, which machine: written once, there every time you open the exercise."
+      },
+      {
+        "id": "last-time",
+        "title": "Last time, one tap away",
+        "body": "Editing a set shows what you did last session, and one tap fills it in."
+      },
+      {
+        "id": "live-goals",
+        "title": "Goals, the moment you reach them",
+        "body": "A set that reaches a goal gets the quiet note a record does, and a little confetti.",
+        "feature": "liveRecords"
+      },
+      {
+        "id": "exercises-tab",
+        "title": "Leave out the Exercises tab",
+        "body": "Don't use it? Turn it off and the bar has three tabs. You still pick and create exercises in a workout.",
+        "feature": "exercisesTab"
+      }
+    ]
+  },
+  {
     "version": "1.17.0",
     "date": "2026-11-04",
     "items": [
