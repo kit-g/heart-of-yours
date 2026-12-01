@@ -180,6 +180,8 @@ class _InvitationPageState extends State<InvitationPage> {
     return Scaffold(
       appBar: AppBar(
         leading: CloseButton(onPressed: _close),
+        // said before the answer: what is being offered is still early
+        actions: const [BetaTag(), SizedBox(width: 8)],
       ),
       body: Align(
         alignment: .topCenter,
