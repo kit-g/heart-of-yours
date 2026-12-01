@@ -595,6 +595,7 @@ abstract final class AppKeys {
   static const reportSend = Key('Report.send');
   static const profileMessages = Key('Profile.messages');
   static const betaTag = Key('Beta.tag');
+  static const coachingBeta = Key('Coaching.beta');
   static const betaMail = Key('Beta.mail');
   static const betaFeedback = Key('Beta.feedback');
   static const profileUnread = Key('Profile.unread');

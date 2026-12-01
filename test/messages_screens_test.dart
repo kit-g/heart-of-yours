@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:feedback/feedback.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/env/config.dart';
 import 'package:heart/presentation/widgets/message_text.dart';
@@ -66,6 +67,7 @@ void main() {
           ChangeNotifierProvider<Preferences>.value(value: preferences),
           ChangeNotifierProvider<Coaching>.value(value: coaching),
           Provider<Analytics>.value(value: Analytics(service: recorded)),
+          Provider<AppConfig>.value(value: AppConfig.test()),
         ],
         child: MaterialApp(
           localizationsDelegates: localizationsDelegates,
@@ -76,6 +78,48 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('a conversation says beta beside the name, and feedback never pictures what was said', (tester) async {
+    server.items = [_item('i1', 'Between the two of us', sender: 'muffin', cursor: 'c1')];
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<Messages>.value(value: messages),
+          ChangeNotifierProvider<Preferences>.value(value: preferences),
+          ChangeNotifierProvider<Coaching>.value(value: coaching),
+          ChangeNotifierProvider<Auth>.value(value: _Auth()),
+          Provider<Analytics>.value(value: Analytics(service: recorded)),
+          Provider<AppConfig>.value(value: AppConfig.test(allowsFeedbackFeature: true)),
+        ],
+        child: BetterFeedback(
+          child: MaterialApp(
+            localizationsDelegates: localizationsDelegates,
+            supportedLocales: L.supportedLocales,
+            home: LayoutProvider(currentStack: 0, builder: (_, _, _) => const ThreadPage(connectionId: 'c-muffin')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(AppKeys.betaTag), findsOneWidget);
+    final words = find.byKey(AppKeys.message('i1'));
+    expect(words, findsOneWidget);
+    bool hidden() => tester
+        .widgetList<Opacity>(find.descendant(of: words, matching: find.byType(Opacity)))
+        .any((each) => each.opacity == 0);
+    expect(hidden(), isFalse);
+
+    BetterFeedback.of(tester.element(words)).show((_) {});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(hidden(), isTrue, reason: 'the capture goes to the server, which never reads a message');
+  });
 
   testWidgets('a message about something this device doesn\'t hold says what kind, and opens nothing', (tester) async {
     server.items = [

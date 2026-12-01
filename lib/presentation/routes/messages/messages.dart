@@ -21,6 +21,7 @@ import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/message_text.dart';
+import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -48,13 +49,10 @@ class ThreadPage extends StatelessWidget {
     final route = ModalRoute.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(threadName(context, thread, connectionId: connectionId, fallback: name, listen: true)),
+        title: BetaTitle(threadName(context, thread, connectionId: connectionId, fallback: name, listen: true)),
         // deleted, there is no conversation to stay on: back to where it was
         // opened from, if this is still the page in front
-        actions: [
-          const BetaTag(),
-          ThreadMenu(connectionId: connectionId, onDeleted: () => popIfCurrent(route)),
-        ],
+        actions: [ThreadMenu(connectionId: connectionId, onDeleted: () => popIfCurrent(route))],
       ),
       body: SafeArea(
         top: false,
@@ -781,29 +779,33 @@ class _Bubble extends StatelessWidget {
       true => BorderRadius.only(topLeft: round, bottomLeft: round, topRight: top, bottomRight: bottom),
       false => BorderRadius.only(topRight: round, bottomRight: round, topLeft: top, bottomLeft: bottom),
     };
-    final content = MessageText(
-      text: text,
-      style: style,
-      linkStyle: style.copyWith(color: link, decoration: .underline, decorationColor: link),
-      time: time,
-      // tight: the time is a quiet stamp, never a second line of words
-      timeStyle:
-          textTheme.labelSmall?.copyWith(
-            color: quiet,
-            fontSize: 11,
-            letterSpacing: 0,
-            height: 1,
-            fontFeatures: const [.tabularFigures()],
-          ) ??
-          TextStyle(color: quiet, fontSize: 11),
-      status: status,
-      leading: leading,
-      onLink: switch (message.opened) {
-        Opened() => _open,
-        _ => null,
-      },
-      linkAction: l.messagesOpenLink,
-      semanticsLabel: [text, time, ?said].join(', '),
+    // never in a feedback screenshot: the words are the two people's, and
+    // the capture goes to the server, which can read neither otherwise
+    final content = RedactedInCapture(
+      child: MessageText(
+        text: text,
+        style: style,
+        linkStyle: style.copyWith(color: link, decoration: .underline, decorationColor: link),
+        time: time,
+        // tight: the time is a quiet stamp, never a second line of words
+        timeStyle:
+            textTheme.labelSmall?.copyWith(
+              color: quiet,
+              fontSize: 11,
+              letterSpacing: 0,
+              height: 1,
+              fontFeatures: const [.tabularFigures()],
+            ) ??
+            TextStyle(color: quiet, fontSize: 11),
+        status: status,
+        leading: leading,
+        onLink: switch (message.opened) {
+          Opened() => _open,
+          _ => null,
+        },
+        linkAction: l.messagesOpenLink,
+        semanticsLabel: [text, time, ?said].join(', '),
+      ),
     );
     return Padding(
       key: AppKeys.message(message.id),

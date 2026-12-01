@@ -1662,6 +1662,8 @@
   "@betaBody": {"description": "Body of the dialog the Beta tag opens. Under it sit a button that opens feedback and one that writes an email", "type": "text", "placeholders": {}},
   "betaMail": "Email us",
   "@betaMail": {"description": "Tooltip of the envelope button in the Beta dialog: opens an email to the makers", "type": "text", "placeholders": {}},
+  "betaMailNone": "No mail app here. Write to {address}",
+  "@betaMailNone": {"description": "Shown when the envelope button in the Beta dialog finds no mail app on the device", "type": "text", "placeholders": {"address": {"type": "String", "example": "info@heart-of.me"}}},
   "leaveFeedback": "Leave feedback",
   "@leaveFeedback": {
     "description": "Settings item",

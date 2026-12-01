@@ -394,7 +394,7 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                         );
                       },
                     ),
-                    if (!isAnonymous)
+                    if (feedbackOpener(context) case final VoidCallback openFeedback)
                       ListTile(
                         leading: const Icon(Icons.feedback_rounded),
                         title: Text('$leaveFeedback $heart'),
@@ -428,7 +428,7 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                                 ),
                                 onPressed: () {
                                   Navigator.of(context, rootNavigator: true).pop();
-                                  openFeedback(context);
+                                  openFeedback();
                                 },
                               ),
                             ],
