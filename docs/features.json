@@ -272,7 +272,7 @@
       "title": "Coaching",
       "pitch": "Work with a coach, by invitation: programs, your logged workouts and end-to-end encrypted messages. You choose what they see. Needs an account. Early access; to coach, write to info@heart-of.me.",
       "since": "1.18.0",
-      "tier": "free",
+      "tier": "coach",
       "platforms": [
         "ios",
         "android"
