@@ -1674,7 +1674,7 @@ void main() {
       await tester.tapByKey(AppKeys.programCalendarRow);
       await tester.pumpTimes();
 
-      expect(find.text("There's no calendar on this phone Heart can add to."), findsOneWidget);
+      expect(find.text("There's no calendar on this device Heart can add to."), findsOneWidget);
       expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
       expect(find.text('Close'), findsOneWidget);
     });

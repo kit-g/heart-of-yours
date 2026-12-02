@@ -6428,5 +6428,9 @@
   "deviceNameAndroidPhone": "Android phone {id}",
   "@deviceNameAndroidPhone": {"description": "The name of one of the account's devices that is an Android phone; the last characters of its id tell two apart (#785)", "type": "text", "placeholders": {"id": {}}},
   "deviceNameAndroidTablet": "Android tablet {id}",
-  "@deviceNameAndroidTablet": {"description": "The name of one of the account's devices that is an Android tablet; the last characters of its id tell two apart (#785)", "type": "text", "placeholders": {"id": {}}}
+  "@deviceNameAndroidTablet": {"description": "The name of one of the account's devices that is an Android tablet; the last characters of its id tell two apart (#785)", "type": "text", "placeholders": {"id": {}}},
+  "bestOfYear": "Best of {year}",
+  "@bestOfYear": {"description": "Title of the records-tab section listing the best of each record kind in the current calendar year, beside the all-time records; year is the four-digit year (#550)", "type": "text", "placeholders": {"year": {"type": "String"}}},
+  "allTimeRecord": "all-time record",
+  "@allTimeRecord": {"description": "On a best-of-the-year row in the records tab, after the date and a middle dot: this year's best is also the all-time record; lowercase, it continues a line (#550)", "type": "text", "placeholders": {}}
 }
