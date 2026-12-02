@@ -15,12 +15,12 @@ abstract final class AppKeys {
   /// test tells it is looking at the compact frame.
   static const navigationRail = Key('AppFrame.navigationRail');
 
+  /// The button whose menu holds a header's actions that do not fit (#826).
+  static const headerMore = Key('Header.more');
+
   /// History's switch between its views, a view in its menu, and the calendar
   /// itself (#609, #739).
   static const historyViewSwitch = Key('History.view.switch');
-
-  /// The button whose menu holds a header's actions that do not fit (#826).
-  static const headerMore = Key('Header.more');
   static Key historyViewChoice(String view) => Key('History.view.$view');
 
   /// The calendar a month at a time (#739): the month shown, the ways to the

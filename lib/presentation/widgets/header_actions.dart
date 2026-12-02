@@ -20,7 +20,8 @@ class HeaderAction {
   final String label;
 
   /// [anchor] is the button pressed, or the menu's button for an action
-  /// picked from the menu: what a menu of the action's own hangs off.
+  /// picked from the menu: what a menu of the action's own hangs off. The
+  /// navigator's overlay, where that button left the header meanwhile.
   final void Function(BuildContext anchor) onPressed;
 
   /// Which actions keep their place as the header narrows: the lowest stays
@@ -57,11 +58,11 @@ class HeaderActions extends StatelessWidget {
   const new({super.key, required this.actions, required this.width});
 
   /// A button's side: the smallest target a finger is given.
-  static const slot = kMinInteractiveDimension;
+  static const _slot = kMinInteractiveDimension;
 
   @override
   Widget build(BuildContext context) {
-    final slots = math.max(1, width ~/ slot);
+    final slots = math.max(1, width ~/ _slot);
     final shown = switch (actions.length <= slots) {
       true => actions.toSet(),
       // one slot is the menu's
@@ -72,6 +73,9 @@ class HeaderActions extends StatelessWidget {
     return Row(
       mainAxisSize: .min,
       children: [
+        // ahead of the buttons that stay, never after them: the button at
+        // the far end is the same one with the menu there and without
+        if (rest.isNotEmpty) _More(actions: rest),
         for (final action in actions.where(shown.contains))
           Builder(
             builder: (button) => IconButton(
@@ -81,7 +85,6 @@ class HeaderActions extends StatelessWidget {
               onPressed: () => action.onPressed(button),
             ),
           ),
-        if (rest.isNotEmpty) _More(actions: rest),
       ],
     );
   }
@@ -111,7 +114,13 @@ class _More extends StatelessWidget {
     );
     return IconButton(
       key: AppKeys.headerMore,
-      tooltip: L.of(context).moreOptions,
+      // a mark is a colour: what it stands for is said, in the words of the
+      // action that carries it
+      tooltip: [
+        L.of(context).moreOptions,
+        for (final action in actions)
+          if (action.marked) action.label,
+      ].join(', '),
       icon: switch (actions.any((action) => action.marked)) {
         true => Badge(smallSize: 8, backgroundColor: colorScheme.tertiary, child: icon),
         false => icon,
@@ -121,6 +130,9 @@ class _More extends StatelessWidget {
   }
 
   Future<void> _open(BuildContext context) async {
+    // held from before the menu: the button may be gone by the time a line
+    // is picked (a turned tablet gives its actions room), the navigator not
+    final navigator = Navigator.of(context).overlay?.context;
     final (:position, :constraints) = menuEndingUnder(context, width: 260);
     final picked = await showMenu<HeaderAction>(
       context: context,
@@ -143,7 +155,9 @@ class _More extends StatelessWidget {
       ],
     );
     // once the menu has closed: an action may open a menu of its own
-    if (picked == null || !context.mounted) return;
-    picked.onPressed(context);
+    if (picked == null) return;
+    final anchor = context.mounted ? context : navigator;
+    if (anchor == null || !anchor.mounted) return;
+    picked.onPressed(anchor);
   }
 }

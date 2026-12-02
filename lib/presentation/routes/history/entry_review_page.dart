@@ -25,65 +25,6 @@ HeaderAction? _entryReviewAction(BuildContext context, VoidCallback onPressed) {
   );
 }
 
-/// History's actions in the room the title leaves them (#826).
-class _HistoryActions extends StatelessWidget {
-  final double extent;
-  final List<HeaderAction> actions;
-
-  const new({required this.extent, required this.actions});
-
-  @override
-  Widget build(BuildContext context) {
-    return HeaderActions(
-      actions: actions,
-      width: headerActionsWidth(extent: extent, title: _HistoryTitle.widthIn(context, extent)),
-    );
-  }
-}
-
-/// History's title, centred in a header [extent] wide. On one line, and
-/// scaled down where the largest text would carry it into the buttons at
-/// either end.
-class _HistoryTitle extends StatelessWidget {
-  final double extent;
-
-  const new({required this.extent});
-
-  /// What the open header draws its title at: [FlexibleSpaceBar]'s default.
-  static const _open = 1.5;
-
-  /// The filter at the leading end, and at least the menu's button at the
-  /// trailing one, each a toolbar's leading width.
-  static const _ends = 2 * kToolbarHeight;
-
-  /// The widest the title is laid out, before the open header scales it.
-  static double _most(double extent) => math.max(0, extent - _ends) / _open;
-
-  /// How wide the title is drawn in a header [extent] wide, at its largest.
-  static double widthIn(BuildContext context, double extent) {
-    final painter = TextPainter(
-      text: TextSpan(text: L.of(context).history, style: Theme.of(context).textTheme.titleLarge),
-      textDirection: Directionality.of(context),
-      textScaler: MediaQuery.textScalerOf(context),
-      maxLines: 1,
-    )..layout();
-    final width = math.min(painter.width, _most(extent)) * _open;
-    painter.dispose();
-    return width;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ConstrainedBox(
-      constraints: BoxConstraints(maxWidth: _most(extent)),
-      child: FittedBox(
-        fit: .scaleDown,
-        child: Text(L.of(context).history, maxLines: 1),
-      ),
-    );
-  }
-}
-
 /// The one ask for suspicious entries (`docs/opt-in.md`), at the top of
 /// History the first time the server has flagged something still to decide:
 /// the moment the feature would first have something to show. Then the one
