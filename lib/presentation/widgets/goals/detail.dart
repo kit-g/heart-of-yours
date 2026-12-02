@@ -179,6 +179,7 @@ class _GoalDetailState extends State<GoalDetail> {
         getLeftLabel: metric.leftLabel(textTheme.bodySmall),
         getTooltip: metric.tooltip,
         yStepCandidates: metric.yStepCandidates,
+        yPrecision: metric.yPrecision,
         color: metric.color(context),
         emptyState: const SizedBox.shrink(),
         errorState: const SizedBox.shrink(),

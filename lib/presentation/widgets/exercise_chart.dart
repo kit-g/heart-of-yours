@@ -16,6 +16,9 @@ class ExerciseChart extends StatefulWidget {
   final Widget errorState;
   final Widget? loadingState;
   final List<double>? yStepCandidates;
+
+  /// The smallest difference [getLeftLabel] shows; see [HistoryChart].
+  final double yPrecision;
   final Color? color;
 
   /// Values to mark across the plot. Already in display units — the chart is
@@ -56,6 +59,7 @@ class ExerciseChart extends StatefulWidget {
     required this.errorState,
     this.loadingState,
     this.yStepCandidates,
+    this.yPrecision = 0,
     this.color,
     this.thresholds = const [],
     this.timeline = false,
@@ -173,6 +177,7 @@ class _ExerciseChartState extends State<ExerciseChart> {
         color: widget.color,
         thresholds: widget.thresholds,
         yStepCandidates: widget.yStepCandidates,
+        yPrecision: widget.yPrecision,
         getLeftLabel: widget.getLeftLabel,
         getTooltip: (y) => widget.getTooltip?.call(y) ?? _double(y),
         topLabel: topLabel,
@@ -189,6 +194,7 @@ class _ExerciseChartState extends State<ExerciseChart> {
         child: HistoryChart(
           thresholds: widget.thresholds,
           yStepCandidates: widget.yStepCandidates,
+          yPrecision: widget.yPrecision,
           color: widget.color,
           indicatorStrokeColor: colorScheme.surface,
           bottomAxisLabelStyle: textTheme.bodySmall,
