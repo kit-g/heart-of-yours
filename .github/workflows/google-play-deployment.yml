@@ -131,6 +131,15 @@ jobs:
           ./gradlew bundle${flavor^}Release -PversionCode=$code
           echo "aab=android/wear/build/outputs/bundle/${flavor}Release/heart-wear-${flavor}-release.aab" >> "$GITHUB_OUTPUT"
 
+      # Play refuses an app with a 64-bit library laid out for 4 KB pages, and
+      # says so only in the Console, once the release is out (1.18.0)
+      - name: "Check the libraries are laid out for 16 KB pages"
+        run: python3 scripts/page_size.py "build/app/outputs/bundle/${{ inputs.flavor }}Release/app-${{ inputs.flavor }}-release.aab"
+
+      - name: "Check the Wear OS libraries are laid out for 16 KB pages"
+        if: steps.wear.outcome == 'success'
+        run: python3 scripts/page_size.py "${{ steps.wear.outputs.aab }}"
+
       # A resource named only at runtime — by a Dart string, or by a library
       # calling getIdentifier() — is invisible to the resource shrinker, which
       # drops it from release builds while debug keeps working.
