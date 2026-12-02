@@ -274,8 +274,17 @@ void main() {
     });
 
     test('whole-number labels never get a fractional step', () {
-      expect(niceYAxis(10, 11, precision: 1).interval, greaterThanOrEqualTo(1));
+      // a range the precision can show, whose natural step would be a fraction
+      expect(niceYAxis(10, 11.5, precision: 1).interval, 1);
       expect(niceYAxis(10, 10.4, precision: 1).interval, greaterThanOrEqualTo(1));
+    });
+
+    test('a change of exactly one label step is a change, not a flat line', () {
+      expect(niceYAxis(10, 11, precision: 1), (min: 9.0, max: 12.0, interval: 1.0));
+      for (final (lo, hi) in [(5.0, 5.1), (160.0, 160.1), (2.5, 2.6), (20.0, 20.1)]) {
+        final axis = niceYAxis(lo, hi, precision: .1);
+        expect(axis.max - axis.min, lessThan(1), reason: '($lo, $hi) drew flat: $axis');
+      }
     });
 
     test('a range a double barely holds is flat even with no precision given', () {

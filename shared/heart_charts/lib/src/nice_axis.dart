@@ -27,8 +27,10 @@ import 'dart:math';
   double precision = 0,
 }) {
   // what a double cannot tell apart at this size is not a range either
-  final apart = max(precision, max(dataMin.abs(), dataMax.abs()) * 1e-9);
-  if (!(dataMax - dataMin > apart)) {
+  // strictly below the precision, with room for what arithmetic adds: a
+  // change of exactly one label step (10 reps to 11) is a change
+  final apart = max(precision * (1 - 1e-6), max(dataMin.abs(), dataMax.abs()) * 1e-9);
+  if (dataMax - dataMin < apart || dataMax == dataMin) {
     // flat or single-point series — a small symmetric band around the value
     final middle = (dataMin + dataMax) / 2;
     final base = middle.abs() < 1 ? 1.0 : middle.abs();
