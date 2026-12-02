@@ -302,11 +302,14 @@ struct WorkoutList: View {
                 .foregroundStyle(row.id == workout.set?.setId ? workout.accent : .secondary)
                 .frame(minWidth: 14, alignment: .leading)
                 .accessibilityLabel(row.type ?? mark)
-            Text(WorkoutView.values(weight: row.weight, reps: row.reps, of: exercise, reps: controls?.reps ?? ""))
+            let values = WorkoutView.values(of: row, in: exercise, reps: controls?.reps ?? "")
+            Text(values)
                 .font(.body.monospacedDigit())
                 .foregroundStyle(row.done ? .primary : .secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
+                // a dash is for the eye: a set with nothing in it has nothing to say
+                .accessibilityHidden(values == WorkoutView.nothingYet)
             Spacer(minLength: 4)
             // on the watch, not yet on the phone (#206)
             if phone.unsynced.contains(row.id) {
@@ -920,14 +923,22 @@ extension WorkoutView {
         value.formatted(.number.precision(.fractionLength(0...2)))
     }
 
+    /// What an empty set of time or distance reads (#825): a row left blank
+    /// looks broken.
+    static let nothingYet = "–"
+
     /// A set's values on one line, as the workout page lists them: "60 kg × 5",
-    /// "12 Reps", or nothing for a set that takes neither.
-    static func values(weight: Double?, reps: Int?, of exercise: WatchState.Workout.Exercise, reps label: String) -> String {
-        switch (exercise.weighted ? weight : nil, exercise.counted ? reps : nil) {
-        case let (weight?, reps?): "\(format(weight)) \(exercise.unit ?? "") × \(reps)"
-        case let (weight?, nil): "\(format(weight)) \(exercise.unit ?? "")"
-        case let (nil, reps?): "\(reps) \(label)"
-        case (nil, nil): ""
+    /// "12 Reps". A set that takes neither is the phone's to word (#825):
+    /// "2.5 km · 12:00", a dash with nothing in it yet, and nothing at all
+    /// from a phone that sends no such line.
+    static func values(of row: WatchState.Workout.Exercise.Row, in exercise: WatchState.Workout.Exercise, reps label: String) -> String {
+        switch (exercise.weighted ? row.weight : nil, exercise.counted ? row.reps : nil, row.measured) {
+        case let (weight?, reps?, _): "\(format(weight)) \(exercise.unit ?? "") × \(reps)"
+        case let (weight?, nil, _): "\(format(weight)) \(exercise.unit ?? "")"
+        case let (nil, reps?, _): "\(reps) \(label)"
+        case (nil, nil, ""?): nothingYet
+        case let (nil, nil, measured?): measured
+        case (nil, nil, nil): ""
         }
     }
 }

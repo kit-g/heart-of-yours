@@ -109,6 +109,10 @@ enum WatchState: Equatable {
                 var id: String
                 var weight: Double?
                 var reps: Int?
+                /// A set of time or distance, as the phone words it (#825):
+                /// "2.5 km · 12:00", empty with nothing in it yet. Nil for a
+                /// set of weight or reps, and from a phone that predates it.
+                var measured: String? = nil
                 var done: Bool
                 /// What the set column shows: "1", or "W" for a warm-up
                 /// (#236). Empty from a phone that predates it.
@@ -141,6 +145,7 @@ enum WatchState: Equatable {
                         id: id,
                         weight: (row["weight"] as? NSNumber)?.doubleValue,
                         reps: (row["reps"] as? NSNumber)?.intValue,
+                        measured: row["measured"] as? String,
                         done: row["done"] as? Bool ?? false,
                         mark: row["mark"] as? String ?? "",
                         type: row["type"] as? String,
