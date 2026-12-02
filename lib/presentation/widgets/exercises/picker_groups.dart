@@ -1,21 +1,51 @@
 part of 'exercises.dart';
 
 /// Picks how the picker groups the library (#620): a menu of the groupings,
-/// the one in force checked, hanging off [anchor] — Settings' row. The
-/// Exercises tab's options carry the same choices inline (#710). One choice
-/// for every place the picker appears; the others follow it.
-Future<void> showPickerGroupingMenu(BuildContext anchor) async {
+/// the one in force checked, hanging off [anchor] — Settings' row, or a
+/// picker's own [PickerGroupingButton]. The Exercises tab's options carry the
+/// same choices inline (#710). One choice for every place the picker appears;
+/// the others follow it.
+///
+/// [headed] says what the choices are, over them: for an anchor that is a
+/// glyph, where Settings' row has its title beside it.
+Future<void> showPickerGroupingMenu(BuildContext anchor, {bool headed = false}) async {
   const width = 200.0;
+  final l = L.of(anchor);
   final shown = ShownPickerGrouping.of(Preferences.of(anchor));
   final (:position, :constraints) = menuEndingUnder(anchor, width: width);
   final picked = await showMenu<PickerGrouping>(
     context: anchor,
     position: position,
     constraints: constraints,
-    items: shown.items(L.of(anchor), (each) => each),
+    items: [
+      if (headed) MenuHeading(l.settingsPickerGrouping),
+      ...shown.items(l, (each) => each),
+    ],
   );
   if (!anchor.mounted) return;
   if (picked case final PickerGrouping picked) shown.apply(Preferences.of(anchor), picked);
+}
+
+/// How the library is grouped, from a picker shown over a page (#827): the
+/// same menu, on a button in the picker's own header. With the Exercises tab
+/// switched off (#608) and its options gone with it, a picker is the only
+/// list of exercises on screen, and Settings a long way to go to group it.
+class PickerGroupingButton extends StatelessWidget {
+  final double iconSize;
+  final VisualDensity? visualDensity;
+
+  const new({super.key = AppKeys.pickerGroupingButton, this.iconSize = 20, this.visualDensity});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: L.of(context).settingsPickerGrouping,
+      visualDensity: visualDensity,
+      // the button's own context: the menu hangs off it
+      onPressed: () => showPickerGroupingMenu(context, headed: true),
+      icon: Icon(Icons.segment_rounded, size: iconSize),
+    );
+  }
 }
 
 /// The grouping a menu of the groupings showed when it opened, and what was
