@@ -138,7 +138,9 @@ class _ExerciseChartState extends State<ExerciseChart> {
     final l = L.of(context);
     final firstValue = widget.converter(reversed.first.$1);
     final lastValue = widget.converter(reversed.last.$1);
-    final trend = switch (lastValue.compareTo(firstValue)) {
+    // what the axis draws flat is said flat: a difference its labels cannot show
+    final trend = switch (lastValue - firstValue) {
+      final change when change.abs() < widget.yPrecision => l.exerciseChartTrendFlat,
       > 0 => l.exerciseChartTrendUp,
       < 0 => l.exerciseChartTrendDown,
       _ => l.exerciseChartTrendFlat,

@@ -157,8 +157,8 @@ extension ChartDimension on ChartPreferenceType {
   }
 
   Widget Function(double y) leftLabel(TextStyle? style) {
-    // The chart already snaps ticks to nice values (see HistoryChart), so we
-    // label each one exactly — no rounding, no skipping, no duplicates.
+    // To a tenth, or the clock. No two ticks read the same only because the
+    // chart is also given [yPrecision]: a chart built without it can repeat.
     return (double y) => Text(isDuration ? _formatDuration(y.round()) : _trimNumber(y), style: style);
   }
 
@@ -175,13 +175,21 @@ extension ChartDimension on ChartPreferenceType {
   }
 
   /// The smallest difference [leftLabel] tells apart, for the chart's axis:
-  /// a whole second, a whole rep, a tenth of anything else. Two values closer
-  /// than it read as one, and are drawn as one (#824).
+  /// a whole second, a tenth of anything else (a week's mean of reps is a
+  /// fraction, and is labelled as one). Two values closer than it read as
+  /// one, and are drawn as one (#824).
   double get yPrecision {
-    if (isDuration) return 1;
     return switch (this) {
-      .maxConsecutiveReps || .totalReps => 1,
-      _ => .1,
+      .cardioDuration || .totalTimeUnderTension => 1,
+      .topSetWeight ||
+      .estimatedOneRepMax ||
+      .averageWorkingWeight ||
+      .assistanceWeight ||
+      .totalVolume ||
+      .totalReps ||
+      .maxConsecutiveReps ||
+      .cardioDistance ||
+      .averagePace => .1,
     };
   }
 
