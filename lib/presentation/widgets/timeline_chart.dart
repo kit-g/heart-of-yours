@@ -410,7 +410,9 @@ class _TimelineChartState extends State<TimelineChart> {
 
     final first = points.first.value;
     final last = points.last.value;
-    final trend = switch (last.compareTo(first)) {
+    // what the axis draws flat is said flat: a difference its labels cannot show
+    final trend = switch (last - first) {
+      final change when change.abs() < widget.yPrecision => l.exerciseChartTrendFlat,
       > 0 => l.exerciseChartTrendUp,
       < 0 => l.exerciseChartTrendDown,
       _ => l.exerciseChartTrendFlat,
