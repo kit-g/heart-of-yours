@@ -302,6 +302,10 @@ String nextSetLine(BuildContext context, ExerciseSet set, int number) {
   };
 }
 
+/// What [set] holds, in the units its exercise is shown in, as the lock
+/// screen's "Next:" line words it; null when nothing is filled in yet.
+String? setValuesLine(BuildContext context, ExerciseSet set) => _describe(context, set, L.of(context));
+
 /// What the next set holds, in the units its exercise is shown in; null
 /// when nothing is filled in yet.
 String? _describe(BuildContext context, ExerciseSet set, L l) {
