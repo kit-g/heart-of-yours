@@ -274,6 +274,11 @@ class _WatchPresenterState extends State<WatchPresenter> {
                 id: set.id,
                 weight: _shownWeight(exercise, set),
                 reps: _shownReps(exercise, set),
+                // a set of time or distance: the watch has no values to word
+                measured: switch (_measures(exercise)) {
+                  (false, false) => setValuesLine(context, set) ?? '',
+                  _ => null,
+                },
                 done: set.isCompleted,
                 mark: _mark(exercise, index, l),
                 type: _type(exercise, index, l),

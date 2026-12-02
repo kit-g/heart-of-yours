@@ -96,6 +96,12 @@ typedef WatchSetRow = ({
   String? type,
   double? weight,
   int? reps,
+
+  /// What a set that takes neither a weight nor a count holds, worded as the
+  /// phone words it (#825): "2.5 km · 12:00". Empty for one with nothing in
+  /// it yet, and null for a set that takes either, which the watch words from
+  /// [weight] and [reps].
+  String? measured,
   bool done,
   String position,
 
@@ -257,6 +263,7 @@ final class WatchWorkout extends WatchState {
                   'type': ?row.type,
                   'weight': ?row.weight,
                   'reps': ?row.reps,
+                  'measured': ?row.measured,
                   'done': row.done,
                   'position': row.position,
                   ..._earlier(row.last, line: 'previous', values: 'last'),
