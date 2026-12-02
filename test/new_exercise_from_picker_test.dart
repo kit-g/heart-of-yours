@@ -130,9 +130,11 @@ void main() {
     expect(find.text('Create new exercise'), findsNothing);
   }
 
-  /// Creates [name] through the picker's own button.
+  /// Creates [name] through the picker's own ⋯ (#827).
   Future<void> createFromButton(WidgetTester tester) async {
-    await tester.tap(find.byTooltip('New exercise'));
+    await tester.tapByKey(WorkoutDetailKeys.libraryOptions);
+    await tester.pumpTimes();
+    await tester.tapByKey(WorkoutDetailKeys.newExercise);
     await tester.pumpTimes();
     expect(find.text('Create new exercise'), findsOneWidget);
     expect(tester.widget<TextField>(dialogName()).controller?.text, isEmpty);
@@ -241,7 +243,9 @@ void main() {
 
     testWidgets('closing the dialog leaves nothing made and nothing ticked', (tester) async {
       await openWorkoutPicker(tester);
-      await tester.tap(find.byTooltip('New exercise'));
+      await tester.tapByKey(WorkoutDetailKeys.libraryOptions);
+      await tester.pumpTimes();
+      await tester.tapByKey(WorkoutDetailKeys.newExercise);
       await tester.pumpTimes();
       await tester.enterTextAndWait(dialogName(), name);
       // the dialog's Close, not the picker's beneath it

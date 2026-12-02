@@ -1,6 +1,7 @@
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/widgets/chart_dimension.dart';
 import 'package:heart/presentation/widgets/exercises/exercises.dart';
+import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -145,20 +146,28 @@ class _PickerCard extends StatelessWidget {
                   children: [
                     IconButton(
                       tooltip: L.of(context).close,
-                      visualDensity: const VisualDensity(horizontal: -4, vertical: -1),
+                      // a tap target at the header's density (docs/a11y.md)
+                      constraints: const .new(minWidth: 44, minHeight: 44),
+                      padding: .zero,
                       onPressed: () => Navigator.pop(context),
                       icon: const Icon(
                         Icons.close_rounded,
                         size: 18,
                       ),
                     ),
-                    const PickerGroupingButton(
+                    // this picker answers with an exercise and makes none, so
+                    // grouping is all its header has to offer (#827)
+                    PickerGroupingButton(
+                      key: AppKeys.pickerGroupingButton,
                       iconSize: 18,
-                      visualDensity: VisualDensity(horizontal: -4, vertical: -1),
+                      // a search lists by match whatever the grouping
+                      onPicked: controller.clear,
                     ),
                   ],
                 ),
-                height: 40,
+                // the whole of the height is the row's, for the two targets
+                padding: const .symmetric(horizontal: 8),
+                height: 44,
                 borderRadius: const .all(.circular(12)),
               ),
             ),

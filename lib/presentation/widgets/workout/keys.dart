@@ -20,6 +20,9 @@ class WorkoutDetailKeys {
   static const programBaseSave = Key('WorkoutDetail.programBase.save');
   static Key programBaseEdit(String key) => Key('WorkoutDetail.programBase.edit.$key');
   static const addExercises = Key('WorkoutDetail.addExercises');
+
+  /// The picker's ⋯ (#827), and New exercise in its menu.
+  static const libraryOptions = Key('WorkoutDetail.libraryOptions');
   static const newExercise = Key('WorkoutDetail.newExercise');
   static const platesOffer = Key('WorkoutDetail.platesOffer');
   static const platesAccept = Key('WorkoutDetail.platesAccept');

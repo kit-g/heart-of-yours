@@ -2,13 +2,14 @@ part of 'exercises.dart';
 
 /// Picks how the picker groups the library (#620): a menu of the groupings,
 /// the one in force checked, hanging off [anchor] — Settings' row, or a
-/// picker's own [PickerGroupingButton]. The Exercises tab's options carry the
-/// same choices inline (#710). One choice for every place the picker appears;
-/// the others follow it.
+/// picker's own [PickerGroupingButton]. [showLibraryOptions] carries the same
+/// choices inline (#710). One choice for every place the picker appears; the
+/// others follow it.
 ///
 /// [headed] says what the choices are, over them: for an anchor that is a
-/// glyph, where Settings' row has its title beside it.
-Future<void> showPickerGroupingMenu(BuildContext anchor, {bool headed = false}) async {
+/// glyph, where Settings' row has its title beside it. [onPicked] hears of a
+/// grouping picked, whichever.
+Future<void> showPickerGroupingMenu(BuildContext anchor, {bool headed = false, VoidCallback? onPicked}) async {
   const width = 200.0;
   final l = L.of(anchor);
   final shown = ShownPickerGrouping.of(Preferences.of(anchor));
@@ -23,34 +24,158 @@ Future<void> showPickerGroupingMenu(BuildContext anchor, {bool headed = false}) 
     ],
   );
   if (!anchor.mounted) return;
-  if (picked case final PickerGrouping picked) shown.apply(Preferences.of(anchor), picked);
+  if (picked case final PickerGrouping picked) {
+    shown.apply(Preferences.of(anchor), picked);
+    onPicked?.call();
+  }
 }
 
-/// How the library is grouped, from a picker shown over a page (#827): the
-/// same menu, on a button in the picker's own header. With the Exercises tab
-/// switched off (#608) and its options gone with it, a picker is the only
-/// list of exercises on screen, and Settings a long way to go to group it.
+/// What a list of the library's ⋯ answers with, for whoever shows it to act
+/// on. A grouping is not one: the menu stores it itself.
+enum LibraryOption { newExercise, showArchived }
+
+/// A list of the library's ⋯, hanging off [button]: a new exercise, how the
+/// library and every picker group (#620), and the archive where [archive] is
+/// offered. The groupings are in the menu itself, the one in force checked,
+/// so the choice is made where the button is (#710).
+///
+/// One menu for the Exercises tab and for the picker a workout adds from
+/// (#827), so what one offers the other does. Answers with what is left for
+/// the caller to do; a grouping picked is stored here, and [onGrouped] hears
+/// of it.
+///
+/// [trailing] is whether [button] ends its header. One that does keeps its
+/// menu left of its own edge, narrower if it must ([menuEndingUnder]): past
+/// it is the next pane. One with other controls after it keeps the menu's
+/// width instead ([menuWideUnder]).
+Future<LibraryOption?> showLibraryOptions(
+  BuildContext button, {
+  bool archive = false,
+  bool trailing = true,
+  Key? newExerciseKey,
+  VoidCallback? onGrouped,
+}) async {
+  final l = L.of(button);
+  final shown = ShownPickerGrouping.of(Preferences.of(button));
+  final (:position, :constraints) = switch (trailing) {
+    true => menuEndingUnder(button, width: optionsMenuWidth),
+    false => menuWideUnder(button, width: optionsMenuWidth),
+  };
+  final picked = await showMenu<Object>(
+    context: button,
+    position: position,
+    constraints: constraints,
+    items: [
+      optionItem<Object>(
+        LibraryOption.newExercise,
+        key: newExerciseKey,
+        icon: Icons.add_circle_outline_rounded,
+        title: l.newExercise,
+      ),
+      const PopupMenuDivider(),
+      MenuHeading(l.settingsPickerGrouping),
+      ...shown.items<Object>(l, (each) => each),
+      if (archive) ...[
+        const PopupMenuDivider(),
+        optionItem<Object>(LibraryOption.showArchived, icon: Icons.archive_outlined, title: l.showArchived),
+      ],
+    ],
+  );
+  if (!button.mounted) return null;
+  switch (picked) {
+    case final PickerGrouping grouping:
+      shown.apply(Preferences.of(button), grouping);
+      onGrouped?.call();
+      return null;
+    case final LibraryOption option:
+      return option;
+    default:
+      return null;
+  }
+}
+
+/// The ⋯ that opens [showLibraryOptions]: the Exercises tab's, and the same
+/// button in the picker a workout adds from (#827).
+class LibraryOptionsButton extends StatelessWidget {
+  final VoidCallback onNewExercise;
+
+  /// Opens the archive; null where it is not offered.
+  final VoidCallback? onShowArchived;
+  final VoidCallback? onGrouped;
+  final bool trailing;
+  final Key? newExerciseKey;
+
+  const new({
+    super.key,
+    required this.onNewExercise,
+    this.onShowArchived,
+    this.onGrouped,
+    this.trailing = true,
+    this.newExerciseKey,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: L.of(context).exerciseOptions,
+      // the button's own context: the menu hangs off it
+      onPressed: () async {
+        final picked = await showLibraryOptions(
+          context,
+          archive: onShowArchived != null,
+          trailing: trailing,
+          newExerciseKey: newExerciseKey,
+          onGrouped: onGrouped,
+        );
+        switch (picked) {
+          case .newExercise:
+            onNewExercise();
+          case .showArchived:
+            onShowArchived?.call();
+          case null:
+            break;
+        }
+      },
+      icon: Icon(
+        switch (Theme.of(context).platform) {
+          .iOS || .macOS => Icons.more_horiz_rounded,
+          .android || .fuchsia || .linux || .windows => Icons.more_vert_rounded,
+        },
+      ),
+    );
+  }
+}
+
+/// How the library is grouped, from a picker with nothing else to offer
+/// (#827): the groupings' menu, on a button in the picker's own header. With
+/// the Exercises tab switched off (#608) and its options gone with it, a
+/// picker is the only list of exercises on screen, and Settings a long way to
+/// go to group it.
 class PickerGroupingButton extends StatelessWidget {
   final double iconSize;
-  final VisualDensity? visualDensity;
 
-  const new({super.key = AppKeys.pickerGroupingButton, this.iconSize = 20, this.visualDensity});
+  /// Hears of a grouping picked.
+  final VoidCallback? onPicked;
+
+  const new({super.key, this.iconSize = 20, this.onPicked});
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: L.of(context).settingsPickerGrouping,
-      visualDensity: visualDensity,
+      // a tap target whatever the header's density (docs/a11y.md)
+      constraints: const .new(minWidth: 44, minHeight: 44),
+      padding: .zero,
       // the button's own context: the menu hangs off it
-      onPressed: () => showPickerGroupingMenu(context, headed: true),
+      onPressed: () => showPickerGroupingMenu(context, headed: true, onPicked: onPicked),
       icon: Icon(Icons.segment_rounded, size: iconSize),
     );
   }
 }
 
 /// The grouping a menu of the groupings showed when it opened, and what was
-/// stored behind it then: Settings' menu and the Exercises tab's options
-/// share both the items and the rule for a pick.
+/// stored behind it then: Settings' menu and the library's options share
+/// both the items and the rule for a pick.
 final class ShownPickerGrouping {
   /// The one checked.
   final PickerGrouping grouping;

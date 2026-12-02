@@ -113,6 +113,7 @@ enum _Screen {
   anonymousSettings,
   accountManagement,
   newExerciseDialog,
+  addExercisesPicker,
   moveHistoryDialog,
   eraseDataDialog,
   importData,
@@ -986,6 +987,23 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   ),
   (_Screen.newExerciseDialog, _Guideline.androidTapTarget, null),
   (_Screen.newExerciseDialog, _Guideline.iosTapTarget, null),
+
+  // The picker a workout adds exercises from (the dialog opened in
+  // lib/presentation/widgets/workout/workout_detail.dart), with its header's
+  // Close, ⋯ and Add (#827).
+  (_Screen.addExercisesPicker, _Guideline.labeledTapTarget, null),
+  (_Screen.addExercisesPicker, _Guideline.textContrastLight, null),
+  (_Screen.addExercisesPicker, _Guideline.textContrastDark, null),
+  (
+    _Screen.addExercisesPicker,
+    _Guideline.androidTapTarget,
+    'the picker\'s Target and Category filter buttons are 36pt tall (lib/presentation/widgets/exercises/exercise_picker.dart:157, :211), as on the Exercises tab — visual-density change, out of scope; the header\'s own buttons are held to 48pt in picker_grouping_in_picker_test.dart',
+  ),
+  (
+    _Screen.addExercisesPicker,
+    _Guideline.iosTapTarget,
+    'the picker\'s Target and Category filter buttons are 36pt tall (lib/presentation/widgets/exercises/exercise_picker.dart:157, :211), as on the Exercises tab — visual-density change, out of scope; the header\'s own buttons are held to 48pt in picker_grouping_in_picker_test.dart',
+  ),
 
   // The history move's confirmation (lib/presentation/routes/exercises/move.dart),
   // over a library exercise's page, with the dry run's counts in.
@@ -2053,7 +2071,7 @@ void a11y({required int shard}) {
             _ => Future.error(const SocketException('offline')),
           },
         );
-      case _Screen.exercisesGrouped:
+      case _Screen.exercisesGrouped || _Screen.addExercisesPicker:
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [_bench, _squat]));
       case _Screen.moveHistoryDialog:
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [_bench, _squat]));
@@ -2898,6 +2916,15 @@ void a11y({required int shard}) {
         await tester.tap(find.text('Move history to…'));
         await tester.pumpTimes();
         await tester.tap(find.text(_squat.name).last);
+      case _Screen.addExercisesPicker:
+        await Exercises.of(tester.element(find.byType(MaterialApp))).init();
+        await tester.tapByKey(AppKeys.workoutStack);
+        await tester.pumpTimes();
+        await tester.tapByKey(WorkoutDetailKeys.startNewWorkout);
+        await tester.pumpTimes();
+        await tester.tapByKey(WorkoutDetailKeys.addExercises);
+        await tester.pumpTimes();
+        expect(find.byKey(WorkoutDetailKeys.libraryOptions), findsOneWidget);
       case _Screen.newExerciseDialog:
         await tester.tapByKey(AppKeys.exercisesStack);
         await tester.pumpTimes();
