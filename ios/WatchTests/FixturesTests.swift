@@ -44,6 +44,9 @@ final class FixturesTests: XCTestCase {
         var old = elliptical.sets[0]
         old.measured = nil
         XCTAssertEqual(WorkoutView.values(of: old, in: elliptical, reps: "Reps"), "", "a phone from before it sends no line")
+        var ticked = elliptical.sets[1]
+        ticked.done = true
+        XCTAssertEqual(WorkoutView.values(of: ticked, in: elliptical, reps: "Reps"), "", "ticked on the watch, not yet worded: no dash beside a tick")
         let bench = workout.exercises[0]
         XCTAssertEqual(WorkoutView.values(of: bench.sets[0], in: bench, reps: "Reps"), "40 kg × 10")
         XCTAssertEqual(workout.exercises.first?.sets.first?.mark, "W")
