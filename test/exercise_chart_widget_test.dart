@@ -3,6 +3,7 @@
 // on top of `HistoryChart`/`TimelineChart`. No providers are needed here —
 // the widget only reads its own constructor callbacks and `L.of(context)`.
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/presentation/widgets/chart_dimension.dart';
@@ -198,6 +199,93 @@ void main() {
           expect(shown.where((label) => label.endsWith('.0')), isEmpty);
         });
       }
+    }
+  });
+
+  // The axis is told a precision and the labels are written by a formatter,
+  // in two places. Every dimension's pair is held together here: an axis
+  // built from its precision, labelled by its formatter, never repeats — so
+  // a formatter that starts rounding harder fails before a chart shows it.
+  group('every dimension labels what its precision promises (#824)', () {
+    final random = Random(824);
+
+    for (final type in ChartPreferenceType.values) {
+      test('${type.name}: no gridline label repeats', () {
+        final label = type.leftLabel(null);
+        for (var i = 0; i < 1500; i++) {
+          final lo = pow(10, random.nextDouble() * 6 - 1).toDouble();
+          final range = switch (random.nextInt(3)) {
+            0 => type.yPrecision * (.5 + random.nextDouble() * 20),
+            1 => lo * pow(10, -3 - random.nextDouble() * 9).toDouble(),
+            _ => pow(10, random.nextDouble() * 6 - 2).toDouble(),
+          };
+          final axis = niceYAxis(lo, lo + range, stepCandidates: type.yStepCandidates, precision: type.yPrecision);
+          final labels = [
+            for (var y = axis.min + axis.interval; y < axis.max - 1e-9; y += axis.interval) (label(y) as Text).data,
+          ];
+          expect(labels.toSet(), hasLength(labels.length), reason: '($lo, ${lo + range}) $axis reads $labels');
+        }
+      });
+    }
+  });
+
+  // What a screen reader hears follows what is drawn: a difference the labels
+  // cannot show is not a trend.
+  group('the spoken trend is the drawn one (#824)', () {
+    final day = DateTime(2026, 12, 1);
+
+    Future<String?> summary(WidgetTester tester, List<double> oldestFirst, {required bool timeline}) async {
+      const type = ChartPreferenceType.topSetWeight;
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationsDelegates,
+          supportedLocales: L.supportedLocales,
+          home: Scaffold(
+            body: ExerciseChart(
+              // a chart of its own each time: the state would keep the last series
+              key: UniqueKey(),
+              callback: () async => [
+                for (final (index, value) in oldestFirst.reversed.indexed)
+                  (value, day.subtract(Duration(days: 7 * index))),
+              ],
+              emptyState: const Text('empty'),
+              errorState: const Text('error'),
+              converter: (v) => v.asPounds,
+              label: 'Top set weight',
+              timeline: timeline,
+              firstWeekday: DateTime.monday,
+              getLeftLabel: type.leftLabel(null),
+              yPrecision: type.yPrecision,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tester
+          .widgetList<Semantics>(find.byType(Semantics))
+          .map((semantics) => semantics.properties.label)
+          .firstWhere((label) => label != null && label.contains('Trend:'));
+    }
+
+    for (final timeline in [true, false]) {
+      final where = timeline ? 'timeline' : 'card';
+
+      testWidgets('$where: 160 lb stored two ways is flat', (tester) async {
+        expect(await summary(tester, [72.5747792, 72.5747792, 72.575], timeline: timeline), contains('Trend: Flat'));
+        expect(await summary(tester, [72.575, 72.5747792, 72.5747792], timeline: timeline), contains('Trend: Flat'));
+      });
+
+      testWidgets('$where: half a pound up or down is said', (tester) async {
+        expect(
+          await summary(tester, [72.5747792, 72.5747792, 72.8], timeline: timeline),
+          contains('Trend: Increasing'),
+        );
+        expect(
+          await summary(tester, [72.8, 72.5747792, 72.5747792], timeline: timeline),
+          contains('Trend: Decreasing'),
+        );
+      });
     }
   });
 }
