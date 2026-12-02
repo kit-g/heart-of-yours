@@ -1089,7 +1089,8 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
   }
 }
 
-extension on int {
+/// A set's time as its row writes it; the watch's row reads the same (#825).
+extension SetClock on int {
   /// Converts a duration in seconds into a formatted string (`hh:mm:ss`, `mm:ss`, or `ss`).
   ///
   /// - If the duration is 3600 seconds or more, it returns `h:mm:ss`.

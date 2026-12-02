@@ -5,6 +5,7 @@ import 'package:heart/core/env/watch.dart';
 import 'package:heart/core/theme/state.dart';
 import 'package:heart/presentation/navigation/commands.dart';
 import 'package:heart/presentation/widgets/workout/rest.dart';
+import 'package:heart/presentation/widgets/workout/workout_detail.dart' show SetClock;
 import 'package:heart/core/utils/ongoing_workout.dart';
 import 'package:heart/core/utils/records.dart';
 import 'package:heart_language/heart_language.dart';
@@ -304,11 +305,16 @@ String nextSetLine(BuildContext context, ExerciseSet set, int number) {
 
 /// What [set] holds, in the units its exercise is shown in, as the lock
 /// screen's "Next:" line words it; null when nothing is filled in yet.
-String? setValuesLine(BuildContext context, ExerciseSet set) => _describe(context, set, L.of(context));
+///
+/// The time as the set's own row writes it, "5:00" and not the lock screen's
+/// "05:00": the watch's clocks are unpadded, and its row is narrow.
+String? setValuesLine(BuildContext context, ExerciseSet set) {
+  return _describe(context, set, L.of(context), time: (seconds) => seconds.toDuration());
+}
 
 /// What the next set holds, in the units its exercise is shown in; null
 /// when nothing is filled in yet.
-String? _describe(BuildContext context, ExerciseSet set, L l) {
+String? _describe(BuildContext context, ExerciseSet set, L l, {String Function(int seconds)? time}) {
   final formats = RecordFormats(
     l: l,
     prefs: Preferences.of(context),
@@ -328,7 +334,7 @@ String? _describe(BuildContext context, ExerciseSet set, L l) {
     _ => null,
   };
   final duration = switch (set.duration) {
-    int seconds when seconds > 0 => formats.time(seconds),
+    int seconds when seconds > 0 => (time ?? formats.time)(seconds),
     _ => null,
   };
 

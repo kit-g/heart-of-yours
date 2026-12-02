@@ -515,7 +515,7 @@ void main() {
       });
       preferences.setFeature(.watchApp, on: true);
       workout = Workout.fromExercises([
-        WorkoutExercise(starter: ExerciseSet(elliptical, duration: 720, distance: 2.5))..add(ExerciseSet(elliptical)),
+        WorkoutExercise(starter: ExerciseSet(elliptical, duration: 300, distance: 2.5))..add(ExerciseSet(elliptical)),
       ], name: 'Cardio');
       when(local.getActiveWorkout('u1')).thenAnswer((_) async => workout);
       await pump(tester);
@@ -526,7 +526,8 @@ void main() {
       final exercise = sent.exercises.single;
       expect((exercise.weighted, exercise.counted), (false, false));
       final [done, empty] = exercise.sets;
-      expect(done.measured, allOf(contains('2.5'), contains('12:00')));
+      // the time as the set's row writes it, not the lock screen's padded clock
+      expect(done.measured, allOf(contains('2.5'), endsWith(' 5:00')));
       expect(empty.measured, isEmpty, reason: 'nothing yet is said, so the watch can tell it from an older phone');
       expect(rowsOf(sent).map((row) => row['measured']), [done.measured, '']);
     });
