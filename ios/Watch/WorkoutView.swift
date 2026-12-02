@@ -936,7 +936,9 @@ extension WorkoutView {
         case let (weight?, reps?, _): "\(format(weight)) \(exercise.unit ?? "") × \(reps)"
         case let (weight?, nil, _): "\(format(weight)) \(exercise.unit ?? "")"
         case let (nil, reps?, _): "\(reps) \(label)"
-        case (nil, nil, ""?): nothingYet
+        // ticked on the watch, its values not yet worded by the phone: no
+        // dash beside a tick, the set holds something
+        case (nil, nil, ""?): row.done ? "" : nothingYet
         case let (nil, nil, measured?): measured
         case (nil, nil, nil): ""
         }

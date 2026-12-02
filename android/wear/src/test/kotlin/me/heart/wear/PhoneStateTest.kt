@@ -114,6 +114,8 @@ class PhoneStateTest {
         assertEquals("2.5 km · 12:00", rowValues(row(null, null, "2.5 km · 12:00"), elliptical, "Reps"))
         assertEquals("nothing in it yet", "–", rowValues(row(null, null, ""), elliptical, "Reps"))
         assertEquals("a phone from before it sends no line", "", rowValues(row(null, null), elliptical, "Reps"))
+        // ticked on the watch, the phone yet to word it: no dash beside a tick
+        assertEquals("", rowValues(row(null, null, "").copy(done = true), elliptical, "Reps"))
         // the values a set takes are the watch's own, whatever else came
         assertEquals("8 Reps", rowValues(row(null, 8, "x"), pullUp, "Reps"))
     }

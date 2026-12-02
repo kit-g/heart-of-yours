@@ -123,7 +123,9 @@ private fun Line(
             values,
             style = MaterialTheme.typography.bodyMedium,
             color = if (row.done) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            // a distance and an hour-long time is more than a small round
+            // screen has in one line (#825); cut text is what Play refuses
+            maxLines = 2,
             modifier = Modifier.weight(1f),
         )
         if (unsynced) {
@@ -258,7 +260,9 @@ internal fun rowValues(row: PhoneState.Workout.Exercise.Row, exercise: PhoneStat
         w != null -> "${number(w)} ${exercise.unit.orEmpty()}"
         r != null -> "$r $repsLabel"
         row.measured == null -> ""
-        row.measured.isEmpty() -> NOTHING_YET
+        // ticked on the watch, its values not yet worded by the phone: no
+        // dash beside a tick, the set holds something
+        row.measured.isEmpty() -> if (row.done) "" else NOTHING_YET
         else -> row.measured
     }.trim()
 }
