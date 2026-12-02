@@ -1,32 +1,85 @@
 part of 'history.dart';
 
-/// History's way to the list of suspicious entries (#428): there while the
-/// feature is on and the server has flagged anything, pending or decided, with
-/// a dot while one is still to look at. The dot is the most the feature ever
-/// says on its own: never a notification.
-class _EntryReviewButton extends StatelessWidget {
-  final VoidCallback onPressed;
+/// The flag that opens the entry review, as History's header shows it: there
+/// only while the feature is on and the server has flagged something, and
+/// marked while some of it is still to decide.
+HeaderAction? _entryReviewAction(BuildContext context, VoidCallback onPressed) {
+  final anomalies = Provider.of<Anomalies?>(context);
+  if (anomalies == null || anomalies.isEmpty || !Preferences.watch(context).isOn(.entryReview)) {
+    return null;
+  }
+  final l = L.of(context);
+  final pending = anomalies.pending.length;
+  const icon = Icon(Icons.flag_outlined);
 
-  const new({required this.onPressed});
+  return HeaderAction(
+    key: AppKeys.entryReviewButton,
+    label: pending == 0 ? l.entryReview : l.entryReviewPending(pending),
+    onPressed: (_) => onPressed(),
+    icon: switch (pending) {
+      0 => icon,
+      _ => Badge(smallSize: 8, backgroundColor: Theme.of(context).colorScheme.tertiary, child: icon),
+    },
+    marked: pending > 0,
+    rank: 1,
+  );
+}
+
+/// History's actions in the room the title leaves them (#826).
+class _HistoryActions extends StatelessWidget {
+  final double extent;
+  final List<HeaderAction> actions;
+
+  const new({required this.extent, required this.actions});
 
   @override
   Widget build(BuildContext context) {
-    final anomalies = Provider.of<Anomalies?>(context);
-    if (anomalies == null || anomalies.isEmpty || !Preferences.watch(context).isOn(.entryReview)) {
-      return const SizedBox.shrink();
-    }
-    final l = L.of(context);
-    final pending = anomalies.pending.length;
-    const icon = Icon(Icons.flag_outlined);
+    return HeaderActions(
+      actions: actions,
+      width: headerActionsWidth(extent: extent, title: _HistoryTitle.widthIn(context, extent)),
+    );
+  }
+}
 
-    return IconButton(
-      key: AppKeys.entryReviewButton,
-      tooltip: pending == 0 ? l.entryReview : l.entryReviewPending(pending),
-      onPressed: onPressed,
-      icon: switch (pending) {
-        0 => icon,
-        _ => Badge(smallSize: 8, backgroundColor: Theme.of(context).colorScheme.tertiary, child: icon),
-      },
+/// History's title, centred in a header [extent] wide. On one line, and
+/// scaled down where the largest text would carry it into the buttons at
+/// either end.
+class _HistoryTitle extends StatelessWidget {
+  final double extent;
+
+  const new({required this.extent});
+
+  /// What the open header draws its title at: [FlexibleSpaceBar]'s default.
+  static const _open = 1.5;
+
+  /// The filter at the leading end, and at least the menu's button at the
+  /// trailing one, each a toolbar's leading width.
+  static const _ends = 2 * kToolbarHeight;
+
+  /// The widest the title is laid out, before the open header scales it.
+  static double _most(double extent) => math.max(0, extent - _ends) / _open;
+
+  /// How wide the title is drawn in a header [extent] wide, at its largest.
+  static double widthIn(BuildContext context, double extent) {
+    final painter = TextPainter(
+      text: TextSpan(text: L.of(context).history, style: Theme.of(context).textTheme.titleLarge),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = math.min(painter.width, _most(extent)) * _open;
+    painter.dispose();
+    return width;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: _most(extent)),
+      child: FittedBox(
+        fit: .scaleDown,
+        child: Text(L.of(context).history, maxLines: 1),
+      ),
     );
   }
 }

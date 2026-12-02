@@ -25,6 +25,7 @@ import 'package:heart/presentation/widgets/entry_review.dart';
 import 'package:heart/presentation/widgets/feature_copy.dart';
 import 'package:heart/presentation/widgets/feature_offer.dart';
 import 'package:heart/presentation/widgets/feedback_button.dart';
+import 'package:heart/presentation/widgets/header_actions.dart';
 import 'package:heart/presentation/widgets/health/metric.dart';
 import 'package:heart/presentation/widgets/history_view.dart';
 import 'package:heart/presentation/widgets/image.dart';
