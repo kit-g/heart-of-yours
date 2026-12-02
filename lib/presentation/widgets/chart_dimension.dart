@@ -174,6 +174,17 @@ extension ChartDimension on ChartPreferenceType {
     return isDuration ? const [15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0] : null;
   }
 
+  /// The smallest difference [leftLabel] tells apart, for the chart's axis:
+  /// a whole second, a whole rep, a tenth of anything else. Two values closer
+  /// than it read as one, and are drawn as one (#824).
+  double get yPrecision {
+    if (isDuration) return 1;
+    return switch (this) {
+      .maxConsecutiveReps || .totalReps => 1,
+      _ => .1,
+    };
+  }
+
   _ChartFamily get _family {
     return switch (this) {
       .topSetWeight || .estimatedOneRepMax || .averageWorkingWeight || .assistanceWeight => .strength,
@@ -224,8 +235,14 @@ extension ChartDimension on ChartPreferenceType {
   }
 }
 
+/// To one decimal, and whole when that decimal is zero: 160.0004 is 160, as
+/// the tooltip over it says, never "160.0" (#824).
 String _trimNumber(double value) {
-  return value == value.roundToDouble() ? value.toInt().toString() : value.toStringAsFixed(1);
+  final tenths = (value * 10).round();
+  return switch (tenths % 10) {
+    0 => '${tenths ~/ 10}',
+    _ => (tenths / 10).toStringAsFixed(1),
+  };
 }
 
 String _formatDuration(int totalSeconds) {

@@ -5,10 +5,12 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/presentation/widgets/chart_dimension.dart';
 import 'package:heart/presentation/widgets/exercise_chart.dart';
 import 'package:heart/presentation/widgets/timeline_chart.dart';
 import 'package:heart_charts/heart_charts.dart';
 import 'package:heart_language/heart_language.dart';
+import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
 
 Future<void> _pump(
@@ -127,5 +129,75 @@ void main() {
     await _pump(tester, callback: callback, refreshKey: 2);
     await tester.pumpAndSettle();
     expect(calls, 2);
+  });
+
+  // #824, as it was seen: Top set weight in lbs over a year of weekly
+  // averages, every point 160, the last one drawn at the top of the chart
+  // and all six gridlines labelled 160.0.
+  group('a weight the labels call one number is drawn as one (#824)', () {
+    const axis = TextStyle(fontSize: 11.5);
+    const type = ChartPreferenceType.topSetWeight;
+    final last = DateTime(2026, 12, 1);
+    // 160 lb as the set field stores it, and as a path that keeps kilograms
+    // to the thousandth does
+    final stored = [
+      (72.575, last),
+      for (final weeks in [14, 15, 16, 17, 18, 19, 20, 60]) (72.5747792, last.subtract(Duration(days: 7 * weeks))),
+    ];
+
+    Future<List<String>> labels(
+      WidgetTester tester, {
+      required bool timeline,
+      required double Function(num) converter,
+    }) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('en'),
+          localizationsDelegates: localizationsDelegates,
+          supportedLocales: L.supportedLocales,
+          home: Scaffold(
+            body: ExerciseChart(
+              callback: () async => stored,
+              emptyState: const Text('empty'),
+              errorState: const Text('error'),
+              converter: converter,
+              label: 'Top set weight',
+              timeline: timeline,
+              firstWeekday: DateTime.monday,
+              getLeftLabel: type.leftLabel(axis),
+              getTooltip: type.tooltip,
+              yStepCandidates: type.yStepCandidates,
+              yPrecision: type.yPrecision,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      if (timeline) {
+        // the whole year, where days coarsen into weekly averages
+        await tester.tap(find.text('1Y'));
+        await tester.pumpAndSettle();
+      }
+      return [
+        for (final text in tester.widgetList<Text>(find.byType(Text)))
+          if (text.style == axis) text.data!,
+      ];
+    }
+
+    for (final timeline in [true, false]) {
+      for (final (unit, converter) in <(String, double Function(num))>[
+        ('lbs', (v) => v.asPounds),
+        ('kg', (v) => v.toDouble()),
+      ]) {
+        testWidgets('${timeline ? 'timeline' : 'card'}, $unit: no gridline label repeats', (tester) async {
+          final shown = await labels(tester, timeline: timeline, converter: converter);
+
+          expect(shown, isNotEmpty);
+          expect(shown.toSet(), hasLength(shown.length), reason: 'the axis reads $shown');
+          // whole numbers read whole, as the tooltip over them does
+          expect(shown.where((label) => label.endsWith('.0')), isEmpty);
+        });
+      }
+    }
   });
 }
