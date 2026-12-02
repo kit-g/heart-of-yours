@@ -110,6 +110,8 @@ class _WatchPresenterState extends State<WatchPresenter> {
     L.of(context);
     AppTheme.watch(context);
     Preferences.watch(context);
+    // an exercise's unit, switched mid-workout, rewords its rows
+    Exercises.watch(context);
     // a rest timer set mid-workout is the rest the watch starts on its own
     Timers.watch(context);
     _sync();
