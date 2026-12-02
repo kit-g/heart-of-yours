@@ -237,4 +237,55 @@ void main() {
       }
     });
   });
+
+  // #824: 160 lb kept as two kilogram values a rounding apart (72.5747792 and
+  // 72.575) comes back as 160.0000… and 160.0005. Labels to one decimal call
+  // both 160, and the axis used to scale itself to the half-thousandth
+  // between them: a cliff, under six gridlines that all read 160.0.
+  group('niceYAxis — a range below what the labels show', () {
+    const pounds = 2.20462262185;
+    final a = 72.5747792 * pounds;
+    final b = 72.575 * pounds;
+
+    String label(double value) => value.toStringAsFixed(1);
+
+    test('without a precision the axis scales to the rounding (the bug)', () {
+      final axis = niceYAxis(a, b);
+      expect(interiorTicks(axis).map(label).toSet(), hasLength(1));
+      expect(interiorTicks(axis).length, greaterThan(1));
+    });
+
+    test('values the labels cannot tell apart are drawn as one value', () {
+      final axis = niceYAxis(a, b, precision: .1);
+      // the band a flat series gets: both sit in its middle, a hair apart
+      expect(axis.max - axis.min, greaterThan(1));
+      expect((b - a) / (axis.max - axis.min), lessThan(.001));
+      expect((a + b) / 2, closeTo((axis.min + axis.max) / 2, 1e-9));
+    });
+
+    test('no two gridlines read the same, however tight the range', () {
+      for (final (lo, hi) in [(a, b), (160.0, 160.04), (160.0, 160.1), (160.0, 160.2), (159.95, 160.3), (0.0, 0.15)]) {
+        final axis = niceYAxis(lo, hi, precision: .1);
+        final labels = interiorTicks(axis).map(label).toList();
+        expect(labels.toSet(), hasLength(labels.length), reason: '($lo, $hi) labels $labels');
+        expect(axis.min, lessThanOrEqualTo(lo));
+        expect(axis.max, greaterThanOrEqualTo(hi));
+      }
+    });
+
+    test('whole-number labels never get a fractional step', () {
+      expect(niceYAxis(10, 11, precision: 1).interval, greaterThanOrEqualTo(1));
+      expect(niceYAxis(10, 10.4, precision: 1).interval, greaterThanOrEqualTo(1));
+    });
+
+    test('a range a double barely holds is flat even with no precision given', () {
+      final axis = niceYAxis(160, 160 + 3e-14);
+      expect(axis.interval, greaterThanOrEqualTo(1));
+    });
+
+    test('a precision changes nothing for a range it can show', () {
+      expect(niceYAxis(10, 12, precision: .1), niceYAxis(10, 12));
+      expect(niceYAxis(60, 105, precision: .1), niceYAxis(60, 105));
+    });
+  });
 }

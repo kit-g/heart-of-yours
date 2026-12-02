@@ -12,19 +12,36 @@ import 'dart:math';
 /// those values — e.g. duration charts pass `[15, 30, 60, 300, …]` seconds so
 /// ticks read 30s/1m rather than an arbitrary 20s. When null, a generic
 /// 1/2/5·10ⁿ "nice number" is derived from the range.
+///
+/// [precision] is the smallest difference the axis labels can show (0.1 for
+/// labels to one decimal). A range below it reads as one value, so it is
+/// drawn as one: the flat band, not an axis scaled to the difference (#824:
+/// 160 lb stored as two kilogram values a rounding apart drew as a cliff, with
+/// every gridline labelled 160.0). No step is ever finer than it either, so
+/// no two gridlines carry the same label.
 ({double min, double max, double interval}) niceYAxis(
   double dataMin,
   double dataMax, {
   int targetTicks = 5,
   List<double>? stepCandidates,
+  double precision = 0,
 }) {
-  if (!(dataMax > dataMin)) {
+  // what a double cannot tell apart at this size is not a range either
+  final apart = max(precision, max(dataMin.abs(), dataMax.abs()) * 1e-9);
+  if (!(dataMax - dataMin > apart)) {
     // flat or single-point series — a small symmetric band around the value
-    final base = dataMax.abs() < 1 ? 1.0 : dataMax.abs();
-    final step = _pickStep(base, targetTicks, stepCandidates);
-    return (min: dataMax - step, max: dataMax + step, interval: step);
+    final middle = (dataMin + dataMax) / 2;
+    final base = middle.abs() < 1 ? 1.0 : middle.abs();
+    final step = max(_pickStep(base, targetTicks, stepCandidates), precision);
+    return (min: middle - step, max: middle + step, interval: step);
   }
-  final step = _pickStep(dataMax - dataMin, targetTicks, stepCandidates);
+  final double step = max(
+    _pickStep(dataMax - dataMin, targetTicks, stepCandidates),
+    switch (precision) {
+      > 0 => _niceNum(precision, round: false),
+      _ => 0.0,
+    },
+  );
   var lo = (dataMin / step).floorToDouble() * step;
   var hi = (dataMax / step).ceilToDouble() * step;
   // guarantee at least half a step of breathing room at each end so a peak or
