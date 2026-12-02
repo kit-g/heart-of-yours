@@ -153,6 +153,27 @@ class PagesTest {
         }
     }
 
+    /// A set of time or distance was a number, a tick and nothing between
+    /// them (#825): it reads what the phone worded, or a dash with nothing in
+    /// it yet.
+    @Test
+    fun aSetOfTimeAndDistanceReadsItsValues() {
+        val workout = resting().copy(rest = null)
+        compose.setContent {
+            HeartTheme {
+                AppScaffold {
+                    WorkoutList(workout, reachable = true, unsynced = emptySet(), send = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        val list = compose.onNode(page)
+        list.performScrollToNode(hasText("2.5 km · 12:00"))
+        compose.onNodeWithText("2.5 km · 12:00").assertIsDisplayed()
+        list.performScrollToNode(hasText(NOTHING_YET))
+        compose.onNodeWithText(NOTHING_YET).assertIsDisplayed()
+    }
+
     private fun assertClearOfTheEdge(bounds: Rect) {
         val radius = compose.onRoot().fetchSemanticsNode().size.width / 2f
         // the time has the top of the screen, about a tenth of it
