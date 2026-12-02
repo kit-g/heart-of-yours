@@ -33,11 +33,21 @@ final class FixturesTests: XCTestCase {
         // what the editor offers (#586)
         XCTAssertEqual(workout.set?.last, .init(line: "Thu: 60 kg × 5", weight: 60, reps: 5))
         XCTAssertEqual(workout.set?.before, .init(line: "Set 1: 60 kg × 6", weight: 60, reps: 6))
-        XCTAssertEqual(workout.exercises.last?.sets.first?.last, .init(line: "Nov 6: 7 Reps", reps: 7), "a reps-only set had no weight")
-        XCTAssertNil(workout.exercises.last?.sets.first?.before)
-        XCTAssertEqual(workout.exercises.map(\.id), ["bench", "pullup"])
+        XCTAssertEqual(workout.exercises[1].sets.first?.last, .init(line: "Nov 6: 7 Reps", reps: 7), "a reps-only set had no weight")
+        XCTAssertNil(workout.exercises[1].sets.first?.before)
+        XCTAssertEqual(workout.exercises.map(\.id), ["bench", "pullup", "elliptical"])
+        // time and distance come worded (#825), empty with nothing in them
+        XCTAssertEqual(workout.exercises[2].sets.map(\.measured), ["2.5 km · 12:00", ""])
+        XCTAssertNil(workout.exercises[0].sets[0].measured, "a set of weight or reps has no such line")
+        let elliptical = workout.exercises[2]
+        XCTAssertEqual(elliptical.sets.map { WorkoutView.values(of: $0, in: elliptical, reps: "Reps") }, ["2.5 km · 12:00", "–"])
+        var old = elliptical.sets[0]
+        old.measured = nil
+        XCTAssertEqual(WorkoutView.values(of: old, in: elliptical, reps: "Reps"), "", "a phone from before it sends no line")
+        let bench = workout.exercises[0]
+        XCTAssertEqual(WorkoutView.values(of: bench.sets[0], in: bench, reps: "Reps"), "40 kg × 10")
         XCTAssertEqual(workout.exercises.first?.sets.first?.mark, "W")
-        XCTAssertNil(workout.exercises.last?.unit, "a reps-only exercise has no unit")
+        XCTAssertNil(workout.exercises[1].unit, "a reps-only exercise has no unit")
         XCTAssertEqual(workout.controls?.reps, "Reps")
         XCTAssertEqual(workout.pauses.count, 1)
         XCTAssertEqual(workout.clock, workout.startedAt.addingTimeInterval(30))
