@@ -178,6 +178,8 @@ const _schema = [
   addExerciseEditPending,
   // v36 (#776)
   addExerciseLearned,
+  // v37 (#445)
+  createSkipSnapshots,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

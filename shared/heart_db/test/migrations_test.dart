@@ -139,7 +139,7 @@ void main() {
           await LocalDatabase.init();
           final db = await raw();
 
-          expect(await userVersion(db), 36);
+          expect(await userVersion(db), 37);
           expect(
             await tables(db),
             {
@@ -161,6 +161,7 @@ void main() {
               'program_bases',
               'programs_owed',
               'skips',
+              'skip_snapshots',
               'content',
               'go_easy',
               'anomalies',
@@ -526,7 +527,7 @@ void main() {
           await LocalDatabase.init();
           db = await raw();
 
-          expect(await userVersion(db), 36);
+          expect(await userVersion(db), 37);
           // the v11 cache is kept, and says nothing the CDN could be shown —
           // the first launch on v12 downloads the library once
           final [sync] = await db.query('syncs');
@@ -752,7 +753,7 @@ void main() {
 
       await LocalDatabase.init();
       db = await raw();
-      expect(await userVersion(db), 36);
+      expect(await userVersion(db), 37);
       expect(
         await columns(db, 'program_actions'),
         allOf(containsPair('exercise_id', 'TEXT'), containsPair('slot', 'TEXT'), containsPair('stage', 'INTEGER')),
@@ -771,7 +772,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 36);
+    expect(await userVersion(db), 37);
     expect(
       await columns(db, 'anomalies'),
       allOf(containsPair('set_id', 'TEXT'), containsPair('status', 'TEXT'), containsPair('synced', 'INTEGER')),
@@ -790,7 +791,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 36);
+    expect(await userVersion(db), 37);
     expect(
       await columns(db, 'thread_items'),
       allOf(containsPair('content', 'TEXT'), containsPair('position', 'INTEGER'), containsPair('pending', 'INTEGER')),
@@ -809,7 +810,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 36);
+    expect(await userVersion(db), 37);
     expect(
       await columns(db, 'coach_notes'),
       allOf(containsPair('content', 'TEXT'), containsPair('pending', 'INTEGER'), containsPair('deleted', 'INTEGER')),
@@ -826,7 +827,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 36);
+    expect(await userVersion(db), 37);
     expect(
       await columns(db, 'workouts'),
       allOf(containsPair('logged_by', 'TEXT'), containsPair('logged_by_name', 'TEXT')),
@@ -843,7 +844,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 36);
+    expect(await userVersion(db), 37);
     expect(await columns(db, 'exercises'), containsPair('learned', 'INT'));
     expect((await db.query('exercises')).single['learned'], 0);
     await db.close();
@@ -859,7 +860,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 36);
+    expect(await userVersion(db), 37);
     expect(await columns(db, 'workout_exercises'), containsPair('note', 'TEXT'));
     expect(await columns(db, 'exercise_details'), containsPair('note', 'TEXT'));
     expect(await db.query('upsync'), [confirmation]);
@@ -913,7 +914,7 @@ void main() {
           await LocalDatabase.init();
           db = await raw();
 
-          expect(await userVersion(db), 36);
+          expect(await userVersion(db), 37);
           expect(await db.query('exercises'), hasLength(1));
           // a second dedupe/backfill pass would have rewritten sort_order to id
           final [chart] = await db.query('charts');
@@ -942,7 +943,7 @@ void main() {
     final local = await LocalDatabase.init();
     db = await raw();
 
-    expect(await userVersion(db), 36);
+    expect(await userVersion(db), 37);
     expect(await columns(db, 'exercises'), contains('pending_edit'));
     final [row] = await db.query('exercises');
     expect(row['name'], 'Landmine press');
@@ -977,6 +978,21 @@ void main() {
     db = await raw();
     expect(await userVersion(db), 25);
     expect(await columns(db, 'go_easy'), {'user_id': 'TEXT', 'key': 'TEXT'});
+    await db.close();
+  });
+  test('v37 keeps what a day looked like when it was set aside, on the device (#445)', () async {
+    await LocalDatabase.init(version: 36);
+    var db = await raw();
+    expect(await tables(db), isNot(contains('skip_snapshots')));
+    await db.close();
+
+    await LocalDatabase.init(version: 37);
+    db = await raw();
+    expect(await userVersion(db), 37);
+    expect(
+      await columns(db, 'skip_snapshots'),
+      {'skip_id': 'TEXT', 'user_id': 'TEXT', 'taken_at': 'TEXT', 'training': 'TEXT', 'body': 'TEXT'},
+    );
     await db.close();
   });
 }
