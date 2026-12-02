@@ -142,7 +142,7 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
     final layout = LayoutProvider.of(context);
     final view = preferences.historyView;
     final compact = preferences.historyDensity == .compact;
-    SliverAppBar appBar(double height) => SliverAppBar(
+    SliverAppBar bar(double height, double extent) => SliverAppBar(
       // Narrows every view to some workouts (#610, #740). On the leading side,
       // which the centred title leaves free: the actions already reach the
       // title on a phone with Copy for AI and Past workouts on, and in a
@@ -158,38 +158,46 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
         false => null,
       },
       actions: [
-        // Copy for AI (#259): a stretch of training, while it is on
-        if (preferences.isOn(.copyForAi) && workouts.history.isNotEmpty)
-          IconButton(
-            key: AppKeys.copyForAiHistory,
-            tooltip: L.of(context).copyForAi,
-            icon: const Icon(Icons.auto_awesome_outlined),
-            onPressed: () => copyPeriodForAi(context),
-          ),
-        if (widget.onEntryReview case final VoidCallback open) _EntryReviewButton(onPressed: open),
-        // a workout that already happened (#530), while it is on
-        if ((widget.onLogPastWorkout, preferences.isOn(.pastWorkouts)) case (
-          final void Function({DateTime? on}) log,
-          true,
-        ))
-          IconButton(
-            key: AppKeys.logPastWorkout,
-            tooltip: L.of(context).logPastWorkout,
-            icon: const Icon(Icons.more_time_rounded),
-            onPressed: () => log(),
-          ),
-        // the menu of the views (#609, #739), remembered as the view
-        // History opens on
-        Builder(
-          builder: (context) => IconButton(
-            key: AppKeys.historyViewSwitch,
-            tooltip: L.of(context).historyChangeView,
-            icon: _SwitchGlyph(view: view),
-            onPressed: () {
-              buzz();
-              showHistoryViewMenu(context);
-            },
-          ),
+        _HistoryActions(
+          extent: extent,
+          actions: [
+            // Copy for AI (#259): a stretch of training, while it is on
+            if (preferences.isOn(.copyForAi) && workouts.history.isNotEmpty)
+              HeaderAction(
+                key: AppKeys.copyForAiHistory,
+                label: L.of(context).copyForAi,
+                icon: const Icon(Icons.auto_awesome_outlined),
+                onPressed: (_) => copyPeriodForAi(context),
+                rank: 3,
+              ),
+            if (widget.onEntryReview case final VoidCallback open) ?_entryReviewAction(context, open),
+            // a workout that already happened (#530), while it is on
+            if ((widget.onLogPastWorkout, preferences.isOn(.pastWorkouts)) case (
+              final void Function({DateTime? on}) log,
+              true,
+            ))
+              HeaderAction(
+                key: AppKeys.logPastWorkout,
+                label: L.of(context).logPastWorkout,
+                icon: const Icon(Icons.more_time_rounded),
+                onPressed: (_) => log(),
+                rank: 2,
+              ),
+            // the menu of the views (#609, #739), remembered as the view
+            // History opens on
+            HeaderAction(
+              key: AppKeys.historyViewSwitch,
+              label: L.of(context).historyChangeView,
+              icon: _SwitchGlyph(view: view),
+              // the glyph turns with the swap, which the menu is no part of
+              menuIcon: Icon(view.icon),
+              onPressed: (anchor) {
+                buzz();
+                showHistoryViewMenu(anchor);
+              },
+              rank: 0,
+            ),
+          ],
         ),
       ],
       scrolledUnderElevation: 0,
@@ -197,9 +205,14 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
       pinned: true,
       expandedHeight: height,
       flexibleSpace: FlexibleSpaceBar(
-        title: Text(L.of(context).history),
+        title: _HistoryTitle(extent: extent),
         centerTitle: true,
       ),
+    );
+    // the header is told its width: its actions have to stop short of the
+    // centred title, which a row of buttons cannot see (#826)
+    Widget appBar(double height) => SliverLayoutBuilder(
+      builder: (_, constraints) => bar(height, constraints.crossAxisExtent),
     );
     // built only for the view on screen, and for the one leaving while the
     // two swap: the rows are a pass over all of history, and Workouts

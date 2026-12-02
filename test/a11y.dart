@@ -21,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:heart/core/theme/state.dart';
 import 'package:heart/core/theme/tokens.dart';
+import 'package:heart/presentation/widgets/header_actions.dart';
 import 'package:heart/presentation/routes/settings/settings.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';
@@ -105,6 +106,7 @@ enum _Screen {
   historyFilterTemplates,
   historyFiltered,
   historyCompact,
+  historyActionsMenu,
   exercises,
   exercisesGrouped,
   settings,
@@ -752,6 +754,15 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.historyFiltered, _Guideline.textContrastDark, null),
   (_Screen.historyFiltered, _Guideline.androidTapTarget, null),
   (_Screen.historyFiltered, _Guideline.iosTapTarget, null),
+
+  // History's header on a narrow phone with the features that add an action
+  // on: the ones that do not fit, as lines of the menu at its end (#826,
+  // lib/presentation/widgets/header_actions.dart).
+  (_Screen.historyActionsMenu, _Guideline.labeledTapTarget, null),
+  (_Screen.historyActionsMenu, _Guideline.textContrastLight, null),
+  (_Screen.historyActionsMenu, _Guideline.textContrastDark, null),
+  (_Screen.historyActionsMenu, _Guideline.androidTapTarget, null),
+  (_Screen.historyActionsMenu, _Guideline.iosTapTarget, null),
 
   // History's compact cards (#611)
   (_Screen.historyCompact, _Guideline.labeledTapTarget, null),
@@ -1500,6 +1511,8 @@ void a11y({required int shard}) {
       // font, the page's logo stripe measures itself a hair (0.00006px) past
       // its row
       _Screen.yourDevicesPhone => const Size(360, 780),
+      // narrow enough that History's actions do not all fit (#826)
+      _Screen.historyActionsMenu => const Size(360, 780),
       _ => const Size(1200, 2400),
     };
     tester.view.devicePixelRatio = 1.0;
@@ -1573,6 +1586,13 @@ void a11y({required int shard}) {
     // default rest (#174) on, so the page's kinds are held to it as well
     if (screen == _Screen.restTimers) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-defaultRest': 'on'});
+    }
+    if (screen == _Screen.historyActionsMenu) {
+      SharedPreferences.setMockInitialValues({
+        ...pastOnboarding(),
+        'feature-pastWorkouts': 'on',
+        'feature-copyForAi': 'on',
+      });
     }
     if (screen == _Screen.pastWorkoutTimes || screen == _Screen.pastWorkoutEditor) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-pastWorkouts': 'on'});
@@ -2707,6 +2727,16 @@ void a11y({required int shard}) {
         await tester.tapByKey(AppKeys.historyStack);
         await tester.pumpTimes();
         expect(find.byKey(AppKeys.compactWorkout(completed.id)), findsOneWidget);
+      case _Screen.historyActionsMenu:
+        final completed = Workout.fromJson(_unsynced().toMap());
+        when(db.getWorkoutHistory(any)).thenAnswer((_) async => [completed]);
+        when(api.getWorkouts(any, pageSize: anyNamed('pageSize'), since: anyNamed('since')))
+            .thenAnswer((_) async => [completed]);
+        await tester.tapByKey(AppKeys.historyStack);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.headerMore);
+        await tester.pumpTimes();
+        expect(find.byType(PopupMenuItem<HeaderAction>), findsWidgets);
       case _Screen.historyFilterMenu || _Screen.historyFilterTemplates || _Screen.historyFiltered:
         // of a template, so there is a way to them
         final completed = Workout.fromJson({..._unsynced().toMap(), 'templateId': 't1'});
