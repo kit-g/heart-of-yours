@@ -152,6 +152,10 @@ class _PickerCard extends StatelessWidget {
                         size: 18,
                       ),
                     ),
+                    const PickerGroupingButton(
+                      iconSize: 18,
+                      visualDensity: VisualDensity(horizontal: -4, vertical: -1),
+                    ),
                   ],
                 ),
                 height: 40,

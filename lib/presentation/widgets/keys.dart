@@ -419,6 +419,7 @@ abstract final class AppKeys {
   /// found nothing (#529).
   static const pickerCreateExercise = Key('ExercisePicker.createExercise');
   static const settingsPickerGrouping = Key('Settings.pickerGrouping');
+  static const pickerGroupingButton = Key('ExercisePicker.grouping');
 
   /// The Coaching space (#566): the way in (on Profile's app bar, or at the
   /// foot of the rail), the way back out, its tabs, and the line that leads

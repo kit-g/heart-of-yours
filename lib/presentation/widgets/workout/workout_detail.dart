@@ -575,34 +575,50 @@ class _WorkoutDetailState extends State<WorkoutDetail> with HasHaptic<WorkoutDet
                             size: 18,
                           ),
                         ),
-                        Row(
-                          spacing: 16,
-                          children: [
-                            if (exercises.selected.length case int selected when selected > 1)
-                              Text(
-                                L.of(context).selected(selected),
+                        // the count gives way first: with three controls
+                        // beside it, a narrow phone has no room for all of it
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: .end,
+                            spacing: 16,
+                            children: [
+                              if (exercises.selected.length case int selected when selected > 1)
+                                Flexible(
+                                  child: Text(
+                                    L.of(context).selected(selected),
+                                    maxLines: 1,
+                                    overflow: .ellipsis,
+                                  ),
+                                ),
+                              Row(
+                                mainAxisSize: .min,
+                                children: [
+                                  // how the list is grouped, from the list (#827)
+                                  const PickerGroupingButton(),
+                                  IconButton(
+                                    key: WorkoutDetailKeys.newExercise,
+                                    tooltip: newExercise,
+                                    onPressed: create,
+                                    icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
+                                  ),
+                                ],
                               ),
-                            IconButton(
-                              key: WorkoutDetailKeys.newExercise,
-                              tooltip: newExercise,
-                              onPressed: create,
-                              icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
-                            ),
-                            PrimaryButton.shrunk(
-                              key: WorkoutDetailKeys.addExerciseButton,
-                              child: Center(
-                                child: Text(add),
+                              PrimaryButton.shrunk(
+                                key: WorkoutDetailKeys.addExerciseButton,
+                                child: Center(
+                                  child: Text(add),
+                                ),
+                                onPressed: () async {
+                                  widget.onAddExercises(exercises.selected);
+                                  Navigator.pop(context);
+                                },
                               ),
-                              onPressed: () async {
-                                widget.onAddExercises(exercises.selected);
-                                Navigator.pop(context);
-                              },
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ],
                     ),
-                    // the house minimum tap target, for the two icon buttons
+                    // the house minimum tap target, for the icon buttons
                     height: 48,
                     borderRadius: const .all(.circular(12)),
                   ),
