@@ -371,6 +371,33 @@ MenuPlacement menuEndingUnder(BuildContext context, {required double width}) {
   );
 }
 
+/// [menuEndingUnder] for a button with others after it: a menu under the
+/// widget [context] belongs to, its right edge on the widget's where there is
+/// room for [width] to its left, and moved right past that edge where there
+/// is not. It keeps its width: a button in the middle of a header has a
+/// screen to its right, where a trailing one has a pane's edge, and a menu
+/// squeezed into what is left of it breaks its labels mid-word (#827).
+MenuPlacement menuWideUnder(BuildContext context, {required double width}) {
+  final box = context.findRenderObject();
+  final overlay = Navigator.of(context).overlay?.context;
+  final overlayBox = overlay?.findRenderObject();
+  if (box is! RenderBox || overlay == null || overlayBox is! RenderBox) {
+    return (position: RelativeRect.fill, constraints: .tightFor(width: width));
+  }
+  final Offset(:dx, :dy) = box.localToGlobal(Offset.zero, ancestor: overlayBox);
+  final Size(width: w, height: h) = box.size;
+  final insets = MediaQuery.maybePaddingOf(overlay) ?? EdgeInsets.zero;
+  // the popup's own 8pt margin, inside the safe area
+  final start = insets.left + 8;
+  final end = overlayBox.size.width - insets.right - 8;
+  final fitted = math.max(0.0, math.min(width, end - start));
+  final left = math.max(start, math.min(dx + w - fitted, end - fitted));
+  return (
+    position: RelativeRect.fromLTRB(left, dy + h, overlayBox.size.width - left - fitted, dy + h),
+    constraints: .tightFor(width: fitted),
+  );
+}
+
 /// Where a menu opens over [box]: its rect in the navigator's overlay, which
 /// is where [showMenu] lays the menu out. The window's coordinates are not:
 /// inside the two-pane shell the overlay starts after the rail (see

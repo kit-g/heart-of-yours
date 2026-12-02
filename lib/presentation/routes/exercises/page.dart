@@ -39,9 +39,8 @@ class _ExercisesPageState extends State<ExercisesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData(scaffoldBackgroundColor: backgroundColor, :platform) = Theme.of(context);
+    final ThemeData(scaffoldBackgroundColor: backgroundColor) = Theme.of(context);
     final exercises = Exercises.watch(context);
-    final L(exercises: exCopy, :exerciseOptions) = L.of(context);
     final layout = LayoutProvider.of(context);
     Widget list({required bool rounded}) => ExercisePicker(
       // the library, not a picker: no recently done above it
@@ -57,25 +56,12 @@ class _ExercisesPageState extends State<ExercisesPage> {
           centerTitle: true,
         ),
         actions: [
-          // a Builder for the button's own context: the options menu hangs
-          // off the button
-          Builder(
-            builder: (button) => IconButton(
-              tooltip: exerciseOptions,
-              onPressed: () {
-                _onExerciseOptions(
-                  button,
-                  onShowArchived: widget.onShowArchived,
-                  hasArchived: exercises.archived.isNotEmpty,
-                );
-              },
-              icon: Icon(
-                switch (platform) {
-                  .iOS || .macOS => Icons.more_horiz_rounded,
-                  _ => Icons.more_vert_rounded,
-                },
-              ),
-            ),
+          LibraryOptionsButton(
+            onNewExercise: () => showNewExerciseDialog(context),
+            onShowArchived: exercises.archived.isNotEmpty ? widget.onShowArchived : null,
+            // a search lists by match whatever the grouping: without this a
+            // grouping picked over one looks as if it did nothing
+            onGrouped: _searchController.clear,
           ),
         ],
       ),

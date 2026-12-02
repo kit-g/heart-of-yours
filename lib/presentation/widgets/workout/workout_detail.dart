@@ -565,7 +565,6 @@ class _WorkoutDetailState extends State<WorkoutDetail> with HasHaptic<WorkoutDet
                   delegate: FixedHeightHeaderDelegate(
                     backgroundColor: color,
                     child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         IconButton(
                           tooltip: close,
@@ -575,50 +574,65 @@ class _WorkoutDetailState extends State<WorkoutDetail> with HasHaptic<WorkoutDet
                             size: 18,
                           ),
                         ),
-                        // the count gives way first: with three controls
-                        // beside it, a narrow phone has no room for all of it
                         Expanded(
                           child: Row(
                             mainAxisAlignment: .end,
                             spacing: 16,
                             children: [
+                              // Scaled down where there is no room for it,
+                              // never cut: in most languages the number comes
+                              // last, and an ellipsis took it first (#827).
                               if (exercises.selected.length case int selected when selected > 1)
                                 Flexible(
-                                  child: Text(
-                                    L.of(context).selected(selected),
-                                    maxLines: 1,
-                                    overflow: .ellipsis,
+                                  flex: 2,
+                                  child: FittedBox(
+                                    fit: .scaleDown,
+                                    child: Text(L.of(context).selected(selected), maxLines: 1),
                                   ),
                                 ),
-                              Row(
-                                mainAxisSize: .min,
-                                children: [
-                                  // how the list is grouped, from the list (#827)
-                                  const PickerGroupingButton(),
-                                  IconButton(
-                                    key: WorkoutDetailKeys.newExercise,
-                                    tooltip: newExercise,
-                                    onPressed: create,
-                                    icon: const Icon(Icons.add_circle_outline_rounded, size: 20),
-                                  ),
-                                ],
+                              // the Exercises tab's own ⋯ (#827): a new
+                              // exercise, and how the list is grouped
+                              LibraryOptionsButton(
+                                key: WorkoutDetailKeys.libraryOptions,
+                                newExerciseKey: WorkoutDetailKeys.newExercise,
+                                // Add comes after it: the menu keeps its width
+                                trailing: false,
+                                onNewExercise: create,
+                                // a search lists by match whatever the
+                                // grouping: over one, a grouping picked
+                                // would look as if it did nothing
+                                onGrouped: _searchController.clear,
                               ),
-                              PrimaryButton.shrunk(
-                                key: WorkoutDetailKeys.addExerciseButton,
-                                child: Center(
-                                  child: Text(add),
+                              Flexible(
+                                flex: 3,
+                                // as tall as it was in the 40pt row; the
+                                // icon buttons are what the 48 is for
+                                child: Padding(
+                                  padding: const .symmetric(vertical: 4),
+                                  child: PrimaryButton.shrunk(
+                                    key: WorkoutDetailKeys.addExerciseButton,
+                                    child: Center(
+                                      // its label's width, not the room on offer
+                                      widthFactor: 1,
+                                      // gives way at the largest text sizes
+                                      // rather than running out of the card
+                                      child: FittedBox(fit: .scaleDown, child: Text(add, maxLines: 1)),
+                                    ),
+                                    onPressed: () async {
+                                      widget.onAddExercises(exercises.selected);
+                                      Navigator.pop(context);
+                                    },
+                                  ),
                                 ),
-                                onPressed: () async {
-                                  widget.onAddExercises(exercises.selected);
-                                  Navigator.pop(context);
-                                },
                               ),
                             ],
                           ),
                         ),
                       ],
                     ),
-                    // the house minimum tap target, for the icon buttons
+                    // the whole of the height is the row's: the house
+                    // minimum tap target, for the icon buttons
+                    padding: const .symmetric(horizontal: 8),
                     height: 48,
                     borderRadius: const .all(.circular(12)),
                   ),
