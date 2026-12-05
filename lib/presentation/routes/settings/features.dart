@@ -138,7 +138,7 @@ class _YourCoachSwitch extends StatelessWidget {
           // each coach, whatever the switch says: leaving needs no switch on
           Padding(padding: .symmetric(horizontal: 16), child: _YourCoaches()),
           // a block made from an invitation outlives a no to it
-          _Blocked(),
+          BlockedPeople(),
         ],
       ),
     };

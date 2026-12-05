@@ -16,6 +16,23 @@ extension on BuildContext {
     goNamed(_coachingClientsName);
   }
 
+  /// [goToCoaching] from a control that stays on screen over every page of
+  /// the user's own space: it asks first about a past workout being logged or
+  /// a template being written there, which crossing would lose (#812).
+  void crossToCoaching() {
+    _leavingSpace(coaching: false, () {
+      if (mounted) goToCoaching();
+    });
+  }
+
+  /// [leaveCoaching] from a control a coach taps: it asks first about a
+  /// client's log or a session being written in the space (#812).
+  void leaveCoachingAsking() {
+    _leavingSpace(coaching: true, () {
+      if (mounted) leaveCoaching();
+    });
+  }
+
   /// One client's page (#559), over the roster.
   void pushCoachingClient(String connectionId) {
     pushNamed(_coachingClientName, pathParameters: {'connectionId': connectionId});
@@ -341,4 +358,38 @@ extension on BuildContext {
   Future<void> goToGallery(Iterable<Media> media, {required int startingIndex, String? workoutId}) {
     return push(_galleryPath, extra: (media, startingIndex, workoutId));
   }
+}
+
+/// Runs [go], which takes a whole space off the screen: at once, or after
+/// asking about each log and each template or session with changes in that
+/// space ([coaching], or the user's own), which would be gone without a word
+/// (#812). Nothing is dropped unless every one is let go.
+///
+/// Only that space's are asked about: the other one stays built under the
+/// fade between them, and what is open there is not going anywhere.
+void _leavingSpace(VoidCallback go, {required bool coaching}) {
+  bool within(BuildContext editor) => (editor.findAncestorWidgetOfExactType<CoachingFrame>() != null) == coaching;
+  leavingUnsavedLog(
+    within: within,
+    reveal: _revealTab,
+    () => leavingUnsavedTemplate(go, within: within, reveal: _revealTab),
+  );
+}
+
+/// Brings the tab [editor] is on forward, when another is showing: a question
+/// about a page is asked over that page, not over whichever tab the user
+/// happened to be on (#812).
+Future<void> _revealTab(BuildContext editor) async {
+  final shell = StatefulNavigationShell.maybeOf(editor);
+  if (shell == null) return;
+  // a tab's navigator is one of the editor's ancestors, perhaps past a pane's
+  final navigators = <Key?>{};
+  editor.visitAncestorElements((element) {
+    if (element.widget case Navigator(:final key)) navigators.add(key);
+    return true;
+  });
+  final index = shell.widget.route.branches.indexWhere((branch) => navigators.contains(branch.navigatorKey));
+  if (index < 0 || index == shell.currentIndex) return;
+  shell.goBranch(index);
+  await WidgetsBinding.instance.endOfFrame;
 }

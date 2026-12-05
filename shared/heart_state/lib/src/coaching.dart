@@ -181,6 +181,9 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     _invitations.clear();
     _blocks.clear();
     _names.clear();
+    _lifted.clear();
+    _blocked.clear();
+    _lifting.clear();
     _status = .idle;
     notifyListeners();
   }
@@ -200,6 +203,10 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
       // a name given while this read was out, which it may not hold
       for (final (:at, :connection) in _names.values) {
         if (at > began) _rename(connection);
+      }
+      // and a block lifted while it was out, which it still reads as standing
+      for (final MapEntry(key: userId, value: at) in _lifted.entries) {
+        if (at > began) _endBlocked(userId);
       }
       _hidden
         ..clear()
@@ -290,31 +297,37 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
   Future<void> end(Connection connection) async {
     await _service.endConnection(_idOf(connection));
     analytics?.coachingChanged(role: connection.role, action: .ended);
-    _replace(
-      Connection(
-        targetId: connection.targetId,
-        role: connection.role,
-        domain: connection.domain,
-        status: .severed,
-        createdAt: connection.createdAt,
-        connectionId: connection.connectionId,
-        acceptedAt: connection.acceptedAt,
-        shares: connection.shares,
-        name: connection.name,
-        avatar: connection.avatar,
-        namedByYou: connection.namedByYou,
-        nameSetByYou: connection.nameSetByYou,
-        fallbackName: connection.fallbackName,
-      ),
-    );
+    _replace(_as(connection, .severed));
   }
 
   /// Blocks the other person of [connection]: it ends, neither may message
   /// the other, and they can't connect again until this person lifts it.
+  ///
+  /// They join [blocks] at once, as the server's list will name them: a list
+  /// already on screen shows them without another read.
   Future<void> block(Connection connection) async {
-    _replace(await _service.setConnectionStatus(_idOf(connection), .blocked));
+    final blocked = await _service.setConnectionStatus(_idOf(connection), .blocked);
+    final person = BlockedPerson(
+      id: connection.targetId,
+      name: connection.name,
+      avatar: connection.avatar,
+      since: DateTime.timestamp(),
+    );
+    _blocked[person.id] = (at: ++_clock, person: person);
+    _lifted.remove(person.id);
+    if (_blocks.every((each) => each.id != person.id)) _blocks.insert(0, person);
+    _replace(blocked);
     analytics?.coachingChanged(role: connection.role, action: .blocked);
   }
+
+  /// Blocks made and lifted here, by the other person, each with when on
+  /// [_clock]: a read that began before one would undo it on the device.
+  final _blocked = <String, ({int at, BlockedPerson person})>{};
+  final _lifted = <String, int>{};
+
+  /// The lifts on their way to the server, by the other person: a second
+  /// asked for meanwhile is the first.
+  final _lifting = <String, Future<void>>{};
 
   /// Keeps [workoutId] out of every connection's view, peers' too.
   Future<void> hide(String workoutId) async {
@@ -424,6 +437,7 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
 
   Future<void> loadBlocks() async {
     if (!_remote.allowed) return;
+    final began = ++_clock;
     final all = <BlockedPerson>[];
     String? cursor;
     do {
@@ -433,15 +447,68 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     } while (cursor != null);
     _blocks
       ..clear()
-      ..addAll(all);
+      ..addAll(all)
+      // lifted while this read was out, which it may still list
+      ..removeWhere((each) => (_lifted[each.id] ?? 0) > began);
+    // and blocked while it was out, which it may not list yet
+    for (final (:at, :person) in _blocked.values) {
+      if (at > began && _blocks.every((each) => each.id != person.id)) _blocks.insert(0, person);
+    }
     notifyListeners();
   }
 
   /// Lifts a block. It restores nothing: what it ended stays ended.
-  Future<void> lift(BlockedPerson person) async {
-    await _service.liftBlock(person.id);
-    _blocks.removeWhere((each) => each.id == person.id);
+  Future<void> lift(BlockedPerson person) => _lift(person.id);
+
+  /// Lifts the block this account put on the other person of [connection],
+  /// from where it was made (#818). The connection stays ended, as [lift]
+  /// leaves it: the two can connect again, and nothing comes back by itself.
+  Future<void> unblock(Connection connection) => _lift(connection.targetId);
+
+  Future<void> _lift(String userId) {
+    return _lifting[userId] ??= _liftNow(userId).whenComplete(() {
+      _lifting.remove(userId);
+    });
+  }
+
+  /// Whether a lift of the block on [userId] is on its way: asking again
+  /// meanwhile would only say it twice.
+  bool lifting(String userId) => _lifting.containsKey(userId);
+
+  Future<void> _liftNow(String userId) async {
+    await _service.liftBlock(userId);
+    _lifted[userId] = ++_clock;
+    _blocked.remove(userId);
+    _blocks.removeWhere((each) => each.id == userId);
+    _endBlocked(userId);
     notifyListeners();
+  }
+
+  /// What a block ended reads as ended, not as blocked still, wherever a
+  /// connection with [userId] shows.
+  void _endBlocked(String userId) {
+    for (final (index, each) in _connections.indexed.toList()) {
+      if (each.targetId == userId && each.status == .blocked) _connections[index] = _as(each, .severed);
+    }
+  }
+
+  /// [connection] at another [status], everything else as it was.
+  static Connection _as(Connection connection, ConnectionStatus status) {
+    return Connection(
+      targetId: connection.targetId,
+      role: connection.role,
+      domain: connection.domain,
+      status: status,
+      createdAt: connection.createdAt,
+      connectionId: connection.connectionId,
+      acceptedAt: connection.acceptedAt,
+      shares: connection.shares,
+      name: connection.name,
+      avatar: connection.avatar,
+      namedByYou: connection.namedByYou,
+      nameSetByYou: connection.nameSetByYou,
+      fallbackName: connection.fallbackName,
+    );
   }
 
   /// What every connection route takes. A connection without one is an old

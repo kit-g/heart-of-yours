@@ -418,6 +418,9 @@ SELECT
     _templates.program_id AS programId,
     _templates.note,
     _templates.joined,
+    _templates.assigned_by AS assignedBy,
+    _templates.source_template_id AS sourceTemplateId,
+    _templates.sync_enabled AS syncEnabled,
     (
         SELECT json_group_array(
             json_object(
@@ -443,6 +446,15 @@ FROM _templates
 LEFT JOIN template_folders AS folder ON folder.id = _templates.folder_id
 ;
 """;
+
+/// Marks a template as owing the server a change, from the copy the change
+/// started from; one already marked keeps the copy it has (#448).
+const markTemplatePending = '''
+UPDATE templates
+SET pending_base = coalesce(pending_base, ?)
+WHERE id = ?
+;
+''';
 
 const getTemplateFolders = '''
 SELECT

@@ -15,6 +15,34 @@ mixin _Anomalies on _LocalDatabase {
     return _readable(rows, _anomalyOf, what: 'anomaly');
   }
 
+  /// The key in the syncs table of when [userId]'s list was last read whole
+  /// from the server (#820).
+  static String anomaliesReadKey(String userId) => 'anomalies_read:$userId';
+
+  /// When [userId]'s list was last read whole from the server, null before a
+  /// first read: kept with the account's rows, and gone when they go.
+  Future<DateTime?> anomaliesReadAt(String userId) async {
+    final rows = await _db.query(
+      _syncs,
+      columns: ['synced_at'],
+      where: 'table_name = ?',
+      whereArgs: [anomaliesReadKey(userId)],
+    );
+    return switch (rows) {
+      [{'synced_at': final String at}] => DateTime.tryParse(at),
+      _ => null,
+    };
+  }
+
+  /// Keeps [at] as when [userId]'s list was last read whole from the server.
+  Future<void> storeAnomaliesReadAt(String userId, DateTime at) {
+    return _db.insert(
+      _syncs,
+      {'table_name': anomaliesReadKey(userId), 'synced_at': _instant(at)},
+      conflictAlgorithm: .replace,
+    );
+  }
+
   /// Decisions taken on this device that the server has not confirmed.
   Future<List<Anomaly>> unsyncedAnomalies(String userId) async {
     final rows = await _db.query(_anomalies, where: 'user_id = ? AND synced = 0', whereArgs: [userId]);
