@@ -1,15 +1,10 @@
 part of 'exercises.dart';
 
 /// Picks how the picker groups the library (#620): a menu of the groupings,
-/// the one in force checked, hanging off [anchor] — Settings' row, or a
-/// picker's own [PickerGroupingButton]. [showLibraryOptions] carries the same
-/// choices inline (#710). One choice for every place the picker appears; the
-/// others follow it.
-///
-/// [headed] says what the choices are, over them: for an anchor that is a
-/// glyph, where Settings' row has its title beside it. [onPicked] hears of a
-/// grouping picked, whichever.
-Future<void> showPickerGroupingMenu(BuildContext anchor, {bool headed = false, VoidCallback? onPicked}) async {
+/// the one in force checked, hanging off [anchor], Settings' row.
+/// [showLibraryOptions] carries the same choices inline (#710). One choice
+/// for every place the picker appears; the others follow it.
+Future<void> showPickerGroupingMenu(BuildContext anchor) async {
   const width = 200.0;
   final l = L.of(anchor);
   final shown = ShownPickerGrouping.of(Preferences.of(anchor));
@@ -18,16 +13,10 @@ Future<void> showPickerGroupingMenu(BuildContext anchor, {bool headed = false, V
     context: anchor,
     position: position,
     constraints: constraints,
-    items: [
-      if (headed) MenuHeading(l.settingsPickerGrouping),
-      ...shown.items(l, (each) => each),
-    ],
+    items: shown.items(l, (each) => each),
   );
   if (!anchor.mounted) return;
-  if (picked case final PickerGrouping picked) {
-    shown.apply(Preferences.of(anchor), picked);
-    onPicked?.call();
-  }
+  if (picked case final PickerGrouping picked) shown.apply(Preferences.of(anchor), picked);
 }
 
 /// What a list of the library's ⋯ answers with, for whoever shows it to act
@@ -39,8 +28,8 @@ enum LibraryOption { newExercise, showArchived }
 /// offered. The groupings are in the menu itself, the one in force checked,
 /// so the choice is made where the button is (#710).
 ///
-/// One menu for the Exercises tab and for the picker a workout adds from
-/// (#827), so what one offers the other does. Answers with what is left for
+/// One menu for the Exercises tab and for every picker (#827, #840), so what
+/// one offers the others do. Answers with what is left for
 /// the caller to do; a grouping picked is stored here, and [onGrouped] hears
 /// of it.
 ///
@@ -95,9 +84,13 @@ Future<LibraryOption?> showLibraryOptions(
 }
 
 /// The ⋯ that opens [showLibraryOptions]: the Exercises tab's, and the same
-/// button in the picker a workout adds from (#827).
+/// button in every picker (#827, #840).
 class LibraryOptionsButton extends StatelessWidget {
   final VoidCallback onNewExercise;
+
+  /// The glyph's size, where a header is denser than a page's; the tap
+  /// target is then the least one (docs/a11y.md), not the default.
+  final double? iconSize;
 
   /// Opens the archive; null where it is not offered.
   final VoidCallback? onShowArchived;
@@ -112,12 +105,16 @@ class LibraryOptionsButton extends StatelessWidget {
     this.onGrouped,
     this.trailing = true,
     this.newExerciseKey,
+    this.iconSize,
   });
 
   @override
   Widget build(BuildContext context) {
     return IconButton(
       tooltip: L.of(context).exerciseOptions,
+      constraints: iconSize == null ? null : const .new(minWidth: 44, minHeight: 44),
+      padding: iconSize == null ? null : .zero,
+      iconSize: iconSize,
       // the button's own context: the menu hangs off it
       onPressed: () async {
         final picked = await showLibraryOptions(
@@ -142,33 +139,6 @@ class LibraryOptionsButton extends StatelessWidget {
           .android || .fuchsia || .linux || .windows => Icons.more_vert_rounded,
         },
       ),
-    );
-  }
-}
-
-/// How the library is grouped, from a picker with nothing else to offer
-/// (#827): the groupings' menu, on a button in the picker's own header. With
-/// the Exercises tab switched off (#608) and its options gone with it, a
-/// picker is the only list of exercises on screen, and Settings a long way to
-/// go to group it.
-class PickerGroupingButton extends StatelessWidget {
-  final double iconSize;
-
-  /// Hears of a grouping picked.
-  final VoidCallback? onPicked;
-
-  const new({super.key, this.iconSize = 20, this.onPicked});
-
-  @override
-  Widget build(BuildContext context) {
-    return IconButton(
-      tooltip: L.of(context).settingsPickerGrouping,
-      // a tap target whatever the header's density (docs/a11y.md)
-      constraints: const .new(minWidth: 44, minHeight: 44),
-      padding: .zero,
-      // the button's own context: the menu hangs off it
-      onPressed: () => showPickerGroupingMenu(context, headed: true, onPicked: onPicked),
-      icon: Icon(Icons.segment_rounded, size: iconSize),
     );
   }
 }

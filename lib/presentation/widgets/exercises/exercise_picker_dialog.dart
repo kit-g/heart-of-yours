@@ -1,6 +1,7 @@
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/widgets/chart_dimension.dart';
 import 'package:heart/presentation/widgets/exercises/exercises.dart';
+import 'package:heart/presentation/widgets/exercises/new_exercise_dialog.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
@@ -104,6 +105,11 @@ class _SingleExercisePickerState extends State<_SingleExercisePicker> {
       onExerciseSelected: (exercise, _) {
         if (exercise.id != widget.except) Navigator.of(context).pop(exercise);
       },
+      // one just made is the answer, unless it is one this question refuses:
+      // then it stays in the list, greyed, saying why
+      onCreated: (made) {
+        if (widget.refuses?.call(made) == null) Navigator.of(context).pop(made);
+      },
     );
   }
 }
@@ -117,6 +123,10 @@ class _PickerCard extends StatelessWidget {
   final String? Function(Exercise)? refuses;
   final List<Exercise> suggested;
 
+  /// Hears of an exercise made from the header's menu, once the list shows
+  /// it.
+  final void Function(Exercise)? onCreated;
+
   const new({
     required this.controller,
     required this.focus,
@@ -124,12 +134,26 @@ class _PickerCard extends StatelessWidget {
     this.highlighted,
     this.refuses,
     this.suggested = const [],
+    this.onCreated,
   });
 
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.surfaceContainerLowest;
     final exercises = Exercises.watch(context);
+
+    // A new exercise is found the way an existing one is: the search shows
+    // it (#529), and no filter the new one fails stands in the way.
+    Future<void> create() async {
+      if (await showNewExerciseDialog(context) case final Exercise made) {
+        exercises.clearFilters();
+        controller.text = made.name;
+        // the search was the way in, not something still being typed
+        focus.unfocus();
+        onCreated?.call(made);
+      }
+    }
+
     // a bare Card takes the whole screen; the picker still wants the height,
     // so only the width is bounded
     return Center(
@@ -155,13 +179,19 @@ class _PickerCard extends StatelessWidget {
                         size: 18,
                       ),
                     ),
-                    // this picker answers with an exercise and makes none, so
-                    // grouping is all its header has to offer (#827)
-                    PickerGroupingButton(
-                      key: AppKeys.pickerGroupingButton,
+                    // the Exercises tab's own ⋯ (#827, #840): what a list of
+                    // exercises offers there, it offers here
+                    LibraryOptionsButton(
+                      key: AppKeys.pickerOptions,
+                      newExerciseKey: AppKeys.pickerNewExercise,
                       iconSize: 18,
+                      onNewExercise: create,
+                      onShowArchived: switch (exercises.archived.isNotEmpty) {
+                        true => () => showArchivedExercises(context),
+                        false => null,
+                      },
                       // a search lists by match whatever the grouping
-                      onPicked: controller.clear,
+                      onGrouped: controller.clear,
                     ),
                   ],
                 ),

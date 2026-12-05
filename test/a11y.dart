@@ -115,6 +115,7 @@ enum _Screen {
   accountManagement,
   newExerciseDialog,
   addExercisesPicker,
+  archivedExercisesDialog,
   moveHistoryDialog,
   eraseDataDialog,
   importData,
@@ -1021,6 +1022,15 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     _Guideline.iosTapTarget,
     'the picker\'s Target and Category filter buttons are 36pt tall (lib/presentation/widgets/exercises/exercise_picker.dart:157, :211), as on the Exercises tab — visual-density change, out of scope; the header\'s own buttons are held to 48pt in picker_grouping_in_picker_test.dart',
   ),
+
+  // The archive a picker shows over itself
+  // (lib/presentation/widgets/exercises/archived_dialog.dart), with one
+  // exercise in it and its Unarchive (#840).
+  (_Screen.archivedExercisesDialog, _Guideline.labeledTapTarget, null),
+  (_Screen.archivedExercisesDialog, _Guideline.textContrastLight, null),
+  (_Screen.archivedExercisesDialog, _Guideline.textContrastDark, null),
+  (_Screen.archivedExercisesDialog, _Guideline.androidTapTarget, null),
+  (_Screen.archivedExercisesDialog, _Guideline.iosTapTarget, null),
 
   // The history move's confirmation (lib/presentation/routes/exercises/move.dart),
   // over a library exercise's page, with the dry run's counts in.
@@ -2092,6 +2102,17 @@ void a11y({required int shard}) {
         );
       case _Screen.exercisesGrouped || _Screen.addExercisesPicker:
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [_bench, _squat]));
+      case _Screen.archivedExercisesDialog:
+        when(db.getExercises(userId: anyNamed('userId'))).thenAnswer(
+          (_) async => (
+            null,
+            [
+              _bench,
+              _squat,
+              Exercise(name: 'My Curl', category: .dumbbell, target: .arms, isMine: true).copyWith(isArchived: true),
+            ],
+          ),
+        );
       case _Screen.moveHistoryDialog:
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [_bench, _squat]));
         when(db.getExerciseUnits(any)).thenAnswer((_) async => {});
@@ -2963,6 +2984,19 @@ void a11y({required int shard}) {
         await tester.tapByKey(WorkoutDetailKeys.addExercises);
         await tester.pumpTimes();
         expect(find.byKey(WorkoutDetailKeys.libraryOptions), findsOneWidget);
+      case _Screen.archivedExercisesDialog:
+        await Exercises.of(tester.element(find.byType(MaterialApp))).init();
+        await tester.tapByKey(AppKeys.workoutStack);
+        await tester.pumpTimes();
+        await tester.tapByKey(WorkoutDetailKeys.startNewWorkout);
+        await tester.pumpTimes();
+        await tester.tapByKey(WorkoutDetailKeys.addExercises);
+        await tester.pumpTimes();
+        await tester.tapByKey(WorkoutDetailKeys.libraryOptions);
+        await tester.pumpTimes();
+        await tester.tap(find.text('Show archived'));
+        await tester.pumpTimes();
+        expect(find.text('Archived exercises'), findsOneWidget);
       case _Screen.newExerciseDialog:
         await tester.tapByKey(AppKeys.exercisesStack);
         await tester.pumpTimes();

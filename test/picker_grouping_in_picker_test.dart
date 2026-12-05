@@ -198,7 +198,7 @@ void main() {
     await launch(tester);
     unawaited(showSingleExercisePicker(tester.element(find.byKey(AppKeys.workoutStack))));
     await tester.pumpTimes();
-    await regroup(tester, AppKeys.pickerGroupingButton, from: 'None', to: 'Category');
+    await regroup(tester, AppKeys.pickerOptions, from: 'None', to: 'Category');
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpTimes();
 
@@ -288,13 +288,13 @@ void main() {
     expect(find.text(bench.name), findsOneWidget);
     for (final button in [
       find.widgetWithIcon(IconButton, Icons.close_rounded),
-      find.byKey(AppKeys.pickerGroupingButton),
+      find.byKey(AppKeys.pickerOptions),
     ]) {
       final Size(:width, :height) = tester.getSize(button);
       expect(width >= 44 && height >= 44, isTrue, reason: '$button is ${width}x$height');
     }
 
-    await regroup(tester, AppKeys.pickerGroupingButton, from: 'None', to: 'Target');
+    await regroup(tester, AppKeys.pickerOptions, from: 'None', to: 'Target');
 
     expect(preferences(tester).pickerGrouping, PickerGrouping.target);
     expect(find.text(bench.name), findsNothing);
