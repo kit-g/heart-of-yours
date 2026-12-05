@@ -1443,6 +1443,8 @@ RouteBase _coachingRoute() {
         key: state.pageKey,
         child: CoachingFrame(
           shell: shell,
+          // the question the back button would ask, of whichever is open
+          leaving: (go) => leavingUnsavedLog(() => leavingUnsavedTemplate(go)),
           onYourTraining: context.leaveCoaching,
           onBackToWorkout: () {
             // the sheet goes over the Workout tab, as a Live Activity's tap

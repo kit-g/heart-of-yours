@@ -27,8 +27,21 @@ class _TemplateEditorState extends State<TemplateEditor> {
   final _focusNode = FocusNode();
   final _controller = TextEditingController();
 
+  /// The editors on screen, for [leavingUnsavedTemplate].
+  static final _open = <_TemplateEditorState>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _open.add(this);
+  }
+
+  /// Whether leaving loses something: what the back button asks about.
+  bool get _holdsWork => widget.drafts.editable?.isNotEmpty ?? false;
+
   @override
   void dispose() {
+    _open.remove(this);
     _focusNode.dispose();
     _controller.dispose();
 
@@ -59,11 +72,11 @@ class _TemplateEditorState extends State<TemplateEditor> {
     }
 
     return PopScope(
-      canPop: templates.editable?.isEmpty ?? true,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          _showDiscardTemplateDialog(context);
-        }
+      canPop: !_holdsWork,
+      onPopInvokedWithResult: (didPop, _) async {
+        if (didPop || !await _discards(context) || !context.mounted) return;
+        unawaited(widget.drafts.discardEditable());
+        Navigator.of(context).pop();
       },
       child: Scaffold(
         appBar: AppBar(
@@ -162,7 +175,8 @@ class _TemplateEditorState extends State<TemplateEditor> {
     );
   }
 
-  Future<void> _showDiscardTemplateDialog(BuildContext context) {
+  /// Asks whether what was written here may be lost.
+  Future<bool> _discards(BuildContext context) async {
     final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
     final L(
       :quitEditing,
@@ -173,7 +187,7 @@ class _TemplateEditorState extends State<TemplateEditor> {
       context,
     );
 
-    return showBrandedDialog(
+    final quits = await showBrandedDialog<bool>(
       context,
       title: Text(
         quitEditing,
@@ -209,14 +223,32 @@ class _TemplateEditorState extends State<TemplateEditor> {
                 ),
               ),
               onPressed: () {
-                widget.drafts.discardEditable();
-                Navigator.of(context, rootNavigator: true).pop();
-                Navigator.of(context).pop();
+                Navigator.of(context, rootNavigator: true).pop(true);
               },
             ),
           ],
         ),
       ],
     );
+    return quits ?? false;
   }
+}
+
+/// [go]es somewhere that takes a template or a session being written off the
+/// screen: at once, or after the question the back button asks when it holds
+/// something, which would be gone without a word (#812). With several open,
+/// each is asked in turn, and one kept keeps them all.
+void leavingUnsavedTemplate(VoidCallback go) {
+  final held = _TemplateEditorState._open.where((editor) => editor.mounted && editor._holdsWork).toList();
+  if (held.isEmpty) return go();
+  unawaited(_askEachAndGo(held, go));
+}
+
+Future<void> _askEachAndGo(List<_TemplateEditorState> held, VoidCallback go) async {
+  for (final editor in held) {
+    if (!editor.mounted) continue;
+    if (!await editor._discards(editor.context)) return;
+    unawaited(editor.widget.drafts.discardEditable());
+  }
+  go();
 }

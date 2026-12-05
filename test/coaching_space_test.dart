@@ -13,6 +13,7 @@ import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/program_progress.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart' show WorkoutDetail, WorkoutDetailKeys;
+import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:intl/intl.dart';
@@ -1628,6 +1629,35 @@ void main() {
       expect(find.text('Logged for Sam'), findsOneWidget);
     });
 
+    testWidgets('Your training asks before a log with something entered goes, and declined, it stays (#812)', (
+      tester,
+    ) async {
+      withCopy();
+      final editor = await logDayA(tester);
+      final l = L.of(tester.element(find.byType(WorkoutEditor)));
+
+      // untouched: nothing to ask about
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+      await tester.enterText(find.byKey(WorkoutDetailKeys.repsFor(bench.id, 1)), '7');
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(WorkoutEditor), findsOneWidget);
+      expect(find.byType(ProfilePage), findsNothing);
+      expect(editor.copy.expand((exercise) => exercise).first.reps, 7, reason: 'the log as it was');
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      await tester.tap(find.text(l.quitPage));
+      await tester.pumpTimes();
+      expect(find.byType(ProfilePage), findsOneWidget);
+    });
+
     testWidgets("the session starts at the client's targets, and its plan goes with it (heart-api#439)", (
       tester,
     ) async {
@@ -1742,8 +1772,8 @@ void main() {
       expect(find.byKey(AppKeys.coachingLogFor), findsNothing);
     });
 
-    Future<void> openCopy(WidgetTester tester) async {
-      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+    Future<void> openCopy(WidgetTester tester, {bool wide = false}) async {
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, wide: wide);
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingClientProgram);
@@ -1881,6 +1911,74 @@ void main() {
       // the editor's own question, and nothing under it gone meanwhile
       expect(find.byType(TemplateEditor), findsOneWidget);
       expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    // #812: the ways out that stay on screen over every page ask what the
+    // back button asks, and go nowhere until answered
+    testWidgets('Your training asks before a session with changes goes, and declined, it stays', (tester) async {
+      withCopy();
+      // wide: the way out is at the foot of the rail, over every page
+      await openCopy(tester, wide: true);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(TemplateEditor)));
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      expect(find.byType(ProfilePage), findsNothing);
+
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(tester.widget<TemplateEditor>(find.byType(TemplateEditor)).drafts.editable, isNotEmpty);
+      expect(find.byType(ProfilePage), findsNothing);
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      await tester.tap(find.text(l.quitPage));
+      await tester.pumpTimes();
+      expect(find.byType(ProfilePage), findsOneWidget);
+      expect(
+        ClientPrograms.of(tester.element(find.byType(ProfilePage))).editable,
+        isNull,
+        reason: 'the draft went with it',
+      );
+    });
+
+    testWidgets('the line back to a running workout asks before a session with changes goes too', (tester) async {
+      withCopy();
+      when(db.startWorkout(any, any)).thenAnswer((_) async {});
+      await openCopy(tester);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(TemplateEditor)));
+      await Workouts.of(tester.element(find.byType(TemplateEditor))).startWorkout(source: .blank, name: 'Push');
+      await tester.pumpTimes();
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingBackToWorkout);
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.byKey(AppKeys.workoutStack), findsNothing);
+    });
+
+    testWidgets('a session with nothing in it is no question', (tester) async {
+      withCopy();
+      await openCopy(tester, wide: true);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(ProfilePage), findsOneWidget);
     });
 
     testWidgets('Add a session offers a template of the coach\'s own, and its copy is what is sent', (tester) async {
