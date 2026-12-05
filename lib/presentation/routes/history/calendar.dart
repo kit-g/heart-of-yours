@@ -50,6 +50,10 @@ class HistoryCalendar extends StatefulWidget {
   final bool paged;
   final PageController? pages;
 
+  /// One column of months however wide the calendar is: beside an open pane,
+  /// where the months would otherwise be a grid (#787).
+  final bool single;
+
   /// Whether older history can still come, for the paged months, which have a
   /// page for it: what the server says ([Workouts.hasMoreHistory]), unless
   /// the page knows better.
@@ -77,6 +81,7 @@ class HistoryCalendar extends StatefulWidget {
     this.controller,
     this.paged = false,
     this.pages,
+    this.single = false,
     this.older,
     this.onLogOn,
     this.onStartWorkout,
@@ -278,7 +283,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
 
     // Measured and capped: a seven-column grid stretched across a tablet's
     // pane is all gaps, so it keeps phone proportions and centres itself.
-    return Center(
+    final column = Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: calendarWidth),
         child: Column(
@@ -325,8 +330,71 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
         ),
       ),
     );
+    if (widget.paged || widget.single) return column;
+
+    // Where the page has the width for more than one, the months are a grid
+    // (#787), each column with the weekdays over it. Read as the one column
+    // is: older above, the current month last, at the foot, where the
+    // calendar opens. A month keeps its column all the way up, so the oldest
+    // line is the short one.
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final columns = columnsFor(constraints.maxWidth, maxExtent: calendarWidth, minExtent: _monthMinWidth);
+        if (columns == 1) return column;
+        final lines = (count / columns).ceil();
+        // Capped as the one column is: where the floor holds the count under
+        // what the cap asks for (two months in a portrait tablet's 834pt),
+        // the months keep their width and the grid centres.
+        return Center(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: columns * calendarWidth),
+            child: Column(
+              children: [
+                const Padding(
+                  padding: .fromLTRB(12, 8, 12, 0),
+                  child: FamilyLegend(),
+                ),
+                Row(
+                  children: List.filled(columns, Expanded(child: weekdays)),
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    controller: widget.controller ?? _ownController,
+                    reverse: true,
+                    // clear of the active workout's button, over the current month
+                    padding: const .only(bottom: 72),
+                    itemCount: lines + 1,
+                    itemBuilder: (context, index) {
+                      if (index >= lines - 1) _loadOlder(workouts);
+                      if (index == lines) return tail();
+                      return Row(
+                        crossAxisAlignment: .start,
+                        // months back from the newest, the oldest of the line first
+                        children: List.generate(columns, (place) {
+                          final back = (index + 1) * columns - 1 - place;
+                          return Expanded(
+                            child: switch (back < count) {
+                              true => month(DateTime(newest.year, newest.month - back)),
+                              false => const SizedBox.shrink(),
+                            },
+                          );
+                        }),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 }
+
+/// The narrowest a month gets where several share a line (#787): seven days,
+/// each a tap target wide, and the month's own 4pt either side.
+const _monthMinWidth = 7 * 44.0 + 8;
 
 class _CalendarMonth extends StatelessWidget {
   final DateTime month;

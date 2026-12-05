@@ -53,6 +53,10 @@ const _imageSize = 120.0;
 /// cards' own 16pt margins either side.
 const _rowWidth = readableWidth + 32;
 
+/// The narrowest a card of the list gets where several share a line (#787):
+/// a small phone's, which every card is already drawn for.
+const _cardMinWidth = 320.0;
+
 /// The colour key, the weekday row and one six-week month: less than this,
 /// and the calendar is not worth showing beside its header.
 const _calendarMinHeight = 460.0;
@@ -215,7 +219,7 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
     // built only for the view on screen, and for the one leaving while the
     // two swap: the rows are a pass over all of history, and Workouts
     // notifies every second of an active workout
-    Widget listview(Widget Function(double height) appBar) {
+    Widget listview(Widget Function(double height) appBar, {required int columns}) {
       final oldest = byMonth.values.lastOrNull?.lastOrNull?.start;
       final items = switch (shows) {
         final bool Function(Workout) shows => _historyRows(
@@ -228,6 +232,8 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
         ),
         null => _historyRows(byMonth, skips, since: workouts.hasMoreHistory ? oldest : null),
       };
+      // what the list scrolls: a heading, or the cards that share its line
+      final lines = _historyLines(items, columns);
       return CustomScrollView(
         physics: const ClampingScrollPhysics(),
         controller: Scrolls.of(context).historyScrollController,
@@ -311,7 +317,7 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                 )
               else
                 SliverList.builder(
-                  itemCount: items.length,
+                  itemCount: lines.length,
                   itemBuilder: (context, index) {
                     // Build-position trigger: as the tail of the list comes into view,
                     // pull the next page. Deferred a frame so it never notifies during
@@ -323,19 +329,14 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                     if (!filter.isOn &&
                         workouts.hasMoreHistory &&
                         !workouts.historyPageError &&
-                        index >= items.length - 3) {
+                        index >= lines.length - 3) {
                       WidgetsBinding.instance.addPostFrameCallback(
                         (_) {
                           if (context.mounted) Workouts.of(context).loadMoreHistory();
                         },
                       );
                     }
-                    final item = items[index];
-                    // Measured and capped, every row alike (#611): a compact card's
-                    // three lines must not stretch into a bar across a wide pane,
-                    // and the rows beside it keep the same width.
-                    final row = switch (item) {
-                      String key => _MonthHeader(monthKey: key),
+                    Widget card(Object item) => switch (item) {
                       Workout workout => WorkoutItem(
                         workout: workout,
                         onStartNewWorkout: widget.onNewWorkout,
@@ -351,9 +352,12 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                       TrainingSkip skip => _SkipItem(skip: skip, onTap: widget.onTapSkip),
                       _ => const SizedBox.shrink(),
                     };
-                    // a column of its own width in the middle of a wide page:
-                    // held to the start, it left half the page empty beside it
-                    return Align(
+                    // Measured and capped, every row alike (#611): a compact card's
+                    // three lines must not stretch into a bar across a wide pane,
+                    // and the rows beside it keep the same width.
+                    // A column of its own width in the middle of a wide page:
+                    // held to the start, it left half the page empty beside it.
+                    Widget column(Widget row) => Align(
                       alignment: .topCenter,
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: _rowWidth),
@@ -362,6 +366,26 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                         child: SizedBox(width: double.infinity, child: row),
                       ),
                     );
+                    return switch ((lines[index], columns)) {
+                      (String key, 1) => column(_MonthHeader(monthKey: key)),
+                      (List<Object> line, 1) => column(card(line.single)),
+                      // where cards share a line (#787), the heading spans them
+                      (String key, _) => SizedBox(
+                        width: double.infinity,
+                        child: _MonthHeader(monthKey: key),
+                      ),
+                      // each as wide as the others, and as tall as it is: a
+                      // short card beside a long one keeps its own height
+                      (List<Object> line, _) => Row(
+                        crossAxisAlignment: .start,
+                        children: [
+                          for (final item in line) Expanded(child: card(item)),
+                          // a month's last line keeps the columns of the rest
+                          ...List.filled(columns - line.length, const Spacer()),
+                        ],
+                      ),
+                      _ => const SizedBox.shrink(),
+                    };
                   },
                 ),
               if (items.isNotEmpty)
@@ -420,6 +444,8 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                         onTapWorkout: widget.onTapWorkout,
                         selectedId: widget.selectedId,
                         paged: paged,
+                        // one column of months beside an open pane (#787)
+                        single: widget.detail != null,
                         controller: Scrolls.of(context).historyCalendarScrollController,
                         pages: Scrolls.of(context).historyMonthController,
                         // not while everything is on the device already, nor
@@ -462,10 +488,17 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
     final page = LayoutBuilder(
       builder: (_, constraints) {
         Widget appBar(double height) => bar(height, constraints.maxWidth);
+        // As many columns of cards as this page has the width for (#787),
+        // and one again beside an open pane, whatever the list is left with:
+        // the pick is being read there, and the list is what it is read from.
+        final columns = switch (widget.detail) {
+          null => columnsFor(constraints.maxWidth, maxExtent: _rowWidth, minExtent: _cardMinWidth),
+          _ => 1,
+        };
         return _ViewSwitch(
           view: view,
           builder: (view) => switch (view) {
-            .list => listview(appBar),
+            .list => listview(appBar, columns: columns),
             .calendar => calendar(appBar, paged: false),
             .month => calendar(appBar, paged: true),
           },
@@ -485,6 +518,9 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
             // nothing picked, the list has the page; a pick opens beside it
             .wide => MasterDetail(
               masterWidth: (width) => width * 2 / 5,
+              // the whole page while nothing is picked: its cards and months
+              // are a grid there (#787), not a column with the rest empty
+              maxMasterWidth: double.infinity,
               master: page,
               detail: widget.detail,
             ),

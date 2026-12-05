@@ -1315,7 +1315,11 @@ void main() {
     testCalendar('calendar is capped and fits $size', (tester) async {
       await pump(tester, _Workouts(), size: size);
       final months = find.descendant(of: find.byType(HistoryCalendar), matching: find.byType(ListView));
-      expect(tester.getSize(months).width, lessThanOrEqualTo(calendarWidth));
+      // a month is: where the page has the width for several, they share a
+      // line (#787), each under a row of weekdays of its own
+      final columns = find.descendant(of: find.byType(HistoryCalendar), matching: find.text('M')).evaluate().length;
+      expect(columns, size.width > 600 ? greaterThan(1) : 1);
+      expect(tester.getSize(months).width / columns, lessThanOrEqualTo(calendarWidth));
       expect(tester.takeException(), isNull);
     });
   }
