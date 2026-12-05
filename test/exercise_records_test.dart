@@ -118,14 +118,20 @@ void main() {
     when(state.workoutService.storeMeasurements(any)).thenAnswer((i) async {
       stored = (i.positionalArguments.single as ExerciseSet).weight!;
     });
-    Map read() {
+    // the year's best is the open workout's set; the all-time record, from
+    // another workout, is a hundred over it, so the year has a row of its own
+    // and each is told from the other
+    Map read({required bool year}) {
       return {
-        'heaviest': {'weight': stored, 'reps': 5, 'at': '2026-11-29T00:00:00.000Z', 'workoutId': 'w-open'},
-        'sessions': 1,
+        'heaviest': switch (year) {
+          true => {'weight': stored, 'reps': 5, 'at': '2026-11-29T00:00:00.000Z', 'workoutId': 'w-open'},
+          false => {'weight': stored + 100, 'reps': 5, 'at': '2024-06-01T00:00:00.000Z', 'workoutId': 'w-old'},
+        },
+        'sessions': 2,
       };
     }
 
-    when(state.exerciseService.getRecord(any, any)).thenAnswer((_) => Future.value(read()));
+    when(state.exerciseService.getRecord(any, any)).thenAnswer((_) => Future.value(read(year: false)));
     var yearAsked = 0;
     await pumpExerciseDetail(
       tester,
@@ -135,22 +141,28 @@ void main() {
       yearRecords: YearRecords(
         since: (_, _, _) {
           yearAsked++;
-          return Future.value(read());
+          return Future.value(read(year: true));
         },
         now: () => DateTime(2026, 11, 29),
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.textContaining('100'), findsWidgets);
+    final l = L.of(tester.element(find.byType(Scaffold).first));
+    expect(find.text(l.bestOfYear('2026')), findsOneWidget);
+    expect(find.textContaining('200'), findsOneWidget);
+    expect(find.textContaining('100'), findsOneWidget);
 
-    for (final weight in [105.0, 110.0]) {
+    for (final weight in [105, 110]) {
       final asked = yearAsked;
-      await state.workouts.editSet(set, weight: weight, reps: 5);
+      await state.workouts.editSet(set, weight: weight.toDouble(), reps: 5);
       await tester.pumpAndSettle();
 
       expect(yearAsked, asked + 1, reason: 'one read an edit');
-      expect(find.textContaining('${weight.toInt()}'), findsWidgets, reason: 'the tiles after $weight');
-      expect(find.textContaining('${weight.toInt() - 5}'), findsNothing, reason: 'nothing of the edit before');
+      expect(find.textContaining('${weight + 100}'), findsOneWidget, reason: 'the tile after $weight');
+      expect(find.textContaining('$weight'), findsOneWidget, reason: "the year's row after $weight");
+      for (final before in [weight - 5, weight + 95]) {
+        expect(find.textContaining('$before'), findsNothing, reason: 'nothing of the edit before');
+      }
     }
   });
 

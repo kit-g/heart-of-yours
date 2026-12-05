@@ -294,11 +294,25 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   (WorkoutExercise, ExerciseSet)? get nextIncomplete {
     return switch (_latestMarkedSet) {
       (WorkoutExercise exercise, ExerciseSet set) => switch (activeWorkout) {
-        Workout workout => _nextIncomplete(workout, exercise, set),
-        null => null,
+        // counted from a set that is in the workout, or not at all
+        Workout workout when workout.contains(exercise) && exercise.contains(set) => _nextIncomplete(
+          workout,
+          exercise,
+          set,
+        ),
+        _ => null,
       },
       null => null,
     };
+  }
+
+  /// Drops the set last ticked once it is no longer in the workout: with its
+  /// own [set], or the whole of its [exercise]. "Next" has nowhere to be
+  /// counted from then, and looking for it among the sets left threw.
+  void _forgetTicked({ExerciseSet? set, WorkoutExercise? exercise}) {
+    if (_latestMarkedSet case (final of, final ticked) when ticked == set || of == exercise) {
+      _latestMarkedSet = null;
+    }
   }
 
   /// What follows [set] of [exercise]: by its group's order in a superset
@@ -312,6 +326,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   }
 
   set _activeWorkout(Workout? value) {
+    // a tick is of the workout it was made in
+    if (value?.id != _activeWorkoutId) _latestMarkedSet = null;
     if (value case Workout workout) {
       _activeWorkoutId = workout.id;
       _workouts[workout.id] = workout;
@@ -491,6 +507,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     workout.end = null;
     _edited.clear();
     _pausedAt = null;
+    _latestMarkedSet = null;
     _workouts[workout.id] = workout;
     _activeWorkoutId = workout.id;
 
@@ -855,6 +872,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       }
     }
     _activeWorkoutId = null;
+    _latestMarkedSet = null;
     notifyListeners();
   }
 
@@ -881,8 +899,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> startExercise(Exercise exercise) async {
     if (activeWorkout case Workout workout) {
       final starter = workout.add(exercise)..note = _noteFor?.call(exercise.id);
-      notifyListeners();
-      return _localService.startExercise(workout.id, starter);
+      return _heard(_localService.startExercise(workout.id, starter));
     }
   }
 
@@ -962,12 +979,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       ExerciseSet last => last.copy()..setType = .normal,
       null => ExerciseSet(exercise.exercise),
     };
-    _forExercise(
-      exercise,
-      (each) => each.add(set),
-    );
-
-    return _localService.addSet(exercise, set);
+    _forExercise(exercise, (each) => each.add(set), notifies: false);
+    return _heard(_localService.addSet(exercise, set));
   }
 
   /// Puts [sets] before every other set of [exercise] as warm-ups (#158): the
@@ -1009,14 +1022,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   Future<void>? removeSet(WorkoutExercise exercise, ExerciseSet set) {
     if (stopwatch.isTiming(set)) stopwatch.clear();
-    // with the store before anyone hears, as [_heard] has it
-    final removed = _localService.removeSet(set);
-    _forExercise(
-      exercise,
-      (each) => each.remove(set),
-    );
-
-    return removed;
+    // out of the workout before the store is asked: a store that refuses
+    // outright must not leave a row its list has already dismissed
+    _forExercise(exercise, (each) => each.remove(set), notifies: false);
+    _forgetTicked(set: set);
+    return _heard(_localService.removeSet(set));
   }
 
   Future<void> removeExercise(WorkoutExercise exercise) async {
@@ -1025,9 +1035,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     workout?.remove(exercise);
     // a superset left with one member is no superset
     final regrouped = workout?.settle() ?? const {};
-    notifyListeners();
-
-    await _localService.removeExercise(exercise);
+    _forgetTicked(exercise: exercise);
+    await _heard(_localService.removeExercise(exercise));
     await _storePlans(regrouped);
   }
 
@@ -1037,8 +1046,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     final workout = activeWorkout;
     if (workout == null || !workout.contains(exercise) || !workout.contains(neighbour)) return;
     final changed = workout.group(exercise, neighbour);
-    notifyListeners();
-    await _storePlans(changed);
+    await _heard(_storePlans(changed));
   }
 
   /// Takes [exercise] of the active workout out of its superset (#159).
@@ -1046,8 +1054,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     final workout = activeWorkout;
     if (workout == null || !workout.contains(exercise)) return;
     final changed = workout.leave(exercise);
-    notifyListeners();
-    await _storePlans(changed);
+    await _heard(_storePlans(changed));
   }
 
   Future<void> _storePlans(Iterable<WorkoutExercise> exercises) async {
