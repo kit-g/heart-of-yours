@@ -4383,6 +4383,18 @@
     "type": "text",
     "placeholders": {}
   },
+  "stopwatchBack": "Take 10 seconds off",
+  "@stopwatchBack": {
+    "description": "Tooltip and screen-reader label of an icon button in the set stopwatch: takes ten seconds off the count, for a stopwatch left running too long (#837)",
+    "type": "text",
+    "placeholders": {}
+  },
+  "stopwatchForward": "Add 10 seconds",
+  "@stopwatchForward": {
+    "description": "Tooltip and screen-reader label of an icon button in the set stopwatch: adds ten seconds to the count, for a stopwatch started late (#837)",
+    "type": "text",
+    "placeholders": {}
+  },
   "stopwatchResume": "Resume",
   "@stopwatchResume": {
     "description": "Button in the set stopwatch while it is paused: carries on counting from where it stopped",
