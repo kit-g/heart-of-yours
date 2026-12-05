@@ -112,6 +112,29 @@ class SetStopwatch extends ChangeNotifier {
     }
   }
 
+  /// Moves the count [by] this much, back or on (#837): started late, or left
+  /// running into the rest. Never below zero. The clock is its start, so the
+  /// start is what moves; running or paused, it carries on from the new time.
+  Future<void> shift(Duration by) async {
+    if (_running case final running?) {
+      final shifted = running.start.subtract(by);
+      final latest = running.pausedAt ?? _now().toUtc();
+      _running = (
+        workoutId: running.workoutId,
+        setId: running.setId,
+        start: switch (shifted.isAfter(latest)) {
+          true => latest,
+          false => shifted,
+        },
+        pausedAt: running.pausedAt,
+      );
+      // from the new start, so the next second lands a second after the tap
+      _tick();
+      notifyListeners();
+      await _store();
+    }
+  }
+
   /// Returns the seconds for the caller to write and complete via the
   /// ordinary set path. Clearing the clock does not itself tick a set.
   int stop() {

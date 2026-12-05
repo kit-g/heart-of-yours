@@ -52,6 +52,57 @@ void main() {
     expect(restored.elapsed, 45);
   });
 
+  test('a shift moves the count either way, never below zero, and what stops is what shows (#837)', () async {
+    final clock = SetStopwatch(persistent: true, now: () => now);
+    final set = workout.first.first;
+    var heard = 0;
+    clock.addListener(() => heard++);
+    await clock.start(workout, set);
+    now = now.add(const Duration(seconds: 25));
+
+    await clock.shift(const Duration(seconds: 10));
+    expect(clock.elapsed, 35);
+    expect(clock.seconds.value, 35, reason: 'shown at once, not on the next second');
+    await clock.shift(const Duration(seconds: -10));
+    await clock.shift(const Duration(seconds: -10));
+    expect(clock.elapsed, 15);
+    expect(heard, 4, reason: 'the lock screen and the watch count from the start, and hear it moved');
+
+    // further back than there is: zero, and it counts on from there
+    await clock.shift(const Duration(seconds: -20));
+    expect(clock.elapsed, 0);
+    now = now.add(const Duration(seconds: 7));
+    expect(clock.elapsed, 7);
+
+    // paused, it moves and stays paused; never before the pause
+    await clock.pause();
+    now = now.add(const Duration(minutes: 5));
+    await clock.shift(const Duration(seconds: 10));
+    expect(clock.isPaused, isTrue);
+    expect(clock.elapsed, 17);
+    await clock.shift(const Duration(seconds: -30));
+    expect(clock.elapsed, 0);
+    await clock.shift(const Duration(seconds: 10));
+    clock.dispose();
+
+    // the moved start is the one a cold start finds
+    final restored = SetStopwatch(persistent: true, now: () => now);
+    addTearDown(restored.dispose);
+    await restored.restore(workout);
+    expect(restored.elapsed, 10);
+    await restored.resume();
+    now = now.add(const Duration(seconds: 5));
+    expect(restored.stop(), 15);
+  });
+
+  test('a shift with nothing running does nothing', () async {
+    final clock = SetStopwatch(now: () => now);
+    addTearDown(clock.dispose);
+    await clock.shift(const Duration(seconds: 10));
+    expect(clock.isRunning, isFalse);
+    expect(clock.elapsed, 0);
+  });
+
   test('a cancel writes nothing and leaves no entry behind', () async {
     final clock = SetStopwatch(persistent: true, now: () => now);
     addTearDown(clock.dispose);
