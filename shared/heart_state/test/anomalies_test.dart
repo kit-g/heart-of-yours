@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -129,11 +131,18 @@ void main() {
     ).thenAnswer((_) async => _anomaly('a1', status: 'invalid'));
 
     await anomalies.resolve(anomalies.ofSet('s1')!, .invalid);
+    expect(anomalies.discardedSets, {'s1'});
+
+    // the server has since dropped a2's flag: its list says so, read at once
+    serve([
+      [_anomaly('a1', status: 'invalid')],
+    ]);
     await anomalies.resolve(anomalies.durationOf('w1')!, .invalid);
 
     expect(anomalies.discardedSets, {'s1'});
-    expect(anomalies.discardedDurations, {'w1'});
-    expect(mirror.unsynced, {'a2'}, reason: 'the server forgot a2: nothing answered it');
+    expect(anomalies.durationOf('w1'), isNull, reason: 'the server forgot a2: it goes from here too');
+    expect(anomalies.discardedDurations, isEmpty);
+    expect(mirror.unsynced, isEmpty, reason: 'nothing is left to send again');
   });
 
   test('with the remote leg closed a decision waits, and goes up with the next pull', () async {
@@ -325,6 +334,142 @@ void main() {
       clock = clock.add(const Duration(days: 7));
       await Future.wait([anomalies.pull(), anomalies.pull()]);
       expect(reads(), 1);
+    });
+
+    test('a decision on a flag the server forgot drops it here at once, and is sent once', () async {
+      await anomalies.init();
+      // the entry was put right and last night's sweep dropped its flag
+      serve([[]]);
+      when(
+        remote.resolveAnomaly(userId: 'muffin', anomalyId: 'a1', status: AnomalyStatus.valid),
+      ).thenAnswer((_) async => null);
+      clearInteractions(remote);
+
+      clock = clock.add(const Duration(hours: 1));
+      await anomalies.resolve(anomalies.single, .valid);
+
+      expect(anomalies, isEmpty, reason: 'the dead flag is gone within the week');
+      expect(mirror.unsynced, isEmpty);
+
+      // nothing is owed any more: a return sends no decision again
+      clearInteractions(remote);
+      await anomalies.pull();
+      verifyNever(
+        remote.resolveAnomaly(
+          userId: anyNamed('userId'),
+          anomalyId: anyNamed('anomalyId'),
+          status: anyNamed('status'),
+        ),
+      );
+    });
+
+    test('the same for one that waited offline: the pull that finds it forgotten reads the list', () async {
+      await anomalies.init();
+      access.account = false;
+      await anomalies.resolve(anomalies.single, .invalid);
+      access.account = true;
+      serve([[]]);
+      when(
+        remote.resolveAnomaly(userId: 'muffin', anomalyId: 'a1', status: AnomalyStatus.invalid),
+      ).thenAnswer((_) async => null);
+      clearInteractions(remote);
+
+      clock = clock.add(const Duration(hours: 1));
+      await anomalies.pull();
+
+      expect(reads(), 1);
+      expect(anomalies, isEmpty);
+      expect(anomalies.discardedSets, isEmpty);
+    });
+
+    test('a flagged entry changed here is read for again a day on, not a week', () async {
+      await anomalies.init();
+      clearInteractions(remote);
+      clock = clock.add(const Duration(days: 1));
+
+      // the 630 kg set is put right
+      await anomalies.entryChanged('w1');
+      await anomalies.pull();
+      neverRead();
+
+      // someone opens the list an hour on, before the sweep has run: that
+      // read does not put the next one a week off
+      clock = clock.add(const Duration(hours: 1));
+      await anomalies.pull(every: Anomalies.looking);
+      expect(reads(), 1);
+      clearInteractions(remote);
+
+      // the next day's return finds the flag gone
+      serve([[]]);
+      clock = clock.add(const Duration(hours: 23));
+      await anomalies.pull();
+      expect(reads(), 1);
+      expect(anomalies, isEmpty);
+    });
+
+    test('a workout with nothing flagged changes nothing about the read', () async {
+      await anomalies.init();
+      final read = mirror.readAt['muffin'];
+
+      await anomalies.entryChanged('another');
+
+      expect(mirror.readAt['muffin'], read);
+    });
+
+    test('one decision the server fails on holds up neither the others nor the read', () async {
+      serve([
+        [_anomaly('a1'), _anomaly('a2', setId: 's2', day: 1)],
+      ]);
+      await anomalies.init();
+      access.account = false;
+      for (final each in anomalies.toList()) {
+        await anomalies.resolve(each, .invalid);
+      }
+      access.account = true;
+      final errors = <Object>[];
+      anomalies = Anomalies(
+        service: mirror,
+        remoteService: remote,
+        remote: access,
+        now: () => clock,
+        onError: (error, {stacktrace}) => errors.add(error),
+      )..userId = 'muffin';
+      when(
+        remote.resolveAnomaly(userId: 'muffin', anomalyId: 'a1', status: AnomalyStatus.invalid),
+      ).thenThrow(StateError('500'));
+      when(
+        remote.resolveAnomaly(userId: 'muffin', anomalyId: 'a2', status: AnomalyStatus.invalid),
+      ).thenAnswer((_) async => _anomaly('a2', setId: 's2', status: 'invalid', day: 1));
+      clearInteractions(remote);
+
+      clock = clock.add(const Duration(days: 8));
+      await anomalies.pull();
+
+      expect(errors, hasLength(1));
+      expect(mirror.unsynced, {'a1'});
+      expect(reads(), 1);
+    });
+
+    test('a sign-in while the last account\'s pull is under way reads for itself', () async {
+      final held = Completer<Page<Anomaly>>();
+      when(
+        remote.getAnomalies(userId: 'muffin', cursor: null, limit: anyNamed('limit')),
+      ).thenAnswer((_) => held.future);
+      when(
+        remote.getAnomalies(userId: 'biscuit', cursor: null, limit: anyNamed('limit')),
+      ).thenAnswer((_) async => Page(items: [_anomaly('b1')], hasMore: false));
+
+      final first = anomalies.pull();
+      // far enough along to be asking the server as the first account
+      await Future<void>.delayed(.zero);
+      anomalies.onSignOut();
+      anomalies.userId = 'biscuit';
+      final second = anomalies.pull();
+      held.complete(Page(items: [_anomaly('a1')], hasMore: false));
+      await Future.wait([first, second]);
+
+      expect(anomalies.single.id, 'b1');
+      expect(mirror.readAt, contains('biscuit'));
     });
 
     test('a clock set back does not hold the read off for good', () async {
