@@ -66,6 +66,8 @@ void main() {
           ChangeNotifierProvider<Messages>.value(value: messages),
           ChangeNotifierProvider<Preferences>.value(value: preferences),
           ChangeNotifierProvider<Coaching>.value(value: coaching),
+          // app-wide in the app; never read here, so it asks its service nothing
+          ChangeNotifierProvider<Roster>(create: (_) => Roster(service: _NoRoster())),
           Provider<Analytics>.value(value: Analytics(service: recorded)),
           Provider<AppConfig>.value(value: AppConfig.test()),
         ],
@@ -91,6 +93,8 @@ void main() {
           ChangeNotifierProvider<Messages>.value(value: messages),
           ChangeNotifierProvider<Preferences>.value(value: preferences),
           ChangeNotifierProvider<Coaching>.value(value: coaching),
+          // app-wide in the app; never read here, so it asks its service nothing
+          ChangeNotifierProvider<Roster>(create: (_) => Roster(service: _NoRoster())),
           ChangeNotifierProvider<Auth>.value(value: _Auth()),
           Provider<Analytics>.value(value: Analytics(service: recorded)),
           Provider<AppConfig>.value(value: AppConfig.test(allowsFeedbackFeature: true)),
@@ -685,6 +689,8 @@ void main() {
       await openMenu(tester);
       await tester.tap(find.byKey(AppKeys.threadBlock));
       await tester.pumpAndSettle();
+      // a coach lifts it here or on Me, so no place is named
+      expect(find.textContaining('until you lift the block.'), findsOneWidget);
       await tester.tap(find.byKey(AppKeys.threadBlockConfirm));
       await tester.pumpAndSettle();
 
@@ -694,6 +700,104 @@ void main() {
 
       await openMenu(tester);
       expect(find.byKey(AppKeys.threadBlock), findsNothing, reason: 'nothing left to block');
+    });
+
+    testWidgets('someone coached is told where their block is lifted: Settings holds their list (#818)', (
+      tester,
+    ) async {
+      connections.role = .student;
+      await coaching.load();
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.threadBlock));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('until you lift the block in Settings.'), findsOneWidget);
+    });
+
+    testWidgets('where Block was, Unblock lifts it without leaving the page (#818)', (tester) async {
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadUnblock), findsNothing, reason: 'nobody is blocked yet');
+      await tester.tap(find.byKey(AppKeys.threadBlock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AppKeys.threadBlockConfirm));
+      await tester.pumpAndSettle();
+      expect(find.text('You blocked Muffin.'), findsOneWidget);
+
+      // at once, while the word that it was blocked still stands
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.threadUnblock));
+      await tester.pumpAndSettle();
+
+      expect(connections.lifted, ['muffin']);
+      expect(find.text('You unblocked Muffin. You two can connect again.'), findsOneWidget);
+      expect(find.text('You blocked Muffin.'), findsNothing, reason: 'no longer true, so no longer said');
+      expect(find.byType(ThreadPage), findsOneWidget);
+      // what the block ended stays ended: lifting it restores nothing
+      expect(find.byKey(AppKeys.messageBox), findsNothing);
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadUnblock), findsNothing, reason: 'lifted once');
+
+      // a slip on Unblock is taken back where it was made
+      await tester.tap(find.byKey(AppKeys.threadBlock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AppKeys.threadBlockConfirm));
+      await tester.pumpAndSettle();
+      expect(connections.statuses, [ConnectionStatus.blocked, ConnectionStatus.blocked]);
+      expect(find.text('You blocked Muffin.'), findsOneWidget);
+      expect(find.text('You unblocked Muffin. You two can connect again.'), findsNothing);
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadUnblock), findsOneWidget);
+    });
+
+    testWidgets('Unblock picked again while the first is on its way lifts once and says so once (#818)', (
+      tester,
+    ) async {
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.threadBlock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AppKeys.threadBlockConfirm));
+      await tester.pumpAndSettle();
+      final held = connections.holdLift = Completer<void>();
+
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.threadUnblock));
+      await tester.pumpAndSettle();
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.threadUnblock));
+      await tester.pumpAndSettle();
+      held.complete();
+      await tester.pumpAndSettle();
+
+      expect(connections.lifted, ['muffin']);
+      expect(find.text('You unblocked Muffin. You two can connect again.'), findsOneWidget);
+    });
+
+    testWidgets('an Unblock the server refuses says so, and stays offered (#818)', (tester) async {
+      connections.refusesLift = true;
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.threadBlock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AppKeys.threadBlockConfirm));
+      await tester.pumpAndSettle();
+      // the word that it was blocked has its say first
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadBlock), findsNothing);
+      await tester.tap(find.byKey(AppKeys.threadUnblock));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text("Couldn't unblock Muffin."), findsOneWidget);
+      await tester.pumpAndSettle();
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadUnblock), findsOneWidget);
     });
 
     testWidgets('a report sends why, with their messages alone, and blocks when asked', (tester) async {
@@ -859,6 +963,21 @@ class _Connections implements CoachingService {
   /// What the other one goes by in Heart, when the connection says.
   String? goesBy;
   final statuses = <ConnectionStatus>[];
+
+  /// Whose blocks were lifted, and whether lifting one is refused.
+  final lifted = <String>[];
+  bool refusesLift = false;
+
+  @override
+  Future<void> liftBlock(String userId) async {
+    if (refusesLift) throw StateError('refused');
+    lifted.add(userId);
+    await holdLift?.future;
+    status = .severed;
+  }
+
+  /// Holds a lift's answer until completed.
+  Completer<void>? holdLift;
 
   Connection _muffin() {
     return Connection(
@@ -1158,6 +1277,11 @@ class _Auth with ChangeNotifier implements Auth {
   @override
   bool get isAnonymous => false;
 
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _NoRoster implements RosterService {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }

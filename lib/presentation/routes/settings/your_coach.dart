@@ -158,56 +158,6 @@ class _CoachCard extends StatelessWidget {
   }
 }
 
-/// Who the person has blocked, with the way to lift each: shown whatever the
-/// switch says, since a block made from an invitation outlives a no to it.
-class _Blocked extends StatefulWidget {
-  const new();
-
-  @override
-  State<_Blocked> createState() => _BlockedState();
-}
-
-class _BlockedState extends State<_Blocked> {
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Coaching.of(context).loadBlocks().catchError((_) {});
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    final blocks = Coaching.watch(context).blocks;
-    if (blocks.isEmpty) return const SizedBox.shrink();
-    return Padding(
-      padding: const .symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: .stretch,
-        children: [
-          Padding(
-            padding: const .only(top: 8, bottom: 4),
-            child: Text(l.yourCoachBlocked, style: textTheme.titleSmall?.copyWith(color: colorScheme.onSurfaceVariant)),
-          ),
-          for (final person in blocks)
-            ListTile(
-              contentPadding: .zero,
-              leading: Avatar(remote: person.avatar, radius: 16),
-              title: Text(person.name ?? ''),
-              trailing: QuietButton(
-                key: AppKeys.yourCoachUnblock(person.id),
-                onPressed: () => _try(context, () => Coaching.of(context).lift(person)),
-                child: Text(l.yourCoachUnblock),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 /// A change the server refused or never heard: said once, and nothing here
 /// changed, since the list follows the server's answer.
 Future<void> _try(BuildContext context, Future<void> Function() change) async {
