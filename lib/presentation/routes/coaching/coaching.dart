@@ -19,6 +19,7 @@ import 'package:heart/presentation/navigation/pushes.dart';
 import 'package:heart/presentation/routes/messages/messages.dart';
 import 'package:heart/presentation/widgets/avatar.dart';
 import 'package:heart/presentation/widgets/beta.dart';
+import 'package:heart/presentation/widgets/blocked_people.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/menu.dart';

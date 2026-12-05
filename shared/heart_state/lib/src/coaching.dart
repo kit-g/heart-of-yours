@@ -290,23 +290,7 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
   Future<void> end(Connection connection) async {
     await _service.endConnection(_idOf(connection));
     analytics?.coachingChanged(role: connection.role, action: .ended);
-    _replace(
-      Connection(
-        targetId: connection.targetId,
-        role: connection.role,
-        domain: connection.domain,
-        status: .severed,
-        createdAt: connection.createdAt,
-        connectionId: connection.connectionId,
-        acceptedAt: connection.acceptedAt,
-        shares: connection.shares,
-        name: connection.name,
-        avatar: connection.avatar,
-        namedByYou: connection.namedByYou,
-        nameSetByYou: connection.nameSetByYou,
-        fallbackName: connection.fallbackName,
-      ),
-    );
+    _replace(_as(connection, .severed));
   }
 
   /// Blocks the other person of [connection]: it ends, neither may message
@@ -438,10 +422,41 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// Lifts a block. It restores nothing: what it ended stays ended.
-  Future<void> lift(BlockedPerson person) async {
-    await _service.liftBlock(person.id);
-    _blocks.removeWhere((each) => each.id == person.id);
+  Future<void> lift(BlockedPerson person) => _lift(person.id);
+
+  /// Lifts the block this account put on the other person of [connection],
+  /// from where it was made (#818). The connection stays ended, as [lift]
+  /// leaves it: the two can connect again, and nothing comes back by itself.
+  Future<void> unblock(Connection connection) => _lift(connection.targetId);
+
+  Future<void> _lift(String userId) async {
+    await _service.liftBlock(userId);
+    _blocks.removeWhere((each) => each.id == userId);
+    // what a block ended reads as ended, not as blocked still, wherever a
+    // connection with them shows
+    for (final (index, each) in _connections.indexed) {
+      if (each.targetId == userId && each.status == .blocked) _connections[index] = _as(each, .severed);
+    }
     notifyListeners();
+  }
+
+  /// [connection] at another [status], everything else as it was.
+  static Connection _as(Connection connection, ConnectionStatus status) {
+    return Connection(
+      targetId: connection.targetId,
+      role: connection.role,
+      domain: connection.domain,
+      status: status,
+      createdAt: connection.createdAt,
+      connectionId: connection.connectionId,
+      acceptedAt: connection.acceptedAt,
+      shares: connection.shares,
+      name: connection.name,
+      avatar: connection.avatar,
+      namedByYou: connection.namedByYou,
+      nameSetByYou: connection.nameSetByYou,
+      fallbackName: connection.fallbackName,
+    );
   }
 
   /// What every connection route takes. A connection without one is an old

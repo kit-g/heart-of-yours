@@ -696,6 +696,57 @@ void main() {
       expect(find.byKey(AppKeys.threadBlock), findsNothing, reason: 'nothing left to block');
     });
 
+    testWidgets('where Block was, Unblock lifts it without leaving the page (#818)', (tester) async {
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadUnblock), findsNothing, reason: 'nobody is blocked yet');
+      await tester.tap(find.byKey(AppKeys.threadBlock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AppKeys.threadBlockConfirm));
+      await tester.pumpAndSettle();
+      // the word that it was blocked has its say first
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.threadUnblock));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(connections.lifted, ['muffin']);
+      expect(find.text('You unblocked Muffin. You two can connect again.'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byType(ThreadPage), findsOneWidget);
+      // what the block ended stays ended: lifting it restores nothing
+      expect(find.byKey(AppKeys.messageBox), findsNothing);
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadUnblock), findsNothing, reason: 'lifted once');
+    });
+
+    testWidgets('an Unblock the server refuses says so, and stays offered (#818)', (tester) async {
+      connections.refusesLift = true;
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.threadBlock));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AppKeys.threadBlockConfirm));
+      await tester.pumpAndSettle();
+      // the word that it was blocked has its say first
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadBlock), findsNothing);
+      await tester.tap(find.byKey(AppKeys.threadUnblock));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text("Couldn't unblock Muffin."), findsOneWidget);
+      await tester.pumpAndSettle();
+      await openMenu(tester);
+      expect(find.byKey(AppKeys.threadUnblock), findsOneWidget);
+    });
+
     testWidgets('a report sends why, with their messages alone, and blocks when asked', (tester) async {
       server.items = [
         _item('i1', 'Skip the warm-up', sender: 'muffin', cursor: 'c1'),
@@ -859,6 +910,17 @@ class _Connections implements CoachingService {
   /// What the other one goes by in Heart, when the connection says.
   String? goesBy;
   final statuses = <ConnectionStatus>[];
+
+  /// Whose blocks were lifted, and whether lifting one is refused.
+  final lifted = <String>[];
+  bool refusesLift = false;
+
+  @override
+  Future<void> liftBlock(String userId) async {
+    if (refusesLift) throw StateError('refused');
+    lifted.add(userId);
+    status = .severed;
+  }
 
   Connection _muffin() {
     return Connection(

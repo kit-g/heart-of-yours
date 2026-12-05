@@ -217,6 +217,34 @@ void main() {
     expect(page.right - chevron.right, 16);
   });
 
+  testWidgets('a coach never asked about a coach of their own sees who they blocked on Me, and lifts it (#818)', (
+    tester,
+  ) async {
+    account(coach: true);
+    when(api.getBlocks(cursor: anyNamed('cursor'))).thenAnswer(
+      (_) async => (
+        items: [
+          BlockedPerson.fromJson({'id': 'alex', 'name': 'Alex', 'since': '2026-11-07T21:05:35Z'}),
+        ],
+        cursor: null,
+      ),
+    );
+    when(api.liftBlock('alex')).thenAnswer((_) async {});
+    await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+    await tester.tapByKey(AppKeys.coachingMeStack);
+    await tester.pumpTimes();
+
+    expect(find.text('Blocked'), findsOneWidget);
+    expect(find.text('Alex'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoachUnblock('alex')), 200);
+    await tester.tapByKey(AppKeys.yourCoachUnblock('alex'));
+    await tester.pumpTimes();
+
+    verify(api.liftBlock('alex')).called(1);
+    expect(find.byKey(AppKeys.yourCoachUnblock('alex')), findsNothing);
+    expect(find.text('Blocked'), findsNothing, reason: 'nobody blocked, nothing shown');
+  });
+
   testWidgets('the app opens in the space it was left in', (tester) async {
     account(coach: true);
     await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});

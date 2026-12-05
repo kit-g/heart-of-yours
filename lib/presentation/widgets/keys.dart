@@ -587,6 +587,7 @@ abstract final class AppKeys {
   static const threadReport = Key('Messages.report');
   static const threadBlock = Key('Messages.block');
   static const threadBlockConfirm = Key('Messages.blockConfirm');
+  static const threadUnblock = Key('Messages.unblock');
   static const threadCleared = Key('Messages.cleared');
   static const messageAbout = Key('Messages.about');
   static const messageSubject = Key('Messages.subject');
