@@ -5275,6 +5275,8 @@
   "@watchPhoneUnreachableAndroid": {"description": "Wear OS watch line shown while the phone is out of reach: logging carries on, and what is logged reaches the phone once it is near again. Short: it is a watch screen", "type": "text", "placeholders": {}},
   "watchSendingAndroid": "Sending to your phone…",
   "@watchSendingAndroid": {"description": "Wear OS watch line once the phone is back in reach and what was logged on the watch while it was away is on its way to it. Short: it is a watch screen", "type": "text", "placeholders": {}},
+  "watchEnterOnPhone": "Enter this set on your phone",
+  "@watchEnterOnPhone": {"description": "Watch line under a set the watch cannot tick because it lacks a time or a distance, which only the phone can enter (#839). Short: it is a watch screen", "type": "text", "placeholders": {}},
   "watchFinishedAwayAndroid": "Saved on your watch. Your phone gets it when it's back.",
   "@watchFinishedAwayAndroid": {"description": "Wear OS watch screen after the user finished the workout on the watch while the phone was out of reach: the workout is safe, and the phone saves it once it is near again", "type": "text", "placeholders": {}},
   "watchAppAwayNoteAndroid": "Phone in your locker? The watch keeps logging, and your phone catches up when it's back. That can take a few seconds.",
