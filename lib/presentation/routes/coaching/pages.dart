@@ -76,6 +76,9 @@ class CoachMePage extends StatelessWidget {
               clearState(context);
             },
           ),
+          // who the coach blocked, and the way back: a coach never asked
+          // about a coach of their own has no such list in Settings (#818)
+          const BlockedPeople(),
         ],
       ),
     );

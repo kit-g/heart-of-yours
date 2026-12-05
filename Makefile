@@ -20,7 +20,7 @@ CODEGEN_PACKAGES := heart_api heart_db heart_state heart_health
 
 TEST_TARGETS := $(addprefix test-,$(PACKAGES))
 
-.PHONY: bootstrap deps hooks codegen codegen-heart_language lint format format-check test test-app \
+.PHONY: bootstrap deps hooks codegen codegen-heart_language lint format format-check test test-app warm-sqlite \
         test-scripts test-sealbox profiles reclaim wear wear-install wear-test wear-pages $(TEST_TARGETS)
 
 bootstrap: hooks deps codegen
@@ -144,6 +144,21 @@ format:
 	git ls-files -co --exclude-standard '*.dart' | xargs dart format
 
 test: $(TEST_TARGETS) test-app test-scripts test-sealbox
+
+# CI only. The sqlite3 package's build hook downloads its binary from a GitHub
+# release on the first test of a checkout, and a lost download fails the whole
+# job with no test run (#823). This fetches it ahead of the suite: a test that
+# imports nothing of ours is run until the hook has its binary, which it keeps
+# under .dart_tool/hooks_runner/shared and the workflow caches by the
+# package's version. An attempt that stalls is ended, and one that fails with
+# the binary already there is the suite's to report, not this target's.
+warm-sqlite:
+	@for attempt in 1 2 3 4; do \
+	  timeout 300 flutter test shared/heart_db/test/sqlite_binary_test.dart && exit 0; \
+	  find .dart_tool/hooks_runner/shared/sqlite3/build/download-* -type f ! -name '*.tmp' 2>/dev/null | grep -q . && exit 0; \
+	  echo "sqlite3's binary did not arrive (attempt $$attempt)"; \
+	  [ $$attempt -lt 4 ] && sleep $$((attempt * 15)); \
+	done; exit 1
 
 # With REPORTS_DIR set (CI), each suite also writes a dart-test JSON report
 # there for the Test Summary job to aggregate; locally nothing changes.

@@ -57,6 +57,7 @@ void main() {
     pause: 'Pause',
     resume: 'Resume',
     paused: 'Paused',
+    enterOnPhone: 'Enter this set on your phone',
     start: 'Start',
     cancel: 'Cancel',
   );
@@ -80,6 +81,7 @@ void main() {
           reps: 10,
           measured: null,
           done: true,
+          tickable: true,
           position: 'Warm-up',
           last: null,
           before: null,
@@ -93,6 +95,7 @@ void main() {
           reps: 5,
           measured: null,
           done: true,
+          tickable: true,
           position: 'Set 1 of 2',
           last: (line: 'Thu: 57.5 kg × 5', weight: 57.5, reps: 5),
           before: null,
@@ -106,6 +109,7 @@ void main() {
           reps: 5,
           measured: null,
           done: false,
+          tickable: true,
           position: 'Set 2 of 2',
           last: (line: 'Thu: 60 kg × 5', weight: 60, reps: 5),
           before: (line: 'Set 1: 60 kg × 6', weight: 60, reps: 6),
@@ -131,6 +135,7 @@ void main() {
           reps: 8,
           measured: null,
           done: false,
+          tickable: true,
           position: 'Set 1 of 1',
           last: (line: 'Nov 6: 7 Reps', weight: null, reps: 7),
           before: null,
@@ -157,6 +162,7 @@ void main() {
           reps: null,
           measured: '2.5 km · 12:00',
           done: true,
+          tickable: true,
           position: 'Set 1 of 2',
           last: null,
           before: null,
@@ -170,6 +176,49 @@ void main() {
           reps: null,
           measured: '',
           done: false,
+          // nothing in it, and nothing the watch can put in it (#839)
+          tickable: false,
+          position: 'Set 2 of 2',
+          last: null,
+          before: null,
+          next: 'Next: Set 1 · 40 kg',
+        ),
+      ],
+    ),
+    // a load carried: the watch words the load, the phone its distance (#838)
+    (
+      id: 'carry',
+      name: "Farmer's Walk",
+      unit: 'kg',
+      step: 2.5,
+      weighted: true,
+      counted: false,
+      timed: false,
+      rest: null,
+      sets: [
+        (
+          id: 'c1',
+          mark: '1',
+          type: null,
+          weight: 40.0,
+          reps: null,
+          measured: '30 m',
+          done: false,
+          tickable: true,
+          position: 'Set 1 of 2',
+          last: null,
+          before: null,
+          next: 'Next: Set 2 · 40 kg',
+        ),
+        (
+          id: 'c2',
+          mark: '2',
+          type: null,
+          weight: 40.0,
+          reps: null,
+          measured: '',
+          done: false,
+          tickable: false,
           position: 'Set 2 of 2',
           last: null,
           before: null,
@@ -242,6 +291,29 @@ void main() {
       pausable: true,
     );
     matches('workout_paused_done', state.toMap());
+  });
+
+  test('a set up next the phone would refuse to tick', () {
+    // a carry with no distance yet (#839): no Done for it on the watch
+    final state = WatchWorkout(
+      workout(exercise: "Farmer's Walk", next: 'Next: Set 2 · 40 kg'),
+      set: (
+        exerciseId: 'carry',
+        setId: 'c2',
+        weight: 40,
+        reps: null,
+        unit: 'kg',
+        step: 2.5,
+        last: null,
+        before: null,
+        position: 'Set 2 of 2',
+      ),
+      controls: controls,
+      activity: 'strength',
+      exercises: exercises,
+      pausable: true,
+    );
+    matches('workout_refused', state.toMap());
   });
 
   test('no workout, and switched off', () {

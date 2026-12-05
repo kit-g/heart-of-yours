@@ -23,7 +23,7 @@ RouteBase _profileRoute() {
     },
     builder: (context, _) {
       return ProfilePage(
-        onCoaching: context.goToCoaching,
+        onCoaching: context.crossToCoaching,
         onSettings: context.goToSettings,
         onAccount: context.goToAccountManagement,
         onLogIn: context.goToLogin,
@@ -1443,14 +1443,21 @@ RouteBase _coachingRoute() {
         key: state.pageKey,
         child: CoachingFrame(
           shell: shell,
+          // the question the back button would ask, of whatever is open with
+          // changes anywhere in the space
+          leaving: (go) => _leavingSpace(go, coaching: true),
           onYourTraining: context.leaveCoaching,
           onBackToWorkout: () {
             // the sheet goes over the Workout tab, as a Live Activity's tap
             // does, once the router has left the space: pushed in the same
             // frame, it would land over Coaching
             final router = GoRouter.of(context);
+            // asked about a draft first, this can run long after the tap: the
+            // workout may have been finished from the wrist meanwhile, and the
+            // sheet of no workout is an empty one
+            final running = Workouts.of(context).hasActiveWorkout;
             context.leaveCoaching(to: _workoutName);
-            WidgetsBinding.instance.addPostFrameCallback((_) => _pushActiveWorkoutOnce(router));
+            if (running) WidgetsBinding.instance.addPostFrameCallback((_) => _pushActiveWorkoutOnce(router));
           },
         ),
       );
@@ -1463,7 +1470,7 @@ RouteBase _coachingRoute() {
             name: _coachingClientsName,
             redirect: off,
             builder: (context, _) => ClientsPage(
-              onYourTraining: context.leaveCoaching,
+              onYourTraining: context.leaveCoachingAsking,
               onOpenClient: context.pushCoachingClient,
               onOpenWorkout: context.pushCoachingClientWorkout,
               onOpenProgram: context.pushCoachingClientProgram,
@@ -1593,7 +1600,7 @@ RouteBase _coachingRoute() {
             name: _coachingMessagesName,
             redirect: off,
             builder: (context, _) => CoachMessagesPage(
-              onYourTraining: context.leaveCoaching,
+              onYourTraining: context.leaveCoachingAsking,
               onOpen: context.pushCoachingThread,
               onOpenWorkout: (connectionId, workoutId) =>
                   context.pushCoachingClientWorkout(connectionId, workoutId, fromThread: true),
@@ -1626,7 +1633,7 @@ RouteBase _coachingRoute() {
             name: _coachingMeName,
             redirect: off,
             builder: (context, _) => CoachMePage(
-              onYourTraining: context.leaveCoaching,
+              onYourTraining: context.leaveCoachingAsking,
               onSettings: () => context.goNamed('$_coachingPrefix$_settingsName'),
             ),
             // Settings without leaving the space (#685)
@@ -1647,13 +1654,36 @@ RouteBase _coachingRoute() {
 RouteBase _coachingProgramsRoute(GoRouterRedirect off) {
   final navigatorKey = GlobalKey<NavigatorState>();
 
+  // the editors of this tab: the ones whose page one of these two navigators
+  // holds, the pane's on a wide window and the tab's own on a narrow one
+  bool inPane(BuildContext editor) {
+    var found = false;
+    editor.visitAncestorElements((element) {
+      found = element.widget is CoachProgramsPage || element.widget.key == navigatorKey;
+      return !found;
+    });
+    return found;
+  }
+
   CoachProgramsPage list(BuildContext context, {String? selectedId, Widget? detail}) {
     return CoachProgramsPage(
       selectedId: selectedId,
       detail: detail,
-      onYourTraining: context.leaveCoaching,
-      onOpen: context.goToCoachingProgram,
-      onNew: context.goToNewCoachingProgram,
+      onYourTraining: context.leaveCoachingAsking,
+      // either puts something else in the pane, where a session may be being
+      // written beside this list (#812)
+      onOpen: (programId) => leavingUnsavedTemplate(
+        within: inPane,
+        () {
+          if (context.mounted) context.goToCoachingProgram(programId);
+        },
+      ),
+      onNew: () => leavingUnsavedTemplate(
+        within: inPane,
+        () {
+          if (context.mounted) context.goToNewCoachingProgram();
+        },
+      ),
     );
   }
 

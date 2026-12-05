@@ -83,6 +83,11 @@ jobs:
       - name: Dependencies
         run: make deps
 
+      # sealbox builds no sqlite3: Rust, and `dart test` from inside the package
+      - name: The sqlite3 binary
+        if: matrix.package != 'sealbox'
+        uses: ./.github/actions/sqlite-binary
+
       - name: "Run tests"
         run: make test-${{ matrix.package }} REPORTS_DIR="$GITHUB_WORKSPACE/test-reports"
 
@@ -125,6 +130,9 @@ jobs:
 
       - name: Dependencies
         run: make deps
+
+      - name: The sqlite3 binary
+        uses: ./.github/actions/sqlite-binary
 
       - name: Run app tests
         run: make test-app SHARD=${{ matrix.shard }}/${{ strategy.job-total }} REPORTS_DIR="$GITHUB_WORKSPACE/test-reports"

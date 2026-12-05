@@ -17,11 +17,18 @@ class CoachingFrame extends StatefulWidget {
   /// Back to the user's own space, with their running workout open.
   final VoidCallback onBackToWorkout;
 
+  /// Takes one of the two ways out above when the user taps it: at once, or
+  /// after asking about a client's log or a session being written, which
+  /// leaving would lose (#812). Declined, it never goes. The space going
+  /// because coaching was switched off asks nothing.
+  final void Function(VoidCallback go) leaving;
+
   const new({
     super.key,
     required this.shell,
     required this.onYourTraining,
     required this.onBackToWorkout,
+    required this.leaving,
   });
 
   @override
@@ -45,7 +52,7 @@ class _CoachingFrameState extends State<CoachingFrame> {
 
   @override
   Widget build(BuildContext context) {
-    final CoachingFrame(:shell, :onYourTraining, :onBackToWorkout) = widget;
+    final CoachingFrame(:shell, :onYourTraining, :onBackToWorkout, :leaving) = widget;
     // switched off, or an account that may no longer coach, from inside the
     // space: it goes, as if it had never been built
     if (!coachingSpaceOn(context, listen: true)) {
@@ -81,12 +88,12 @@ class _CoachingFrameState extends State<CoachingFrame> {
         key: AppKeys.coachingYourTraining,
         icon: Icons.fitness_center_rounded,
         label: l.coachingYourTraining,
-        onPressed: onYourTraining,
+        onPressed: () => leaving(onYourTraining),
       ),
       banner: Selector<Workouts, bool>(
         selector: (_, workouts) => workouts.hasActiveWorkout,
         builder: (_, running, _) => switch (running) {
-          true => _WorkoutRunning(onBack: onBackToWorkout),
+          true => _WorkoutRunning(onBack: () => leaving(onBackToWorkout)),
           false => const SizedBox.shrink(),
         },
       ),

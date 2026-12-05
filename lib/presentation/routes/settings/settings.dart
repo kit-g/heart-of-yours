@@ -30,6 +30,7 @@ import 'package:heart/presentation/routes/messages/messages.dart' show coachLabe
 import 'package:heart/presentation/widgets/person_name.dart';
 import 'package:heart/presentation/widgets/avatar.dart';
 import 'package:heart/presentation/widgets/beta.dart';
+import 'package:heart/presentation/widgets/blocked_people.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/compare_codes.dart';
