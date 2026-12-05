@@ -213,4 +213,10 @@ const _migrations = <int, List<String>>{
   37: [
     createSkipSnapshots,
   ],
+  38: [
+    addTemplatePendingBase,
+    addTemplateAssignedBy,
+    addTemplateSource,
+    addTemplateSyncEnabled,
+  ],
 };
