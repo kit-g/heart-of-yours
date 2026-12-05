@@ -432,7 +432,15 @@ abstract final class AppKeys {
   /// found nothing (#529).
   static const pickerCreateExercise = Key('ExercisePicker.createExercise');
   static const settingsPickerGrouping = Key('Settings.pickerGrouping');
-  static const pickerGroupingButton = Key('ExercisePicker.grouping');
+
+  /// The ⋯ in the header of a picker that answers with one exercise: a new
+  /// exercise, the groupings, the archive (#827, #840).
+  static const pickerOptions = Key('ExercisePicker.options');
+  static const pickerNewExercise = Key('ExercisePicker.newExercise');
+  static const newExerciseFailure = Key('NewExercise.failure');
+
+  /// Takes one exercise out of the archive, in the archive a picker shows.
+  static Key unarchiveExercise(String id) => Key('ArchivedExercises.unarchive.$id');
 
   /// The Coaching space (#566): the way in (on Profile's app bar, or at the
   /// foot of the rail), the way back out, its tabs, and the line that leads

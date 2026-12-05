@@ -1,9 +1,9 @@
 // A picker shown over a page groups the library from its own header (#827).
 // The picker a workout adds from carries the Exercises tab's own ⋯ (a new
-// exercise, the groupings); the one that answers with a single exercise has
-// only the groupings to offer, on a button of their own. With the Exercises
-// tab switched off (#608) these are the only places on screen that group.
-// One choice, wherever it is made.
+// exercise, the groupings, the archive when it holds anything), and so does
+// the one that answers with a single exercise (#840). With the Exercises tab
+// switched off (#608) these are the only places on screen that group. One
+// choice, wherever it is made.
 //
 // Drives the real app, as new_exercise_from_picker_test.dart does.
 import 'dart:async';
@@ -141,7 +141,16 @@ void main() {
     });
   }
 
-  testWidgets('the workout picker\'s ⋯ is the Exercises tab\'s: the same lines, less the archive', (tester) async {
+  testWidgets('the workout picker\'s ⋯ is the Exercises tab\'s: the same lines, the archive among them', (
+    tester,
+  ) async {
+    final archived = Exercise(
+      name: 'My Curl',
+      category: .dumbbell,
+      target: .arms,
+      isMine: true,
+    ).copyWith(isArchived: true);
+    when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [bench, squat, archived]));
     await launch(tester);
     List<String> lines() => [
       for (final text in tester.widgetList<Text>(
@@ -155,7 +164,7 @@ void main() {
     await tester.tap(find.byTooltip('Exercise options'));
     await tester.pumpTimes();
     final tab = lines();
-    expect(tab, containsAll(['New exercise', 'Group exercises', 'Movement']));
+    expect(tab, containsAll(['New exercise', 'Show archived', 'Group exercises', 'Movement']));
     await tester.tapAt(const Offset(4, 400));
     await tester.pumpTimes();
 
@@ -198,7 +207,7 @@ void main() {
     await launch(tester);
     unawaited(showSingleExercisePicker(tester.element(find.byKey(AppKeys.workoutStack))));
     await tester.pumpTimes();
-    await regroup(tester, AppKeys.pickerGroupingButton, from: 'None', to: 'Category');
+    await regroup(tester, AppKeys.pickerOptions, from: 'None', to: 'Category');
     await tester.tap(find.byTooltip('Close'));
     await tester.pumpTimes();
 
@@ -288,13 +297,13 @@ void main() {
     expect(find.text(bench.name), findsOneWidget);
     for (final button in [
       find.widgetWithIcon(IconButton, Icons.close_rounded),
-      find.byKey(AppKeys.pickerGroupingButton),
+      find.byKey(AppKeys.pickerOptions),
     ]) {
       final Size(:width, :height) = tester.getSize(button);
       expect(width >= 44 && height >= 44, isTrue, reason: '$button is ${width}x$height');
     }
 
-    await regroup(tester, AppKeys.pickerGroupingButton, from: 'None', to: 'Target');
+    await regroup(tester, AppKeys.pickerOptions, from: 'None', to: 'Target');
 
     expect(preferences(tester).pickerGrouping, PickerGrouping.target);
     expect(find.text(bench.name), findsNothing);
