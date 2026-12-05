@@ -77,6 +77,48 @@ void main() {
     });
   });
 
+  // An exercise's note had no place in the mirror: a template read back from
+  // it had lost them, and a change to one could not be told from no change.
+  group("an exercise's note", () {
+    Template noted(String? note) {
+      return Template.fromJson({
+        'id': 't1',
+        'name': 'Push',
+        'order': 0,
+        'exercises': [
+          {
+            'id': 't1-0',
+            'exercise': {'id': 'ex-bench', 'name': 'Bench Press', 'category': 'Barbell', 'target': 'Chest'},
+            'note': ?note,
+            'rest': 90,
+            'sets': [
+              {'id': 't1-0-0', 'reps': 5, 'weight': 60.0},
+            ],
+          },
+        ],
+      });
+    }
+
+    test('is read back with the template', () async {
+      await local.storeTemplates([noted('Elbows in')], userId: userId);
+
+      final [read] = (await local.getTemplates(userId)).toList();
+
+      expect(read.single.note, 'Elbows in');
+      expect(read.single.rest, 90);
+    });
+
+    test('follows an edit on the device, and goes when it is cleared', () async {
+      await local.storeTemplates([noted('Elbows in')], userId: userId);
+
+      await local.updateTemplate(noted('Elbows out'));
+      expect((await local.getTemplates(userId)).single.single.note, 'Elbows out');
+
+      await local.updateTemplate(noted(null));
+      expect((await local.getTemplates(userId)).single.single.note, isNull);
+    });
+  });
+
   group('a change the server has not had', () {
     test('no template owes anything until one is marked', () async {
       await local.storeTemplates([template()], userId: userId);

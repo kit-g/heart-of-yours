@@ -34,7 +34,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
               'template_id': template.id,
               'exercise_id': exercise.exercise.id,
               'description': jsonEncode(desc),
-              'plan': _Workouts._encodePlan(exercise),
+              'plan': _Workouts._encodePlan(exercise, noted: true),
             },
           );
         }
@@ -100,10 +100,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
   /// between. The mark outlives every store of the row, until
   /// [clearTemplatePending].
   Future<void> markTemplatePending(String templateId, Template base) {
-    return _db.rawUpdate(
-      'UPDATE $_templates SET pending_base = coalesce(pending_base, ?) WHERE id = ?',
-      [jsonEncode(base.toMap()), templateId],
-    );
+    return _db.rawUpdate(sql.markTemplatePending, [jsonEncode(base.toMap()), templateId]);
   }
 
   /// The templates of [userId] that owe the server a change, each with the
@@ -210,7 +207,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
                 'template_id': template.id,
                 'exercise_id': exercise.exercise.id,
                 'description': jsonEncode(desc),
-                'plan': _Workouts._encodePlan(exercise),
+                'plan': _Workouts._encodePlan(exercise, noted: true),
               },
             );
           }

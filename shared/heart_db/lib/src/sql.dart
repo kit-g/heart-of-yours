@@ -447,6 +447,15 @@ LEFT JOIN template_folders AS folder ON folder.id = _templates.folder_id
 ;
 """;
 
+/// Marks a template as owing the server a change, from the copy the change
+/// started from; one already marked keeps the copy it has (#448).
+const markTemplatePending = '''
+UPDATE templates
+SET pending_base = coalesce(pending_base, ?)
+WHERE id = ?
+;
+''';
+
 const getTemplateFolders = '''
 SELECT
     template_folders.*,
