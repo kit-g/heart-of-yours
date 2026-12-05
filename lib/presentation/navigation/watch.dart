@@ -252,22 +252,23 @@ class _WatchPresenterState extends State<WatchPresenter> {
   }
 
   /// Whether a tick sent from the watch would land on [set] (#839): with the
-  /// weight and the count the watch sends along, the set holds all its
-  /// category asks for. What is left is time and distance, the phone's.
+  /// weight and the count the watch sends along, and what its target fills
+  /// in as a tick on the phone's row does (#173), the set holds all its
+  /// category asks for. What can be left is a time or a distance nobody
+  /// planned, the phone's to enter.
   bool _tickable(WorkoutExercise exercise, ExerciseSet set) {
+    if (set.isCompleted) return true;
     final (weighted, counted) = _measures(exercise);
-    final probe = set.copy()
+    final target = set.target;
+    // the same set with those filled in: asked what it lacks, not copied about
+    final probe = set.copy(sameId: true)
       ..setMeasurements(
-        weight: switch (weighted) {
-          true => 0,
-          false => null,
-        },
-        reps: switch (counted) {
-          true => 0,
-          false => null,
-        },
+        weight: weighted ? 0 : null,
+        reps: counted ? 0 : null,
+        duration: set.duration ?? target?[.duration]?.min.toInt(),
+        distance: set.distance ?? target?[.distance]?.min.toDouble(),
       );
-    return set.isCompleted || probe.canBeCompleted;
+    return probe.canBeCompleted;
   }
 
   /// The whole workout, for the watch's second page: every set, done or not.
@@ -553,7 +554,9 @@ class _WatchPresenterState extends State<WatchPresenter> {
 
   /// The watch's lines that name the phone: an iPhone beside an Apple Watch,
   /// a phone beside a Wear OS watch.
-  ({String idle, String off, String unreachable, String sending, String finishedAway}) _phone(L l) {
+  ({String idle, String off, String unreachable, String sending, String finishedAway, String enterOnPhone}) _phone(
+    L l,
+  ) {
     return switch (Theme.of(context).platform) {
       .android => (
         idle: l.watchAppIdleAndroid,
@@ -561,6 +564,7 @@ class _WatchPresenterState extends State<WatchPresenter> {
         unreachable: l.watchPhoneUnreachableAndroid,
         sending: l.watchSendingAndroid,
         finishedAway: l.watchFinishedAwayAndroid,
+        enterOnPhone: l.watchEnterOnPhoneAndroid,
       ),
       _ => (
         idle: l.watchAppIdle,
@@ -568,6 +572,7 @@ class _WatchPresenterState extends State<WatchPresenter> {
         unreachable: l.watchPhoneUnreachable,
         sending: l.watchSending,
         finishedAway: l.watchFinishedAway,
+        enterOnPhone: l.watchEnterOnPhone,
       ),
     };
   }
@@ -602,7 +607,7 @@ class _WatchPresenterState extends State<WatchPresenter> {
       pause: l.watchPause,
       resume: l.watchResume,
       paused: l.workoutPaused,
-      enterOnPhone: l.watchEnterOnPhone,
+      enterOnPhone: phone.enterOnPhone,
     );
   }
 

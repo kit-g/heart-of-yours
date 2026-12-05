@@ -293,6 +293,29 @@ void main() {
     matches('workout_paused_done', state.toMap());
   });
 
+  test('a set up next the phone would refuse to tick', () {
+    // a carry with no distance yet (#839): no Done for it on the watch
+    final state = WatchWorkout(
+      workout(exercise: "Farmer's Walk", next: 'Next: Set 2 · 40 kg'),
+      set: (
+        exerciseId: 'carry',
+        setId: 'c2',
+        weight: 40,
+        reps: null,
+        unit: 'kg',
+        step: 2.5,
+        last: null,
+        before: null,
+        position: 'Set 2 of 2',
+      ),
+      controls: controls,
+      activity: 'strength',
+      exercises: exercises,
+      pausable: true,
+    );
+    matches('workout_refused', state.toMap());
+  });
+
   test('no workout, and switched off', () {
     matches('idle', const WatchMessage.idle('Start a workout on your phone').toMap());
     matches('off', const WatchMessage.off('Turned off in Heart on your phone').toMap());

@@ -592,6 +592,79 @@ void main() {
       expect(workout.single.last.isCompleted, isFalse);
     });
 
+    testWidgets('a planned hold ticks from the watch as it does on the phone: as planned (#839)', (tester) async {
+      final plank = Exercise.fromJson({
+        'id': 'id-plank',
+        'name': 'Plank',
+        'category': 'Duration',
+        'target': 'Core',
+        'archived': false,
+      });
+      preferences.setFeature(.watchApp, on: true);
+      workout = Workout.fromExercises([
+        WorkoutExercise(starter: ExerciseSet(plank)..target = SetTarget({.duration: TargetRange.exactly(60)}))
+          ..add(ExerciseSet(plank)),
+      ], name: 'Core');
+      when(local.getActiveWorkout('u1')).thenAnswer((_) async => workout);
+      await pump(tester);
+      await workouts.init();
+      await tester.pumpAndSettle();
+
+      final sent = link.sent.last as WatchWorkout;
+      // the target is the set, at a tick; with no plan there is nothing to take
+      expect(sent.exercises.single.sets.map((set) => set.tickable), [true, false]);
+
+      link.command(WatchComplete(workout.id, setId: sent.exercises.single.sets.first.id));
+      await tester.pumpAndSettle();
+      final planned = workout.single.first;
+      expect((planned.isCompleted, planned.duration), (true, 60));
+    });
+
+    testWidgets("the Next line says a carry's distance after its load (#838)", (tester) async {
+      final carry = Exercise.fromJson({
+        'id': 'id-carry',
+        'name': "Farmer's Walk",
+        'category': 'Weighted Distance',
+        'target': 'Cardio',
+        'archived': false,
+      });
+      preferences.setFeature(.watchApp, on: true);
+      workout = Workout.fromExercises([
+        WorkoutExercise(starter: ExerciseSet(carry, weight: 40, distance: 0.03))..add(ExerciseSet(carry, weight: 40)),
+      ], name: 'Carries');
+      when(local.getActiveWorkout('u1')).thenAnswer((_) async => workout);
+      await pump(tester);
+      await workouts.init();
+      await tester.pumpAndSettle();
+
+      final sent = link.sent.last as WatchWorkout;
+      final [filled, empty] = sent.exercises.single.sets;
+      expect(sent.workout.next, contains('40 kg · ${filled.measured}'));
+      // with no distance yet, the load alone
+      expect(empty.next, endsWith('40 kg'));
+    });
+
+    testWidgets('the line that sends a set to the phone names the phone beside the watch', (tester) async {
+      preferences.setFeature(.watchApp, on: true);
+      final plank = Exercise.fromJson({
+        'id': 'id-plank',
+        'name': 'Plank',
+        'category': 'Duration',
+        'target': 'Core',
+        'archived': false,
+      });
+      workout = Workout.fromExercises([WorkoutExercise(starter: ExerciseSet(plank))], name: 'Core');
+      when(local.getActiveWorkout('u1')).thenAnswer((_) async => workout);
+      await pump(tester);
+      await workouts.init();
+      await tester.pumpAndSettle();
+      expect((link.sent.last as WatchWorkout).controls?.enterOnPhone, 'Enter this set on your iPhone');
+
+      await pump(tester, platform: .android);
+      await tester.pumpAndSettle();
+      expect((link.sent.last as WatchWorkout).controls?.enterOnPhone, 'Enter this set on your phone');
+    });
+
     testWidgets('a set of weight or reps has no such line: the watch words its own values (#825)', (tester) async {
       await running(tester);
       final sent = link.sent.last as WatchWorkout;

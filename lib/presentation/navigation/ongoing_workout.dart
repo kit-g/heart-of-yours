@@ -316,15 +316,23 @@ String? setValuesLine(BuildContext context, ExerciseSet set) {
 /// reads after the weight of a carry or a hold, which it words itself (#838).
 /// Null with neither filled in.
 String? setMeasureLine(BuildContext context, ExerciseSet set) {
-  final formats = RecordFormats(
-    l: L.of(context),
+  return _measure(_formatsOf(context, set, L.of(context)), set, time: (seconds) => seconds.toDuration());
+}
+
+RecordFormats _formatsOf(BuildContext context, ExerciseSet set, L l) {
+  return RecordFormats(
+    l: l,
     prefs: Preferences.of(context),
     unit: Exercises.of(context).unitFor(set.exercise.id),
     category: set.exercise.category,
   );
+}
+
+/// [set]'s distance and time, either or both; null with neither.
+String? _measure(RecordFormats formats, ExerciseSet set, {String Function(int seconds)? time}) {
   final measures = [
     if (set.distance case double distance when distance > 0) formats.distance(distance),
-    if (set.duration case int seconds when seconds > 0) seconds.toDuration(),
+    if (set.duration case int seconds when seconds > 0) (time ?? formats.time)(seconds),
   ];
   return switch (measures) {
     [] => null,
@@ -335,12 +343,7 @@ String? setMeasureLine(BuildContext context, ExerciseSet set) {
 /// What the next set holds, in the units its exercise is shown in; null
 /// when nothing is filled in yet.
 String? _describe(BuildContext context, ExerciseSet set, L l, {String Function(int seconds)? time}) {
-  final formats = RecordFormats(
-    l: l,
-    prefs: Preferences.of(context),
-    unit: Exercises.of(context).unitFor(set.exercise.id),
-    category: set.exercise.category,
-  );
+  final formats = _formatsOf(context, set, l);
   final weight = switch (set.weight) {
     double weight when weight > 0 => formats.weight(weight),
     _ => null,
@@ -349,22 +352,14 @@ String? _describe(BuildContext context, ExerciseSet set, L l, {String Function(i
     int reps when reps > 0 => reps,
     _ => null,
   };
-  final distance = switch (set.distance) {
-    double distance when distance > 0 => formats.distance(distance),
-    _ => null,
-  };
-  final duration = switch (set.duration) {
-    int seconds when seconds > 0 => (time ?? formats.time)(seconds),
-    _ => null,
-  };
+  final measure = _measure(formats, set, time: time);
 
-  return switch ((weight, reps, distance, duration)) {
-    (String weight, int reps, _, _) => l.weightedSetRepresentation(weight, reps),
-    (String weight, null, _, _) => weight,
-    (null, int reps, _, _) => '× $reps',
-    (null, null, String distance, String duration) => '$distance · $duration',
-    (null, null, String distance, null) => distance,
-    (null, null, null, String duration) => duration,
-    _ => null,
+  return switch ((weight, reps, measure)) {
+    (String weight, int reps, _) => l.weightedSetRepresentation(weight, reps),
+    // a carry or a hold: the load, then how far or how long (#838)
+    (String weight, null, String measure) => '$weight · $measure',
+    (String weight, null, null) => weight,
+    (null, int reps, _) => '× $reps',
+    (null, null, final measure) => measure,
   };
 }
