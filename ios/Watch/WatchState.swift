@@ -445,25 +445,43 @@ private extension WatchState.Workout {
     /// in the same exercise, else the first open set of a later one, else the
     /// first open set anywhere. Nothing open: every set is ticked.
     mutating func moveOn(after ticked: (Int, Int)) {
-        let exercises = exercises
-        func open(_ e: Int, from r: Int = 0) -> (Int, Int)? {
-            let sets = exercises[e].sets
-            guard r < sets.count else { return nil }
-            return sets[r...].firstIndex(where: { !$0.done }).map { (e, $0) }
-        }
-        let (e, r) = ticked
-        let upcoming = open(e, from: r + 1)
-            ?? (e + 1 ..< exercises.count).lazy.compactMap { open($0) }.first
-            ?? exercises.indices.lazy.compactMap { open($0) }.first
-
-        guard let (ne, nr) = upcoming else {
+        guard let upcoming = open(after: ticked, where: { _, _ in true }) else {
             set = nil
-            exercise = exercises[e].name
+            exercise = exercises[ticked.0].name
             next = controls?.allDone ?? ""
             return
         }
-        let target = exercises[ne]
-        let row = target.sets[nr]
+        bringUp(upcoming)
+    }
+
+    /// Whether the watch has a way to log the set at ([e], [r]): a tick the
+    /// phone takes, or a stopwatch whose time is the value (#839).
+    func loggable(_ e: Int, _ r: Int) -> Bool {
+        exercises[e].sets[r].tickable || exercises[e].timed
+    }
+
+    /// The first open set after [place] that [takes], in the phone's order.
+    func open(after place: (Int, Int), where takes: (Int, Int) -> Bool) -> (Int, Int)? {
+        func open(_ e: Int, from r: Int = 0) -> (Int, Int)? {
+            let sets = exercises[e].sets
+            guard r < sets.count else { return nil }
+            return sets.indices[r...].first { !sets[$0].done && takes(e, $0) }.map { (e, $0) }
+        }
+        let (e, r) = place
+        if let found = open(e, from: r + 1) { return found }
+        for later in exercises.indices where later > e {
+            if let found = open(later) { return found }
+        }
+        for any in exercises.indices {
+            if let found = open(any) { return found }
+        }
+        return nil
+    }
+
+    /// Makes the set at [place] the one up next.
+    mutating func bringUp(_ place: (Int, Int)) {
+        let target = exercises[place.0]
+        let row = target.sets[place.1]
         exercise = target.name
         next = row.next
         set = .init(
@@ -477,5 +495,23 @@ private extension WatchState.Workout {
             before: row.before,
             position: row.position
         )
+    }
+}
+
+extension WatchState.Workout {
+    /// The workout with the set up next stepped past, when it is one this
+    /// watch cannot log (#839): no tick the phone would take, and no
+    /// stopwatch. With the phone in reach that set is said to be the phone's
+    /// to enter. Out of reach nothing could be entered, and a page with no
+    /// Done would hold every set after it: the watch carries on at the next
+    /// set it can log, in the phone's order. With none left to log, the page
+    /// stays where it is.
+    func pastUnloggable() -> WatchState.Workout {
+        guard let place = set.flatMap({ locate($0.setId) }), !loggable(place.0, place.1),
+              let upcoming = open(after: place, where: loggable)
+        else { return self }
+        var moved = self
+        moved.bringUp(upcoming)
+        return moved
     }
 }

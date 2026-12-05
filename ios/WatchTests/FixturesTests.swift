@@ -64,6 +64,34 @@ final class FixturesTests: XCTestCase {
         XCTAssertEqual(workout.clock, workout.startedAt.addingTimeInterval(30))
     }
 
+    /// A carry with no distance yet up next (#839): no Done the phone would
+    /// refuse, no load with nothing to send it, and where the set is entered.
+    func testASetUpNextThePhoneWouldRefuseOffersNoDone() throws {
+        let workout = try workout("workout_refused.json")
+        let set = try XCTUnwrap(workout.set)
+        XCTAssertEqual(set.setId, "c2")
+        let exercise = try XCTUnwrap(workout.exercises.first { $0.id == set.exerciseId })
+        let row = try XCTUnwrap(exercise.sets.first { $0.id == set.setId })
+        let line = try XCTUnwrap(workout.controls?.enterOnPhone)
+        XCTAssertFalse(row.tickable)
+        XCTAssertEqual(line, "Enter this set on your phone")
+        // the page of the set up next, and the editor: no button, the line
+        XCTAssertFalse(SetOffer.logs(tickable: row.tickable, timed: exercise.timed))
+        XCTAssertTrue(SetOffer.entersOnPhone(tickable: row.tickable, timed: exercise.timed, line: line))
+        // out of reach nothing is entered on the phone: no line, and the watch
+        // carries on at the next set it can log, here one skipped earlier
+        XCTAssertFalse(SetOffer.entersOnPhone(tickable: row.tickable, timed: exercise.timed, reachable: false, line: line))
+        let past = workout.pastUnloggable()
+        XCTAssertEqual(past.set?.setId, "b3")
+        XCTAssertEqual(past.exercise, "Bench Press (Barbell)")
+        XCTAssertEqual(past.set?.weight, 62.5)
+        // a stopwatch's time is the value: timed, it starts from here, and no line
+        XCTAssertTrue(SetOffer.logs(tickable: false, timed: true))
+        XCTAssertFalse(SetOffer.entersOnPhone(tickable: false, timed: true, line: line))
+        // a phone from before the line says nothing
+        XCTAssertFalse(SetOffer.entersOnPhone(tickable: false, timed: false, line: ""))
+    }
+
     func testAPausedWorkoutWithEverySetTickedHasNothingUpNext() throws {
         let workout = try workout("workout_paused_done.json")
         XCTAssertNil(workout.set)
