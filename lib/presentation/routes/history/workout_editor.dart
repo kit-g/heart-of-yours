@@ -399,31 +399,31 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
         color: colorScheme.error,
       ),
       actions: [
-        Column(
-          spacing: 8,
-          children: [
-            PrimaryButton.wide(
-              backgroundColor: colorScheme.surfaceContainerHighest,
-              child: Center(
-                child: Text(stayHere),
-              ),
-              onPressed: () {
-                Navigator.of(context, rootNavigator: true).pop();
-              },
-            ),
-            PrimaryButton.wide(
-              backgroundColor: colorScheme.errorContainer,
-              child: Center(
-                child: Text(
-                  quitPage,
-                  style: textTheme.bodyMedium?.copyWith(color: colorScheme.onErrorContainer),
+        // the dialog's own context: the log that asked may be gone by the
+        // time it is answered
+        Builder(
+          builder: (asked) => Column(
+            spacing: 8,
+            children: [
+              PrimaryButton.wide(
+                backgroundColor: colorScheme.surfaceContainerHighest,
+                child: Center(
+                  child: Text(stayHere),
                 ),
+                onPressed: () => Navigator.of(asked).pop(false),
               ),
-              onPressed: () {
-                Navigator.of(context, rootNavigator: true).pop(true);
-              },
-            ),
-          ],
+              PrimaryButton.wide(
+                backgroundColor: colorScheme.errorContainer,
+                child: Center(
+                  child: Text(
+                    quitPage,
+                    style: textTheme.bodyMedium?.copyWith(color: colorScheme.onErrorContainer),
+                  ),
+                ),
+                onPressed: () => Navigator.of(asked).pop(true),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -789,12 +789,27 @@ class _RecordsOf extends StatelessWidget {
 /// [go]es somewhere that puts something else where a log may be being filled
 /// in: at once, or after asking when one was changed, which would be gone
 /// without a word. The one guard for every such way.
-void leavingUnsavedLog(VoidCallback go) {
-  final changed = _WorkoutEditorState._logs.where((log) => log.mounted && log._notifier.hasChanged).firstOrNull;
+///
+/// [within] narrows it to the logs that are going; [reveal] brings one into
+/// view before it is asked about (see `leavingUnsavedTemplate`).
+void leavingUnsavedLog(
+  VoidCallback go, {
+  bool Function(BuildContext log)? within,
+  Future<void> Function(BuildContext log)? reveal,
+}) {
+  final changed = _WorkoutEditorState._logs
+      .where((log) => log.mounted && log._notifier.hasChanged && (within?.call(log.context) ?? true))
+      .firstOrNull;
   if (changed == null) return go();
-  unawaited(_askAndGo(changed, go));
+  unawaited(_askAndGo(changed, go, reveal));
 }
 
-Future<void> _askAndGo(_WorkoutEditorState log, VoidCallback go) async {
+Future<void> _askAndGo(
+  _WorkoutEditorState log,
+  VoidCallback go,
+  Future<void> Function(BuildContext log)? reveal,
+) async {
+  await reveal?.call(log.context);
+  if (!log.mounted) return go();
   if (await log._discards(log.context)) go();
 }

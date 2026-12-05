@@ -30,18 +30,43 @@ class _TemplateEditorState extends State<TemplateEditor> {
   /// The editors on screen, for [leavingUnsavedTemplate].
   static final _open = <_TemplateEditorState>{};
 
+  /// The template as it was opened, to tell a change from a look: one opened
+  /// and left as it was loses nothing (#812). Null for a new one, which had
+  /// nothing in it.
+  String? _opened;
+
   @override
   void initState() {
     super.initState();
     _open.add(this);
+    widget.drafts.addListener(_see);
+    _see();
   }
 
-  /// Whether leaving loses something: what the back button asks about.
-  bool get _holdsWork => widget.drafts.editable?.isNotEmpty ?? false;
+  /// An existing template's first sight is what it was opened as, empty or
+  /// not: its keeper may hand it over a moment after the page is up.
+  void _see() {
+    if (widget.isNewTemplate) return;
+    _opened ??= _written;
+  }
+
+  String? get _written => switch (widget.drafts.editable) {
+    final Template editable => jsonEncode(editable.toMap()),
+    null => null,
+  };
+
+  /// Whether leaving loses something: what the back button asks about. Read
+  /// when asked, since a value typed into a set tells nobody here.
+  bool get _holdsWork => switch (widget.drafts.editable) {
+    null => false,
+    final Template editable when widget.isNewTemplate => editable.isNotEmpty,
+    _ => _written != _opened,
+  };
 
   @override
   void dispose() {
     _open.remove(this);
+    widget.drafts.removeListener(_see);
     _focusNode.dispose();
     _controller.dispose();
 
@@ -72,9 +97,13 @@ class _TemplateEditorState extends State<TemplateEditor> {
     }
 
     return PopScope(
-      canPop: !_holdsWork,
+      // a look is let go without the question, though not by itself: the
+      // draft it leaves is dropped on the way out
+      canPop: templates.editable?.isEmpty ?? true,
       onPopInvokedWithResult: (didPop, _) async {
-        if (didPop || !await _discards(context) || !context.mounted) return;
+        if (didPop) return;
+        if (_holdsWork && !await _discards(context)) return;
+        if (!context.mounted) return;
         unawaited(widget.drafts.discardEditable());
         Navigator.of(context).pop();
       },
@@ -191,42 +220,42 @@ class _TemplateEditorState extends State<TemplateEditor> {
       context,
       title: Text(
         quitEditing,
-        textAlign: TextAlign.center,
+        textAlign: .center,
       ),
       content: Text(
         changesWillBeLost,
-        textAlign: TextAlign.center,
+        textAlign: .center,
       ),
       icon: Icon(
         Icons.error_outline_rounded,
         color: colorScheme.error,
       ),
       actions: [
-        Column(
-          spacing: 8,
-          children: [
-            PrimaryButton.wide(
-              backgroundColor: colorScheme.surfaceContainerHighest,
-              child: Center(
-                child: Text(stayHere),
-              ),
-              onPressed: () {
-                Navigator.of(context, rootNavigator: true).pop();
-              },
-            ),
-            PrimaryButton.wide(
-              backgroundColor: colorScheme.errorContainer,
-              child: Center(
-                child: Text(
-                  quitPage,
-                  style: textTheme.bodyMedium?.copyWith(color: colorScheme.onErrorContainer),
+        // the dialog's own context: the editor that asked may be gone by the
+        // time it is answered
+        Builder(
+          builder: (asked) => Column(
+            spacing: 8,
+            children: [
+              PrimaryButton.wide(
+                backgroundColor: colorScheme.surfaceContainerHighest,
+                child: Center(
+                  child: Text(stayHere),
                 ),
+                onPressed: () => Navigator.of(asked).pop(false),
               ),
-              onPressed: () {
-                Navigator.of(context, rootNavigator: true).pop(true);
-              },
-            ),
-          ],
+              PrimaryButton.wide(
+                backgroundColor: colorScheme.errorContainer,
+                child: Center(
+                  child: Text(
+                    quitPage,
+                    style: textTheme.bodyMedium?.copyWith(color: colorScheme.onErrorContainer),
+                  ),
+                ),
+                onPressed: () => Navigator.of(asked).pop(true),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -235,20 +264,39 @@ class _TemplateEditorState extends State<TemplateEditor> {
 }
 
 /// [go]es somewhere that takes a template or a session being written off the
-/// screen: at once, or after the question the back button asks when it holds
-/// something, which would be gone without a word (#812). With several open,
-/// each is asked in turn, and one kept keeps them all.
-void leavingUnsavedTemplate(VoidCallback go) {
-  final held = _TemplateEditorState._open.where((editor) => editor.mounted && editor._holdsWork).toList();
+/// screen: at once, or after the question the back button asks of one that
+/// was changed, which would be gone without a word (#812).
+///
+/// With several open, each is asked in turn, and nothing is dropped until
+/// every one was let go: one kept keeps them all. [within] narrows it to the
+/// editors that are going (a space's, a pane's); [reveal] brings one into
+/// view before it is asked about, so the question is over its own page.
+void leavingUnsavedTemplate(
+  VoidCallback go, {
+  bool Function(BuildContext editor)? within,
+  Future<void> Function(BuildContext editor)? reveal,
+}) {
+  final held = [
+    for (final editor in _TemplateEditorState._open)
+      if (editor.mounted && editor._holdsWork && (within?.call(editor.context) ?? true)) editor,
+  ];
   if (held.isEmpty) return go();
-  unawaited(_askEachAndGo(held, go));
+  unawaited(_askEachAndGo(held, go, reveal));
 }
 
-Future<void> _askEachAndGo(List<_TemplateEditorState> held, VoidCallback go) async {
+Future<void> _askEachAndGo(
+  List<_TemplateEditorState> held,
+  VoidCallback go,
+  Future<void> Function(BuildContext editor)? reveal,
+) async {
   for (final editor in held) {
     if (!editor.mounted) continue;
+    await reveal?.call(editor.context);
+    if (!editor.mounted) continue;
     if (!await editor._discards(editor.context)) return;
-    unawaited(editor.widget.drafts.discardEditable());
+  }
+  for (final editor in held) {
+    if (editor.mounted) unawaited(editor.widget.drafts.discardEditable());
   }
   go();
 }

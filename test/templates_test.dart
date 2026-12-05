@@ -525,6 +525,7 @@ void main() {
       await tester.tap(find.text('Edit'));
       await tester.pumpAndSettle();
 
+      await tester.enterTextAndWait(find.byType(AppBarTextField), 'Push Day 2');
       final editorContext = tester.element(find.byType(TemplateEditor));
       Navigator.maybePop(editorContext);
       await tester.pumpAndSettle();
@@ -544,6 +545,26 @@ void main() {
       expect(find.byType(TemplateEditor), findsNothing);
       // an already-saved template being edited is discarded, not deleted —
       // only a never-saved draft costs a delete call
+      verifyNever(db.deleteTemplate(any));
+    });
+
+    testWidgets('backing out of a template only looked at asks nothing, and drops the draft (#812)', (tester) async {
+      when(db.getTemplates(userId)).thenAnswer((_) async => [template(id: 't1', order: 0, name: 'Push Day')]);
+
+      await openWorkoutTab(tester);
+      final card = find.ancestor(of: find.text('Push Day'), matching: find.byType(Card)).first;
+      await tester.tap(find.descendant(of: card, matching: find.byIcon(Icons.more_horiz)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpAndSettle();
+
+      final drafts = tester.widget<TemplateEditor>(find.byType(TemplateEditor)).drafts;
+      Navigator.maybePop(tester.element(find.byType(TemplateEditor)));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Quit editing?'), findsNothing);
+      expect(find.byType(TemplateEditor), findsNothing);
+      expect(drafts.editable, isNull);
       verifyNever(db.deleteTemplate(any));
     });
 
