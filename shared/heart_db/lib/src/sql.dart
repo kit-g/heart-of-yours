@@ -614,7 +614,8 @@ SELECT
     sets.duration,
     sets.distance,
     workouts.id AS workout_id,
-    workouts.start AS start
+    workouts.start AS start,
+    sets.set_type IS 'drop' AS is_drop
 FROM sets
 INNER JOIN workout_exercises we ON sets.exercise_id = we.id
 INNER JOIN workouts ON we.workout_id = workouts.id

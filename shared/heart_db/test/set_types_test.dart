@@ -409,6 +409,13 @@ void main() {
       expect(records['sessions'], 1);
     });
 
+    test('nor a best of the year (#550)', () async {
+      final year = (await local.getRecordSince(user, benchPress, DateTime.utc(2026)))!;
+      expect((year['bestVolume'] as Map)['value'], 800);
+      expect((year['heaviest'] as Map)['weight'], 100);
+      expect(year['totalVolume'], 100 * 8 + 80 * 6 + 70 * 20 + 100 * 6);
+    });
+
     test('and no drop is a best on the charts, while every drop is volume', () async {
       final top = await local.getWeightHistory(user, benchPress);
       expect(top.single.$1, 100);
