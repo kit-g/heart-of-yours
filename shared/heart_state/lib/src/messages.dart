@@ -309,6 +309,13 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
   /// on a push nor marked read.
   final _following = <String, int>{};
 
+  /// The time each thread read before a message written here, not yet taken
+  /// by the server, moved it up.
+  final _before = <String, DateTime?>{};
+
+  /// Threads whose last read found the server no longer knew their cursor.
+  final _stale = <String>{};
+
   /// Whether older messages wait on the server, by thread, once known: kept
   /// when a screen closes, so a thread opened again offers them still.
   final _older = <String, bool>{};
@@ -546,6 +553,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       lastAt: emptied ? null : lastAt ?? thread.lastAt,
       clearedAt: clearedAt ?? thread.clearedAt,
       clearedBy: clearedBy ?? thread.clearedBy,
+      otherNamedByYou: thread.otherNamedByYou,
     );
   }
 
@@ -693,6 +701,19 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       if (userId != _userId) return;
       if (arrived.isNotEmpty) await _storeRead(userId, threadId, arrived);
       await _show(threadId, status: .loaded);
+      // the server forgot the place this device read from, as it does once
+      // the conversation was deleted: the inbox says when, and what went
+      if (_stale.remove(threadId)) {
+        await load();
+        if (userId != _userId) return;
+      }
+      // what the other person wrote meanwhile is on a screen showing the
+      // thread: read, so the next inbox read doesn't count it
+      final theirs = arrived.any((each) => each.item.senderId != userId && !known.containsKey(each.item.id));
+      if (theirs && _following.containsKey(threadId)) {
+        await markRead(threadId);
+        if (userId != _userId) return;
+      }
       // a key may wait in the queue with no push to say so: what it opens
       // shows once it is taken. One not there either is asked for, from the
       // device that made it, which may not write again for a while
@@ -774,6 +795,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       return await _service.getThreadItems(threadId, since: since, limit: _page);
     } on ServerRefusal catch (refusal) {
       if (refusal.code != 'stale_cursor') rethrow;
+      _stale.add(threadId);
       final page = await _service.getThreadItems(threadId, limit: _page);
       return (items: page.items.reversed.toList(), cursor: null);
     }
@@ -854,10 +876,10 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     if (userId != _userId) return;
     // the thread holds a message again, before the server says so
     if (lookup(threadId) case final Thread thread) {
-      final written = _copy(thread, lastAt: at);
-      await _local.storeThread(userId, written);
-      _setThreads([for (final each in _threads) each.id == threadId ? written : each]);
-      notifyListeners();
+      // what it read before the first message still waiting, to go back to
+      // should the server take none of them
+      _before.putIfAbsent(threadId, () => thread.lastAt);
+      await _timed(userId, threadId, at);
     }
     _drafts.remove(threadId);
     await _show(threadId);
@@ -879,6 +901,8 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
         if (each.pending) each,
     ];
     if (waiting.isEmpty) return;
+    // when the server took the last of them, by its own clock
+    DateTime? taken;
     try {
       // the key first: a message nobody can open is no message
       if (thread.otherId case final String otherId) {
@@ -895,6 +919,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
           subjectId: item.subjectId,
         );
         if (userId != _userId) return;
+        taken = sent.createdAt;
         await _writes(threadId, () async {
           final held = (await _local.getThreadItems(userId, threadId)).where((each) => each.item.id == item.id);
           // a read placed it while it travelled: that place and cursor stand
@@ -906,6 +931,11 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       switch (refusal) {
         case ServerRefusal(code: 'thread_closed'):
           _view(threadId, closed: true);
+          // nothing went: the thread reads the time it had before the
+          // writing, not that of a message nobody got
+          if (taken == null && _before.containsKey(threadId)) {
+            await _timed(userId, threadId, _before.remove(threadId));
+          }
         case ServerRefusal(:final isThrottle) when isThrottle:
           _retries[threadId]?.cancel();
           _retries[threadId] = Timer(
@@ -925,9 +955,30 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       onError?.call(error, stacktrace: stacktrace);
     }
     if (userId != _userId) return;
+    // the thread moved up the inbox as [send] wrote on the device. Once the
+    // server has a message its time is the server's: an inbox read while it
+    // waited put the older time back, and this device's clock may be off.
+    // The rest of the server's view comes with the next inbox read (#817)
+    if (taken != null) {
+      _before.remove(threadId);
+      await _timed(userId, threadId, taken);
+    }
     await _show(threadId);
-    // what went out places itself, and moves its thread up the inbox
-    await Future.wait([pull(threadId), load()]);
+    // what went out places itself
+    await pull(threadId);
+  }
+
+  /// [threadId] reads [at] as the time of its last message, here and in what
+  /// this device keeps, and takes its place in the inbox by it. Null for one
+  /// that holds no message.
+  Future<void> _timed(String userId, String threadId, DateTime? at) async {
+    final thread = lookup(threadId);
+    if (thread == null || thread.lastAt == at) return;
+    final timed = _copy(thread, lastAt: at, emptied: at == null);
+    await _local.storeThread(userId, timed);
+    if (userId != _userId) return;
+    _setThreads([for (final each in _threads) each.id == threadId ? timed : each]);
+    notifyListeners();
   }
 
   /// Marks [threadId] read to the newest this device holds.
@@ -1129,6 +1180,8 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     _threads.clear();
     _views.clear();
     _following.clear();
+    _before.clear();
+    _stale.clear();
     _older.clear();
     _forgotten.clear();
     _drafts.clear();

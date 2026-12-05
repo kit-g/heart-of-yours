@@ -225,4 +225,20 @@ void main() {
     expect(await local.getAnomalies(userId), isEmpty);
     expect(await local.getAnomalies('someone-else'), hasLength(1));
   });
+
+  test('when the list was last read is kept by account, and goes with the account (#820)', () async {
+    final at = DateTime.utc(2026, 12, 1, 9);
+    expect(await local.anomaliesReadAt(userId), isNull);
+
+    await local.storeAnomaliesReadAt(userId, at);
+    await local.storeAnomaliesReadAt('someone-else', at.add(const Duration(days: 1)));
+    await local.storeAnomaliesReadAt(userId, at.add(const Duration(hours: 1)));
+
+    expect(await local.anomaliesReadAt(userId), at.add(const Duration(hours: 1)));
+
+    await local.eraseUser(userId);
+
+    expect(await local.anomaliesReadAt(userId), isNull);
+    expect(await local.anomaliesReadAt('someone-else'), at.add(const Duration(days: 1)));
+  });
 }

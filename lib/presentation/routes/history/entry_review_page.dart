@@ -68,7 +68,8 @@ class _EntryReviewOffer extends StatelessWidget {
 /// Every suspicious entry the server found (#428), newest first: those still
 /// to look at, then those decided. Each opens the same decision its mark on
 /// the workout does, and the workout itself, where the entry can be changed.
-/// Looked at, the list is read again: flags arrive late.
+/// Looked at, the list is read again when its last read is a day old (#820):
+/// on opening, and on each return to the app while it is on screen.
 class EntryReviewPage extends StatefulWidget {
   final ValueChanged<String> onOpenWorkout;
 
@@ -83,11 +84,25 @@ class EntryReviewPage extends StatefulWidget {
 }
 
 class _EntryReviewPageState extends State<EntryReviewPage> {
+  late final AppLifecycleListener _lifecycle;
+
   @override
   void initState() {
     super.initState();
-    Anomalies.of(context).pull();
+    _look();
+    // left open across days, as on a tablet's second pane: the app's own
+    // read on a return asks only for a week-old one
+    _lifecycle = AppLifecycleListener(onResume: _look);
   }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  /// The person looking at the list: read more readily than on its own.
+  void _look() => Anomalies.of(context).pull(every: Anomalies.looking);
 
   @override
   Widget build(BuildContext context) {

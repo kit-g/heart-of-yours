@@ -1,0 +1,39 @@
+name: "sqlite3 binary"
+description: >
+  The sqlite3 package's build hook downloads its binary from a GitHub release
+  on a checkout's first test or build, and a lost download fails the job before
+  anything runs (#823). This keeps the binary by the package's version, so a
+  bump fetches the new one by itself, and for the test jobs fetches it with
+  retries when the cache has none. Run it after `make deps`.
+inputs:
+  for:
+    description: "What the binary is built into: each target downloads its own, so each keeps its own"
+    default: "tests"
+  warm:
+    description: "Fetch the binary with retries when it is not there (the test jobs; a build fetches its own)"
+    default: "true"
+runs:
+  using: composite
+  steps:
+    - name: Read sqlite3 version
+      id: version
+      shell: bash
+      run: |
+        version=$(awk '/^  sqlite3:/{found=1} found && /version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)
+        test -n "$version" || { echo "pubspec.lock names no sqlite3 version"; exit 1; }
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+
+    # The Flutter version is in the key because the hook runner's directory is
+    # Flutter's to name: a release that moves it must not be answered from here.
+    - name: Restore the sqlite3 binary
+      uses: actions/cache@v6
+      with:
+        path: .dart_tool/hooks_runner/shared/sqlite3/build/download-*
+        key: sqlite3-${{ inputs.for }}-${{ runner.os }}-${{ runner.arch }}-${{ steps.version.outputs.version }}-${{ hashFiles('.flutter-version') }}
+
+    # On what is on disk, not on the cache's word: a hit that restored nothing
+    # the hook reads would otherwise skip the fetch for good.
+    - name: Fetch the sqlite3 binary
+      if: inputs.warm == 'true' && hashFiles('.dart_tool/hooks_runner/shared/sqlite3/build/download-*/*') == ''
+      shell: bash
+      run: make warm-sqlite

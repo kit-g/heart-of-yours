@@ -30,11 +30,30 @@ class _Store implements LocalAnomalyService {
   Future<void> storeAnomalies(Iterable<Anomaly> anomalies, String userId) async {}
 
   @override
+  Future<DateTime?> anomaliesReadAt(String userId) async => null;
+
+  @override
+  Future<void> storeAnomaliesReadAt(String userId, DateTime at) async {}
+
+  @override
   Future<void> storeAnomaly(Anomaly anomaly, String userId) async => rows[anomaly.id] = anomaly;
 
   @override
   Future<void> resolveAnomaly(String anomalyId, AnomalyStatus status, {required DateTime at}) async {
     rows[anomalyId] = Anomaly.fromJson({...rows[anomalyId]!.toMap(), 'status': status.value});
+  }
+}
+
+/// Records how readily each pull asked for the server's list.
+class _Asked extends Anomalies {
+  final asked = <Duration>[];
+
+  new({required super.service, required super.remoteService, super.remote});
+
+  @override
+  Future<void> pull({Duration every = Anomalies.relaxed}) {
+    asked.add(every);
+    return super.pull(every: every);
   }
 }
 
@@ -205,6 +224,34 @@ void main() {
     await tester.tap(find.byKey(AppKeys.anomalyDecision('open')));
     await tester.pumpAndSettle();
     expect(opened, 'w1');
+  });
+
+  testWidgets('left open, the list asks again on each return to the app, as someone looking (#820)', (tester) async {
+    await setUpWith([_anomaly('a1')]);
+    final asked = _Asked(
+      service: _Store([_anomaly('a1')]),
+      remoteService: MockApi(),
+      remote: RemoteAccess(allowed: false),
+    )..userId = 'muffin';
+    anomalies = asked;
+    await pump(tester, EntryReviewPage(onOpenWorkout: (_) {}));
+    await tester.pumpAndSettle();
+    expect(asked.asked, [Anomalies.looking]);
+
+    // the tablet's second pane, a day on
+    for (final state in <AppLifecycleState>[.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(asked.asked, [Anomalies.looking, Anomalies.looking]);
+
+    // off screen, it asks for nothing
+    await pump(tester, const SizedBox.shrink());
+    for (final state in <AppLifecycleState>[.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pumpAndSettle();
+    expect(asked.asked, hasLength(2));
   });
 
   testWidgets('on a tablet the list keeps a measure rather than the pane\'s width', (tester) async {

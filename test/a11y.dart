@@ -1518,6 +1518,19 @@ void a11y({required int shard}) {
     // the developer API's tokens (#271): one live, one revoked, and a mint
     // that hands back a secret
     when(api.listApiTokens()).thenAnswer((_) async => [_liveToken, _pastToken]);
+    // and one app let in through OAuth, with its disconnect (#448)
+    when(api.listConnectedApps()).thenAnswer(
+      (_) async => [
+        ConnectedApp(
+          id: 'grant-1',
+          clientId: 'https://assistant.example/metadata.json',
+          name: 'Assistant',
+          scopes: const ['read', 'write:templates'],
+          resource: 'https://api.example.com/mcp',
+          connectedAt: DateTime.utc(2026, 10, 18),
+        ),
+      ],
+    );
     when(
       api.createApiToken(name: anyNamed('name'), expiry: anyNamed('expiry'), purpose: anyNamed('purpose')),
     ).thenAnswer(
@@ -1671,6 +1684,17 @@ void a11y({required int shard}) {
     }
     if (coaching.containsKey(screen)) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-coachPeople': 'on'});
+      // Me with someone blocked: the list and its Unblock are swept (#818)
+      if (screen == _Screen.coachingMe) {
+        when(api.getBlocks(cursor: anyNamed('cursor'))).thenAnswer(
+          (_) async => (
+            items: [
+              BlockedPerson.fromJson({'id': 'alex', 'name': 'Alex', 'since': '2026-11-07T21:05:35Z'}),
+            ],
+            cursor: null,
+          ),
+        );
+      }
       when(api.registerAccount(any)).thenAnswer((invocation) async {
         final user = invocation.positionalArguments.single as User;
         return User(

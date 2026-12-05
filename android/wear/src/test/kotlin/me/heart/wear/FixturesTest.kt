@@ -26,7 +26,15 @@ class FixturesTest {
         assertEquals(PhoneState.Workout.Earlier("Set 1: 60 kg × 6", 60.0, 6), workout.set?.before)
         assertEquals(PhoneState.Workout.Earlier("Nov 6: 7 Reps", reps = 7), workout.exercises[1].sets.first().last)
         assertNull(workout.exercises[1].sets.first().before)
-        assertEquals(listOf("bench", "pullup", "elliptical"), workout.exercises.map { it.id })
+        assertEquals(listOf("bench", "pullup", "elliptical", "carry"), workout.exercises.map { it.id })
+        // a load carried reads its distance after the load (#838)
+        val carry = workout.exercises[3]
+        assertEquals(listOf("40 kg · 30 m", "40 kg"), carry.sets.map { rowValues(it, carry, "Reps") })
+        // and the phone says which ticks it would refuse (#839)
+        assertEquals(listOf(true, false), workout.exercises[2].sets.map { it.tickable })
+        assertEquals(listOf(true, false), carry.sets.map { it.tickable })
+        assertEquals("a phone that does not say takes the tick", true, workout.exercises[0].sets.all { it.tickable })
+        assertEquals("Enter this set on your phone", workout.controls?.enterOnPhone)
         // time and distance come worded (#825), empty with nothing in them
         assertEquals(listOf("2.5 km · 12:00", ""), workout.exercises[2].sets.map { it.measured })
         assertNull("a set of weight or reps has no such line", workout.exercises[0].sets[0].measured)
@@ -37,6 +45,20 @@ class FixturesTest {
         assertEquals("Reps", workout.controls?.reps)
         assertEquals(1, workout.pauses.size)
         assertEquals(workout.startedAt + 30_000, workout.clock)
+    }
+
+    @Test
+    fun `a set up next the phone would refuse is known as one, and stepped past out of reach`() {
+        val workout = PhoneState.from(JSONObject(fixture("workout_refused.json"))) as PhoneState.Workout
+        assertEquals("c2", workout.set?.setId)
+        val (exercise, row) = workout.exercises.firstNotNullOf { exercise -> exercise.sets.firstOrNull { it.id == "c2" }?.let { exercise to it } }
+        assertEquals(false, row.tickable)
+        assertEquals(false, exercise.timed)
+        // the next set the watch can log, in the phone's order: none after it, so one skipped earlier
+        val past = workout.pastUnloggable()
+        assertEquals("b3", past.set?.setId)
+        assertEquals("Bench Press (Barbell)", past.exercise)
+        assertEquals(62.5, past.set?.weight)
     }
 
     @Test
