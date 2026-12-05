@@ -34,6 +34,12 @@ class HistoryChart extends StatefulWidget {
   /// finer, so no label repeats (#824). Zero leaves the axis to the data.
   final double yPrecision;
 
+  /// How many figures [getLeftLabel] keeps where it shortens a number
+  /// (25.3K is three). The precision then grows with the values, so labels
+  /// that round harder as the numbers get larger still never repeat. Null
+  /// where the labels keep a fixed number of decimals.
+  final int? ySignificantDigits;
+
   /// When set, the line, fill and tooltip all use this single hue — the
   /// meaningful per-family color. When null, falls back to the legacy 3-stop
   /// gradient (the `gradientColor*` args).
@@ -80,6 +86,7 @@ class HistoryChart extends StatefulWidget {
     this.getTooltip,
     this.yStepCandidates,
     this.yPrecision = 0,
+    this.ySignificantDigits,
     this.color,
     this.showDots = true,
     this.barWidth = 4,
@@ -154,11 +161,17 @@ class _HistoryChartState extends State<HistoryChart> {
         final tooltipsOnBar = lineBarsData[0];
 
         final marks = widget.thresholds.map((each) => each.value);
+        final lowest = [series.lowerBoundaryY, ...marks].reduce(min);
+        final highest = [series.upperBoundaryY, ...marks].reduce(max);
         final yAxis = niceYAxis(
-          [series.lowerBoundaryY, ...marks].reduce(min),
-          [series.upperBoundaryY, ...marks].reduce(max),
+          lowest,
+          highest,
           stepCandidates: widget.yStepCandidates,
-          precision: widget.yPrecision,
+          precision: labelPrecision(
+            widget.yPrecision,
+            significantDigits: widget.ySignificantDigits,
+            largest: max(lowest.abs(), highest.abs()),
+          ),
         );
 
         return LayoutBuilder(
@@ -223,7 +236,7 @@ class _HistoryChartState extends State<HistoryChart> {
                       return lineBarsSpot.map(
                         (spot) {
                           return LineTooltipItem(
-                            widget.getTooltip?.call(spot.x, spot.y) ?? spot.y.toString(),
+                            widget.getTooltip?.call(spot.x, spot.y) ?? axisNumber(spot.y),
                             TextStyle(color: _readableOn(accent ?? Colors.pink, scheme), fontWeight: FontWeight.bold),
                           );
                         },
@@ -255,6 +268,9 @@ class _HistoryChartState extends State<HistoryChart> {
                     },
                   ).toList(),
                 ),
+                // on the labels: left to itself the grid picks its own spacing,
+                // and lines fall between the numbers beside them (#841)
+                gridData: FlGridData(horizontalInterval: yAxis.interval),
                 minY: yAxis.min,
                 maxY: yAxis.max,
                 titlesData: FlTitlesData(

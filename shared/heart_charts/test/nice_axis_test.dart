@@ -370,4 +370,70 @@ void main() {
       }
     });
   });
+
+  // #841: labels that shorten a number to a few figures (25.3K) show less as
+  // the number grows, so the precision has to grow with it.
+  group('labelPrecision', () {
+    String figures(double value) => double.parse(value.toStringAsPrecision(3)).toString();
+
+    test('is the fixed precision where no figures are named', () {
+      expect(labelPrecision(.1, largest: 25300), .1);
+      expect(labelPrecision(0, largest: 25300), 0);
+    });
+
+    test('is what the figures leave at that size, and never finer than the fixed one', () {
+      expect(labelPrecision(0, significantDigits: 3, largest: 25300), 100);
+      expect(labelPrecision(0, significantDigits: 3, largest: 9999), 10);
+      expect(labelPrecision(0, significantDigits: 3, largest: 10000), 100);
+      expect(labelPrecision(0, significantDigits: 3, largest: 999), 1);
+      expect(labelPrecision(0, significantDigits: 3, largest: 12.5), closeTo(.1, 1e-12));
+      expect(labelPrecision(1, significantDigits: 3, largest: 12.5), 1);
+    });
+
+    test('nothing to measure against leaves the fixed precision', () {
+      expect(labelPrecision(.1, significantDigits: 3, largest: 0), .1);
+      expect(labelPrecision(.1, significantDigits: 3, largest: double.infinity), .1);
+    });
+
+    test('an axis built on it never repeats a three-figure label, at any size', () {
+      final random = Random(841);
+      for (var i = 0; i < 4000; i++) {
+        final lo = pow(10, random.nextDouble() * 8 - 1).toDouble();
+        final range = switch (random.nextInt(3)) {
+          0 => lo * pow(10, -random.nextDouble() * 9).toDouble(),
+          1 => lo * random.nextDouble() * .05,
+          _ => pow(10, random.nextDouble() * 8 - 2).toDouble(),
+        };
+        final hi = lo + range;
+        final axis = niceYAxis(lo, hi, precision: labelPrecision(0, significantDigits: 3, largest: hi));
+        final labels = interiorTicks(axis).map(figures).toList();
+        expect(labels.toSet(), hasLength(labels.length), reason: '($lo, $hi) $axis reads $labels');
+        expect(axis.min, lessThanOrEqualTo(lo));
+        expect(axis.max, greaterThanOrEqualTo(hi));
+      }
+    });
+  });
+
+  group('axisNumber', () {
+    test('writes a tenth, and a whole number whole', () {
+      expect(axisNumber(160), '160');
+      expect(axisNumber(160.04), '160');
+      expect(axisNumber(160.0004), '160');
+      expect(axisNumber(159.96), '160');
+      expect(axisNumber(160.05), '160.1');
+      expect(axisNumber(72.5), '72.5');
+      expect(axisNumber(0), '0');
+      expect(axisNumber(-2.5), '-2.5');
+      expect(axisNumber(-0.04), '0');
+    });
+
+    test('never ends in a zero decimal', () {
+      final random = Random(841);
+      for (var i = 0; i < 5000; i++) {
+        final value = (random.nextDouble() - .2) * pow(10, random.nextInt(6));
+        expect(axisNumber(value), isNot(endsWith('.0')), reason: '$value');
+        expect(double.parse(axisNumber(value)), closeTo(value, .0500001), reason: '$value');
+      }
+    });
+  });
 }

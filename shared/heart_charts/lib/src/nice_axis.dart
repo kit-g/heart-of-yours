@@ -90,3 +90,24 @@ double _niceNum(double range, {required bool round}) {
             : 10.0);
   return nice * pow(10, exponent).toDouble();
 }
+
+/// The smallest difference an axis's labels show over values as large as
+/// [largest]: [precision] where the labels keep a fixed number of decimals,
+/// and no finer than what [significantDigits] leave where they are shortened
+/// to that many figures (25.3K tells 25,300 from 25,400 and not from 25,340).
+double labelPrecision(double precision, {int? significantDigits, required double largest}) {
+  if (significantDigits == null || largest <= 0 || !largest.isFinite) return precision;
+  final magnitude = (log(largest) / ln10).floor();
+  return max(precision, pow(10, magnitude - significantDigits + 1).toDouble());
+}
+
+/// A number to one decimal, and whole when that decimal is zero: 160.04 is
+/// 160, never "160.0". What an axis and the tooltip over it both write, so
+/// the two agree (#841).
+String axisNumber(double value) {
+  final tenths = (value * 10).round();
+  return switch (tenths % 10) {
+    0 => '${tenths ~/ 10}',
+    _ => (tenths / 10).toStringAsFixed(1),
+  };
+}
