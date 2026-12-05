@@ -257,6 +257,21 @@ void main() {
     expect((row.name, row.namedByYou, row.nameSetByYou, row.fallbackName), ('muffin', false, false, null));
   });
 
+  test('the former clients are read again only where they were read before (#818)', () async {
+    await roster.reloadFormer();
+    expect(server.reads, 0, reason: 'never asked for, never read');
+
+    await roster.loadFormer();
+    expect(roster.former, isEmpty);
+    // unblocked, the server lists them among the former again
+    server.former.add(
+      ClientSummary(connectionId: 'c-pepper', studentId: 'pepper', status: 'severed', reasons: const []),
+    );
+    await roster.reloadFormer();
+
+    expect(roster.former.single.studentId, 'pepper');
+  });
+
   test("a name the coach gave reaches the client's row, live or former (#753)", () async {
     server.clients.add(_client('muffin'));
     server.former.add(

@@ -10,9 +10,11 @@ import 'package:heart/presentation/routes/messages/messages.dart' show ThreadPag
 import 'package:heart/presentation/routes/profile/profile.dart';
 import 'package:heart/presentation/routes/workout/workout.dart' show TemplateEditor;
 import 'package:heart/presentation/widgets/buttons.dart';
+import 'package:heart/presentation/widgets/appbar_textfield.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/program_progress.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart' show WorkoutDetail, WorkoutDetailKeys;
+import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:intl/intl.dart';
@@ -216,6 +218,98 @@ void main() {
     expect(icon.left - page.left, 16);
     expect(page.right - chevron.right, 16);
   });
+
+  testWidgets('a coach never asked about a coach of their own sees who they blocked on Me, and lifts it (#818)', (
+    tester,
+  ) async {
+    account(coach: true);
+    when(api.getBlocks(cursor: anyNamed('cursor'))).thenAnswer(
+      (_) async => (
+        items: [
+          BlockedPerson.fromJson({'id': 'alex', 'name': 'Alex', 'since': '2026-11-07T21:05:35Z'}),
+        ],
+        cursor: null,
+      ),
+    );
+    when(api.liftBlock('alex')).thenAnswer((_) async {});
+    await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+    await tester.tapByKey(AppKeys.coachingMeStack);
+    await tester.pumpTimes();
+
+    expect(find.text('Blocked'), findsOneWidget);
+    expect(find.text('Alex'), findsOneWidget);
+    await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoachUnblock('alex')), 200);
+    await tester.tapByKey(AppKeys.yourCoachUnblock('alex'));
+    await tester.pumpTimes();
+
+    verify(api.liftBlock('alex')).called(1);
+    expect(find.byKey(AppKeys.yourCoachUnblock('alex')), findsNothing);
+    expect(find.text('Blocked'), findsNothing, reason: 'nobody blocked, nothing shown');
+  });
+
+  testWidgets('Me reads who is blocked each time it is shown: a read that failed is asked again (#818)', (
+    tester,
+  ) async {
+    account(coach: true);
+    when(api.getBlocks(cursor: anyNamed('cursor'))).thenThrow(StateError('offline'));
+    await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+    await tester.tapByKey(AppKeys.coachingMeStack);
+    await tester.pumpTimes();
+    expect(find.text('Blocked'), findsNothing);
+
+    // the tab stays built while another shows; someone is blocked meanwhile
+    await tester.tapByKey(AppKeys.coachingClientsStack);
+    await tester.pumpTimes();
+    when(api.getBlocks(cursor: anyNamed('cursor'))).thenAnswer(
+      (_) async => (
+        items: [
+          BlockedPerson.fromJson({'id': 'alex', 'name': 'Alex', 'since': '2026-11-07T21:05:35Z'}),
+        ],
+        cursor: null,
+      ),
+    );
+    await tester.tapByKey(AppKeys.coachingMeStack);
+    await tester.pumpTimes();
+
+    expect(find.text('Blocked'), findsOneWidget);
+    expect(find.text('Alex'), findsOneWidget);
+  });
+
+  for (final (where, size) in [('a phone', const Size(390, 844)), ('a tablet', const Size(1194, 834))]) {
+    testWidgets('the Blocked list on Me fits $where, and tells apart two people with no name (#818)', (tester) async {
+      account(coach: true);
+      when(api.getBlocks(cursor: anyNamed('cursor'))).thenAnswer(
+        (_) async => (
+          items: [
+            BlockedPerson.fromJson({'id': 'alex', 'since': '2026-11-07T21:05:35Z'}),
+            BlockedPerson.fromJson({'id': 'sam', 'since': '2026-11-20T21:05:35Z'}),
+          ],
+          cursor: null,
+        ),
+      );
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, size: size);
+      await tester.tapByKey(AppKeys.coachingMeStack);
+      await tester.pumpTimes();
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoachUnblock('sam')), 200);
+      await tester.pumpTimes();
+
+      expect(tester.takeException(), isNull);
+      // no name anywhere: since when, so the two rows are not one row twice
+      expect(find.text('Blocked since Nov 7, 2026'), findsOneWidget);
+      expect(find.text('Blocked since Nov 20, 2026'), findsOneWidget);
+      final page = tester.getRect(find.byType(CoachMePage));
+      final settings = tester.getRect(find.byKey(AppKeys.coachingSettings));
+      for (final id in ['alex', 'sam']) {
+        final unblock = tester.getRect(find.byKey(AppKeys.yourCoachUnblock(id)));
+        expect(unblock.left, greaterThanOrEqualTo(page.left), reason: '$id on $where');
+        expect(unblock.right, lessThanOrEqualTo(page.right), reason: '$id on $where');
+        // the list keeps the column the page's other rows keep, never the window's width
+        expect(unblock.right, lessThanOrEqualTo(settings.right), reason: '$id on $where');
+        expect(unblock.size.height, greaterThanOrEqualTo(44), reason: 'a target a thumb finds');
+      }
+      expect(settings.width, lessThanOrEqualTo(480), reason: 'a column of prose, however wide the window');
+    });
+  }
 
   testWidgets('the app opens in the space it was left in', (tester) async {
     account(coach: true);
@@ -1509,6 +1603,37 @@ void main() {
     };
   }
 
+  testWidgets("the own rail's Coaching asks before a template being changed goes (#812)", (tester) async {
+    account(coach: true);
+    withTemplate(Exercise(name: 'Bench Press', category: .barbell, target: .chest));
+    await pump(tester, {'feature-coachPeople': 'on'}, wide: true);
+    await readTemplates(tester);
+    await tester.tapByKey(AppKeys.workoutStack);
+    await tester.pumpTimes();
+    final card = find.ancestor(of: find.text('Push'), matching: find.byType(Card)).first;
+    await tester.tap(find.descendant(of: card, matching: find.byIcon(Icons.more_horiz)));
+    await tester.pumpTimes();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpTimes();
+    final l = L.of(tester.element(find.byType(TemplateEditor)));
+
+    await tester.enterText(find.byType(AppBarTextField), 'Push, heavier');
+    await tester.pumpTimes();
+    await tester.tapByKey(AppKeys.coachingButton);
+    await tester.pumpTimes();
+    expect(find.text(l.changesWillBeLost), findsOneWidget);
+    await tester.tap(find.text(l.stayHere));
+    await tester.pumpTimes();
+    expect(find.byType(TemplateEditor), findsOneWidget);
+    expect(find.byType(ClientsPage), findsNothing);
+
+    await tester.tapByKey(AppKeys.coachingButton);
+    await tester.pumpTimes();
+    await tester.tap(find.text(l.quitPage));
+    await tester.pumpTimes();
+    expect(find.byType(ClientsPage), findsOneWidget);
+  });
+
   group("a client's copy, edited by both (#558)", () {
     final bench = Exercise(name: 'Bench Press', category: .barbell, target: .chest);
     final sam = ClientSummary(
@@ -1628,6 +1753,34 @@ void main() {
       expect(find.text('Logged for Sam'), findsOneWidget);
     });
 
+    testWidgets('Your training asks before a log with something entered goes, and declined, it stays (#812)', (
+      tester,
+    ) async {
+      withCopy();
+      final editor = await logDayA(tester);
+      final l = L.of(tester.element(find.byType(WorkoutEditor)));
+
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+      await tester.enterText(find.byKey(WorkoutDetailKeys.repsFor(bench.id, 1)), '7');
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(WorkoutEditor), findsOneWidget);
+      expect(find.byType(ProfilePage), findsNothing);
+      expect(editor.copy.expand((exercise) => exercise).first.reps, 7, reason: 'the log as it was');
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      await tester.tap(find.text(l.quitPage));
+      await tester.pumpTimes();
+      expect(find.byType(ProfilePage), findsOneWidget);
+    });
+
     testWidgets("the session starts at the client's targets, and its plan goes with it (heart-api#439)", (
       tester,
     ) async {
@@ -1742,8 +1895,17 @@ void main() {
       expect(find.byKey(AppKeys.coachingLogFor), findsNothing);
     });
 
-    Future<void> openCopy(WidgetTester tester) async {
-      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+    testWidgets('a log nothing was entered in is no question (#812)', (tester) async {
+      withCopy();
+      await logDayA(tester);
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(ProfilePage), findsOneWidget);
+    });
+
+    Future<void> openCopy(WidgetTester tester, {bool wide = false}) async {
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, wide: wide);
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingClientProgram);
@@ -1881,6 +2043,200 @@ void main() {
       // the editor's own question, and nothing under it gone meanwhile
       expect(find.byType(TemplateEditor), findsOneWidget);
       expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    // #812: the ways out that stay on screen over every page ask what the
+    // back button asks, and go nowhere until answered
+    testWidgets('Your training asks before a session with changes goes, and declined, it stays', (tester) async {
+      withCopy();
+      // wide: the way out is at the foot of the rail, over every page
+      await openCopy(tester, wide: true);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(TemplateEditor)));
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      expect(find.byType(ProfilePage), findsNothing);
+
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(tester.widget<TemplateEditor>(find.byType(TemplateEditor)).drafts.editable, isNotEmpty);
+      expect(find.byType(ProfilePage), findsNothing);
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      await tester.tap(find.text(l.quitPage));
+      await tester.pumpTimes();
+      expect(find.byType(ProfilePage), findsOneWidget);
+      expect(
+        ClientPrograms.of(tester.element(find.byType(ProfilePage))).editable,
+        isNull,
+        reason: 'the draft went with it',
+      );
+    });
+
+    /// A session of Sam's with one exercise in it already: Day A, a bench.
+    CoachProgramView written() {
+      return copy(
+        exercises: [
+          {
+            'id': 'te1',
+            'exercise': {'id': bench.id, 'name': bench.name, 'category': 'Barbell', 'target': 'Chest'},
+            'sets': [
+              {'id': 'set-1', 'set_type': 'normal'},
+            ],
+          },
+        ],
+      );
+    }
+
+    testWidgets('a session only looked at is no question: nothing would be lost (#812)', (tester) async {
+      withCopy(view: written());
+      await openCopy(tester, wide: true);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      expect(tester.widget<TemplateEditor>(find.byType(TemplateEditor)).drafts.editable, isNotEmpty);
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(ProfilePage), findsOneWidget);
+    });
+
+    testWidgets('asked from another tab, the question is over the page it is about (#812)', (tester) async {
+      withCopy();
+      await openCopy(tester, wide: true);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(TemplateEditor)));
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingMessagesStack);
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsNothing, reason: 'on a tab that is not showing');
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      expect(find.byType(TemplateEditor), findsOneWidget, reason: 'its tab came forward');
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.byType(ProfilePage), findsNothing);
+    });
+
+    testWidgets('two sessions being written: one kept keeps both, whatever was said of the first (#812)', (
+      tester,
+    ) async {
+      withCopy();
+      const libraryId = '01a1b7d4-bc29-70bb-866b-6549c07024bf';
+      final program = CoachProgram(
+        id: libraryId,
+        name: 'Library block',
+        version: 1,
+        body: const {'name': 'Library block', 'perWeek': 2, 'weeks': 4, 'sessions': []},
+        updatedAt: DateTime.utc(2026, 11, 10, 12),
+      );
+      when(api.getLibraryPrograms(cursor: anyNamed('cursor')))
+          .thenAnswer((_) async => (items: [program], cursor: null));
+      when(api.getLibraryProgram(any)).thenAnswer((_) async => program);
+      when(api.getLibraryHolders(any)).thenAnswer((_) async => []);
+
+      await openCopy(tester, wide: true);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(TemplateEditor)));
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingProgramsStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(libraryId));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingAddSession);
+      await tester.pumpTimes();
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      List<TemplateEditor> editors() =>
+          tester.widgetList<TemplateEditor>(find.byType(TemplateEditor, skipOffstage: false)).toList();
+      expect(editors(), hasLength(2));
+
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      await tester.tap(find.text(l.quitPage));
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget, reason: 'the second is asked about too');
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+
+      expect(find.byType(ProfilePage), findsNothing);
+      expect(editors(), hasLength(2));
+      expect(
+        editors().map((editor) => editor.drafts.editable),
+        everyElement(isNotEmpty),
+        reason: 'neither was dropped',
+      );
+    });
+
+    testWidgets("a phone's Your training asks too, from whichever tab's bar it is tapped (#812)", (tester) async {
+      withCopy();
+      await openCopy(tester);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(TemplateEditor)));
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingMessagesStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(ProfilePage), findsNothing);
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(tester.widget<TemplateEditor>(find.byType(TemplateEditor)).drafts.editable, isNotEmpty);
+    });
+
+    testWidgets('the line back to a running workout asks before a session with changes goes too', (tester) async {
+      withCopy();
+      when(db.startWorkout(any, any)).thenAnswer((_) async {});
+      await openCopy(tester);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(TemplateEditor)));
+      await Workouts.of(tester.element(find.byType(TemplateEditor))).startWorkout(source: .blank, name: 'Push');
+      await tester.pumpTimes();
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingBackToWorkout);
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.byKey(AppKeys.workoutStack), findsNothing);
+    });
+
+    testWidgets('a session with nothing in it is no question', (tester) async {
+      withCopy();
+      await openCopy(tester, wide: true);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      await tester.tapByKey(AppKeys.coachingYourTraining);
+      await tester.pumpTimes();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(ProfilePage), findsOneWidget);
     });
 
     testWidgets('Add a session offers a template of the coach\'s own, and its copy is what is sent', (tester) async {
