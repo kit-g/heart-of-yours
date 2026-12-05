@@ -50,6 +50,14 @@ class ThreadMenu extends StatelessWidget {
             value: .block,
             child: _Item(icon: Icons.block_rounded, label: l.messagesBlock),
           ),
+        // where Block was, once it was used: only the one who blocked reads
+        // the connection as blocked (#818)
+        if (connection?.status == ConnectionStatus.blocked)
+          PopupMenuItem(
+            key: AppKeys.threadUnblock,
+            value: .unblock,
+            child: _Item(icon: Icons.lock_open_rounded, label: l.yourCoachUnblock),
+          ),
       ],
     );
     if (!context.mounted) return;
@@ -61,6 +69,8 @@ class ThreadMenu extends StatelessWidget {
         await showReportSheet(context, thread, name: name);
       case .block:
         if (connection != null) await _block(context, connection, name);
+      case .unblock:
+        if (connection != null) await _unblock(context, connection, name);
       case null:
         break;
     }
@@ -106,7 +116,7 @@ class ThreadMenu extends StatelessWidget {
 }
 
 /// What the conversation's menu offers.
-enum _ThreadAction { delete, report, block }
+enum _ThreadAction { delete, report, block, unblock }
 
 class _Item extends StatelessWidget {
   final IconData icon;
@@ -159,6 +169,20 @@ Future<void> _blockNow(BuildContext context, Connection connection, String name)
     messenger.snack(l.messagesBlocked(name));
   } catch (_) {
     messenger.snack(l.messagesBlockFailed(name));
+  }
+}
+
+/// Lifts the block from the conversation it was made in. Nothing is asked:
+/// it takes nothing away, and Block is back in the menu's place if it was a
+/// slip.
+Future<void> _unblock(BuildContext context, Connection connection, String name) async {
+  final l = L.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    await Coaching.of(context).unblock(connection);
+    messenger.snack(l.messagesUnblocked(name));
+  } catch (_) {
+    messenger.snack(l.messagesUnblockFailed(name));
   }
 }
 
