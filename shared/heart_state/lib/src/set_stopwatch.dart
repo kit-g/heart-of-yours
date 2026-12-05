@@ -115,20 +115,23 @@ class SetStopwatch extends ChangeNotifier {
   /// Moves the count [by] this much, back or on (#837): started late, or left
   /// running into the rest. Never below zero. The clock is its start, so the
   /// start is what moves; running or paused, it carries on from the new time.
+  ///
+  /// It moves the count that shows, a whole number of seconds, not the
+  /// instant under it: ten on is ten more on the dial, and the next second
+  /// lands a second after the tap.
   Future<void> shift(Duration by) async {
     if (_running case final running?) {
-      final shifted = running.start.subtract(by);
+      final count = Duration(seconds: elapsed) + by;
       final latest = running.pausedAt ?? _now().toUtc();
       _running = (
         workoutId: running.workoutId,
         setId: running.setId,
-        start: switch (shifted.isAfter(latest)) {
+        start: switch (count.isNegative) {
           true => latest,
-          false => shifted,
+          false => latest.subtract(count),
         },
         pausedAt: running.pausedAt,
       );
-      // from the new start, so the next second lands a second after the tap
       _tick();
       notifyListeners();
       await _store();
@@ -172,12 +175,18 @@ class SetStopwatch extends ChangeNotifier {
     }
   }
 
+  /// Shows the count and, while it runs, comes back as each second of it
+  /// turns over. The seconds are the start's, not the caller's: a clock
+  /// resumed, restored or stepped part way through one would otherwise show a
+  /// second less than Done then logs (#837).
   void _tick() {
     _timer?.cancel();
     _timer = null;
     seconds.value = elapsed;
-    if (isPaused) return;
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => seconds.value = elapsed);
+    if (_running case (:final start, pausedAt: null, workoutId: _, setId: _)) {
+      final into = _now().difference(start).inMicroseconds % Duration.microsecondsPerSecond;
+      _timer = Timer(Duration(microseconds: Duration.microsecondsPerSecond - into), _tick);
+    }
   }
 
   @override
