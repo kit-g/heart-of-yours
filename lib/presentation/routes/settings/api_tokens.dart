@@ -124,9 +124,8 @@ class _ApiTokensPageState extends State<ApiTokensPage> with HasHaptic<ApiTokensP
                     spacing: 12,
                     children: [
                       Text(apiTokensLoadFailed),
-                      PrimaryButton.shrunk(
+                      QuietButton(
                         key: AppKeys.retryApiTokens,
-                        margin: tallButtonPadding,
                         // the apps below are read with the tokens, and
                         // again with them
                         onPressed: () {
@@ -195,9 +194,11 @@ class _ApiTokensPageState extends State<ApiTokensPage> with HasHaptic<ApiTokensP
             // for them the page is as it was.
             //
             // A read that failed with nothing read before says so, with its
-            // own way to ask again, unless the tokens' failure above already
-            // does: silence there would read as "nothing has access".
-            if (apps.all.isEmpty && apps.status == .failed && tokens.status != .failed) ...[
+            // own way to ask again, unless the tokens' notice above already
+            // does: silence there would read as "nothing has access". That
+            // notice shows only over an empty token list, so tokens held from
+            // an earlier visit leave this one to speak.
+            if (apps.all.isEmpty && apps.status == .failed && !(tokens.status == .failed && tokens.all.isEmpty)) ...[
               const SizedBox(height: 24),
               _Section(
                 title: connectedApps,
@@ -209,9 +210,8 @@ class _ApiTokensPageState extends State<ApiTokensPage> with HasHaptic<ApiTokensP
                       spacing: 12,
                       children: [
                         Text(apiTokensLoadFailed),
-                        PrimaryButton.shrunk(
+                        QuietButton(
                           key: AppKeys.retryConnectedApps,
-                          margin: tallButtonPadding,
                           onPressed: apps.load,
                           child: Text(retry),
                         ),

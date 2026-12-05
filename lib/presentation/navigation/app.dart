@@ -829,8 +829,10 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
       );
     }
     // templates and folders made or replaced elsewhere, by an assistant or
-    // another device (#448): nothing tells the app of those
-    Templates.of(context).refresh();
+    // another device (#448): nothing tells the app of those. Once a minute
+    // at most, as the coach's copies above: a workout goes to the music and
+    // back many times
+    Templates.of(context).refresh(freshFor: const Duration(minutes: 1));
     // messages whose push may never have come (#556)
     if (coachingRuns(preferences, auth)) Messages.of(context).resume();
     // a coach's notes, only where the Coaching space is there and keys run

@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/presentation/routes/settings/settings.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_models/heart_models.dart';
+import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
 
@@ -327,6 +328,26 @@ void main() {
 
       expect(find.byKey(AppKeys.retryConnectedApps), findsNothing);
       expect(find.text('Assistant'), findsOneWidget);
+    });
+
+    testWidgets('both reads failed over tokens read on an earlier visit: the apps still say so', (tester) async {
+      when(api.listApiTokens()).thenAnswer((_) async => [_token('live', name: 'My sheet')]);
+      when(api.listConnectedApps()).thenAnswer((_) async => <ConnectedApp>[]);
+      await pumpToTokens(tester);
+      expect(find.byKey(AppKeys.retryConnectedApps), findsNothing);
+
+      when(api.listApiTokens()).thenThrow(Exception('offline'));
+      when(api.listConnectedApps()).thenThrow(Exception('offline'));
+      final context = tester.element(find.byKey(AppKeys.newApiToken));
+      await ApiTokens.of(context).load();
+      await ConnectedApps.of(context).load();
+      await tester.pumpTimes();
+
+      // the tokens held are still listed, with no notice of their own
+      expect(find.text('My sheet'), findsOneWidget);
+      expect(find.byKey(AppKeys.retryApiTokens), findsNothing);
+      expect(find.text('Connected apps'), findsOneWidget);
+      expect(find.byKey(AppKeys.retryConnectedApps), findsOneWidget);
     });
 
     testWidgets('with both reads failed, the one Retry reads both again', (tester) async {
