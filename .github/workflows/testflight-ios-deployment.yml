@@ -102,6 +102,15 @@ jobs:
       - name: "Ensure the watchOS platform"
         run: xcrun simctl list runtimes | grep -q watchOS || xcodebuild -downloadPlatform watchOS
 
+      # The build fetches one sqlite3 binary per architecture; kept from the
+      # last build of this version, a lost download no longer loses a deploy
+      # that has already passed its tests (#823).
+      - name: "The sqlite3 binary"
+        uses: ./.github/actions/sqlite-binary
+        with:
+          for: ios
+          warm: false
+
       - name: "Build"
         run: flutter build ios --release --flavor ${{ inputs.flavor }} --no-codesign --dart-define-from-file=appconfig.json
 
