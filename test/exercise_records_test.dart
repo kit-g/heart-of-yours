@@ -104,6 +104,56 @@ void main() {
     expect(calls, 2);
   });
 
+  // The store answers in the order it is asked (sqflite's queue), so a read
+  // asked before a set's write shows the set as it was. Heard before the
+  // write was with the store, the tab stood one change behind (#842).
+  testWidgets('with a workout open, the all-time tiles and the year follow each edit of a set', (tester) async {
+    final state = await buildExerciseDetailState();
+    await state.workouts.startWorkout(source: .blank, name: 'Push');
+    await state.workouts.startExercise(bench);
+    final set = state.workouts.activeWorkout!.first.first;
+
+    // what the store holds: read when asked, written when asked
+    double stored = 100;
+    when(state.workoutService.storeMeasurements(any)).thenAnswer((i) async {
+      stored = (i.positionalArguments.single as ExerciseSet).weight!;
+    });
+    Map read() {
+      return {
+        'heaviest': {'weight': stored, 'reps': 5, 'at': '2026-11-29T00:00:00.000Z', 'workoutId': 'w-open'},
+        'sessions': 1,
+      };
+    }
+
+    when(state.exerciseService.getRecord(any, any)).thenAnswer((_) => Future.value(read()));
+    var yearAsked = 0;
+    await pumpExerciseDetail(
+      tester,
+      bench,
+      initialTab: 'records',
+      state: state,
+      yearRecords: YearRecords(
+        since: (_, _, _) {
+          yearAsked++;
+          return Future.value(read());
+        },
+        now: () => DateTime(2026, 11, 29),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('100'), findsWidgets);
+
+    for (final weight in [105.0, 110.0]) {
+      final asked = yearAsked;
+      await state.workouts.editSet(set, weight: weight, reps: 5);
+      await tester.pumpAndSettle();
+
+      expect(yearAsked, asked + 1, reason: 'one read an edit');
+      expect(find.textContaining('${weight.toInt()}'), findsWidgets, reason: 'the tiles after $weight');
+      expect(find.textContaining('${weight.toInt() - 5}'), findsNothing, reason: 'nothing of the edit before');
+    }
+  });
+
   group("this year's bests beside the all-time records (#550)", () {
     Map allTime() {
       return {
