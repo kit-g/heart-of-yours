@@ -782,19 +782,120 @@ void main() {
     });
 
     test('several written offline go together, and are placed by one read at the end (#817)', () async {
+      server.items = [_item('a', sender: coach, cursor: 'c1')];
       await messages.load();
+      await messages.open(threadId);
       access.account = false;
       for (final text in ['one', 'two', 'three']) {
         await messages.send(threadId, text);
       }
       access.account = true;
+      // the server gives each a cursor as it takes it
+      server.items = [
+        ...server.items,
+        for (final (index, text) in ['one', 'two', 'three'].indexed)
+          _mine('mine-$index', text, cursor: 'c${index + 2}'),
+      ];
       server.calls.clear();
 
       await messages.flush(threadId);
 
       expect(server.calls.where((each) => each.startsWith('post')), hasLength(3));
-      expect(server.calls.where((each) => each.startsWith('items')), hasLength(1));
+      expect(server.calls.where((each) => each.startsWith('items')), ['items t1 since c1']);
       expect(server.calls, isNot(contains('threads')));
+      // each has its place after what was held, in the order written
+      final stored = await store.getThreadItems(me, threadId);
+      expect(
+        [for (final each in stored) (each.item.id, each.position, each.pending)],
+        [('item-a', 0, false), ('mine-0', 1, false), ('mine-1', 2, false), ('mine-2', 3, false)],
+      );
+    });
+
+    test('one that waited goes to the top when it is sent, whatever the inbox read meanwhile (#817)', () async {
+      server.threads = [
+        ...server.threads,
+        Thread(id: 't2', connectionId: 'c2', otherId: 'biscuit', lastAt: DateTime.utc(2026, 11, 12, 8)),
+      ];
+      await messages.load();
+      access.account = false;
+      await messages.send(threadId, 'written in the lift');
+      expect(messages.threads.map((each) => each.id), [threadId, 't2']);
+
+      // back online, the inbox is read before the message has gone: the
+      // server still has the thread at its old time
+      access.account = true;
+      await messages.load();
+      expect(messages.threads.map((each) => each.id), ['t2', threadId]);
+      server.calls.clear();
+
+      await messages.flush(threadId);
+
+      expect(messages.threads.map((each) => each.id), [threadId, 't2']);
+      expect((await store.getThreads(me)).firstWhere((each) => each.id == threadId).lastAt, clock);
+      expect(server.calls, isNot(contains('threads')));
+    });
+
+    test('the thread takes the time the server gave the message, not this device\'s (#817)', () async {
+      server.threads = [
+        ...server.threads,
+        Thread(id: 't2', connectionId: 'c2', otherId: 'biscuit', lastAt: DateTime.utc(2026, 11, 12, 9, 5)),
+      ];
+      await messages.load();
+      // this device's clock is ten minutes slow
+      server.clock = DateTime.utc(2026, 11, 12, 9, 10);
+
+      await messages.send(threadId, 'on time');
+
+      expect(messages.threads.map((each) => each.id), [threadId, 't2']);
+      expect(messages.lookup(threadId)?.lastAt, server.clock);
+    });
+
+    test('a send keeps what the inbox said of the thread beyond its time (#817)', () async {
+      server.threads = [
+        Thread(
+          id: threadId,
+          connectionId: 'c1',
+          otherId: coach,
+          otherNamedByYou: true,
+          lastAt: DateTime.utc(2026, 11, 12),
+        ),
+      ];
+      await messages.load();
+
+      await messages.send(threadId, 'hello');
+
+      expect(messages.lookup(threadId)?.otherNamedByYou, isTrue);
+    });
+
+    test('what the other person wrote meanwhile, brought by a send onto an open thread, is read (#817)', () async {
+      server.items = [_item('a', sender: coach, cursor: 'c1')];
+      await messages.load();
+      await messages.open(threadId);
+      server.calls.clear();
+
+      // nothing of theirs arrived: a send marks nothing
+      await messages.send(threadId, 'one');
+      expect(server.calls.where((each) => each.startsWith('read')), isEmpty);
+
+      server.items = [
+        ...server.items,
+        _item('meanwhile', sender: coach, cursor: 'c2'),
+        _mine('mine-0', 'one', cursor: 'c3'),
+      ];
+      await messages.send(threadId, 'two');
+      expect(server.calls.where((each) => each.startsWith('read')), hasLength(1));
+    });
+
+    test('a cursor the server forgot reads the inbox once, which says what was deleted (#817)', () async {
+      server.items = [_item('a', sender: coach, cursor: 'c1')];
+      await messages.load();
+      await messages.open(threadId);
+      server.calls.clear();
+      server.refuseSince = refusedAs({'error': 'gone', 'code': 'stale_cursor'}, status: 410);
+
+      await messages.send(threadId, 'still here');
+
+      expect(server.calls.where((each) => each == 'threads'), hasLength(1));
     });
 
     test('written offline, it waits on the device, sealed, and goes later as the same message', () async {
@@ -866,6 +967,8 @@ void main() {
       expect(errors, isEmpty);
       // said by the refusal itself: no read of the inbox was needed (#817)
       expect(server.calls.skip(1), isNot(contains('threads')));
+      // and the thread reads the time it had, not that of a message nobody got
+      expect(messages.lookup(threadId)?.lastAt, DateTime.utc(2026, 11, 12));
     });
 
     testWidgets('too many at once waits as long as the server says, then goes', (tester) async {
@@ -1075,6 +1178,12 @@ class _Server implements RemoteThreadService {
   Object? failNextPost;
   ServerRefusal? refusePost;
 
+  /// The server's own time for what it takes, when not the device's.
+  DateTime? clock;
+
+  /// Thrown once to a read from a cursor, as the server forgetting it.
+  ServerRefusal? refuseSince;
+
   /// Holds each post, and each page once read, until completed.
   Completer<void>? holdPost;
   Completer<void>? holdPage;
@@ -1126,7 +1235,7 @@ class _Server implements RemoteThreadService {
       tag: 'tag',
       tagKey: 'k',
       at: at,
-      createdAt: at,
+      createdAt: clock ?? at,
     );
   }
 
@@ -1143,6 +1252,10 @@ class _Server implements RemoteThreadService {
       _ => 'newest',
     };
     calls.add('items $threadId $from');
+    if ((since, refuseSince) case (String _, final ServerRefusal refusal)) {
+      refuseSince = null;
+      throw refusal;
+    }
     final size = min(limit ?? pageSize, pageSize);
     final more = switch (since) {
       final String since => items.skipWhile((each) => each.cursor != since).skip(1).toList(),
