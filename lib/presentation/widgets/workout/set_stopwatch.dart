@@ -122,40 +122,79 @@ class _SetStopwatch extends StatelessWidget {
               ValueListenableBuilder<int>(
                 valueListenable: stopwatch.seconds,
                 builder: (_, seconds, _) {
-                  return Semantics(
-                    liveRegion: true,
-                    label: switch (paused) {
-                      true => '${seconds.toDuration()}, ${l.stopwatchPaused}',
-                      false => seconds.toDuration(),
-                    },
-                    excludeSemantics: true,
-                    child: Column(
-                      spacing: 12,
-                      children: [
-                        Text(
-                          seconds.toDuration(),
-                          style: textTheme.displayMedium?.copyWith(
-                            fontFeatures: const [.tabularFigures()],
-                            color: switch (paused) {
-                              true => colorScheme.onSurfaceVariant,
-                              false => colorScheme.primary,
-                            },
+                  return Column(
+                    spacing: 12,
+                    children: [
+                      // Ten seconds off or on (#837), either side of the
+                      // count they move. They keep to the count rather than
+                      // the card's edges: in a tablet's dialog those are far.
+                      Row(
+                        mainAxisSize: .min,
+                        spacing: 4,
+                        children: [
+                          // nothing to take off a count at zero: absent, its
+                          // place kept so the count stands still
+                          Visibility(
+                            visible: seconds > 0,
+                            maintainSize: true,
+                            maintainAnimation: true,
+                            maintainState: true,
+                            child: _StopwatchStep(
+                              key: WorkoutDetailKeys.stopwatchBack,
+                              tooltip: l.stopwatchBack,
+                              icon: Icons.replay_10_rounded,
+                              onPressed: () => stopwatch.shift(-_stopwatchStep),
+                            ),
                           ),
-                        ),
-                        SizedBox(
-                          width: 200,
-                          child: _StopwatchLine(seconds: seconds, target: target, paused: paused, thickness: 4),
-                        ),
-                        // held open, so pausing does not shift the clock
-                        Text(
+                          // a count of hours gives way before the two steps
+                          Flexible(
+                            child: FittedBox(
+                              fit: .scaleDown,
+                              child: Semantics(
+                                liveRegion: true,
+                                label: switch (paused) {
+                                  true => '${seconds.toDuration()}, ${l.stopwatchPaused}',
+                                  false => seconds.toDuration(),
+                                },
+                                excludeSemantics: true,
+                                child: Text(
+                                  seconds.toDuration(),
+                                  maxLines: 1,
+                                  style: textTheme.displayMedium?.copyWith(
+                                    fontFeatures: const [.tabularFigures()],
+                                    color: switch (paused) {
+                                      true => colorScheme.onSurfaceVariant,
+                                      false => colorScheme.primary,
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          _StopwatchStep(
+                            key: WorkoutDetailKeys.stopwatchForward,
+                            tooltip: l.stopwatchForward,
+                            icon: Icons.forward_10_rounded,
+                            onPressed: () => stopwatch.shift(_stopwatchStep),
+                          ),
+                        ],
+                      ),
+                      SizedBox(
+                        width: 200,
+                        child: _StopwatchLine(seconds: seconds, target: target, paused: paused, thickness: 4),
+                      ),
+                      // held open, so pausing does not shift the clock; said
+                      // with the count, above
+                      ExcludeSemantics(
+                        child: Text(
                           switch (paused) {
                             true => l.stopwatchPaused,
                             false => '',
                           },
                           style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   );
                 },
               ),
@@ -225,6 +264,30 @@ class _SetStopwatch extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// What one tap on a step moves the count by (#837).
+const _stopwatchStep = Duration(seconds: 10);
+
+/// One of the two steps beside the count: a glyph that says its ten seconds,
+/// in a whole tap target.
+class _StopwatchStep extends StatelessWidget {
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback onPressed;
+
+  const new({super.key, required this.tooltip, required this.icon, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      constraints: const .new(minWidth: 48, minHeight: 48),
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      onPressed: onPressed,
+      icon: Icon(icon),
     );
   }
 }

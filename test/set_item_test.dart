@@ -206,6 +206,105 @@ void main() {
       await tester.pumpTimes();
     });
 
+    // Ten seconds off or on (#837): started late, or left running into the
+    // rest.
+    for (final size in const [Size(320, 700), Size(390, 844), Size(834, 1194), Size(1194, 834)]) {
+      testWidgets('at ${size.width.toInt()}pt the count steps by ten either way, never below zero, and Done logs '
+          'the time shown', (tester) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final exercise = Exercise(name: 'Plank', category: .duration, target: .core);
+        final workout = three(exercise);
+        final set = workout.first.first;
+        final context = await startWorkoutOn(tester, workout);
+        Preferences.of(context).setFeature(.setStopwatch, on: true);
+        await tester.pumpTimes();
+        final back = find.byKey(WorkoutDetailKeys.stopwatchBack);
+        final forward = find.byKey(WorkoutDetailKeys.stopwatchForward);
+        Finder count(String time) => find.descendant(of: find.byType(Dialog), matching: find.text(time));
+
+        await start(tester, set);
+        // The stopwatch reads the real clock, which a test cannot hold: paused,
+        // the count is still, and the steps are all that move it.
+        await dialogButton(tester, 'Pause');
+        final stopwatch = Workouts.of(context).stopwatch;
+        final base = stopwatch.elapsed;
+        String shown(int seconds) => '00:${'$seconds'.padLeft(2, '0')}';
+        final still = tester.getCenter(count(shown(base)));
+
+        for (final added in [10, 20, 30]) {
+          await tester.tap(forward);
+          await tester.pumpTimes();
+          expect(count(shown(base + added)), findsOneWidget);
+        }
+        expect(tester.getCenter(count(shown(base + 30))).dx, closeTo(still.dx, .5), reason: 'the count stands still');
+        await tester.tap(back);
+        await tester.pumpTimes();
+        expect(count(shown(base + 20)), findsOneWidget);
+        expect(stopwatch.isPaused, isTrue, reason: 'a step moves the count, not the clock');
+
+        // each a whole target that says what it does, inside the card
+        final card = tester.getRect(find.byType(Dialog));
+        final l = L.of(tester.element(find.byType(Dialog)));
+        for (final (step, says) in [(back, l.stopwatchBack), (forward, l.stopwatchForward)]) {
+          final rect = tester.getRect(step);
+          expect(rect.width >= 44 && rect.height >= 44, isTrue, reason: '$says is $rect');
+          expect(card.contains(rect.topLeft) && card.contains(rect.bottomRight), isTrue, reason: '$rect in $card');
+          expect(find.descendant(of: find.byType(Dialog), matching: find.byTooltip(says)), findsOneWidget);
+        }
+        // beside the count, not at the far edges of a tablet's card
+        final between = tester.getRect(forward).left - tester.getRect(back).right;
+        expect(between, lessThanOrEqualTo(tester.getSize(count(shown(base + 20))).width + 16));
+        expect(tester.takeException(), isNull);
+
+        // further back than there is: zero, and then nothing to take off, so
+        // no control, its place kept
+        for (var taps = 0; taps < 4; taps++) {
+          if (back.hitTestable().evaluate().isNotEmpty) await tester.tap(back);
+          await tester.pumpTimes();
+        }
+        expect(count(shown(0)), findsOneWidget, reason: 'never below zero');
+        expect(back.hitTestable(), findsNothing);
+        expect(tester.getCenter(count(shown(0))).dx, closeTo(still.dx, .5));
+
+        await tester.tap(forward);
+        await tester.pumpTimes();
+        await tester.tap(forward);
+        await tester.pumpTimes();
+        expect(count(shown(20)), findsOneWidget);
+        await dialogButton(tester, 'Done');
+        expect(set.duration, 20, reason: 'what is logged is the time shown');
+        expect(set.isCompleted, isTrue);
+        Alarms.of(context).stopActiveExerciseTimer();
+        await tester.pumpTimes();
+      });
+    }
+
+    testWidgets('a count of hours gives way to the steps rather than run out of the card', (tester) async {
+      tester.view.physicalSize = const Size(320, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final exercise = Exercise(name: 'Plank', category: .duration, target: .core);
+      final workout = three(exercise);
+      final context = await startWorkoutOn(tester, workout);
+      Preferences.of(context).setFeature(.setStopwatch, on: true);
+      await tester.pumpTimes();
+      await start(tester, workout.first.first);
+
+      await Workouts.of(context).stopwatch.shift(const Duration(hours: 11, minutes: 11, seconds: 11));
+      await tester.pumpTimes();
+
+      expect(tester.takeException(), isNull);
+      final card = tester.getRect(find.byType(Dialog));
+      for (final key in [WorkoutDetailKeys.stopwatchBack, WorkoutDetailKeys.stopwatchForward]) {
+        final rect = tester.getRect(find.byKey(key));
+        expect(card.contains(rect.topLeft) && card.contains(rect.bottomRight), isTrue, reason: '$rect in $card');
+      }
+      Workouts.of(context).stopwatch.clear();
+      await tester.pumpTimes();
+    });
+
     testWidgets('▶ starts counting at once; ticked, ✓ unticks', (tester) async {
       final exercise = Exercise(name: 'Plank', category: .duration, target: .core);
       final workout = three(exercise);
