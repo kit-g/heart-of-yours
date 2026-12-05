@@ -35,6 +35,23 @@ class LocalTemplateFolders implements LocalTemplateFolderService {
   }
 }
 
+/// Presents [LocalDatabase] as the [PendingTemplateService] the [Templates]
+/// notifier wants: what a template owes the server sits on its mirror row.
+class PendingTemplates implements PendingTemplateService {
+  final LocalDatabase _db;
+
+  const new(this._db);
+
+  @override
+  Future<Map<String, Template?>> getPending(String userId) => _db.getPendingTemplates(userId);
+
+  @override
+  Future<void> markPending(String templateId, Template base) => _db.markTemplatePending(templateId, base);
+
+  @override
+  Future<void> clearPending(String templateId) => _db.clearTemplatePending(templateId);
+}
+
 /// Presents [Api] as the [RemoteTemplateFilingService] the [Templates] notifier
 /// wants — the folder CRUD travels as [ApiTemplateFolderService], which [Api]
 /// implements itself, and this carries the one call that interface lacks.
