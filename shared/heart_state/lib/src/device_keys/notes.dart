@@ -79,6 +79,12 @@ extension _Notes on DeviceKeys {
   /// read again, unless one of them changed meanwhile.
   static const _shareLife = Duration(minutes: 10);
 
+  /// How long a device whose queue refused a note key is left out of sharing.
+  static const _refusedLife = Duration(minutes: 10);
+
+  /// The most items the queue takes in one request (heart-api#497).
+  static const _queueRun = 50;
+
   /// What a key id looks like: a UUID, as [_newNoteKey] makes them. Never a
   /// `.`, which would split a note's envelope.
   static final _keyId = RegExp(r'^[0-9a-f-]{36}$');
@@ -173,10 +179,17 @@ extension _Notes on DeviceKeys {
     }
   }
 
+  /// Hands the note keys to the account's other trusted devices, one share
+  /// at a time: each reads whom the keys reached, and two at once would both
+  /// send them.
   Future<void> _shareNoteKeys() async {
     final run = _run;
     if (run == null) throw StateError('device keys are off');
-    var record = await _notesSerial(run, () => _NoteKeys.read(run));
+    await _sharing(run, _sharedAt, () => _shareNoteKeysOnce(run));
+  }
+
+  Future<void> _shareNoteKeysOnce(_Run run) async {
+    final record = await _notesSerial(run, () => _NoteKeys.read(run));
     if (record.keys.isEmpty) return;
     final fresh = switch (run.sharedAt[_sharedAt]) {
       final DateTime at => _now().difference(at) < _shareLife,
@@ -192,42 +205,105 @@ extension _Notes on DeviceKeys {
 
     if (fresh && record.keys.keys.every(covered)) return;
 
-    final devices = (await devicesOf(run.userId)).devices;
+    final listed = await devicesOf(run.userId);
+    final devices = listed.devices;
+    final now = _now();
+    // a device whose queue refused a moment ago is not sealed for again with
+    // every read and write of a note: each try would move its session on by
+    // every key it lacks, for items the server throws away
+    bool taking(String id) => switch (run.refusedAt[id]) {
+      final DateTime at => now.isBefore(at) || now.difference(at) >= _refusedLife,
+      null => true,
+    };
     // only the devices this one trusts: one the server merely lists could be
     // anyone's, and gets the keys once a code is compared with it
     final trusted = {
       for (final each in devices)
-        if (each.trusted) each.id,
+        if (each.trusted && taking(each.id)) each.id,
     };
     // a device that held the current key and is gone: what is written from
     // here on seals under a new one it never gets, made now so it travels
     // with this share
-    record = await _notesSerial(run, () async {
+    await _notesSerial(run, () async {
       final latest = await _NoteKeys.read(run);
       if (latest.current case (final String id, _) when await _noteKeyGone(run, latest, id)) {
         await _newNoteKey(run, latest);
       }
-      return latest;
     });
-    for (final MapEntry(key: keyId, value: key) in record.keys.entries) {
-      final missing = trusted.where((id) => id != run.device?.id && !(record.shared[keyId]?.contains(id) ?? false));
-      if (missing.isEmpty) continue;
-      final targets = missing.toSet();
-      final reached = await deliver(
-        userId: run.userId,
-        kind: DeviceKeys.noteKeyKind,
-        payload: jsonEncode({'i': keyId, 'k': key}),
-        to: (device) => targets.contains(device.id),
-      );
-      if (reached.isEmpty) continue;
-      record = await _notesSerial(run, () async {
-        final latest = await _NoteKeys.read(run);
-        (latest.shared[keyId] ??= {}).addAll(reached);
-        await latest.save(run);
-        return latest;
-      });
-    }
-    run.sharedAt[_sharedAt] = _now();
+    // every key some trusted device lacks, sealed and sent together: a
+    // device the queue refuses for is one item's answer, and neither the
+    // other devices' items nor the keys after the first wait on it (#794).
+    // In one turn with the record of whom each reached, so a stop between
+    // the two can't leave a device holding a key unknown to this one.
+    final (:answers, :failure) = await _serial(run, () async {
+      final device = await _local(run);
+      final held = await _notesSerial(run, () => _NoteKeys.read(run));
+      // each item with the key it carries. Filled by a loop, since a key that
+      // fails to seal ends it with the ones before still to send
+      final outgoing = <({OutgoingItem item, String keyId})>[];
+      // devices a claim left out: removed since the list, or their keys
+      // changed. The keys after ask nothing more of them
+      final unreached = <String>{};
+      (Object, StackTrace)? failure;
+      try {
+        for (final MapEntry(key: keyId, value: key) in held.keys.entries) {
+          final missing = trusted
+              .where((id) => id != device.id && !unreached.contains(id) && !(held.shared[keyId]?.contains(id) ?? false))
+              .toSet();
+          if (missing.isEmpty) continue;
+          _checkSends(run, device);
+          final sealed = await _sealTo(
+            run,
+            device,
+            listed,
+            kind: DeviceKeys.noteKeyKind,
+            payload: jsonEncode({'i': keyId, 'k': key}),
+            to: (each) => missing.contains(each.id),
+          );
+          outgoing.addAll(sealed.map((item) => (item: item, keyId: keyId)));
+          unreached.addAll(missing.difference({for (final item in sealed) item.recipientDeviceId}));
+        }
+      } on _Stopped {
+        rethrow;
+      } catch (error, stack) {
+        // what sealed before it has moved its sessions on, and has to go
+        failure = (error, stack);
+      }
+      final answers = <EnqueuedItem>[];
+      try {
+        // in the runs the server takes, each kept as it is answered: a later
+        // run that fails costs the earlier ones nothing
+        for (final batch in _batches(outgoing, _queueRun)) {
+          final taken = await _enqueue(run, device, [for (final each in batch) each.item]);
+          answers.addAll(taken);
+          final reached = [
+            for (final (index, answer) in taken.indexed)
+              if (answer.queued) batch[index],
+          ];
+          run.refusedAt.addAll({
+            for (final (index, answer) in taken.indexed)
+              if (!answer.queued) batch[index].item.recipientDeviceId: now,
+          });
+          if (reached.isEmpty) continue;
+          await _notesSerial(run, () async {
+            final latest = await _NoteKeys.read(run);
+            for (final (:item, :keyId) in reached) {
+              (latest.shared[keyId] ??= {}).add(item.recipientDeviceId);
+            }
+            await latest.save(run);
+          });
+        }
+      } on _Stopped {
+        rethrow;
+      } catch (error, stack) {
+        failure ??= (error, stack);
+      }
+      return (answers: answers, failure: failure);
+    });
+    if (answers.any((each) => each.queued)) _changed(run);
+    if (failure case (final Object error, final StackTrace stack)) Error.throwWithStackTrace(error, stack);
+    if (DeviceKeys._refusalIn(answers) case final ServerRefusal refusal) throw refusal;
+    run.sharedAt[_sharedAt] = now;
   }
 
   /// Takes a note key another device of the account's shared.
