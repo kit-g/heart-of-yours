@@ -251,6 +251,25 @@ class _WatchPresenterState extends State<WatchPresenter> {
     };
   }
 
+  /// Whether a tick sent from the watch would land on [set] (#839): with the
+  /// weight and the count the watch sends along, the set holds all its
+  /// category asks for. What is left is time and distance, the phone's.
+  bool _tickable(WorkoutExercise exercise, ExerciseSet set) {
+    final (weighted, counted) = _measures(exercise);
+    final probe = set.copy()
+      ..setMeasurements(
+        weight: switch (weighted) {
+          true => 0,
+          false => null,
+        },
+        reps: switch (counted) {
+          true => 0,
+          false => null,
+        },
+      );
+    return set.isCompleted || probe.canBeCompleted;
+  }
+
   /// The whole workout, for the watch's second page: every set, done or not.
   List<WatchExercise> _exercises(L l) {
     final workout = Workouts.of(context).activeWorkout;
@@ -276,12 +295,15 @@ class _WatchPresenterState extends State<WatchPresenter> {
                 id: set.id,
                 weight: _shownWeight(exercise, set),
                 reps: _shownReps(exercise, set),
-                // a set of time or distance: the watch has no values to word
+                // time and distance: the watch has no values to word them from
                 measured: switch (_measures(exercise)) {
                   (false, false) => setValuesLine(context, set) ?? '',
+                  // a carry or a hold: the watch words the load, this the rest
+                  (true, false) => setMeasureLine(context, set) ?? '',
                   _ => null,
                 },
                 done: set.isCompleted,
+                tickable: _tickable(exercise, set),
                 mark: _mark(exercise, index, l),
                 type: _type(exercise, index, l),
                 position: _position(exercise, index, l),
@@ -580,6 +602,7 @@ class _WatchPresenterState extends State<WatchPresenter> {
       pause: l.watchPause,
       resume: l.watchResume,
       paused: l.workoutPaused,
+      enterOnPhone: l.watchEnterOnPhone,
     );
   }
 

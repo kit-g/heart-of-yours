@@ -532,10 +532,73 @@ void main() {
       expect(rowsOf(sent).map((row) => row['measured']), [done.measured, '']);
     });
 
+    testWidgets('a load carried sends its distance beside the load the watch words (#838)', (tester) async {
+      final carry = Exercise.fromJson({
+        'id': 'id-carry',
+        'name': "Farmer's Walk",
+        'category': 'Weighted Distance',
+        'target': 'Cardio',
+        'archived': false,
+      });
+      preferences.setFeature(.watchApp, on: true);
+      workout = Workout.fromExercises([
+        WorkoutExercise(starter: ExerciseSet(carry, weight: 40, distance: 0.03))..add(ExerciseSet(carry, weight: 40)),
+      ], name: 'Carries');
+      when(local.getActiveWorkout('u1')).thenAnswer((_) async => workout);
+      await pump(tester);
+      await workouts.init();
+      await tester.pumpAndSettle();
+
+      final sent = link.sent.last as WatchWorkout;
+      final exercise = sent.exercises.single;
+      expect((exercise.weighted, exercise.counted), (true, false));
+      final [filled, empty] = exercise.sets;
+      expect(filled.weight, 40);
+      // the distance alone: the load is the watch's to word, and may change there
+      expect(filled.measured, isNotEmpty);
+      expect(filled.measured, isNot(contains('40')));
+      expect(empty.measured, isEmpty);
+      // and a tick lands only where the distance is in (#839)
+      expect((filled.tickable, empty.tickable), (true, false));
+      expect(rowsOf(sent).map((row) => row['tickable']), [null, false], reason: 'said only when it is no');
+    });
+
+    testWidgets('a set the phone would refuse to tick is said so, and only that one (#839)', (tester) async {
+      final elliptical = Exercise.fromJson({
+        'id': 'id-elliptical',
+        'name': 'Elliptical Machine',
+        'category': 'Cardio',
+        'target': 'Cardio',
+        'archived': false,
+      });
+      preferences.setFeature(.watchApp, on: true);
+      workout = Workout.fromExercises([
+        WorkoutExercise(starter: ExerciseSet(elliptical, duration: 300, distance: 2.5))
+          ..add(ExerciseSet(elliptical, duration: 300))
+          ..add(ExerciseSet(elliptical)),
+      ], name: 'Cardio');
+      when(local.getActiveWorkout('u1')).thenAnswer((_) async => workout);
+      await pump(tester);
+      await workouts.init();
+      await tester.pumpAndSettle();
+
+      final sent = link.sent.last as WatchWorkout;
+      expect(sent.exercises.single.sets.map((set) => set.tickable), [true, false, false]);
+      expect(sent.controls?.enterOnPhone, isNotEmpty);
+      // the phone agrees with itself: the tick it called unlandable does not land
+      final refused = sent.exercises.single.sets.last;
+      link.command(WatchComplete(workout.id, setId: refused.id));
+      await tester.pumpAndSettle();
+      expect(workout.single.last.isCompleted, isFalse);
+    });
+
     testWidgets('a set of weight or reps has no such line: the watch words its own values (#825)', (tester) async {
       await running(tester);
       final sent = link.sent.last as WatchWorkout;
       expect(sent.exercises.single.sets.map((set) => set.measured), everyElement(isNull));
+      // the watch sends the weight and the count along, so every tick lands
+      expect(sent.exercises.single.sets.map((set) => set.tickable), everyElement(isTrue));
+      expect(rowsOf(sent).any((row) => row.containsKey('tickable')), isFalse);
       expect(rowsOf(sent).any((row) => row.containsKey('measured')), isFalse);
     });
 

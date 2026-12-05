@@ -312,6 +312,26 @@ String? setValuesLine(BuildContext context, ExerciseSet set) {
   return _describe(context, set, L.of(context), time: (seconds) => seconds.toDuration());
 }
 
+/// The distance and the time [set] holds, without its load: what the watch
+/// reads after the weight of a carry or a hold, which it words itself (#838).
+/// Null with neither filled in.
+String? setMeasureLine(BuildContext context, ExerciseSet set) {
+  final formats = RecordFormats(
+    l: L.of(context),
+    prefs: Preferences.of(context),
+    unit: Exercises.of(context).unitFor(set.exercise.id),
+    category: set.exercise.category,
+  );
+  final measures = [
+    if (set.distance case double distance when distance > 0) formats.distance(distance),
+    if (set.duration case int seconds when seconds > 0) seconds.toDuration(),
+  ];
+  return switch (measures) {
+    [] => null,
+    _ => measures.join(' · '),
+  };
+}
+
 /// What the next set holds, in the units its exercise is shown in; null
 /// when nothing is filled in yet.
 String? _describe(BuildContext context, ExerciseSet set, L l, {String Function(int seconds)? time}) {
