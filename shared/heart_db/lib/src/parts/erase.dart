@@ -79,6 +79,9 @@ mixin _Erase on _LocalDatabase {
         // how far into the server's program history the mirror reached: the
         // programs it described are gone
         batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_Programs.programHistoryKey(userId)]);
+        // when the flagged entries were last read: the list read is gone, and
+        // the next sign-in reads it again
+        batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_Anomalies.anomaliesReadKey(userId)]);
         await batch.commit(noResult: true);
       },
     );
