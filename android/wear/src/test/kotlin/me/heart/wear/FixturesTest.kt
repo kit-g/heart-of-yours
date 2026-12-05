@@ -48,6 +48,20 @@ class FixturesTest {
     }
 
     @Test
+    fun `a set up next the phone would refuse is known as one, and stepped past out of reach`() {
+        val workout = PhoneState.from(JSONObject(fixture("workout_refused.json"))) as PhoneState.Workout
+        assertEquals("c2", workout.set?.setId)
+        val (exercise, row) = workout.exercises.firstNotNullOf { exercise -> exercise.sets.firstOrNull { it.id == "c2" }?.let { exercise to it } }
+        assertEquals(false, row.tickable)
+        assertEquals(false, exercise.timed)
+        // the next set the watch can log, in the phone's order: none after it, so one skipped earlier
+        val past = workout.pastUnloggable()
+        assertEquals("b3", past.set?.setId)
+        assertEquals("Bench Press (Barbell)", past.exercise)
+        assertEquals(62.5, past.set?.weight)
+    }
+
+    @Test
     fun `a paused workout with every set ticked has nothing up next`() {
         val workout = PhoneState.from(JSONObject(fixture("workout_paused_done.json"))) as PhoneState.Workout
         assertNull(workout.set)

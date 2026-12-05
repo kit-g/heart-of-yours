@@ -83,19 +83,46 @@ private fun PhoneState.Workout.withRow(e: Int, r: Int, row: PhoneState.Workout.E
 /// the same exercise, else the first open set of a later one, else the first
 /// open set anywhere. Nothing open: every set is ticked.
 private fun PhoneState.Workout.movedOn(e: Int, r: Int): PhoneState.Workout {
+    val (ne, nr) = openAfter(e, r) { _, _ -> true }
+        ?: return copy(set = null, exercise = exercises[e].name, next = controls?.allDone ?: "")
+    return upNext(ne, nr)
+}
+
+/// The workout with the set up next stepped past, when it is one this watch
+/// cannot log (#839): no tick the phone would take, and no stopwatch. With the
+/// phone in reach that set is said to be the phone's to enter. Out of reach
+/// nothing could be entered, and a page with no Done would hold every set
+/// after it: the watch carries on at the next set it can log, in the phone's
+/// order. With none left to log, the page stays where it is.
+internal fun PhoneState.Workout.pastUnloggable(): PhoneState.Workout {
+    val (e, r) = set?.let { locate(it.setId) } ?: return this
+    if (loggable(e, r)) return this
+    val (ne, nr) = openAfter(e, r) { a, b -> loggable(a, b) } ?: return this
+    return upNext(ne, nr)
+}
+
+/// Whether the watch has a way to log the set at ([e], [r]): a tick the phone
+/// takes, or a stopwatch whose time is the value.
+private fun PhoneState.Workout.loggable(e: Int, r: Int): Boolean {
+    return exercises[e].sets[r].tickable || exercises[e].timed
+}
+
+/// The first open set after ([e], [r]) that [takes], in the phone's order.
+private fun PhoneState.Workout.openAfter(e: Int, r: Int, takes: (Int, Int) -> Boolean): Pair<Int, Int>? {
     fun open(e: Int, from: Int = 0): Pair<Int, Int>? {
         val sets = exercises[e].sets
-        return (from until sets.size).firstOrNull { !sets[it].done }?.let { e to it }
+        return (from until sets.size).firstOrNull { !sets[it].done && takes(e, it) }?.let { e to it }
     }
 
-    val upcoming = open(e, from = r + 1)
+    return open(e, from = r + 1)
         ?: (e + 1 until exercises.size).firstNotNullOfOrNull { open(it) }
         ?: exercises.indices.firstNotNullOfOrNull { open(it) }
-        ?: return copy(set = null, exercise = exercises[e].name, next = controls?.allDone ?: "")
+}
 
-    val (ne, nr) = upcoming
-    val target = exercises[ne]
-    val row = target.sets[nr]
+/// The workout with the set at ([e], [r]) up next.
+private fun PhoneState.Workout.upNext(e: Int, r: Int): PhoneState.Workout {
+    val target = exercises[e]
+    val row = target.sets[r]
     return copy(
         exercise = target.name,
         next = row.next,

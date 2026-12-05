@@ -62,9 +62,12 @@ fun WorkoutList(workout: PhoneState.Workout, reachable: Boolean, unsynced: Set<S
                 exercise.sets.forEachIndexed { index, row ->
                     item(key = row.id) {
                         val content = @Composable { Line(index, row, exercise, workout, accent, row.id in unsynced) }
-                        when (controls) {
+                        // nothing to open: an open set the phone would not tick, whose
+                        // stopwatch is on the first page (#839)
+                        val opens = row.done || row.tickable || !exercise.timed
+                        when {
                             // a button's own padding, for a line that is not one
-                            null -> Column(line(spec).padding(horizontal = 18.dp)) { content() }
+                            controls == null || !opens -> Column(line(spec).padding(horizontal = 18.dp)) { content() }
                             else -> FilledTonalButton(
                                 onClick = { editing = exercise to row },
                                 transformation = SurfaceTransformation(spec),
@@ -179,7 +182,9 @@ private fun SetEditor(
     ScreenScaffold(scrollState = list) { padding ->
         TransformingLazyColumn(state = list, contentPadding = listPadding(padding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item { ExerciseHeader(exercise.name, accent, spec) }
-            if (exercise.weighted || exercise.counted) {
+            // values go with Save or Done: with neither, a pill would take a
+            // load nothing can send (#839)
+            if ((row.done || row.tickable) && (exercise.weighted || exercise.counted)) {
                 item {
                     Row(line(spec), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (exercise.weighted && exercise.unit != null) {

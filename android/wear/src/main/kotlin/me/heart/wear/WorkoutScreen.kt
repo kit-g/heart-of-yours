@@ -101,7 +101,9 @@ fun WorkoutScreen(
 
 /// The first page: the set up next, and everything about the moment.
 @Composable
-private fun UpNextPage(workout: PhoneState.Workout, reachable: Boolean, waiting: Boolean, send: (Command) -> Unit) {
+private fun UpNextPage(phone: PhoneState.Workout, reachable: Boolean, waiting: Boolean, send: (Command) -> Unit) {
+    // out of reach, past a set only the phone could fill in (#839)
+    val workout = if (reachable) phone else remember(phone) { phone.pastUnloggable() }
     val accent = Color(workout.accent)
     // wrist down (#462): once a minute, when the system says, and no controls
     val dimmed = LocalDimmed.current
@@ -174,6 +176,7 @@ private fun UpNextPage(workout: PhoneState.Workout, reachable: Boolean, waiting:
                     spec,
                     timed = workout.exercises.firstOrNull { it.id == set.exerciseId }?.timed == true,
                     tickable = workout.exercises.flatMap { it.sets }.firstOrNull { it.id == set.setId }?.tickable != false,
+                    reachable = reachable,
                     holding = hold?.takeIf { it.first == set.setId }?.second,
                     onHold = { since -> hold = since?.let { set.setId to it } },
                     now = now,
