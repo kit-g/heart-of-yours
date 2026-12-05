@@ -210,6 +210,8 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
                                 case null:
                                   name();
                                   Workouts.of(context).editWorkout(workout);
+                                  // a flagged entry put right loses its flag sooner (#820)
+                                  Provider.of<Anomalies?>(context, listen: false)?.entryChanged(workout.id);
                                   Navigator.of(context).pop();
                               }
                             },
@@ -532,11 +534,14 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
         final endChanged = end != workout.end?.toLocal();
         if (!startChanged && !endChanged) return;
 
+        final anomalies = Provider.of<Anomalies?>(context, listen: false);
         final patched = await Workouts.of(context).editWorkoutTimes(
           workout.id,
           start: startChanged ? start.toUtc() : null,
           end: endChanged ? end?.toUtc() : null,
         );
+        // a flagged duration put right loses its flag sooner (#820)
+        if (patched != null) unawaited(anomalies?.entryChanged(workout.id));
         if (patched != null && mounted) {
           _notifier.setTimes(start: patched.start, end: patched.end, pauses: patched.pauses);
         }
