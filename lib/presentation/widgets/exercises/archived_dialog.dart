@@ -5,33 +5,86 @@ part of 'exercises.dart';
 /// has a page for them; a picker is a dialog, and with the tab switched off
 /// (#608) the only list of exercises there is, so the archive comes to it.
 ///
-/// Closes itself once nothing is archived.
-Future<void> showArchivedExercises(BuildContext context) {
-  return showDialog<void>(context: context, builder: (_) => const _ArchivedExercises());
+/// [onUnarchived] hears of each one taken out, once it is out. Closes itself
+/// once nothing is archived, whoever emptied the archive.
+Future<void> showArchivedExercises(BuildContext context, {void Function(Exercise)? onUnarchived}) {
+  return showDialog<void>(
+    context: context,
+    builder: (_) => _ArchivedExercises(onUnarchived: onUnarchived),
+  );
 }
 
-class _ArchivedExercises extends StatelessWidget {
-  const new();
+/// Makes room in a picker for [exercise], just out of the archive: a search
+/// it does not match and filters it fails are dropped, as for one just made,
+/// so it is in the list the archive closes onto.
+void showUnarchived(Exercises exercises, TextEditingController search, Exercise exercise) {
+  bool lists(List<Exercise> found) => found.any((each) => each.id == exercise.id);
+  if (!lists(exercises.search('', filters: true))) exercises.clearFilters();
+  if (!lists(exercises.search(search.text))) search.clear();
+}
+
+class _ArchivedExercises extends StatefulWidget {
+  final void Function(Exercise)? onUnarchived;
+
+  const new({this.onUnarchived});
+
+  @override
+  State<_ArchivedExercises> createState() => _ArchivedExercisesState();
+}
+
+class _ArchivedExercisesState extends State<_ArchivedExercises> {
+  /// The exercises on their way out: one is not sent twice.
+  final _leaving = ValueNotifier<Set<ExerciseId>>(const {});
+
+  /// What went wrong with the last one, said here: a snack would be drawn on
+  /// the page under the dialogs, out of sight.
+  final _failure = ValueNotifier<String?>(null);
+
+  @override
+  void dispose() {
+    _leaving.dispose();
+    _failure.dispose();
+    super.dispose();
+  }
+
+  Future<void> _unarchive(Exercise exercise, String failure) async {
+    if (_leaving.value.contains(exercise.id)) return;
+    _leaving.value = {..._leaving.value, exercise.id};
+    _failure.value = null;
+    try {
+      await Exercises.of(context).unarchive(exercise);
+      widget.onUnarchived?.call(exercise);
+    } catch (e, s) {
+      unawaited(reportToSentry(e, stacktrace: s));
+      if (mounted) _failure.value = failure;
+    } finally {
+      if (mounted) _leaving.value = {..._leaving.value}..remove(exercise.id);
+    }
+  }
+
+  /// This dialog's route and nothing else: under another, it goes from
+  /// under it.
+  void _close() {
+    if (!mounted) return;
+    switch (ModalRoute.of(context)) {
+      case ModalRoute<Object?>(isCurrent: true, :final NavigatorState navigator):
+        navigator.pop();
+      case final ModalRoute<Object?> route when route.isActive:
+        route.navigator?.removeRoute(route);
+      default:
+        break;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final archived = Exercises.watch(context).archived.toList();
-
-    Future<void> unarchive(Exercise exercise) async {
-      final exercises = Exercises.of(context);
-      final messenger = ScaffoldMessenger.of(context);
-      final page = ModalRoute.of(context);
-      try {
-        await exercises.unarchive(exercise);
-        // the last one out: an empty archive has nothing to show
-        if (exercises.archived.isEmpty) popIfCurrent(page);
-      } catch (e, s) {
-        unawaited(reportToSentry(e, stacktrace: s));
-        messenger.snack(l.exerciseUnarchiveFailed(exercise.name));
-      }
-    }
+    final preferences = Preferences.watch(context);
+    // an empty archive has nothing to show: the last one taken out here, or
+    // emptied from elsewhere, as by a sync
+    if (archived.isEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _close());
 
     return Center(
       child: ConstrainedBox(
@@ -39,6 +92,7 @@ class _ArchivedExercises extends StatelessWidget {
         constraints: const BoxConstraints(maxWidth: dialogWidth),
         child: Card(
           color: colorScheme.surfaceContainerLowest,
+          clipBehavior: .antiAlias,
           child: Column(
             mainAxisSize: .min,
             children: [
@@ -61,42 +115,47 @@ class _ArchivedExercises extends StatelessWidget {
                   ],
                 ),
               ),
+              ValueListenableBuilder<String?>(
+                valueListenable: _failure,
+                builder: (_, failure, _) => switch (failure) {
+                  final String failure => Padding(
+                    padding: const .symmetric(horizontal: 16, vertical: 4),
+                    child: Semantics(
+                      liveRegion: true,
+                      child: Text(failure, style: textTheme.bodySmall?.copyWith(color: colorScheme.error)),
+                    ),
+                  ),
+                  null => const SizedBox.shrink(),
+                },
+              ),
               Flexible(
-                child: ListView.builder(
-                  shrinkWrap: true,
-                  padding: const .only(bottom: 8),
-                  itemCount: archived.length,
-                  itemBuilder: (_, index) {
-                    final each = archived[index];
-                    return Padding(
-                      key: ValueKey(each.id),
-                      padding: const .only(left: 16, right: 4, top: 4, bottom: 4),
-                      child: Row(
-                        spacing: 8,
-                        children: [
-                          ExerciseBadge(exercise: each),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: .start,
-                              children: [
-                                Text(each.name),
-                                Text(
-                                  '${each.target.label(l)} - ${each.category.label(l)}',
-                                  style: textTheme.bodySmall,
-                                ),
-                              ],
-                            ),
-                          ),
-                          IconButton(
-                            key: AppKeys.unarchiveExercise(each.id),
-                            tooltip: l.unarchive,
-                            onPressed: () => unarchive(each),
-                            icon: const Icon(Icons.restore_outlined),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+                child: ValueListenableBuilder<Set<ExerciseId>>(
+                  valueListenable: _leaving,
+                  builder: (_, leaving, _) => ListView.builder(
+                    shrinkWrap: true,
+                    padding: const .only(bottom: 8),
+                    itemCount: archived.length,
+                    itemBuilder: (_, index) {
+                      final each = archived[index];
+                      return ExerciseItem(
+                        key: ValueKey(each.id),
+                        exercise: each,
+                        preferences: preferences,
+                        // a way out of the archive, not a choice of exercise
+                        goEasy: false,
+                        selected: false,
+                        trailing: IconButton(
+                          key: AppKeys.unarchiveExercise(each.id),
+                          tooltip: l.unarchive,
+                          onPressed: switch (leaving.contains(each.id)) {
+                            true => null,
+                            false => () => _unarchive(each, l.exerciseUnarchiveFailed(each.name)),
+                          },
+                          icon: const Icon(Icons.restore_outlined),
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
             ],

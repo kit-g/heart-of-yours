@@ -2,7 +2,7 @@ part of 'exercises.dart';
 
 /// The user's archived exercises. On a page wide enough for two, the one
 /// picked opens beside the list, as in the library (#718).
-class ExerciseArchive extends StatelessWidget {
+class ExerciseArchive extends StatefulWidget {
   final void Function(Exercise, TapDownDetails?) onExercise;
 
   /// The exercise open beside the list.
@@ -19,6 +19,11 @@ class ExerciseArchive extends StatelessWidget {
   /// tablet: its button stays, as on the library it took the place of.
   final VoidCallback? onOpenActiveWorkout;
 
+  /// Hears that the archive, having held something while this page was up,
+  /// holds nothing: emptied from elsewhere, as by a picker's archive over the
+  /// page (#840) or a sync. The route's way off a page with nothing to show.
+  final VoidCallback? onEmptied;
+
   const new({
     super.key,
     required this.onExercise,
@@ -26,12 +31,34 @@ class ExerciseArchive extends StatelessWidget {
     this.detail,
     this.leading,
     this.onOpenActiveWorkout,
+    this.onEmptied,
   });
 
   @override
+  State<ExerciseArchive> createState() => _ExerciseArchiveState();
+}
+
+class _ExerciseArchiveState extends State<ExerciseArchive> {
+  /// Whether the page has shown an exercise: a library still loading is an
+  /// archive not read yet, not one emptied.
+  var _held = false;
+
+  @override
   Widget build(BuildContext context) {
+    final ExerciseArchive(:onExercise, :selectedId, :detail, :leading, :onOpenActiveWorkout) = widget;
     final L(:archivedExercises) = L.of(context);
     final archived = Exercises.watch(context).archived.toList();
+    switch ((archived.isNotEmpty, _held)) {
+      case (true, _):
+        _held = true;
+      case (false, true):
+        _held = false;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) widget.onEmptied?.call();
+        });
+      case (false, false):
+        break;
+    }
     final preferences = Preferences.watch(context);
     final goEasy = goEasyOn(context);
     Widget list({required bool rounded}) => Scaffold(

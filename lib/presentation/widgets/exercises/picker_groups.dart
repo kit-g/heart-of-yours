@@ -110,10 +110,15 @@ class LibraryOptionsButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // sized, it is a target at a header's density (docs/a11y.md)
+    final (BoxConstraints? constraints, EdgeInsets? padding) = switch (iconSize) {
+      double _ => (const .new(minWidth: 44, minHeight: 44), .zero),
+      null => (null, null),
+    };
     return IconButton(
       tooltip: L.of(context).exerciseOptions,
-      constraints: iconSize == null ? null : const .new(minWidth: 44, minHeight: 44),
-      padding: iconSize == null ? null : .zero,
+      constraints: constraints,
+      padding: padding,
       iconSize: iconSize,
       // the button's own context: the menu hangs off it
       onPressed: () async {

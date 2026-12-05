@@ -601,7 +601,12 @@ class _WorkoutDetailState extends State<WorkoutDetail> with HasHaptic<WorkoutDet
                                 // out of the archive an exercise is in the
                                 // list under it, to tick (#840)
                                 onShowArchived: switch (exercises.archived.isNotEmpty) {
-                                  true => () => showArchivedExercises(context),
+                                  true => () => showArchivedExercises(
+                                    context,
+                                    // in the list to tick: no search or
+                                    // filter it fails stands in the way
+                                    onUnarchived: (exercise) => showUnarchived(exercises, _searchController, exercise),
+                                  ),
                                   false => null,
                                 },
                                 // a search lists by match whatever the

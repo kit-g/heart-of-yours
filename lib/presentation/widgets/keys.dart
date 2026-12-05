@@ -437,6 +437,7 @@ abstract final class AppKeys {
   /// exercise, the groupings, the archive (#827, #840).
   static const pickerOptions = Key('ExercisePicker.options');
   static const pickerNewExercise = Key('ExercisePicker.newExercise');
+  static const newExerciseFailure = Key('NewExercise.failure');
 
   /// Takes one exercise out of the archive, in the archive a picker shows.
   static Key unarchiveExercise(String id) => Key('ArchivedExercises.unarchive.$id');

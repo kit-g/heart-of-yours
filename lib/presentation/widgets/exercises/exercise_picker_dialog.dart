@@ -96,6 +96,9 @@ class _SingleExercisePickerState extends State<_SingleExercisePicker> {
 
   @override
   Widget build(BuildContext context) {
+    // this picker's route and nothing else: by the time a new exercise is
+    // made, a bare pop takes whatever is on top
+    final route = ModalRoute.of<Exercise?>(context);
     return _PickerCard(
       controller: _controller,
       focus: _focus,
@@ -108,7 +111,7 @@ class _SingleExercisePickerState extends State<_SingleExercisePicker> {
       // one just made is the answer, unless it is one this question refuses:
       // then it stays in the list, greyed, saying why
       onCreated: (made) {
-        if (widget.refuses?.call(made) == null) Navigator.of(context).pop(made);
+        if (widget.refuses?.call(made) == null) popIfCurrent(route, made);
       },
     );
   }
@@ -144,8 +147,11 @@ class _PickerCard extends StatelessWidget {
 
     // A new exercise is found the way an existing one is: the search shows
     // it (#529), and no filter the new one fails stands in the way.
-    Future<void> create() async {
-      if (await showNewExerciseDialog(context) case final Exercise made) {
+    // Under its own name, where a search that found nothing asks for it.
+    Future<void> create([String? name]) async {
+      if (await showNewExerciseDialog(context, name: name) case final Exercise made) {
+        // the picker went while the exercise was made: nothing to show it in
+        if (!context.mounted) return;
         exercises.clearFilters();
         controller.text = made.name;
         // the search was the way in, not something still being typed
@@ -187,7 +193,10 @@ class _PickerCard extends StatelessWidget {
                       iconSize: 18,
                       onNewExercise: create,
                       onShowArchived: switch (exercises.archived.isNotEmpty) {
-                        true => () => showArchivedExercises(context),
+                        true => () => showArchivedExercises(
+                          context,
+                          onUnarchived: (exercise) => showUnarchived(exercises, controller, exercise),
+                        ),
                         false => null,
                       },
                       // a search lists by match whatever the grouping
@@ -209,6 +218,7 @@ class _PickerCard extends StatelessWidget {
             refuses: refuses,
             suggested: suggested,
             onExerciseSelected: onExerciseSelected,
+            onCreateExercise: create,
           ),
         ),
       ),

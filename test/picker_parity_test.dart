@@ -154,8 +154,108 @@ void main() {
     await tester.tapByKey(AppKeys.unarchiveExercise(curl.id));
     await tester.pumpTimes();
 
-    expect(find.text(l(tester).exerciseUnarchiveFailed(curl.name)), findsOneWidget);
+    // in the dialog, where it can be read: a snack is drawn on the page
+    // under the picker and the archive both
+    final card = find.ancestor(of: find.text(l(tester).archivedExercises), matching: find.byType(Card));
+    expect(
+      find.descendant(of: card, matching: find.text(l(tester).exerciseUnarchiveFailed(curl.name))),
+      findsOneWidget,
+    );
+    expect(find.byType(SnackBar), findsNothing);
     expect(find.text(l(tester).archivedExercises), findsOneWidget);
+    expect(find.byKey(AppKeys.unarchiveExercise(curl.id)), findsOneWidget, reason: 'still archived');
+    expect(tester.takeException(), isNull);
+
+    // and the next one that works takes the line away
+    when(db.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {});
+    await tester.tapByKey(AppKeys.unarchiveExercise(curl.id));
+    await tester.pumpTimes();
+    expect(find.text(l(tester).exerciseUnarchiveFailed(curl.name)), findsNothing);
+  });
+
+  testWidgets('one on its way out is not sent twice', (tester) async {
+    await launch(tester);
+    await openWorkoutPicker(tester);
+    await showArchived(tester, WorkoutDetailKeys.libraryOptions);
+    final answer = Completer<Exercise>();
+    when(api.editExercise(any)).thenAnswer((_) => answer.future);
+
+    await tester.tapByKey(AppKeys.unarchiveExercise(curl.id));
+    await tester.tap(find.byKey(AppKeys.unarchiveExercise(curl.id)), warnIfMissed: false);
+    await tester.pump();
+    expect(tester.widget<IconButton>(find.byKey(AppKeys.unarchiveExercise(curl.id))).onPressed, isNull);
+    // the other row is its own
+    expect(tester.widget<IconButton>(find.byKey(AppKeys.unarchiveExercise(row.id))).onPressed, isNotNull);
+
+    answer.complete(curl.copyWith(isArchived: false));
+    await tester.pumpTimes();
+    verify(api.editExercise(any)).called(1);
+    expect(find.byKey(AppKeys.unarchiveExercise(curl.id)), findsNothing);
+  });
+
+  testWidgets('an archive emptied from elsewhere closes the dialog over the picker', (tester) async {
+    await launch(tester);
+    await openWorkoutPicker(tester);
+    await showArchived(tester, WorkoutDetailKeys.libraryOptions);
+    final exercises = Exercises.of(tester.element(find.byType(MaterialApp)));
+
+    // as a sync would
+    await exercises.unarchive(curl);
+    await exercises.unarchive(row);
+    await tester.pumpTimes();
+
+    expect(find.text(l(tester).archivedExercises), findsNothing);
+    expect(find.byKey(WorkoutDetailKeys.libraryOptions), findsOneWidget, reason: 'the picker under it stays');
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('one taken out is in the list under the archive: a search it fails is dropped, one it passes kept', (
+    tester,
+  ) async {
+    await launch(tester);
+    await openWorkoutPicker(tester);
+    final search = find.descendant(of: find.byType(SearchField), matching: find.byType(TextField));
+    String typed() => tester.widget<TextField>(search).controller?.text ?? '';
+
+    await tester.enterTextAndWait(search, 'my');
+    await tester.pumpTimes();
+    await showArchived(tester, WorkoutDetailKeys.libraryOptions);
+    await tester.tapByKey(AppKeys.unarchiveExercise(curl.id));
+    await tester.pumpTimes();
+    expect(typed(), 'my', reason: 'My Curl answers it');
+
+    await tester.tap(find.widgetWithIcon(IconButton, Icons.close_rounded).last);
+    await tester.pumpTimes();
+    await tester.enterTextAndWait(search, 'bench');
+    await tester.pumpTimes();
+    await showArchived(tester, WorkoutDetailKeys.libraryOptions);
+    await tester.tapByKey(AppKeys.unarchiveExercise(row.id));
+    await tester.pumpTimes();
+    expect(typed(), isEmpty, reason: 'My Row does not');
+    expect(find.text(row.name), findsOneWidget);
+  });
+
+  testWidgets('the Exercises tab\'s archive, emptied from elsewhere while it is up, gives way to the library', (
+    tester,
+  ) async {
+    await launch(tester, tabOff: false);
+    await tester.tapByKey(AppKeys.exercisesStack);
+    await tester.pumpTimes();
+    await tester.tap(find.byTooltip(l(tester).exerciseOptions));
+    await tester.pumpTimes();
+    await tester.tap(find.text(l(tester).showArchived));
+    await tester.pumpTimes();
+    expect(find.text(l(tester).archivedExercises), findsOneWidget);
+    final exercises = Exercises.of(tester.element(find.byType(MaterialApp)));
+
+    await exercises.unarchive(curl);
+    await tester.pumpTimes();
+    expect(find.text(l(tester).archivedExercises), findsOneWidget, reason: 'one is left');
+    await exercises.unarchive(row);
+    await tester.pumpTimes();
+
+    expect(find.text(l(tester).archivedExercises), findsNothing);
+    expect(find.text(bench.name), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -192,7 +292,7 @@ void main() {
   group('a new exercise from the picker that answers with one', () {
     const name = 'Hack Squat';
 
-    Future<void> create(WidgetTester tester) async {
+    Future<void> create(WidgetTester tester, {bool saves = true}) async {
       await tester.tapByKey(AppKeys.pickerOptions);
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.pickerNewExercise);
@@ -208,7 +308,7 @@ void main() {
       await tester.pumpTimes();
       await tester.tap(find.widgetWithText(PrimaryButton, 'Save').last);
       await tester.pumpTimes();
-      expect(find.text('Create new exercise'), findsNothing);
+      if (saves) expect(find.text('Create new exercise'), findsNothing);
     }
 
     testWidgets('is the answer', (tester) async {
@@ -224,6 +324,43 @@ void main() {
       expect(made?.isMine, isTrue);
       expect(find.byKey(AppKeys.pickerOptions), findsNothing, reason: 'answered, so closed');
       verify(api.makeExercise(any)).called(1);
+    });
+
+    testWidgets('a search that found nothing offers it, under the name typed', (tester) async {
+      library([bench]);
+      await launch(tester, size: const Size(800, 600));
+      await openSinglePicker(tester);
+      final search = find.descendant(of: find.byType(SearchField), matching: find.byType(TextField));
+
+      await tester.enterTextAndWait(search, name);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.pickerCreateExercise);
+      await tester.pumpTimes();
+
+      expect(find.text('Create new exercise'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byKey(AppKeys.newExerciseName)).controller?.text, name);
+    });
+
+    testWidgets('one that could not be saved says so in its own dialog, which stays for another try', (tester) async {
+      library([bench]);
+      await launch(tester, size: const Size(800, 600));
+      var answered = false;
+      final answer = await openSinglePicker(tester);
+      unawaited(answer.then((_) => answered = true));
+      when(api.makeExercise(any)).thenThrow(ArgumentError('No such category'));
+
+      await create(tester, saves: false);
+
+      expect(find.text('Create new exercise'), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(AppKeys.newExerciseFailure)).data, 'No such category');
+      expect(find.byType(SnackBar), findsNothing);
+      expect(answered, isFalse);
+
+      when(api.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.single as Exercise);
+      await tester.tap(find.widgetWithText(PrimaryButton, 'Save').last);
+      await tester.pumpTimes();
+      expect(find.text('Create new exercise'), findsNothing);
+      expect((await answer)?.name, name);
     });
 
     testWidgets('one the question refuses stays in the list, found by the search, and is no answer', (tester) async {
