@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:heart/core/utils/misc.dart';
+import 'package:heart/core/utils/visual.dart' show dialogWidth;
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_state/heart_state.dart';
@@ -23,6 +24,9 @@ Future<void> showCountdownDialog(
         shape: const RoundedRectangleBorder(
           borderRadius: BorderRadius.all(Radius.circular(12)),
         ),
+        // capped like the app's other dialogs: a tablet's window is not a
+        // card's width
+        constraints: const BoxConstraints(maxWidth: dialogWidth),
         child: Wrap(
           children: [
             Countdown(
