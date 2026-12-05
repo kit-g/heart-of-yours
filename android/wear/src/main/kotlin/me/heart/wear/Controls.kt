@@ -77,6 +77,9 @@ internal fun TransformingLazyColumnScope.setControls(
     spec: TransformationSpec,
     /// Whether this set offers the stopwatch (#484).
     timed: Boolean = false,
+    /// Whether the phone would take a plain tick of this set (#839). A timed
+    /// set it would not still offers its stopwatch, whose time is the value.
+    tickable: Boolean = true,
     /// When its stopwatch started, null while it isn't running. Kept by the
     /// page: a lowered wrist takes these controls away, and not the hold.
     holding: Long? = null,
@@ -164,7 +167,20 @@ internal fun TransformingLazyColumnScope.setControls(
                     }
                 }
             }
-            item {
+            // absent, not dead: the phone ticks no set without its time or
+            // distance (#839); with no stopwatch either, say where it is entered
+            if (!tickable && !timed && controls.enterOnPhone.isNotEmpty()) {
+                item {
+                    Text(
+                        controls.enterOnPhone,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = line(spec),
+                    )
+                }
+            }
+            if (tickable) item {
                 Button(
                     onClick = { done(null) },
                     // a counted set needs a count; the phone would refuse it anyway

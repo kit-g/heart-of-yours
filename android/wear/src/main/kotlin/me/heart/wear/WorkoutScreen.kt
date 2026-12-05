@@ -173,6 +173,7 @@ private fun UpNextPage(workout: PhoneState.Workout, reachable: Boolean, waiting:
                     send,
                     spec,
                     timed = workout.exercises.firstOrNull { it.id == set.exerciseId }?.timed == true,
+                    tickable = workout.exercises.flatMap { it.sets }.firstOrNull { it.id == set.setId }?.tickable != false,
                     holding = hold?.takeIf { it.first == set.setId }?.second,
                     onHold = { since -> hold = since?.let { set.setId to it } },
                     now = now,

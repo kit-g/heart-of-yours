@@ -213,12 +213,23 @@ private fun SetEditor(
                         Text(controls.notDone, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                     }
                 }
-            } else {
+            } else if (row.tickable) {
                 item {
                     Prominent(controls.done, accent, enabled = counts, spec) {
                         send(Command.Complete(workoutId, row.id, sentWeight, sentReps))
                         close()
                     }
+                }
+            } else if (controls.enterOnPhone.isNotEmpty()) {
+                // the phone would refuse the tick (#839): say where the set is filled in
+                item {
+                    Text(
+                        controls.enterOnPhone,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = line(spec),
+                    )
                 }
             }
         }
@@ -251,12 +262,14 @@ internal const val NOTHING_YET = "–"
 /// A set's values on one line, as the workout page lists them: "60 kg × 5",
 /// "60 kg", "12 Reps". A set that takes neither is the phone's to word (#825):
 /// "2.5 km · 12:00", a dash with nothing in it yet, and nothing at all from a
-/// phone that sends no such line.
+/// phone that sends no such line. A load carried or held reads its distance or
+/// time after the load (#838): "40 kg · 30 m".
 internal fun rowValues(row: PhoneState.Workout.Exercise.Row, exercise: PhoneState.Workout.Exercise, repsLabel: String): String {
     val w = row.weight?.takeIf { exercise.weighted }
     val r = row.reps?.takeIf { exercise.counted }
     return when {
         w != null && r != null -> "${number(w)} ${exercise.unit.orEmpty()} × $r"
+        w != null && !row.measured.isNullOrEmpty() -> "${number(w)} ${exercise.unit.orEmpty()} · ${row.measured}"
         w != null -> "${number(w)} ${exercise.unit.orEmpty()}"
         r != null -> "$r $repsLabel"
         row.measured == null -> ""
