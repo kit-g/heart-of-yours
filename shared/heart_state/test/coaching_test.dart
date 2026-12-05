@@ -413,6 +413,33 @@ void main() {
     expect(coaching.all.single.status, ConnectionStatus.blocked);
   });
 
+  test('a block is lifted from the connection it ended, which stays ended (#818)', () async {
+    server.connections.add(_connection('alex', .student));
+    await coaching.load();
+    await coaching.block(coaching.coaches.single);
+    server.blocked.add(BlockedPerson.fromJson({'id': 'alex', 'name': 'Alex', 'since': '2026-11-07T21:05:35Z'}));
+    await coaching.loadBlocks();
+
+    await coaching.unblock(coaching.all.single);
+
+    expect(server.blocked, isEmpty);
+    expect(coaching.blocks, isEmpty);
+    expect(coaching.all.single.status, ConnectionStatus.severed, reason: 'no longer read as blocked');
+    expect(coaching.coaches, isEmpty, reason: 'and nothing came back by itself');
+  });
+
+  test('lifted from the list, the conversation it was made in reads as ended too (#818)', () async {
+    server.connections.add(_connection('alex', .student));
+    await coaching.load();
+    await coaching.block(coaching.coaches.single);
+    server.blocked.add(BlockedPerson.fromJson({'id': 'alex', 'name': 'Alex', 'since': '2026-11-07T21:05:35Z'}));
+    await coaching.loadBlocks();
+
+    await coaching.lift(coaching.blocks.single);
+
+    expect(coaching.all.single.status, ConnectionStatus.severed);
+  });
+
   test('hiding and unhiding a workout', () async {
     server.hidden['already'] = DateTime.utc(2026, 11, 1);
     await coaching.load();
