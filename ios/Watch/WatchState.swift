@@ -109,11 +109,18 @@ enum WatchState: Equatable {
                 var id: String
                 var weight: Double?
                 var reps: Int?
-                /// A set of time or distance, as the phone words it (#825):
-                /// "2.5 km · 12:00", empty with nothing in it yet. Nil for a
-                /// set of weight or reps, and from a phone that predates it.
+                /// What the set holds that the watch has no values for, as the
+                /// phone words it (#825): a set of time or distance whole,
+                /// "2.5 km · 12:00", and a load carried or held its distance
+                /// or time, "30 m" (#838). Empty with nothing in it yet. Nil
+                /// for a set of weight and reps, and from a phone that
+                /// predates it.
                 var measured: String? = nil
                 var done: Bool
+                /// Whether the phone would take a tick from here (#839): it
+                /// ticks no set that lacks a time or a distance, which the
+                /// watch cannot enter. True from a phone that does not say.
+                var tickable: Bool = true
                 /// What the set column shows: "1", or "W" for a warm-up
                 /// (#236). Empty from a phone that predates it.
                 var mark: String = ""
@@ -147,6 +154,7 @@ enum WatchState: Equatable {
                         reps: (row["reps"] as? NSNumber)?.intValue,
                         measured: row["measured"] as? String,
                         done: row["done"] as? Bool ?? false,
+                        tickable: row["tickable"] as? Bool ?? true,
                         mark: row["mark"] as? String ?? "",
                         type: row["type"] as? String,
                         position: row["position"] as? String ?? "",
@@ -190,6 +198,9 @@ enum WatchState: Equatable {
             var idle: String = ""
             var sending: String = ""
             var finishedAway: String = ""
+            /// Under a set the watch cannot tick (#839). Empty from a phone
+            /// that predates it.
+            var enterOnPhone: String = ""
             /// Stopping and starting the clock (#134), and the word for a
             /// stopped one.
             var pause: String = ""
@@ -232,6 +243,7 @@ enum WatchState: Equatable {
                 idle = text("idle") ?? ""
                 sending = text("sending") ?? ""
                 finishedAway = text("finishedAway") ?? ""
+                enterOnPhone = text("enterOnPhone") ?? ""
                 pause = text("pause") ?? ""
                 resume = text("resume") ?? ""
                 paused = text("paused") ?? ""

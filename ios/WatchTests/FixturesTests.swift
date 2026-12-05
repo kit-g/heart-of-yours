@@ -35,7 +35,7 @@ final class FixturesTests: XCTestCase {
         XCTAssertEqual(workout.set?.before, .init(line: "Set 1: 60 kg × 6", weight: 60, reps: 6))
         XCTAssertEqual(workout.exercises[1].sets.first?.last, .init(line: "Nov 6: 7 Reps", reps: 7), "a reps-only set had no weight")
         XCTAssertNil(workout.exercises[1].sets.first?.before)
-        XCTAssertEqual(workout.exercises.map(\.id), ["bench", "pullup", "elliptical"])
+        XCTAssertEqual(workout.exercises.map(\.id), ["bench", "pullup", "elliptical", "carry"])
         // time and distance come worded (#825), empty with nothing in them
         XCTAssertEqual(workout.exercises[2].sets.map(\.measured), ["2.5 km · 12:00", ""])
         XCTAssertNil(workout.exercises[0].sets[0].measured, "a set of weight or reps has no such line")
@@ -47,6 +47,14 @@ final class FixturesTests: XCTestCase {
         var ticked = elliptical.sets[1]
         ticked.done = true
         XCTAssertEqual(WorkoutView.values(of: ticked, in: elliptical, reps: "Reps"), "", "ticked on the watch, not yet worded: no dash beside a tick")
+        // a load carried reads its distance after the load (#838)
+        let carry = workout.exercises[3]
+        XCTAssertEqual(carry.sets.map { WorkoutView.values(of: $0, in: carry, reps: "Reps") }, ["40 kg · 30 m", "40 kg"])
+        // and the phone says which ticks it would refuse (#839)
+        XCTAssertEqual(elliptical.sets.map(\.tickable), [true, false])
+        XCTAssertEqual(carry.sets.map(\.tickable), [true, false])
+        XCTAssertTrue(workout.exercises[0].sets.allSatisfy(\.tickable), "a phone that does not say takes the tick")
+        XCTAssertEqual(workout.controls?.enterOnPhone, "Enter this set on your phone")
         let bench = workout.exercises[0]
         XCTAssertEqual(WorkoutView.values(of: bench.sets[0], in: bench, reps: "Reps"), "40 kg × 10")
         XCTAssertEqual(workout.exercises.first?.sets.first?.mark, "W")
