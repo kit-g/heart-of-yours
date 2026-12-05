@@ -358,6 +358,7 @@ class _TrainingCard extends StatelessWidget {
         getLeftLabel: metric.leftLabel(context, textTheme.bodySmall),
         getTooltip: metric.tooltip(context),
         yStepCandidates: metric.yStepCandidates,
+        ySignificantDigits: metric.ySignificantDigits,
         color: metric.color(context),
         dateLabel: switch (period) {
           .week => l.dayAndMonth,

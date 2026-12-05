@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:heart/presentation/widgets/formatters.dart';
+import 'package:heart_charts/heart_charts.dart' show axisNumber;
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -159,7 +160,7 @@ extension ChartDimension on ChartPreferenceType {
   Widget Function(double y) leftLabel(TextStyle? style) {
     // To a tenth, or the clock. No two ticks read the same only because the
     // chart is also given [yPrecision]: a chart built without it can repeat.
-    return (double y) => Text(isDuration ? _formatDuration(y.round()) : _trimNumber(y), style: style);
+    return (double y) => Text(isDuration ? _formatDuration(y.round()) : axisNumber(y), style: style);
   }
 
   /// Tooltip formatter for durations; `null` falls back to the chart's default
@@ -243,16 +244,6 @@ extension ChartDimension on ChartPreferenceType {
   }
 }
 
-/// To one decimal, and whole when that decimal is zero: 160.0004 is 160, as
-/// the tooltip over it says, never "160.0" (#824).
-String _trimNumber(double value) {
-  final tenths = (value * 10).round();
-  return switch (tenths % 10) {
-    0 => '${tenths ~/ 10}',
-    _ => (tenths / 10).toStringAsFixed(1),
-  };
-}
-
 String _formatDuration(int totalSeconds) {
   final d = Duration(seconds: totalSeconds);
   String pad(int n) => n.toString().padLeft(2, '0');
@@ -308,6 +299,11 @@ extension TrainingDimension on TrainingMetric {
     final whole = NumberFormat.decimalPattern(Localizations.localeOf(context).toString())..maximumFractionDigits = 0;
     return whole.format;
   }
+
+  /// How many figures [leftLabel] keeps: the compact form's three. The
+  /// smallest difference it shows grows with the number, so the chart is
+  /// told the figures and not one fixed step (#841).
+  int get ySignificantDigits => 3;
 
   /// Minutes snap to the marks a clock has; counts and weights take the
   /// chart's own nice numbers.

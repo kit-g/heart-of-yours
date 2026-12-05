@@ -55,6 +55,9 @@ class TimelineChart extends StatefulWidget {
 
   /// The smallest difference the y-axis labels show; see [HistoryChart].
   final double yPrecision;
+
+  /// The figures [getLeftLabel] keeps where it shortens; see [HistoryChart].
+  final int? ySignificantDigits;
   final Widget Function(double y)? getLeftLabel;
   final String Function(double y)? getTooltip;
 
@@ -88,6 +91,7 @@ class TimelineChart extends StatefulWidget {
     this.leftAxisSize = historyChartLeftAxisSize,
     this.yStepCandidates,
     this.yPrecision = 0,
+    this.ySignificantDigits,
     this.getLeftLabel,
     this.getTooltip,
     this.initialRange,
@@ -229,6 +233,7 @@ class _TimelineChartState extends State<TimelineChart> {
                       bottomAxisLabelStyle: textTheme.bodySmall,
                       yStepCandidates: widget.yStepCandidates,
                       yPrecision: widget.yPrecision,
+                      ySignificantDigits: widget.ySignificantDigits,
                       leftAxisSize: widget.leftAxisSize,
                       thresholds: widget.thresholds,
                       topLabel: switch (widget.topLabel) {
@@ -411,8 +416,13 @@ class _TimelineChartState extends State<TimelineChart> {
     final first = points.first.value;
     final last = points.last.value;
     // what the axis draws flat is said flat: a difference its labels cannot show
+    final shown = labelPrecision(
+      widget.yPrecision,
+      significantDigits: widget.ySignificantDigits,
+      largest: max(first.abs(), last.abs()),
+    );
     final trend = switch (last - first) {
-      final change when change.abs() < widget.yPrecision => l.exerciseChartTrendFlat,
+      final change when change.abs() < shown => l.exerciseChartTrendFlat,
       > 0 => l.exerciseChartTrendUp,
       < 0 => l.exerciseChartTrendDown,
       _ => l.exerciseChartTrendFlat,
@@ -422,7 +432,7 @@ class _TimelineChartState extends State<TimelineChart> {
       widget.semanticName ?? l.chartGenericLabel,
       l.dayAndMonth(points.first.at),
       l.dayAndMonth(points.last.at),
-      widget.getTooltip?.call(last) ?? last.toStringAsFixed(0),
+      widget.getTooltip?.call(last) ?? axisNumber(last),
       trend,
     );
   }

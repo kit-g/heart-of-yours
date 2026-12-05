@@ -1,3 +1,4 @@
+import 'package:heart_charts/heart_charts.dart' show axisNumber;
 import 'package:heart_health/heart_health.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_state/heart_state.dart';
@@ -114,23 +115,37 @@ extension HealthMetricDisplay on HealthMetric {
     };
   }
 
+  /// The smallest difference the axis labels show: a minute of sleep, a
+  /// step, a tenth of anything else. Two readings closer than it are drawn
+  /// as one, not as a cliff between gridlines that all read the same (#841).
+  double get yPrecision {
+    return switch (this) {
+      .sleepAsleep || .sleepDeep || .sleepRem || .steps => 1,
+      _ => .1,
+    };
+  }
+
+  /// Steps are shortened to three figures (12.3K), so what the labels show
+  /// grows with the count.
+  int? get ySignificantDigits {
+    return switch (this) {
+      .steps => 3,
+      _ => null,
+    };
+  }
+
   String _axisLabel(double y, Preferences settings, L l) {
     return switch (this) {
       .sleepAsleep || .sleepDeep || .sleepRem => _hoursAndMinutes(y, l),
       .steps => NumberFormat.compact().format(y.round()),
       // Body mass arrives here already converted by [plot], so this must not
-      // convert again — `_trimmed` is the same one-decimal convention
+      // convert again — `axisNumber` is the same one-decimal convention
       // `Preferences.weight` applies.
-      _ => _trimmed(y),
+      _ => axisNumber(y),
     };
   }
 }
 
 String _hoursAndMinutes(double minutes, L l) {
   return '${minutes ~/ 60}${l.healthHoursShort} ${(minutes % 60).round()}${l.healthMinutesShort}';
-}
-
-String _trimmed(double value) {
-  final rounded = double.parse(value.toStringAsFixed(2));
-  return rounded % 1 == 0 ? rounded.toInt().toString() : rounded.toStringAsFixed(1);
 }
