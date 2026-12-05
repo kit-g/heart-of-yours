@@ -71,7 +71,7 @@ final class HeartRouter {
               return _spacePage(
                 context,
                 key: state.pageKey,
-                child: AppFrame(shell: shell, onCoaching: context.goToCoaching),
+                child: AppFrame(shell: shell, onCoaching: context.crossToCoaching),
               );
             },
             branches: [
