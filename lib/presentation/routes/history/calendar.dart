@@ -50,8 +50,8 @@ class HistoryCalendar extends StatefulWidget {
   final bool paged;
   final PageController? pages;
 
-  /// One column of months however wide the calendar is: beside an open pane,
-  /// where the months would otherwise be a grid (#787).
+  /// One column of months however wide the calendar is: beside a pane, open
+  /// or still closing, where the months would otherwise be a grid (#787).
   final bool single;
 
   /// Whether older history can still come, for the paged months, which have a
@@ -99,6 +99,14 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
   final _ownController = ScrollController();
   final _ownPages = PageController();
 
+  /// The scrolling months as built, by their key, so one can be found again
+  /// when the lines are remade (#787); their columns and width as last built,
+  /// and the calendar's place among them.
+  final _monthKeys = <String, GlobalKey>{};
+  int? _columns;
+  double? _width;
+  final _place = _Place();
+
   /// Today, on the user's clock: what a day's tap does turns on it (#618), so
   /// it moves at midnight and on coming back to the app, not only on a build.
   final _today = ValueNotifier(DateUtils.dateOnly(clock.now()));
@@ -145,6 +153,78 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
         current.loadMoreHistory();
       }
     });
+  }
+
+  /// The month in the middle of the calendar as it was last laid out; of a
+  /// line of them, the newest.
+  String? _centred() {
+    final shown = [
+      for (final MapEntry(:key, :value) in _monthKeys.entries)
+        if (value.currentContext?.findRenderObject() case final RenderBox box when box.attached && box.hasSize)
+          (key, box),
+    ];
+    final RenderObject? viewport = switch (shown.firstOrNull) {
+      (_, final RenderBox box) => RenderAbstractViewport.maybeOf(box),
+      null => null,
+    };
+    if (viewport is! RenderBox) return null;
+    final middle = viewport.size.height / 2;
+    double off(RenderBox box) {
+      final top = box.localToGlobal(Offset.zero, ancestor: viewport).dy;
+      final bottom = top + box.size.height;
+      return switch (top <= middle && middle <= bottom) {
+        true => 0,
+        false => math.min((top - middle).abs(), (bottom - middle).abs()),
+      };
+    }
+
+    final nearest = shown.map((month) => (month.$1, off(month.$2))).toList()
+      ..sort(
+        (one, two) => switch (one.$2.compareTo(two.$2)) {
+          0 => two.$1.compareTo(one.$1),
+          final byDistance => byDistance,
+        },
+      );
+    return nearest.firstOrNull?.$1;
+  }
+
+  /// Keeps the calendar's place when its lines are remade (#787): [columns]
+  /// or [width] changed, as a day is picked, the pane closes or the device
+  /// turns. The month of the workout picked is brought back into view, or the
+  /// one that was in the middle of it. [count] months back from [newest].
+  void _keepPlace(int columns, double width, {required DateTime newest, required int count}) {
+    final controller = widget.controller ?? _ownController;
+    final remade = _columns != null && (columns != _columns || width != _width);
+    _columns = columns;
+    _width = width;
+    if (!remade) return;
+    final picked = widget.byMonth.entries
+        .where((month) => month.value.any((workout) => workout.id == widget.selectedId))
+        .map((month) => month.key)
+        .firstOrNull;
+    // read off the calendar as it stood, before it is laid out anew
+    final anchor = picked ?? _place.pending ?? _centred();
+    if (anchor is! String) return;
+    int lineOf(String key) {
+      final month = DateTime.parse('$key-01');
+      return ((newest.year - month.year) * 12 + newest.month - month.month) ~/ columns;
+    }
+
+    final lines = (count / columns).ceil();
+    final index = lineOf(anchor);
+    if (index < 0 || index >= lines) return;
+    _place.keep(
+      controller,
+      anchor: anchor,
+      find: () => _monthKeys[anchor]?.currentContext,
+      index: index,
+      count: lines,
+      built: () => _monthKeys.entries
+          .where((month) => month.value.currentContext != null)
+          .map((month) => lineOf(month.key))
+          .firstOrNull,
+      centred: true,
+    );
   }
 
   /// The first tap of an empty past day while Past workouts was never asked
@@ -243,7 +323,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
       final days = {
         for (final day in shown.map(_dayOf).toSet()) day: shown.where((workout) => _dayOf(workout) == day).toList(),
       };
-      return _CalendarMonth(
+      final built = _CalendarMonth(
         key: ValueKey(key),
         month: month,
         titled: !widget.paged,
@@ -262,6 +342,11 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
         actions: actions,
         today: today,
       );
+      return switch (widget.paged) {
+        true => built,
+        // found again by its key when the lines are remade
+        false => KeyedSubtree(key: _monthKeys.putIfAbsent(key, GlobalKey.new), child: built),
+      };
     }
 
     final weekdays = Padding(
@@ -282,106 +367,90 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
     );
 
     // Measured and capped: a seven-column grid stretched across a tablet's
-    // pane is all gaps, so it keeps phone proportions and centres itself.
-    final column = Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: calendarWidth),
-        child: Column(
-          children: [
-            // always there, so nothing below it moves when the colours arrive
-            const Padding(
-              padding: .fromLTRB(12, 8, 12, 0),
-              child: FamilyLegend(),
-            ),
-            // paged, right over the days, under the month's name
-            if (!widget.paged) weekdays,
-            Expanded(
-              child: switch (widget.paged) {
-                true => _MonthPages(
-                  pages: widget.pages ?? _ownPages,
-                  newest: newest,
-                  count: count,
-                  today: today,
-                  // older ones are still to come: a page after the oldest
-                  // month brings them
-                  more: widget.older ?? workouts.hasMoreHistory,
-                  onOldest: () => _loadOlder(workouts),
-                  weekdays: weekdays,
-                  tail: tail,
-                  month: month,
-                ),
-                false => ListView.builder(
-                  controller: widget.controller ?? _ownController,
-                  reverse: true,
-                  // clear of the active workout's button, over the current month
-                  padding: const .only(bottom: 72),
-                  itemCount: count + 1,
-                  itemBuilder: (context, index) {
-                    if (index >= count - 1) _loadOlder(workouts);
-                    if (index == count) {
-                      return tail();
-                    }
-                    return month(DateTime(newest.year, newest.month - index));
-                  },
-                ),
-              },
-            ),
-          ],
-        ),
-      ),
-    );
-    if (widget.paged || widget.single) return column;
-
-    // Where the page has the width for more than one, the months are a grid
-    // (#787), each column with the weekdays over it. Read as the one column
-    // is: older above, the current month last, at the foot, where the
-    // calendar opens. A month keeps its column all the way up, so the oldest
-    // line is the short one.
+    // pane is all gaps, so a month keeps phone proportions. Where the page
+    // has the width for more than one, the months are a grid (#787), each
+    // column with the weekdays over it; with one column or several it is the
+    // same tree, so the list of months keeps its scroll through the change.
+    //
+    // Read as the one column is: older above, the current month last, at the
+    // foot, where the calendar opens. A month keeps its column all the way
+    // up, so the oldest line is the short one.
     return LayoutBuilder(
       builder: (context, constraints) {
-        final columns = columnsFor(constraints.maxWidth, maxExtent: calendarWidth, minExtent: _monthMinWidth);
-        if (columns == 1) return column;
+        final columns = switch (widget.paged || widget.single) {
+          true => 1,
+          // as many as there is room for, and never more than there are
+          // months to put in them: a first month alone is centred, as it was
+          false => math.min(
+            count,
+            columnsFor(constraints.maxWidth, maxExtent: calendarWidth, minExtent: _monthMinWidth),
+          ),
+        };
+        if (!widget.paged) _keepPlace(columns, constraints.maxWidth, newest: newest, count: count);
         final lines = (count / columns).ceil();
-        // Capped as the one column is: where the floor holds the count under
-        // what the cap asks for (two months in a portrait tablet's 834pt),
-        // the months keep their width and the grid centres.
+        // Capped as one column is: where the floor holds the count under what
+        // the cap asks for (two months in a portrait tablet's 834pt), the
+        // months keep their width and the grid centres.
         return Center(
           child: ConstrainedBox(
             constraints: BoxConstraints(maxWidth: columns * calendarWidth),
             child: Column(
               children: [
+                // always there, so nothing below it moves when the colours arrive
                 const Padding(
                   padding: .fromLTRB(12, 8, 12, 0),
                   child: FamilyLegend(),
                 ),
-                Row(
-                  children: List.filled(columns, Expanded(child: weekdays)),
-                ),
-                Expanded(
-                  child: ListView.builder(
-                    controller: widget.controller ?? _ownController,
-                    reverse: true,
-                    // clear of the active workout's button, over the current month
-                    padding: const .only(bottom: 72),
-                    itemCount: lines + 1,
-                    itemBuilder: (context, index) {
-                      if (index >= lines - 1) _loadOlder(workouts);
-                      if (index == lines) return tail();
-                      return Row(
-                        crossAxisAlignment: .start,
-                        // months back from the newest, the oldest of the line first
-                        children: List.generate(columns, (place) {
-                          final back = (index + 1) * columns - 1 - place;
-                          return Expanded(
-                            child: switch (back < count) {
-                              true => month(DateTime(newest.year, newest.month - back)),
-                              false => const SizedBox.shrink(),
-                            },
-                          );
-                        }),
-                      );
-                    },
+                // paged, right over the days, under the month's name
+                if (!widget.paged)
+                  Row(
+                    children: [
+                      Expanded(child: weekdays),
+                      // the same seven again over each further column: drawn,
+                      // and read out once
+                      ...List.filled(columns - 1, Expanded(child: ExcludeSemantics(child: weekdays))),
+                    ],
                   ),
+                Expanded(
+                  child: switch (widget.paged) {
+                    true => _MonthPages(
+                      pages: widget.pages ?? _ownPages,
+                      newest: newest,
+                      count: count,
+                      today: today,
+                      // older ones are still to come: a page after the oldest
+                      // month brings them
+                      more: widget.older ?? workouts.hasMoreHistory,
+                      onOldest: () => _loadOlder(workouts),
+                      weekdays: weekdays,
+                      tail: tail,
+                      month: month,
+                    ),
+                    false => ListView.builder(
+                      controller: widget.controller ?? _ownController,
+                      reverse: true,
+                      // clear of the active workout's button, over the current month
+                      padding: const .only(bottom: 72),
+                      itemCount: lines + 1,
+                      itemBuilder: (context, index) {
+                        if (index >= lines - 1) _loadOlder(workouts);
+                        if (index == lines) return tail();
+                        return Row(
+                          crossAxisAlignment: .start,
+                          // months back from the newest, the oldest of the line first
+                          children: List.generate(columns, (place) {
+                            final back = (index + 1) * columns - 1 - place;
+                            return Expanded(
+                              child: switch (back < count) {
+                                true => month(DateTime(newest.year, newest.month - back)),
+                                false => const SizedBox.shrink(),
+                              },
+                            );
+                          }),
+                        );
+                      },
+                    ),
+                  },
                 ),
               ],
             ),
@@ -394,7 +463,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
 
 /// The narrowest a month gets where several share a line (#787): seven days,
 /// each a tap target wide, and the month's own 4pt either side.
-const _monthMinWidth = 7 * 44.0 + 8;
+const _monthMinWidth = 7 * 48.0 + 8;
 
 class _CalendarMonth extends StatelessWidget {
   final DateTime month;

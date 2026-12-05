@@ -212,6 +212,118 @@ void main() {
     });
   }
 
+  group('the list keeps its place when its columns change', () {
+    // ninety days running, newest first: far more than a page shows
+    final long = [
+      for (final back in Iterable<int>.generate(90))
+        finished('Day $back', bench, DateTime(2026, 11, 19, 9).subtract(Duration(days: back))),
+    ];
+
+    Future<void> settle(WidgetTester tester) => tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 5),
+    );
+
+    /// Whole on the page, under its folded header.
+    void expectInView(WidgetTester tester, Workout workout) {
+      expect(card(workout), findsOneWidget, reason: '${workout.name} is built');
+      final rect = rectOf(tester, workout);
+      final whole = page(tester);
+      expect(rect.top, greaterThanOrEqualTo(whole.top + kToolbarHeight - .01), reason: '${workout.name} under the bar');
+      expect(rect.bottom, lessThanOrEqualTo(whole.bottom + .01), reason: '${workout.name} above the foot');
+    }
+
+    /// The columns the cards on screen stand in.
+    int columns(WidgetTester tester) => {
+      for (final element in find.byType(WorkoutItem).evaluate()) tester.getRect(find.byWidget(element.widget)).left,
+    }.length;
+
+    Future<void> scrollTo(WidgetTester tester, Workout workout) async {
+      await tester.scrollUntilVisible(card(workout), 300, scrollable: find.byType(Scrollable).first, maxScrolls: 200);
+      await tester.pumpTimes();
+    }
+
+    testGrid('a card picked far down the grid is still in view beside the pane', (tester) async {
+      await pumpApp(tester, size: tablet, workouts: long, compact: true);
+      await scrollTo(tester, long[60]);
+      expect(columns(tester), 3);
+
+      await tester.tap(card(long[60]));
+      await settle(tester);
+
+      expect(find.byType(WorkoutEditor), findsOneWidget);
+      expect(columns(tester), 1);
+      expectInView(tester, long[60]);
+      expect(tester.widget<WorkoutItem>(card(long[60])).highlighted, isTrue);
+      expect(tester.takeException(), isNull);
+    });
+
+    testGrid('the pane closed, the first card in view is in view in the grid, regrouped once', (tester) async {
+      await pumpApp(tester, size: tablet, workouts: long, compact: true);
+      await tester.tap(card(long[1]));
+      await settle(tester);
+      await scrollTo(tester, long[70]);
+      final first = long.firstWhere((workout) {
+        final shown = card(workout).evaluate().isNotEmpty;
+        return shown && rectOf(tester, workout).bottom > page(tester).top + kToolbarHeight;
+      });
+
+      // back to History with nothing picked, as deleting the workout goes
+      tester.widget<HistoryPage>(find.byType(HistoryPage)).onDeleteWorkout?.call(long[1]);
+      await tester.pump();
+      final counts = <int>[];
+      for (final _ in Iterable<int>.generate(12)) {
+        await tester.pump(const Duration(milliseconds: 40));
+        counts.add(columns(tester));
+      }
+      await settle(tester);
+      counts.add(columns(tester));
+
+      expect(find.byType(WorkoutEditor), findsNothing);
+      // one column while the pane closes, then the grid: never two on the way
+      expect(counts.toSet(), {1, 3});
+      expect(counts.last, 3);
+      expectInView(tester, first);
+      expect(tester.takeException(), isNull);
+    });
+
+    testGrid('the device turned, the first card in view is in view still', (tester) async {
+      await pumpApp(tester, size: tablet, workouts: long, compact: true);
+      await scrollTo(tester, long[60]);
+      final first = long.firstWhere((workout) {
+        final shown = card(workout).evaluate().isNotEmpty;
+        return shown && rectOf(tester, workout).bottom > page(tester).top + kToolbarHeight;
+      });
+
+      tester.view.physicalSize = portrait;
+      await settle(tester);
+
+      expect(columns(tester), 2);
+      expectInView(tester, first);
+      expect(tester.takeException(), isNull);
+    });
+  });
+
+  testGrid('beside the pane the list is no wider than any other list', (tester) async {
+    await pumpApp(tester, size: desktop, compact: true);
+    await tester.tap(card(november[1]));
+    await tester.pumpAndSettle(
+      const Duration(milliseconds: 100),
+      EnginePhase.sendSemanticsUpdate,
+      const Duration(seconds: 5),
+    );
+
+    expect(page(tester).width, lessThanOrEqualTo(720));
+    expect(tester.takeException(), isNull);
+  });
+
+  testGrid("a wide page opens the photos, as a phone's does", (tester) async {
+    await pumpApp(tester, size: tablet);
+
+    expect(tester.widget<HistoryPage>(find.byType(HistoryPage)).onTapImage, isNotNull);
+  });
+
   testGrid('a filter leaves the cards it keeps in order, closed up into the grid', (tester) async {
     await pumpApp(tester, size: tablet);
     final context = tester.element(find.byType(HistoryPage));
@@ -268,8 +380,8 @@ void main() {
   group('the calendar', () {
     Finder month(String key) => find.byKey(ValueKey(key));
 
-    Future<void> open(WidgetTester tester, Size size) async {
-      await pumpApp(tester, size: size);
+    Future<void> open(WidgetTester tester, Size size, {List<Workout>? workouts}) async {
+      await pumpApp(tester, size: size, workouts: workouts);
       Preferences.of(tester.element(find.byType(HistoryPage))).setHistoryView(.calendar);
       await tester.pumpTimes();
     }
@@ -302,14 +414,67 @@ void main() {
       expect(september.left, closeTo(tester.getRect(find.byKey(AppKeys.historyCalendar)).left, .01));
       for (final rect in [september, october, current]) {
         expect(rect.width, lessThanOrEqualTo(400));
-        expect(rect.width, greaterThanOrEqualTo(7 * 44));
+        expect(rect.width, greaterThanOrEqualTo(7 * 48));
       }
       // August is a line up, and in the column it would have had in one
       final earlier = tester.getRect(month('2026-08'));
       expect(earlier.left, current.left);
       expect(earlier.bottom, lessThanOrEqualTo(current.top));
-      // a row of weekdays over each column
+      // a row of weekdays over each column, read out once
       expect(find.text('M'), findsNWidgets(3));
+      expect(find.bySemanticsLabel('Monday'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testGrid('with one month to show is one column in the middle, on any page', (tester) async {
+      await open(tester, tablet, workouts: november);
+      final whole = tester.getRect(find.byKey(AppKeys.historyCalendar));
+
+      final current = tester.getRect(month('2026-11'));
+      expect(current.width, lessThanOrEqualTo(400));
+      expect(current.center.dx, closeTo(whole.center.dx, .01));
+      expect(find.text('M'), findsOneWidget, reason: 'no weekdays over columns with no month under them');
+      expect(tester.takeException(), isNull);
+    });
+
+    testGrid('with two months is two columns, not three with one empty', (tester) async {
+      await open(tester, tablet, workouts: [...november, ...october]);
+      final whole = tester.getRect(find.byKey(AppKeys.historyCalendar));
+
+      final current = tester.getRect(month('2026-11'));
+      final before = tester.getRect(month('2026-10'));
+      expect(before.top, current.top);
+      expect(before.right, lessThanOrEqualTo(current.left));
+      expect((before.left + current.right) / 2, closeTo(whole.center.dx, .01));
+      expect(find.text('M'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    });
+
+    testGrid('a day picked far up the grid, its month is still in view beside the pane', (tester) async {
+      // a workout a month, two years back
+      final years = [
+        for (final back in Iterable<int>.generate(24)) finished('Month $back', bench, DateTime(2026, 11 - back, 10, 9)),
+      ];
+      await open(tester, tablet, workouts: years);
+      final months = find.descendant(of: find.byKey(AppKeys.historyCalendar), matching: find.byType(Scrollable));
+      await tester.scrollUntilVisible(month('2025-06'), 200, scrollable: months.first, maxScrolls: 100);
+      await tester.pumpTimes();
+      expect(find.text('M'), findsNWidgets(3));
+
+      tester.widget<HistoryPage>(find.byType(HistoryPage)).onTapWorkout?.call(years[17]);
+      await tester.pumpAndSettle(
+        const Duration(milliseconds: 100),
+        EnginePhase.sendSemanticsUpdate,
+        const Duration(seconds: 5),
+      );
+
+      expect(find.byType(WorkoutEditor), findsOneWidget);
+      expect(find.text('M'), findsOneWidget);
+      expect(month('2025-06'), findsOneWidget);
+      final picked = tester.getRect(month('2025-06'));
+      final whole = tester.getRect(find.byKey(AppKeys.historyCalendar));
+      expect(picked.top, greaterThanOrEqualTo(whole.top));
+      expect(picked.bottom, lessThanOrEqualTo(whole.bottom + .01));
       expect(tester.takeException(), isNull);
     });
 

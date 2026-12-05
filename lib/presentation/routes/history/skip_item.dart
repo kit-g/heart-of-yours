@@ -33,18 +33,14 @@ List<Object> _historyRows(Map<String, List<Workout>> byMonth, Iterable<TrainingS
 /// order they came. Newest first still reads across, then down; a month's
 /// last line is as short as what is left of it.
 List<Object> _historyLines(List<Object> rows, int columns) {
-  final lines = <Object>[];
-  for (final row in rows) {
-    switch ((row, lines.lastOrNull)) {
-      case (String heading, _):
-        lines.add(heading);
-      case (_, final List<Object> line) when line.length < columns:
-        line.add(row);
-      case _:
-        lines.add([row]);
-    }
-  }
-  return lines;
+  return rows.fold(
+    <Object>[],
+    (lines, row) => switch ((row, lines.lastOrNull)) {
+      (String _, _) => lines..add(row),
+      (_, final List<Object> line) when line.length < columns => lines..last = [...line, row],
+      _ => lines..add(<Object>[row]),
+    },
+  );
 }
 
 /// A day set aside with "Not today" (#312): the session, its program and the
