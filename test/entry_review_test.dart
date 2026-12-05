@@ -30,6 +30,12 @@ class _Store implements LocalAnomalyService {
   Future<void> storeAnomalies(Iterable<Anomaly> anomalies, String userId) async {}
 
   @override
+  Future<DateTime?> anomaliesReadAt(String userId) async => null;
+
+  @override
+  Future<void> storeAnomaliesReadAt(String userId, DateTime at) async {}
+
+  @override
   Future<void> storeAnomaly(Anomaly anomaly, String userId) async => rows[anomaly.id] = anomaly;
 
   @override
