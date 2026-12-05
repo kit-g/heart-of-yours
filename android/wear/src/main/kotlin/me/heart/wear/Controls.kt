@@ -77,13 +77,21 @@ internal fun TransformingLazyColumnScope.setControls(
     spec: TransformationSpec,
     /// Whether this set offers the stopwatch (#484).
     timed: Boolean = false,
+    /// Whether the phone would take a plain tick of this set (#839). A timed
+    /// set it would not still offers its stopwatch, whose time is the value.
+    tickable: Boolean = true,
+    /// Whether the phone can hear. Out of reach nothing is entered on it, and
+    /// the line that says to is left out.
+    reachable: Boolean = true,
     /// When its stopwatch started, null while it isn't running. Kept by the
     /// page: a lowered wrist takes these controls away, and not the hold.
     holding: Long? = null,
     onHold: (Long?) -> Unit = {},
     now: Long = 0,
 ) {
-    if (set.weight != null || set.reps != null) {
+    // values go with a tick or a stopwatch's time: with neither, a pill would
+    // take a load nothing can send (#839)
+    if ((tickable || timed) && (set.weight != null || set.reps != null)) {
         item {
             Row(line(spec), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (set.weight != null && set.unit != null) {
@@ -164,7 +172,20 @@ internal fun TransformingLazyColumnScope.setControls(
                     }
                 }
             }
-            item {
+            // absent, not dead: the phone ticks no set without its time or
+            // distance (#839); with no stopwatch either, say where it is entered
+            if (!tickable && !timed && reachable && controls.enterOnPhone.isNotEmpty()) {
+                item {
+                    Text(
+                        controls.enterOnPhone,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = line(spec),
+                    )
+                }
+            }
+            if (tickable) item {
                 Button(
                     onClick = { done(null) },
                     // a counted set needs a count; the phone would refuse it anyway

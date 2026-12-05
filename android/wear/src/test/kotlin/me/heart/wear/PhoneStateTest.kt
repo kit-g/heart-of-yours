@@ -118,6 +118,19 @@ class PhoneStateTest {
         assertEquals("", rowValues(row(null, null, "").copy(done = true), elliptical, "Reps"))
         // the values a set takes are the watch's own, whatever else came
         assertEquals("8 Reps", rowValues(row(null, 8, "x"), pullUp, "Reps"))
+        // a load carried or held reads its distance or time after the load (#838)
+        val carry = bench.copy(counted = false)
+        assertEquals("40 kg · 30 m", rowValues(row(40.0, null, "30 m"), carry, "Reps"))
+        assertEquals("40 kg", rowValues(row(40.0, null, ""), carry, "Reps"))
+        assertEquals("40 kg", rowValues(row(40.0, null), carry, "Reps"))
+    }
+
+    @Test
+    fun `a set the phone would not tick says so, and one it does not mention is tickable`() {
+        val sets = workout.getJSONArray("exercises").getJSONObject(0).getJSONArray("sets")
+        sets.put(JSONObject("""{"id": "s3", "mark": "3", "tickable": false}"""))
+        val rows = (PhoneState.from(workout) as PhoneState.Workout).exercises.single().sets
+        assertEquals(listOf("s1" to true, "s3" to false), rows.map { it.id to it.tickable })
     }
 
     @Test

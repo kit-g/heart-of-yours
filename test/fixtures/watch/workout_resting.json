@@ -109,6 +109,36 @@
           "mark": "2",
           "measured": "",
           "done": false,
+          "tickable": false,
+          "position": "Set 2 of 2",
+          "next": "Next: Set 1 · 40 kg"
+        }
+      ]
+    },
+    {
+      "id": "carry",
+      "name": "Farmer's Walk",
+      "unit": "kg",
+      "step": 2.5,
+      "weighted": true,
+      "counted": false,
+      "sets": [
+        {
+          "id": "c1",
+          "mark": "1",
+          "weight": 40.0,
+          "measured": "30 m",
+          "done": false,
+          "position": "Set 1 of 2",
+          "next": "Next: Set 2 · 40 kg"
+        },
+        {
+          "id": "c2",
+          "mark": "2",
+          "weight": 40.0,
+          "measured": "",
+          "done": false,
+          "tickable": false,
           "position": "Set 2 of 2",
           "next": "All done"
         }
@@ -142,6 +172,7 @@
   "pause": "Pause",
   "resume": "Resume",
   "paused": "Paused",
+  "enterOnPhone": "Enter this set on your phone",
   "state": "workout",
   "workoutId": "w1",
   "startedAt": 1792692000000,
