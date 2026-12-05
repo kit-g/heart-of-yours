@@ -131,6 +131,48 @@ class ApplyingTest {
         assertEquals(listOf((now + 1_000)..(now + 31_000)), resumed.pauses)
     }
 
+    /// With [refused] rows the phone would not tick, and [timed] exercises.
+    private fun refusing(refused: Set<String>, upNext: String, timed: Set<String> = emptySet(), done: Set<String> = emptySet()): PhoneState.Workout {
+        val workout = workout(done, upNext) as PhoneState.Workout
+        return workout.copy(
+            exercises = workout.exercises.map { exercise ->
+                exercise.copy(timed = exercise.id in timed, sets = exercise.sets.map { it.copy(tickable = it.id !in refused) })
+            },
+        )
+    }
+
+    @Test
+    fun `out of reach a set the phone would refuse is stepped past, in the phone's order (#839)`() {
+        // the next open set the watch can log: later in the exercise first
+        assertEquals("b3", refusing(setOf("b2"), upNext = "b2").pastUnloggable().set?.setId)
+        // then a later exercise, with what its row carries
+        val later = refusing(setOf("b2", "b3"), upNext = "b2").pastUnloggable()
+        assertEquals("r1", later.set?.setId)
+        assertEquals("Row", later.exercise)
+        assertEquals("Set 1 of 2", later.set?.position)
+        // then one skipped earlier
+        assertEquals("b1", refusing(setOf("r2"), upNext = "r2", done = setOf("r1")).pastUnloggable().set?.setId)
+    }
+
+    @Test
+    fun `a set the watch can log stays up next (#839)`() {
+        val tickable = refusing(emptySet(), upNext = "b2")
+        assertEquals(tickable, tickable.pastUnloggable())
+        // a stopwatch's time is the value: a timed set is the watch's to log
+        val timed = refusing(setOf("b2"), upNext = "b2", timed = setOf("bench"))
+        assertEquals(timed, timed.pastUnloggable())
+        // nothing left that it can: the page stays where it is
+        val none = refusing(setOf("b1", "b2", "b3", "r1", "r2"), upNext = "b2")
+        assertEquals(none, none.pastUnloggable())
+    }
+
+    @Test
+    fun `a tick still moves on by the phone's rule, refused or not (#839)`() {
+        // the phone's answer is what stands, and it lands on the next open set
+        val after = refusing(setOf("b2"), upNext = "b1").applying(Command.Complete("w", "b1", 60.0, 5), at = now, now = now) as PhoneState.Workout
+        assertEquals("b2", after.set?.setId)
+    }
+
     @Test
     fun `finish says the workout is safe, not that there is none`() {
         assertEquals(PhoneState.Idle("Saved on your watch"), workout().applying(Command.Finish("w"), now, now))

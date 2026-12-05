@@ -418,6 +418,15 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     await load();
   }
 
+  /// [loadFormer] again, where they were read before: after a change that
+  /// moves someone among them, as lifting a block does (the server leaves a
+  /// blocked person out of the list, and returns them once it is lifted).
+  /// Nothing where they were never asked for.
+  Future<void> reloadFormer() async {
+    if (_formerStatus == .idle) return;
+    await loadFormer();
+  }
+
   /// Reads the ended connections.
   Future<void> loadFormer() async {
     if (!_remote.allowed) return;

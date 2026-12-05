@@ -42,8 +42,18 @@ struct WorkoutView: View {
 
 /// The first page: the set up next, and everything about the moment.
 struct UpNextPage: View {
-    let workout: WatchState.Workout
+    /// As the phone last had it, with what was done here since.
+    private let given: WatchState.Workout
     @EnvironmentObject private var phone: PhoneSession
+
+    init(workout: WatchState.Workout) {
+        given = workout
+    }
+
+    /// Out of reach, past a set only the phone could fill in (#839).
+    private var workout: WatchState.Workout {
+        phone.reachable ? given : given.pastUnloggable()
+    }
     @EnvironmentObject private var session: WorkoutSession
 
     /// The controls go while dimmed, since nothing can be tapped until the
@@ -93,6 +103,8 @@ struct UpNextPage: View {
                             SetControls(
                                 workoutId: workout.workoutId, set: set, controls: controls, accent: workout.accent,
                                 timed: workout.exercises.first { $0.id == set.exerciseId }?.timed ?? false,
+                                tickable: workout.exercises.lazy.flatMap(\.sets).first { $0.id == set.setId }?.tickable ?? true,
+                                reachable: phone.reachable,
                                 hold: $hold, bar: $bar
                             )
                         }
@@ -252,7 +264,9 @@ struct WorkoutList: View {
             ForEach(workout.exercises) { exercise in
                 Section {
                     ForEach(Array(exercise.sets.enumerated()), id: \.element.id) { index, row in
-                        if let controls = workout.controls {
+                        // nothing to open: an open set the phone would not
+                        // tick, whose stopwatch is on the first page (#839)
+                        if let controls = workout.controls, row.done || row.tickable || !exercise.timed {
                             Button {
                                 editing = .init(exercise: exercise, row: row)
                             } label: {
@@ -354,7 +368,9 @@ struct SetEditor: View {
                         .foregroundStyle(accent)
                         .lineLimit(2)
 
-                    if exercise.weighted || exercise.counted {
+                    // values go with Save or Done: with neither, a pill
+                    // would take a load nothing can send (#839)
+                    if row.done || row.tickable, exercise.weighted || exercise.counted {
                         HStack(spacing: 6) {
                             if exercise.weighted, let unit = exercise.unit {
                                 ValuePill(value: weight, unit: unit, accent: accent) { field = .weight }
@@ -388,7 +404,7 @@ struct SetEditor: View {
                                 .frame(maxWidth: .infinity)
                         }
                         .frame(maxWidth: .infinity)
-                    } else {
+                    } else if row.tickable {
                         Button {
                             phone.send(.complete(workoutId: workoutId, setId: row.id, weight: sentWeight, reps: sentReps))
                             dismiss()
@@ -400,6 +416,12 @@ struct SetEditor: View {
                         .tint(accent)
                         .frame(maxWidth: .infinity)
                         .disabled(exercise.counted && reps < 1)
+                    } else if SetOffer.entersOnPhone(tickable: row.tickable, timed: exercise.timed, line: controls.enterOnPhone) {
+                        // the phone would refuse the tick (#839): say where the
+                        // set is filled in. A timed one is the stopwatch's, on
+                        // the first page
+                        Label(controls.enterOnPhone, systemImage: "iphone")
+                            .foregroundStyle(.secondary)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -554,6 +576,12 @@ struct SetControls: View {
     let accent: Color
     /// Whether this set offers the stopwatch (#484).
     var timed = false
+    /// Whether the phone would take a plain tick of this set (#839). A timed
+    /// set it would not still offers its stopwatch, whose time is the value.
+    var tickable = true
+    /// Whether the phone can hear. Out of reach nothing is entered on it, and
+    /// the line that says to is left out.
+    var reachable = true
     @Binding var hold: Hold?
     /// The height of the button this puts in the bottom toolbar.
     @Binding var bar: CGFloat
@@ -563,6 +591,12 @@ struct SetControls: View {
     struct Hold: Equatable {
         let setId: String
         let start: Date
+    }
+
+    /// Whether the bottom bar has a button: the stopwatch's, or a Done the
+    /// phone would take.
+    private var offersAction: Bool {
+        holding != nil || SetOffer.logs(tickable: tickable, timed: timed)
     }
 
     /// When this set's stopwatch started, nil while it isn't running.
@@ -577,7 +611,9 @@ struct SetControls: View {
 
     var body: some View {
         VStack(spacing: 2) {
-            if set.weight != nil || set.reps != nil {
+            // values go with a tick or a stopwatch's time: with neither, a
+            // pill would take a load nothing can send (#839)
+            if SetOffer.logs(tickable: tickable, timed: timed), set.weight != nil || set.reps != nil {
                 // where the row is too wide — 227.5 lbs on a 40mm, or the
                 // largest text — tighter, then the count as "× 10", and never
                 // a number into an ellipsis
@@ -602,10 +638,16 @@ struct SetControls: View {
                     .foregroundStyle(accent)
                 Button(controls.cancel) { hold = nil }
                     .buttonStyle(.bordered)
-            } else if timed {
+            } else if timed, tickable {
                 // with a stopwatch on offer, Done is the quiet way: ticked as prescribed
                 Button(controls.done) { complete(seconds: nil) }
                     .buttonStyle(.bordered)
+            } else if SetOffer.entersOnPhone(tickable: tickable, timed: timed, reachable: reachable, line: controls.enterOnPhone) {
+                // no Done the phone would refuse: where the set is filled in
+                Label(controls.enterOnPhone, systemImage: "iphone")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
         }
         // one column with Done, which the toolbar centres beneath
@@ -613,25 +655,37 @@ struct SetControls: View {
         // where the thumb expects it, and on screen however long the page is:
         // logging the set is what the page is for (#492)
         .toolbar {
-            ToolbarItem(placement: .bottomBar) {
-                Group {
-                    switch (holding, timed) {
-                    case let (start?, _):
-                        primary(controls.done) {
-                            complete(seconds: max(1, Int(Date().timeIntervalSince(start))))
+            // no item at all for a set with nothing to press (#839): an empty
+            // one still draws its capsule
+            if offersAction {
+                ToolbarItem(placement: .bottomBar) {
+                    Group {
+                        switch (holding, timed) {
+                        case let (start?, _):
+                            primary(controls.done) {
+                                complete(seconds: max(1, Int(Date().timeIntervalSince(start))))
+                            }
+                        case (nil, true):
+                            primary(controls.start) {
+                                hold = Hold(setId: set.setId, start: Date())
+                            }
+                        case (nil, false):
+                            // absent, not dead: the phone ticks no set without
+                            // its time or distance (#839)
+                            if tickable {
+                                primary(controls.done) { complete(seconds: nil) }
+                                    // a counted set needs a count; the phone would refuse it anyway
+                                    .disabled(set.reps != nil && reps < 1)
+                            }
                         }
-                    case (nil, true):
-                        primary(controls.start) {
-                            hold = Hold(setId: set.setId, start: Date())
-                        }
-                    case (nil, false):
-                        primary(controls.done) { complete(seconds: nil) }
-                            // a counted set needs a count; the phone would refuse it anyway
-                            .disabled(set.reps != nil && reps < 1)
                     }
+                    .measuresBar($bar)
                 }
-                .measuresBar($bar)
             }
+        }
+        // the button gone with the item, its room goes too
+        .onChange(of: offersAction, initial: true) {
+            if !offersAction { bar = 0 }
         }
         // a new set — or the same set sent again with new values — starts over
         .task(id: set) {
@@ -916,6 +970,23 @@ extension View {
     }
 }
 
+/// What the watch offers for a set it may have no way to log (#839), on the
+/// page of the set up next and in the editor alike.
+enum SetOffer {
+    /// Whether a button logs the set: a Done the phone takes, or the
+    /// stopwatch, whose time is the value. Without one its values have
+    /// nothing to go with, and are not offered either.
+    static func logs(tickable: Bool, timed: Bool) -> Bool {
+        tickable || timed
+    }
+
+    /// Whether [line], which sends the set to the phone, is said: only for a
+    /// set with no button, and only while the phone can hear.
+    static func entersOnPhone(tickable: Bool, timed: Bool, reachable: Bool = true, line: String) -> Bool {
+        !logs(tickable: tickable, timed: timed) && reachable && !line.isEmpty
+    }
+}
+
 extension WorkoutView {
     /// A weight or count as the watch shows it: whole when it is whole, up to
     /// two decimals otherwise (62.5, 1.25).
@@ -930,10 +1001,12 @@ extension WorkoutView {
     /// A set's values on one line, as the workout page lists them: "60 kg × 5",
     /// "12 Reps". A set that takes neither is the phone's to word (#825):
     /// "2.5 km · 12:00", a dash with nothing in it yet, and nothing at all
-    /// from a phone that sends no such line.
+    /// from a phone that sends no such line. A load carried or held reads its
+    /// distance or time after the load (#838): "40 kg · 30 m".
     static func values(of row: WatchState.Workout.Exercise.Row, in exercise: WatchState.Workout.Exercise, reps label: String) -> String {
         switch (exercise.weighted ? row.weight : nil, exercise.counted ? row.reps : nil, row.measured) {
         case let (weight?, reps?, _): "\(format(weight)) \(exercise.unit ?? "") × \(reps)"
+        case let (weight?, nil, measured?) where !measured.isEmpty: "\(format(weight)) \(exercise.unit ?? "") · \(measured)"
         case let (weight?, nil, _): "\(format(weight)) \(exercise.unit ?? "")"
         case let (nil, reps?, _): "\(reps) \(label)"
         // ticked on the watch, its values not yet worded by the phone: no

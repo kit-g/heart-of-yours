@@ -48,6 +48,14 @@ final class WatchUITests: XCTestCase {
         XCTAssertNotEqual(before, screenText, "the watch moved on to the set that follows")
     }
 
+    /// A set the phone would not tick (#839) offers no Done, and says where it
+    /// is entered. Launch on `test/fixtures/watch/workout_refused.json`.
+    func testRefusedSetOffersNoDone() {
+        XCTAssertTrue(app.staticTexts["Enter this set on your phone"].waitForExistence(timeout: 10))
+        XCTAssertFalse(app.buttons["Done"].exists)
+        XCTAssertFalse(app.buttons["Start"].exists)
+    }
+
     /// Every line on screen but the clocks, which change on their own.
     private var screenText: [String] {
         app.staticTexts.allElementsBoundByIndex.map(\.label).filter { label in

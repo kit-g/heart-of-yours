@@ -45,7 +45,11 @@ class _Run {
   /// whose they are.
   final unreachedAt = <String, DateTime>{};
 
-  /// Each thread's shares, one after another.
+  /// When the queue last refused a note key for a device, by device.
+  final refusedAt = <String, DateTime>{};
+
+  /// Each thread's shares, one after another, and the note keys' under
+  /// their own name.
   final sharing = <String, Future<void>>{};
 
   /// The note keys' turn: their record is read and written one step at a
@@ -97,6 +101,7 @@ class _Run {
     ownListing = null;
     sharedAt.clear();
     unreachedAt.clear();
+    refusedAt.clear();
     owing.clear();
     arrived = false;
     received = false;
