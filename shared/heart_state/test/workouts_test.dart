@@ -429,6 +429,40 @@ void main() {
       ]);
     });
 
+    // Whoever hears of a set reads the store back, and the store answers in
+    // the order it is asked: told before the write, they read the set as it
+    // was (#842).
+    test('a set changed is with the store before anyone hears of it', () async {
+      await sut.startWorkout(source: .blank, name: 'Chest');
+      await sut.startExercise(bench);
+      final we = sut.activeWorkout!.first;
+      await sut.addSet(we);
+      final set = we.first;
+
+      final order = <String>[];
+      when(local.storeMeasurements(any)).thenAnswer((_) async => order.add('stored'));
+      when(local.markSetAsComplete(any)).thenAnswer((_) async => order.add('stored'));
+      when(local.markSetAsIncomplete(any)).thenAnswer((_) async => order.add('stored'));
+      when(local.removeSet(any)).thenAnswer((_) async => order.add('stored'));
+      void heard() => order.add('heard');
+      sut.addListener(heard);
+      addTearDown(() => sut.removeListener(heard));
+
+      for (final (name, change) in <(String, Future<void>? Function())>[
+        ('editSet', () => sut.editSet(set, weight: 100, reps: 5)),
+        ('storeMeasurements', () => sut.storeMeasurements(set)),
+        ('setSetType', () => sut.setSetType(set, .warmup)),
+        ('setRpe', () => sut.setRpe(set, 8)),
+        ('markSetAsComplete', () => sut.markSetAsComplete(we, set)),
+        ('markSetAsIncomplete', () => sut.markSetAsIncomplete(we, set)),
+        ('removeSet', () => sut.removeSet(we, set)),
+      ]) {
+        order.clear();
+        await change();
+        expect(order, ['stored', 'heard'], reason: name);
+      }
+    });
+
     test('removeSet removes and calls service', () async {
       await sut.startWorkout(source: .blank, name: 'Chest');
       await sut.startExercise(bench);

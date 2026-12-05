@@ -1009,12 +1009,14 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   Future<void>? removeSet(WorkoutExercise exercise, ExerciseSet set) {
     if (stopwatch.isTiming(set)) stopwatch.clear();
+    // with the store before anyone hears, as [_heard] has it
+    final removed = _localService.removeSet(set);
     _forExercise(
       exercise,
       (each) => each.remove(set),
     );
 
-    return _localService.removeSet(set);
+    return removed;
   }
 
   Future<void> removeExercise(WorkoutExercise exercise) async {
@@ -1066,8 +1068,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       ..isCompleted = true
       ..completedAt = ticked;
     _latestMarkedSet = (exercise, set);
-    notifyListeners();
     final stored = _localService.markSetAsComplete(set);
+    notifyListeners();
     if (!resumed) return stored;
     return Future.wait([stored, _storePauses()]);
   }
@@ -1076,8 +1078,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     set
       ..isCompleted = false
       ..completedAt = null;
-    notifyListeners();
-    return _localService.markSetAsIncomplete(set);
+    return _heard(_localService.markSetAsIncomplete(set));
   }
 
   /// Stops the active workout's clock [at] — now, unless the pause was decided
@@ -1155,8 +1156,16 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// up next, and hear of a change only this way. The row itself follows
   /// `_syncFromSet`, which leaves a field being typed into alone.
   Future<void> storeMeasurements(ExerciseSet set) {
+    return _heard(_localService.storeMeasurements(set));
+  }
+
+  /// Says a set changed once its [write] is with the store, never before
+  /// (#842): whoever hears reads the store back (an exercise's records, the
+  /// year's bests), and the store answers in the order it was asked. Told
+  /// first, they read the set as it was, and showed it until the next change.
+  Future<void> _heard(Future<void> write) {
     notifyListeners();
-    return _localService.storeMeasurements(set);
+    return write;
   }
 
   /// Makes [set] a warm-up, a drop or a failure set, or a plain one again.
@@ -1166,16 +1175,14 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// as one the user never touched.
   Future<void> setSetType(ExerciseSet set, SetType type) {
     set.setType = type;
-    notifyListeners();
-    return _localService.storeMeasurements(set);
+    return _heard(_localService.storeMeasurements(set));
   }
 
   /// Rates [set] (#234): 1–10 in half steps, or null to clear it. Like a type,
   /// a rating is not a measurement edit ([markEdited]).
   Future<void> setRpe(ExerciseSet set, double? rpe) {
     set.rpe = rpe;
-    notifyListeners();
-    return _localService.storeMeasurements(set);
+    return _heard(_localService.storeMeasurements(set));
   }
 
   /// Sets [set]'s measurements — [weight] and [distance] metric, [duration]
@@ -1194,8 +1201,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       duration: duration ?? set.duration,
       distance: distance ?? set.distance,
     );
-    notifyListeners();
-    return _localService.storeMeasurements(set);
+    return _heard(_localService.storeMeasurements(set));
   }
 
   /// Fills each measure [set] holds no value for from its target, at the
