@@ -33,7 +33,7 @@ class _ActivityViewState extends State<_ActivityView> {
       (.failed, []) => _Empty(
         icon: Icons.cloud_off_rounded,
         title: l.coachingActivityFailed,
-        action: OutlinedButton(onPressed: roster.loadFeed, child: Text(l.retry)),
+        action: QuietButton(onPressed: roster.loadFeed, child: Text(l.retry)),
       ),
       (_, []) => _Empty(icon: Icons.timeline_rounded, title: l.coachingNoActivity, body: l.coachingNoActivityBody),
       // a column of sentences, not as wide as the roster's table

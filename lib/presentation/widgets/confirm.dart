@@ -16,6 +16,8 @@ Future<bool> confirmDestructive(
     context,
     title: Text(title),
     content: Text(body),
+    // a quiet button draws 8 inside the band that takes its taps
+    actionsPadding: const .fromLTRB(16, 0, 16, 8),
     actions: [
       QuietButton(
         onPressed: () => Navigator.of(context, rootNavigator: true).pop(false),

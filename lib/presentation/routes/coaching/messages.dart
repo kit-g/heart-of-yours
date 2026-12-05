@@ -60,7 +60,14 @@ class _CoachMessagesPageState extends State<CoachMessagesPage> {
           final beside = constraints.maxWidth >= _besideWidth;
           return ValueListenableBuilder(
             valueListenable: _open,
-            builder: (context, open, _) {
+            builder: (context, picked, _) {
+              // one deleted, here or anywhere else, leaves the pane as it
+              // leaves the list
+              final messages = Messages.watch(context);
+              final open = switch (picked) {
+                final String id when messages.threads.any((each) => each.connectionId == id && _listed(each)) => id,
+                _ => null,
+              };
               final inbox = _Inbox(
                 selected: switch (beside) {
                   true => open,
@@ -124,6 +131,13 @@ class _CoachMessagesPageState extends State<CoachMessagesPage> {
   }
 }
 
+/// Whether the inbox lists [thread]: one under a connection, and not one
+/// emptied by a deletion, either person's, which is gone until someone writes
+/// in it again. One never written in stays: it is where the first is written.
+bool _listed(Thread thread) {
+  return thread.connectionId != null && !(thread.lastAt == null && thread.clearedAt != null);
+}
+
 /// Who the conversation beside the inbox is with, and what can be done to
 /// it: what a page of its own says in its app bar.
 class _ThreadHeader extends StatelessWidget {
@@ -163,14 +177,14 @@ class _Inbox extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final messages = Messages.watch(context);
-    final threads = messages.threads.where((each) => each.connectionId != null).toList();
+    final threads = messages.threads.where(_listed).toList();
     if (threads.isEmpty) {
       return switch (messages.status) {
         .idle || .loading => const Center(child: CircularProgressIndicator.adaptive()),
         .failed => _Empty(
           icon: Icons.cloud_off_rounded,
           title: l.messagesFailed,
-          action: OutlinedButton(onPressed: messages.load, child: Text(l.retry)),
+          action: QuietButton(onPressed: messages.load, child: Text(l.retry)),
         ),
         .loaded => _Empty(icon: Icons.forum_outlined, title: l.coachingNoMessages, body: l.coachingNoMessagesBody),
       };
@@ -198,8 +212,7 @@ class _InboxRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final l = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final ThemeData(:textTheme) = Theme.of(context);
     final locale = Localizations.localeOf(context).toString();
     final last = switch (thread.lastAt?.toLocal()) {
       final DateTime at when DateUtils.isSameDay(at, clock.now()) => DateFormat.jm(locale).format(at),
@@ -225,11 +238,7 @@ class _InboxRow extends StatelessWidget {
       },
       trailing: switch (thread.unread) {
         0 => null,
-        final int count => Badge(
-          label: Text('$count', semanticsLabel: l.messagesUnread(count)),
-          backgroundColor: colorScheme.primary,
-          textColor: colorScheme.onPrimary,
-        ),
+        final int count => UnreadBadge(count: count),
       },
       onTap: () => onOpen(thread.connectionId!),
     );

@@ -1,8 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show File, Platform;
+import 'dart:ui' show ImageByteFormat;
+
+import 'package:clock/clock.dart';
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
-import 'package:flutter/rendering.dart' show RenderParagraph;
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
+import 'package:flutter/rendering.dart' show RenderParagraph, RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:heart/core/theme/state.dart';
@@ -12,10 +17,12 @@ import 'package:heart/presentation/navigation/pushes.dart' show PushPresenter;
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/routes/messages/messages.dart' show ThreadPage;
 import 'package:heart/presentation/routes/settings/settings.dart' show SettingsPage, YourDevicesPage;
+import 'package:heart/presentation/widgets/compare_codes.dart' show deviceName;
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
 import 'package:sealbox/sealbox.dart';
@@ -82,6 +89,7 @@ void main() {
         signingKey: anyNamed('signingKey'),
         fallbackKey: anyNamed('fallbackKey'),
         vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
       ),
     ).thenAnswer(
       (invocation) async => phone = CryptoDevice(
@@ -98,21 +106,14 @@ void main() {
       return phoneKeys.length;
     });
     when(api.countOneTimeKeys(any)).thenAnswer((_) async => 50);
-    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => [phone, tablet]);
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => CryptoDevices([phone, tablet]));
     when(api.claimKeys('muffin', deviceIds: anyNamed('deviceIds'))).thenAnswer((_) async => [tablet]);
     when(
-      api.enqueueKeyItem(
-        id: anyNamed('id'),
-        recipientDeviceId: anyNamed('recipientDeviceId'),
-        senderDeviceId: anyNamed('senderDeviceId'),
-        kind: anyNamed('kind'),
-        content: anyNamed('content'),
-      ),
+      api.enqueueKeyItems(senderDeviceId: anyNamed('senderDeviceId'), items: anyNamed('items')),
     ).thenAnswer((invocation) async {
-      sent.add((
-        kind: invocation.namedArguments[#kind] as String,
-        content: invocation.namedArguments[#content] as String,
-      ));
+      final items = invocation.namedArguments[#items] as List<OutgoingItem>;
+      sent.addAll([for (final item in items) (kind: item.kind, content: item.content)]);
+      return [for (final item in items) EnqueuedItem(item.id)];
     });
     when(api.getKeyQueue(any)).thenAnswer((_) async => [...queue]);
     when(api.confirmKeyItems(any, any)).thenAnswer((invocation) async {
@@ -134,6 +135,15 @@ void main() {
       );
     });
   });
+
+  /// A signed removal of [deviceId], or of any device: for stubbing and
+  /// verifying, whatever it was signed with.
+  Future<void> removal([String? deviceId]) => api.removeCryptoDevice(
+    deviceId ?? any,
+    removedBy: anyNamed('removedBy'),
+    signedAt: anyNamed('signedAt'),
+    signature: anyNamed('signature'),
+  );
 
   /// Tall enough that the Settings list builds its Account section, unless
   /// a test is about [size] itself.
@@ -217,6 +227,69 @@ void main() {
     await tester.pumpTimes();
   }
 
+  /// A day as the page says it: without its year while that is this one.
+  String day(DateTime on, [String locale = 'en']) {
+    final format = on.year == DateTime.now().year ? DateFormat.MMMd(locale) : DateFormat.yMMMd(locale);
+    return format.format(on);
+  }
+
+  /// The mark beside [deviceId]'s name that says [words]: to a reader as its
+  /// label, and to a touch as its tooltip.
+  /// The glyph span that ends the name in [deviceId]'s mark.
+  TextSpan glyphOf(WidgetTester tester, String deviceId) {
+    final name = find.descendant(of: find.byKey(AppKeys.deviceApproval(deviceId)), matching: find.byType(RichText));
+    return ((tester.widget<RichText>(name).text as TextSpan).children!.single as TextSpan).children!.last as TextSpan;
+  }
+
+  Finder approval(String deviceId, String words) {
+    final mark = find.byKey(AppKeys.deviceApproval(deviceId));
+    return find.descendant(
+      of: mark,
+      matching: find.byWidgetPredicate((each) => each is Tooltip && each.message == words),
+    );
+  }
+
+  /// The glyph of the mark beside [deviceId]'s name.
+  IconData? mark(WidgetTester tester, String deviceId) {
+    final TextSpan(:text, :style) = glyphOf(tester, deviceId);
+    // ignore: non_const_argument_for_const_parameter
+    return IconData(text!.runes.first, fontFamily: style!.fontFamily);
+  }
+
+  /// Runs [body], then fails on any layout error it raised other than the
+  /// app bar's logo stripe overflowing, which it does at large text on every
+  /// page that has one.
+  Future<void> withoutOverflow(Future<void> Function() body) async {
+    final errors = <FlutterErrorDetails>[];
+    final report = FlutterError.onError;
+    FlutterError.onError = errors.add;
+    try {
+      await body();
+    } finally {
+      FlutterError.onError = report;
+    }
+    expect(errors.where((each) => '$each'.contains('your_devices.dart')), isEmpty);
+    expect(
+      errors.every((each) => '$each'.contains('logo.dart')),
+      isTrue,
+      reason: 'an overflow other than the logo stripe: ${errors.map((each) => each.exception).join('\n')}',
+    );
+  }
+
+  /// A picture of the page to look at, when asked for one.
+  Future<void> shot(WidgetTester tester, String name) async {
+    final dir = Platform.environment['HEART_SHOTS'];
+    if (dir == null) return;
+    final boundary = tester.renderObject<RenderRepaintBoundary>(
+      find.ancestor(of: find.byType(YourDevicesPage), matching: find.byType(RepaintBoundary)).first,
+    );
+    await tester.runAsync(() async {
+      final image = await boundary.toImage(pixelRatio: 2);
+      final bytes = await image.toByteData(format: ImageByteFormat.png);
+      File('$dir/$name.png').writeAsBytesSync(bytes!.buffer.asUint8List());
+    });
+  }
+
   Future<void> openDevices(WidgetTester tester) async {
     await tester.tap(find.byIcon(Icons.settings_rounded));
     await tester.pumpTimes();
@@ -231,7 +304,8 @@ void main() {
     await openDevices(tester);
 
     expect(find.text(l(tester).thisDevice), findsOneWidget);
-    expect(find.text(l(tester).deviceNotApproved), findsOneWidget);
+    expect(approval(tablet.id, l(tester).deviceNotApproved), findsOneWidget);
+    expect(find.byKey(AppKeys.deviceApproval(phone.id)), findsNothing, reason: 'it is this device');
     expect(find.byKey(AppKeys.compareCodes(phone.id)), findsNothing);
 
     await tester.tap(find.byKey(AppKeys.compareCodes(tablet.id)));
@@ -277,8 +351,385 @@ void main() {
 
     await tester.tap(find.byKey(AppKeys.closeComparison));
     await tester.pumpTimes();
-    expect(find.text(l(tester).deviceApproved), findsOneWidget);
+    expect(approval(tablet.id, l(tester).deviceApproved), findsOneWidget);
+    expect(mark(tester, tablet.id), Icons.verified_user_outlined);
     expect(find.byKey(AppKeys.compareCodes(tablet.id)), findsNothing);
+  });
+
+  group('removing a device (#750)', () {
+    Future<void> openMenu(WidgetTester tester) async {
+      await tester.tap(find.byKey(AppKeys.deviceMenu(tablet.id)));
+      await tester.pumpTimes();
+      await tester.tap(find.byKey(AppKeys.deviceRemove(tablet.id)));
+      await tester.pumpTimes();
+    }
+
+    testWidgets('another device is removed from its menu, asked once; this one has no menu', (tester) async {
+      when(removal()).thenAnswer((_) async {
+        when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => CryptoDevices([phone]));
+      });
+      await pump(tester);
+      await openDevices(tester);
+
+      expect(find.byKey(AppKeys.deviceMenu(phone.id)), findsNothing);
+      expect(find.byTooltip(l(tester).deviceOptions), findsOneWidget);
+
+      // asked, and cancelled: nothing happens
+      await openMenu(tester);
+      expect(find.text(l(tester).deviceRemoveBody), findsOneWidget);
+      await tester.tap(find.text(l(tester).cancel));
+      await tester.pumpTimes();
+      verifyNever(removal());
+      expect(find.byKey(AppKeys.deviceRow(tablet.id)), findsOneWidget);
+
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.deviceRemoveConfirm));
+      await tester.pumpTimes();
+
+      verify(removal(tablet.id)).called(1);
+      expect(find.byKey(AppKeys.deviceRow(tablet.id)), findsNothing);
+      expect(find.byKey(AppKeys.deviceRow(phone.id)), findsOneWidget);
+    });
+
+    testWidgets('a removal the server refuses says so, and the device stays', (tester) async {
+      when(removal()).thenThrow(
+        const ServerRefusal(status: 403, code: 'forbidden', method: 'DELETE', route: '/v1/keys/devices/{id}'),
+      );
+      await pump(tester);
+      await openDevices(tester);
+
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.deviceRemoveConfirm));
+      await tester.pumpTimes();
+
+      expect(find.text(l(tester).deviceRemoveFailed), findsOneWidget);
+      expect(find.byKey(AppKeys.deviceRow(tablet.id)), findsOneWidget);
+    });
+
+    /// Publishing answered by [refusal] until a removal makes room; this
+    /// device's waiting row, where the server keeps one, as [waitingSince].
+    void noPlace(String refusal, {DateTime? waitingSince, List<CryptoDevice> waiting = const []}) {
+      var room = false;
+      CryptoDevice row(Invocation invocation, DateTime at) => CryptoDevice(
+        id: invocation.namedArguments[#id] as String,
+        userId: 'muffin',
+        identityKey: invocation.namedArguments[#identityKey] as String,
+        signingKey: invocation.namedArguments[#signingKey] as String,
+        fallbackKey: invocation.namedArguments[#fallbackKey] as String,
+        createdAt: at,
+      );
+      CryptoDevice? self;
+      when(
+        api.publishCryptoDevice(
+          id: anyNamed('id'),
+          identityKey: anyNamed('identityKey'),
+          signingKey: anyNamed('signingKey'),
+          fallbackKey: anyNamed('fallbackKey'),
+          vouch: anyNamed('vouch'),
+          kind: anyNamed('kind'),
+        ),
+      ).thenAnswer((invocation) async {
+        if (!room) {
+          if (waitingSince != null) self = row(invocation, waitingSince);
+          throw ServerRefusal(status: 409, code: refusal, method: 'POST', route: '/v1/keys/devices');
+        }
+        return phone = row(invocation, waitingSince ?? DateTime.utc(2026, 10, 1));
+      });
+      when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+        (_) async => switch (room) {
+          false => CryptoDevices([tablet], waiting: [?self, ...waiting]),
+          true => CryptoDevices([phone]),
+        },
+      );
+      when(removal()).thenAnswer((_) async {
+        room = true;
+      });
+    }
+
+    testWidgets('waiting for a place, it says so at the top, and joins once it removes one', (tester) async {
+      // waiting since before the tablet came: the tablet is removed at once
+      noPlace('device_waiting', waitingSince: DateTime.utc(2026, 10, 1));
+      await pump(tester);
+      await openDevices(tester);
+
+      expect(DeviceKeys.of(root(tester)).status, DeviceKeysStatus.waiting);
+      expect(find.text(l(tester).yourDevicesFull), findsOneWidget);
+      // comparing travels through the queue, which a waiting device can't use
+      expect(find.byKey(AppKeys.compareCodes(tablet.id)), findsNothing);
+
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.deviceRemoveConfirm));
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.yourDevicesFull), findsNothing);
+      expect(DeviceKeys.of(root(tester)).status, DeviceKeysStatus.published);
+      expect(find.text(l(tester).thisDevice), findsOneWidget);
+    });
+
+    testWidgets('with nowhere even to wait, it sends the person to another device, and offers no menu', (
+      tester,
+    ) async {
+      noPlace('device_limit');
+      await pump(tester);
+      await openDevices(tester);
+
+      expect(DeviceKeys.of(root(tester)).status, DeviceKeysStatus.full);
+      expect(find.text(l(tester).yourDevicesFullElsewhere), findsOneWidget);
+      expect(find.byKey(AppKeys.deviceRow(tablet.id)), findsOneWidget);
+      expect(find.byKey(AppKeys.deviceMenu(tablet.id)), findsNothing);
+    });
+
+    testWidgets("in its first day, an older device's Remove is greyed with when it can be", (tester) async {
+      // waiting since just now, after the tablet
+      final since = DateTime.now().toUtc().subtract(const Duration(hours: 2));
+      noPlace('device_waiting', waitingSince: since);
+      await pump(tester);
+      await openDevices(tester);
+
+      await tester.tap(find.byKey(AppKeys.deviceMenu(tablet.id)));
+      await tester.pumpTimes();
+
+      final item = tester.widget<PopupMenuItem<Object?>>(find.byKey(AppKeys.deviceRemove(tablet.id)));
+      expect(item.enabled, isFalse);
+      final at = DateFormat.MMMd('en').add_jm().format(since.add(const Duration(days: 1)).toLocal());
+      expect(find.text(l(tester).deviceRemovableFrom(at)), findsOneWidget);
+      await tester.tap(find.byKey(AppKeys.deviceRemove(tablet.id)), warnIfMissed: false);
+      await tester.pumpTimes();
+      expect(find.text(l(tester).deviceRemoveBody), findsNothing, reason: 'nothing to confirm');
+    });
+
+    testWidgets("the server's word that it's too soon is said with its time, and not reported", (tester) async {
+      when(removal()).thenThrow(
+        const ServerRefusal(
+          status: 403,
+          code: 'device_too_new',
+          method: 'DELETE',
+          route: '/v1/keys/devices/{id}',
+          details: {'removableAt': '2026-12-01T09:00:00Z'},
+        ),
+      );
+      await pump(tester);
+      await openDevices(tester);
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.deviceRemoveConfirm));
+      await tester.pumpTimes();
+
+      final at = DateFormat.MMMd('en').add_jm().format(DateTime.utc(2026, 12, 1, 9).toLocal());
+      expect(find.text(l(tester).deviceRemoveTooNew(at)), findsOneWidget);
+      expect(find.text(l(tester).deviceRemoveFailed), findsNothing);
+    });
+
+    testWidgets('says when each other device was last seen, and marks one not seen for two weeks', (tester) async {
+      final today = DateTime.now().toUtc();
+      DateTime daysAgo(int days) => DateTime.utc(today.year, today.month, today.day - days);
+      CryptoDevice seen(String id, DateTime on) => CryptoDevice(
+        id: id,
+        userId: 'muffin',
+        identityKey: tablet.identityKey,
+        signingKey: tablet.signingKey,
+        fallbackKey: tablet.fallbackKey,
+        createdAt: DateTime.utc(2026, 11, 2),
+        lastSeenOn: on,
+      );
+      const today_ = '01a1e000-0000-7000-8000-00000000aa01';
+      const yesterday = '01a1e000-0000-7000-8000-00000000aa02';
+      const week = '01a1e000-0000-7000-8000-00000000aa03';
+      const old = '01a1e000-0000-7000-8000-00000000aa04';
+      when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+        (_) async => CryptoDevices([
+          phone,
+          seen(today_, daysAgo(0)),
+          seen(yesterday, daysAgo(1)),
+          seen(week, daysAgo(7)),
+          seen(old, daysAgo(20)),
+        ]),
+      );
+      await pump(tester);
+      await openDevices(tester);
+      final added = l(tester).deviceAddedOn(day(DateTime.utc(2026, 11, 2).toLocal()));
+
+      // on the one line with when it was added; the stale mark sits in it
+      Finder under(String id, String words) => find.descendant(
+        of: find.byKey(AppKeys.deviceRow(id)),
+        matching: find.textContaining(RegExp('^${RegExp.escape('$added · ')}.{0,2}${RegExp.escape(words)}\$')),
+      );
+      // days are counted from the earlier of the reader's date and the
+      // server's: west of UTC in the evening, the server's yesterday is today
+      final here = DateTime.now();
+      final behind = DateTime.utc(here.year, here.month, here.day).isBefore(daysAgo(0));
+      expect(under(today_, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(yesterday, behind ? l(tester).deviceSeenToday : l(tester).deviceSeenYesterday), findsOneWidget);
+      expect(under(week, l(tester).deviceSeenOn(day(daysAgo(7)))), findsOneWidget);
+      expect(under(old, l(tester).deviceNotSeenSince(day(daysAgo(20)))), findsOneWidget);
+      expect(find.byKey(AppKeys.deviceStale(old)), findsOneWidget);
+      expect(find.byKey(AppKeys.deviceStale(week)), findsNothing);
+    });
+
+    testWidgets('waiting devices have their own section, with Remove; removals say by which device', (
+      tester,
+    ) async {
+      const waitingId = '01a1e000-0000-7000-8000-00000000bb01';
+      const mineId = '01a1e000-0000-7000-8000-00000000bb02';
+      const theirsId = '01a1e000-0000-7000-8000-00000000bb03';
+      CryptoDevice other(String id, {DateTime? removedAt, String? removedBy}) => CryptoDevice(
+        id: id,
+        userId: 'muffin',
+        identityKey: tablet.identityKey,
+        signingKey: tablet.signingKey,
+        fallbackKey: tablet.fallbackKey,
+        createdAt: DateTime.utc(2026, 11, 20),
+        removedAt: removedAt,
+        removedBy: removedBy,
+      );
+      when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+        (_) async => CryptoDevices(
+          [phone, tablet],
+          waiting: [other(waitingId)],
+          removed: [
+            other(mineId, removedAt: DateTime.utc(2026, 11, 24, 12), removedBy: phone.id),
+            other(theirsId, removedAt: DateTime.utc(2026, 11, 22, 12), removedBy: tablet.id),
+          ],
+        ),
+      );
+      when(removal()).thenAnswer((_) async {});
+      await pump(tester);
+      await openDevices(tester);
+
+      expect(find.text(l(tester).yourDevicesWaiting), findsOneWidget);
+      expect(find.byKey(AppKeys.waitingRow(waitingId)), findsOneWidget);
+      expect(find.text(l(tester).yourDevicesRemovedLately), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(AppKeys.removedRow(mineId)),
+          matching: find.text(l(tester).deviceRemovedByThis(day(DateTime.utc(2026, 11, 24, 12).toLocal()))),
+        ),
+        findsOneWidget,
+      );
+      final tabletName = 'Device ${tablet.id.replaceAll('-', '').substring(26).toUpperCase()}';
+      expect(
+        find.descendant(
+          of: find.byKey(AppKeys.removedRow(theirsId)),
+          matching: find.text(
+            l(tester).deviceRemovedBy(tabletName, day(DateTime.utc(2026, 11, 22, 12).toLocal())),
+          ),
+        ),
+        findsOneWidget,
+      );
+      // the one this device didn't make is marked for a reader too
+      expect(
+        find.descendant(
+          of: find.byKey(AppKeys.removedRow(theirsId)),
+          matching: find.byWidgetPredicate(
+            (each) => each is Icon && each.semanticLabel == l(tester).deviceRemovedElsewhere,
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(AppKeys.removedRow(mineId)),
+          matching: find.byWidgetPredicate(
+            (each) => each is Icon && each.semanticLabel == l(tester).deviceRemovedElsewhere,
+          ),
+        ),
+        findsNothing,
+      );
+
+      await tester.ensureVisible(find.byKey(AppKeys.deviceMenu(waitingId)));
+      await tester.tap(find.byKey(AppKeys.deviceMenu(waitingId)));
+      await tester.pumpTimes();
+      await tester.tap(find.byKey(AppKeys.deviceRemove(waitingId)));
+      await tester.pumpTimes();
+      await tester.tap(find.byKey(AppKeys.deviceRemoveConfirm));
+      await tester.pumpTimes();
+
+      verify(removal(waitingId)).called(1);
+    });
+
+    testWidgets('one removed already, elsewhere, goes from the list as though removed here', (tester) async {
+      var gone = false;
+      when(api.getCryptoDevices(userId: anyNamed('userId')))
+          .thenAnswer((_) async => CryptoDevices(gone ? [phone] : [phone, tablet]));
+      when(removal()).thenAnswer((_) async {
+        gone = true;
+        throw const ServerRefusal(status: 404, code: 'not_found', method: 'DELETE', route: '/v1/keys/devices/{id}');
+      });
+      await pump(tester);
+      await openDevices(tester);
+
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.deviceRemoveConfirm));
+      await tester.pumpTimes();
+
+      expect(find.text(l(tester).deviceRemoveFailed), findsNothing);
+      expect(find.byKey(AppKeys.deviceRow(tablet.id)), findsNothing);
+    });
+
+    testWidgets('while its removal runs, the row offers nothing more', (tester) async {
+      final answer = Completer<void>();
+      when(removal()).thenAnswer((_) => answer.future);
+      await pump(tester);
+      await openDevices(tester);
+
+      await openMenu(tester);
+      await tester.tap(find.byKey(AppKeys.deviceRemoveConfirm));
+      await tester.pump();
+
+      expect(find.byKey(AppKeys.deviceMenu(tablet.id)), findsNothing);
+      when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => CryptoDevices([phone]));
+      answer.complete();
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.deviceRow(tablet.id)), findsNothing);
+    });
+
+    testWidgets('a device the account removed says so, lists nothing, and comes back only as a new one', (
+      tester,
+    ) async {
+      var published = <String>[];
+      when(
+        api.publishCryptoDevice(
+          id: anyNamed('id'),
+          identityKey: anyNamed('identityKey'),
+          signingKey: anyNamed('signingKey'),
+          fallbackKey: anyNamed('fallbackKey'),
+          vouch: anyNamed('vouch'),
+          kind: anyNamed('kind'),
+        ),
+      ).thenAnswer((invocation) async {
+        published = [...published, invocation.namedArguments[#id] as String];
+        return phone = CryptoDevice(
+          id: invocation.namedArguments[#id] as String,
+          userId: 'muffin',
+          identityKey: invocation.namedArguments[#identityKey] as String,
+          signingKey: invocation.namedArguments[#signingKey] as String,
+          fallbackKey: invocation.namedArguments[#fallbackKey] as String,
+          createdAt: DateTime.utc(2026, 10, 1),
+        );
+      });
+      await pump(tester);
+      final first = phone.id;
+      // removed from the tablet: the list no longer holds this phone
+      var removed = true;
+      when(
+        api.getCryptoDevices(userId: anyNamed('userId')),
+      ).thenAnswer((_) async => CryptoDevices(removed ? [tablet] : [phone, tablet]));
+      await openDevices(tester);
+
+      expect(find.byKey(AppKeys.yourDevicesRemoved), findsOneWidget);
+      expect(find.text(l(tester).yourDevicesRemoved), findsOneWidget);
+      expect(find.byKey(AppKeys.deviceRow(tablet.id)), findsNothing);
+      expect(DeviceKeys.of(root(tester)).status, DeviceKeysStatus.removed);
+
+      removed = false;
+      await tester.tap(find.byKey(AppKeys.deviceStartOver));
+      await tester.pumpTimes();
+
+      expect(published, hasLength(2));
+      expect(published.last, isNot(first));
+      expect(find.byKey(AppKeys.yourDevicesRemoved), findsNothing);
+      expect(find.text(l(tester).thisDevice), findsOneWidget);
+      expect(find.byKey(AppKeys.compareCodes(tablet.id)), findsOneWidget);
+    });
   });
 
   testWidgets('another device asking opens the comparison over whatever is on screen, and may be told no', (
@@ -579,8 +1030,9 @@ void main() {
     expect(find.text(l(tester).compareCodesVouchOwed), findsOneWidget);
     await tester.tap(find.byKey(AppKeys.closeComparison));
     await tester.pumpTimes();
-    expect(find.text(l(tester).deviceApprovedHereOnly), findsOneWidget);
-    expect(find.text(l(tester).deviceApproved), findsNothing);
+    expect(approval(tablet.id, l(tester).deviceApprovedHereOnly), findsOneWidget);
+    expect(mark(tester, tablet.id), Icons.cloud_sync_outlined, reason: 'not the shield of one approved everywhere');
+    expect(approval(tablet.id, l(tester).deviceApproved), findsNothing);
   });
 
   testWidgets('a second tap on Compare codes starts nothing more', (tester) async {
@@ -671,7 +1123,8 @@ void main() {
 
   /// Whether [code] took one line: laid out with no limit, it is as tall.
   bool oneLine(WidgetTester tester, String code) {
-    final rendered = paragraph(tester, find.text(code));
+    // a name with its mark is one text of several spans
+    final rendered = tester.renderObject<RenderParagraph>(find.textContaining(code, findRichText: true).first);
     return rendered.size.height <= rendered.getMaxIntrinsicHeight(double.infinity) + .5;
   }
 
@@ -845,6 +1298,545 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('in Russian on a 360dp phone at large text, a row keeps its title whole beside its menu', (
+    tester,
+  ) async {
+    tester.platformDispatcher
+      ..localesTestValue = [const Locale('ru')]
+      ..textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    // every kind of row the page has: one not seen lately, one waiting, and
+    // removals by this device and by another
+    CryptoDevice other(
+      String id, {
+      DateTime? lastSeenOn,
+      DateTime? removedAt,
+      String? removedBy,
+      DeviceKind? kind,
+    }) => CryptoDevice(
+      id: id,
+      userId: 'muffin',
+      identityKey: tablet.identityKey,
+      signingKey: tablet.signingKey,
+      fallbackKey: tablet.fallbackKey,
+      createdAt: DateTime.utc(2026, 11, 20),
+      lastSeenOn: lastSeenOn,
+      removedAt: removedAt,
+      removedBy: removedBy,
+      kind: kind,
+    );
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices(
+        [
+          phone,
+          tablet,
+          other('01a1e000-0000-7000-8000-00000000cc01', lastSeenOn: DateTime.utc(2026, 10, 1)),
+          // the longest name a device has: it wraps under its mark, and clips nothing
+          other('01a1e000-0000-7000-8000-00000000cc05', kind: .androidTablet),
+        ],
+        waiting: [other('01a1e000-0000-7000-8000-00000000cc02')],
+        removed: [
+          other('01a1e000-0000-7000-8000-00000000cc03', removedAt: DateTime.utc(2026, 11, 24), removedBy: phone.id),
+          other('01a1e000-0000-7000-8000-00000000cc04', removedAt: DateTime.utc(2026, 11, 22), removedBy: tablet.id),
+        ],
+      ),
+    );
+    await pump(tester, size: const Size(360, 780));
+    HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+    await tester.pumpTimes();
+
+    final row = find.byKey(AppKeys.deviceRow(tablet.id));
+    final title = find
+        .descendant(
+          of: row,
+          matching: find.textContaining(deviceName(l(tester), tablet.id), findRichText: true),
+        )
+        .first;
+    final menu = find.byKey(AppKeys.deviceMenu(tablet.id));
+    final compare = find.byKey(AppKeys.compareCodes(tablet.id));
+    expect(tester.getRect(title).right, lessThanOrEqualTo(tester.getRect(menu).left));
+    expect(oneLine(tester, deviceName(l(tester), tablet.id)), isTrue, reason: 'the title wrapped');
+    expect(tester.getRect(compare).top, greaterThan(tester.getRect(title).bottom), reason: 'under the words');
+    // the app bar's logo stripe overflows at this text size on every page
+    // that has one, rows or not: not this test's to answer
+    tester.takeException();
+
+    await shot(tester, 'your_devices_ru_360_1.3');
+  });
+
+  /// Another of the account's devices, not approved from here.
+  CryptoDevice another(String id, {required DateTime createdAt, DateTime? lastSeenOn}) => CryptoDevice(
+    id: id,
+    userId: 'muffin',
+    identityKey: tablet.identityKey,
+    signingKey: tablet.signingKey,
+    fallbackKey: tablet.fallbackKey,
+    createdAt: createdAt,
+    lastSeenOn: lastSeenOn,
+  );
+
+  /// The glyph leading [deviceId]'s row.
+  IconData? leading(WidgetTester tester, String deviceId) {
+    final tile = find.descendant(of: find.byKey(AppKeys.deviceRow(deviceId)), matching: find.byType(ListTile));
+    return (tester.widget<ListTile>(tile).leading! as Icon).icon;
+  }
+
+  group('this device looks like what it is', () {
+    // the display in points, which the window in these tests is not: it
+    // stays as wide as a tablet's each time, and decides nothing
+    const displays = {
+      'an iPhone': (Size(402, 874), TargetPlatform.iOS, DeviceKind.iphone, Icons.phone_iphone_rounded),
+      'an iPad': (Size(1032, 1376), TargetPlatform.iOS, DeviceKind.ipad, Icons.tablet_mac_rounded),
+      'an Android phone': (
+        Size(412, 915),
+        TargetPlatform.android,
+        DeviceKind.androidPhone,
+        Icons.phone_android_rounded,
+      ),
+      'an Android tablet': (
+        Size(800, 1280),
+        TargetPlatform.android,
+        DeviceKind.androidTablet,
+        Icons.tablet_android_rounded,
+      ),
+    };
+    for (final MapEntry(key: device, value: (size, platform, kind, glyph)) in displays.entries) {
+      testWidgets('on $device', (tester) async {
+        debugDefaultTargetPlatformOverride = platform;
+        try {
+          await pump(tester);
+          tester.view.display.size = size;
+          addTearDown(tester.view.display.reset);
+          HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+          await tester.pumpTimes();
+
+          // it joined before devices said their kind (#785): the app can
+          // still tell what it runs on
+          expect(leading(tester, phone.id), glyph);
+          expect(
+            find.descendant(
+              of: find.byKey(AppKeys.deviceRow(phone.id)),
+              matching: find.text(deviceName(l(tester), phone.id, kind: kind)),
+            ),
+            findsOneWidget,
+          );
+          expect(leading(tester, tablet.id), Icons.devices_other_rounded, reason: 'it never said what it is');
+        } finally {
+          debugDefaultTargetPlatformOverride = null;
+        }
+      });
+    }
+  });
+
+  testWidgets('a device that said its kind is named by it and wears its glyph, wherever it is listed (#785)', (
+    tester,
+  ) async {
+    CryptoDevice said(String id, DeviceKind? kind, {DateTime? removedAt, String? removedBy}) => CryptoDevice(
+      id: id,
+      userId: 'muffin',
+      identityKey: tablet.identityKey,
+      signingKey: tablet.signingKey,
+      fallbackKey: tablet.fallbackKey,
+      createdAt: DateTime.utc(2026, 11, 20),
+      removedAt: removedAt,
+      removedBy: removedBy,
+      kind: kind,
+    );
+    const ipad = '01a1e000-0000-7000-8000-00000000ee01';
+    const pixel = '01a1e000-0000-7000-8000-00000000ee02';
+    const waitingTablet = '01a1e000-0000-7000-8000-00000000ee03';
+    const waitingOld = '01a1e000-0000-7000-8000-00000000ee04';
+    const gone = '01a1e000-0000-7000-8000-00000000ee05';
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices(
+        [phone, said(ipad, .ipad), said(pixel, .androidPhone)],
+        waiting: [said(waitingTablet, .androidTablet), said(waitingOld, null)],
+        removed: [said(gone, .iphone, removedAt: DateTime.utc(2026, 11, 24), removedBy: ipad)],
+      ),
+    );
+    await pump(tester);
+    await openDevices(tester);
+
+    IconData? glyph(Key row) {
+      final tile = find.descendant(of: find.byKey(row), matching: find.byType(ListTile));
+      return (tester.widget<ListTile>(tile).leading! as Icon).icon;
+    }
+
+    Finder named(Key row, String id, DeviceKind? kind) => find
+        .descendant(
+          of: find.byKey(row),
+          matching: find.textContaining(deviceName(l(tester), id, kind: kind), findRichText: true),
+        )
+        .first;
+
+    expect(glyph(AppKeys.deviceRow(ipad)), Icons.tablet_mac_rounded);
+    expect(named(AppKeys.deviceRow(ipad), ipad, .ipad), findsOneWidget);
+    expect(glyph(AppKeys.deviceRow(pixel)), Icons.phone_android_rounded);
+    expect(named(AppKeys.deviceRow(pixel), pixel, .androidPhone), findsOneWidget);
+
+    expect(glyph(AppKeys.waitingRow(waitingTablet)), Icons.tablet_android_rounded);
+    expect(named(AppKeys.waitingRow(waitingTablet), waitingTablet, .androidTablet), findsOneWidget);
+    expect(glyph(AppKeys.waitingRow(waitingOld)), Icons.hourglass_empty_rounded, reason: 'as before, with no kind');
+    expect(named(AppKeys.waitingRow(waitingOld), waitingOld, null), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.byKey(AppKeys.removedRow(gone)), 200);
+    expect(named(AppKeys.removedRow(gone), gone, .iphone), findsOneWidget);
+    // the device that removed it is named the same way
+    expect(
+      find.descendant(
+        of: find.byKey(AppKeys.removedRow(gone)),
+        matching: find.textContaining(deviceName(l(tester), ipad, kind: .ipad)),
+      ),
+      findsOneWidget,
+    );
+    // two of a kind are told apart by the end of their ids
+    expect(deviceName(l(tester), ipad, kind: .ipad), 'iPad 00EE01');
+    expect(deviceName(l(tester), pixel, kind: .androidPhone), 'Android phone 00EE02');
+  });
+
+  testWidgets('a row says its dates on one line, with the year only when it is not this one', (tester) async {
+    final now = DateTime.now();
+    final today = DateTime.utc(now.toUtc().year, now.toUtc().month, now.toUtc().day);
+    final thisYear = DateTime(now.year, 1, 15, 12);
+    final lastYear = DateTime(now.year - 1, 3, 9, 12);
+    const recent = '01a1e000-0000-7000-8000-00000000dd01';
+    const older = '01a1e000-0000-7000-8000-00000000dd02';
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices([
+        phone,
+        another(recent, createdAt: thisYear.toUtc(), lastSeenOn: today.subtract(const Duration(days: 5))),
+        another(older, createdAt: lastYear.toUtc()),
+      ]),
+    );
+    await pump(tester);
+    await openDevices(tester);
+
+    Finder under(String id, String words) =>
+        find.descendant(of: find.byKey(AppKeys.deviceRow(id)), matching: find.text(words));
+    final seen = today.subtract(const Duration(days: 5));
+    final seenOn = (seen.year == now.year ? DateFormat.MMMd('en') : DateFormat.yMMMd('en')).format(seen);
+    final dates = under(
+      recent,
+      '${l(tester).deviceAddedOn(DateFormat.MMMd('en').format(thisYear))} · ${l(tester).deviceSeenOn(seenOn)}',
+    );
+    expect(dates, findsOneWidget);
+    expect(paragraph(tester, dates).size.height, paragraph(tester, dates).getMaxIntrinsicHeight(double.infinity));
+    expect(under(older, l(tester).deviceAddedOn(DateFormat.yMMMd('en').format(lastYear))), findsOneWidget);
+    // this device keeps its own line over its date
+    expect(under(phone.id, l(tester).thisDevice), findsOneWidget);
+    expect(under(phone.id, l(tester).deviceAddedOn(day(phone.createdAt.toLocal()))), findsOneWidget);
+    // the name, the state and the dates are told apart by more than their place
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(tester.element(dates));
+    final name = tester
+        .renderObject<RenderParagraph>(
+          find
+              .descendant(
+                of: find.byKey(AppKeys.deviceRow(recent)),
+                matching: find.textContaining(deviceName(l(tester), recent), findRichText: true),
+              )
+              .first,
+        )
+        .text
+        .style!;
+    final small = paragraph(tester, dates).text.style!;
+    expect(name.fontSize, textTheme.titleMedium!.fontSize);
+    expect(small.fontSize, textTheme.bodySmall!.fontSize);
+    expect(small.color, colorScheme.onSurfaceVariant);
+    expect(name.color, isNot(small.color));
+    await shot(tester, 'your_devices_en_wide');
+  });
+
+  testWidgets('Compare codes sits before the menu on a wide row, and under the words on a narrow one', (
+    tester,
+  ) async {
+    await pump(tester);
+    HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+    await tester.pumpTimes();
+    final row = find.byKey(AppKeys.deviceRow(tablet.id));
+    final title = find
+        .descendant(
+          of: row,
+          matching: find.textContaining(deviceName(l(tester), tablet.id), findRichText: true),
+        )
+        .first;
+    final dates = find.descendant(of: row, matching: find.textContaining(l(tester).deviceAddedOn('')));
+    final menu = find.byKey(AppKeys.deviceMenu(tablet.id));
+    final compare = find.byKey(AppKeys.compareCodes(tablet.id));
+
+    // the page caps its column, so the row is 640 of the window's 1200
+    expect(tester.getSize(row).width, 640);
+    expect(tester.getRect(compare).right, lessThanOrEqualTo(tester.getRect(menu).left));
+    expect(tester.getRect(compare).left, greaterThan(tester.getRect(dates).right));
+    expect(tester.getRect(compare).center.dy, moreOrLessEquals(tester.getRect(menu).center.dy, epsilon: 1));
+    // the menu's glyph on the page's 16
+    expect(tester.getRect(row).right - tester.getRect(menu).right, 4);
+
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpTimes();
+    expect(tester.getRect(compare).top, greaterThanOrEqualTo(tester.getRect(dates).bottom));
+    expect(tester.getRect(compare).left, moreOrLessEquals(tester.getRect(title).left, epsilon: 1));
+    expect(tester.getRect(row).right - tester.getRect(menu).right, 4);
+    await tester.tap(compare);
+    await tester.pumpTimes();
+    expect(find.text(l(tester).compareCodesWaiting), findsOneWidget);
+  });
+
+  testWidgets('the mark of approval says what it means when touched', (tester) async {
+    await pump(tester);
+    await openDevices(tester);
+
+    expect(approval(tablet.id, l(tester).deviceNotApproved), findsOneWidget);
+    // said to a reader once, with the name it is about
+    final said = tester.getSemantics(find.byKey(AppKeys.deviceApproval(tablet.id))).label;
+    expect(said, contains(deviceName(l(tester), tablet.id)));
+    expect(l(tester).deviceNotApproved.allMatches(said), hasLength(1));
+    expect(find.text(l(tester).deviceNotApproved), findsNothing);
+    // the row is its target, a full one where the glyph is small: a box of
+    // its own around the glyph set the name a line apart from its dates
+    final row = find.byKey(AppKeys.deviceRow(tablet.id));
+    expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(find.byKey(AppKeys.deviceApproval(tablet.id))).height, lessThan(32));
+    await tester.tapAt(tester.getTopLeft(row) + const Offset(100, 10));
+    await tester.pumpTimes();
+    expect(find.text(l(tester).deviceNotApproved), findsOneWidget);
+    // long enough to read: there four seconds on, gone after the fifth
+    await tester.pump(const Duration(seconds: 3));
+    expect(find.text(l(tester).deviceNotApproved), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpTimes();
+    expect(find.text(l(tester).deviceNotApproved), findsNothing);
+  });
+
+  testWidgets('in Russian on a 360dp phone at twice the text size, no row overflows or clips', (tester) async {
+    tester.platformDispatcher
+      ..localesTestValue = [const Locale('ru')]
+      ..textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const stale = '01a1e000-0000-7000-8000-00000000ee01';
+    const waiting = '01a1e000-0000-7000-8000-00000000ee02';
+    const removed = '01a1e000-0000-7000-8000-00000000ee03';
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices(
+        [
+          phone,
+          tablet,
+          // the longest line the page has: a year in both dates, and the mark
+          another(stale, createdAt: DateTime.utc(2024, 9, 20), lastSeenOn: DateTime.utc(2024, 12, 1)),
+        ],
+        waiting: [another(waiting, createdAt: DateTime.utc(2026, 11, 20))],
+        removed: [
+          CryptoDevice(
+            id: removed,
+            userId: 'muffin',
+            identityKey: tablet.identityKey,
+            signingKey: tablet.signingKey,
+            fallbackKey: tablet.fallbackKey,
+            createdAt: DateTime.utc(2026, 11, 20),
+            removedAt: DateTime.utc(2026, 11, 22),
+            removedBy: tablet.id,
+          ),
+        ],
+      ),
+    );
+    await withoutOverflow(() async {
+      await pump(tester, size: const Size(360, 780));
+      HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+      await tester.pumpTimes();
+      final rows = [
+        AppKeys.deviceRow(phone.id),
+        AppKeys.deviceRow(tablet.id),
+        AppKeys.deviceRow(stale),
+        AppKeys.waitingRow(waiting),
+        AppKeys.removedRow(removed),
+      ];
+      for (final key in rows) {
+        await tester.ensureVisible(find.byKey(key));
+        await tester.pumpTimes(2);
+        final row = tester.getRect(find.byKey(key));
+        final texts = find.descendant(of: find.byKey(key), matching: find.byType(RichText));
+        expect(texts, findsWidgets);
+        for (final each in tester.renderObjectList<RenderParagraph>(texts)) {
+          final at = each.localToGlobal(Offset.zero) & each.size;
+          expect(at.left, greaterThanOrEqualTo(row.left), reason: '$key');
+          expect(at.right, lessThanOrEqualTo(row.right - 4), reason: '$key');
+          expect(each.didExceedMaxLines, isFalse, reason: '$key');
+        }
+      }
+      await shot(tester, 'your_devices_ru_360_2');
+    });
+  });
+
+  for (final locale in const [Locale('en'), Locale('ru'), Locale('fr')]) {
+    testWidgets('in $locale on a wide row, Compare codes goes under the words once large text leaves it no room', (
+      tester,
+    ) async {
+      tester.platformDispatcher.localesTestValue = [locale];
+      addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await withoutOverflow(() async {
+        await pump(tester);
+        HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+        await tester.pumpTimes();
+        final row = find.byKey(AppKeys.deviceRow(tablet.id));
+        final name = deviceName(l(tester), tablet.id);
+        final title = find.descendant(of: row, matching: find.textContaining(name, findRichText: true)).first;
+        final dates = find.descendant(
+          of: row,
+          matching: find.textContaining(day(tablet.createdAt.toLocal(), '$locale')),
+        );
+        final menu = find.byKey(AppKeys.deviceMenu(tablet.id));
+        final compare = find.byKey(AppKeys.compareCodes(tablet.id));
+        final label = find.descendant(of: compare, matching: find.text(l(tester).compareCodes));
+        expect(tester.getSize(row).width, 640);
+
+        var wentUnder = false;
+        for (final scale in const [1.0, 1.3, 1.5, 2.0, 2.35, 2.5, 3.0, 3.5]) {
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          await tester.pumpTimes(2);
+          final at = '$locale at $scale';
+          final beside = tester.getRect(compare).top < tester.getRect(dates).bottom;
+          // wherever it sits, the button is whole and the name has its line
+          expect(oneLine(tester, l(tester).compareCodes), isTrue, reason: 'the label broke, $at');
+          expect(tester.getRect(label).left, greaterThanOrEqualTo(tester.getRect(row).left + 16), reason: at);
+          expect(tester.getRect(label).right, lessThanOrEqualTo(tester.getRect(menu).right), reason: at);
+          switch (beside) {
+            case true:
+              expect(oneLine(tester, name), isTrue, reason: 'the name wrapped, $at');
+              expect(tester.getRect(compare).right, lessThanOrEqualTo(tester.getRect(menu).left), reason: at);
+              expect(tester.getRect(compare).left, greaterThanOrEqualTo(tester.getRect(title).right), reason: at);
+            case false:
+              expect(tester.getRect(compare).top, greaterThanOrEqualTo(tester.getRect(dates).bottom), reason: at);
+              expect(tester.getRect(compare).left, moreOrLessEquals(tester.getRect(title).left, epsilon: 1));
+          }
+          // beside at the size most read at, under by the size the trailing
+          // side clipped at, and never back beside as text grows
+          if (scale <= 1) expect(beside, isTrue, reason: at);
+          if (scale >= 2.35) expect(beside, isFalse, reason: at);
+          expect(beside && wentUnder, isFalse, reason: at);
+          wentUnder = !beside;
+        }
+        await shot(tester, 'your_devices_${locale}_wide_3.5');
+      });
+    });
+  }
+
+  testWidgets('the stale mark never ends a line without the words it marks', (tester) async {
+    tester.platformDispatcher
+      ..localesTestValue = [const Locale('ru')]
+      ..textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearLocalesTestValue);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    const stale = '01a1e000-0000-7000-8000-00000000ff01';
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (_) async => CryptoDevices([
+        phone,
+        another(stale, createdAt: DateTime.utc(2026, 11, 20), lastSeenOn: DateTime.utc(2026, 10, 1)),
+      ]),
+    );
+    await withoutOverflow(() async {
+      await pump(tester, size: const Size(336, 780));
+      HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+      await tester.pumpTimes();
+      final dates = find.descendant(
+        of: find.byKey(AppKeys.deviceRow(stale)),
+        matching: find.textContaining(l(tester).deviceNotSeenSince('')),
+      );
+      // every width a phone has, a point at a time: somewhere among them the
+      // line ends right after the mark's place
+      var wrapped = 0;
+      for (var width = 300.0; width <= 430; width++) {
+        tester.view.physicalSize = Size(width, 780);
+        await tester.pump();
+        final line = paragraph(tester, dates);
+        final words = line.text.toPlainText(includeSemanticsLabels: false);
+        final at = words.indexOf(String.fromCharCode(Icons.history_rounded.codePoint));
+        final first = words.indexOf(l(tester).deviceNotSeenSince('')[0], at);
+        Rect box(int offset) =>
+            line.getBoxesForSelection(TextSelection(baseOffset: offset, extentOffset: offset + 1)).first.toRect();
+        expect(box(at).center.dy, moreOrLessEquals(box(first).center.dy, epsilon: 6), reason: 'at $width');
+        if (box(at).top > 1) wrapped++;
+      }
+      expect(wrapped, greaterThan(0), reason: 'the mark never began a line: nothing was tried');
+    });
+  });
+
+  /// The page as a clock fixed at [now] shows it, the reader's own time.
+  Future<void> openAt(WidgetTester tester, DateTime now) async {
+    await withClock(Clock.fixed(now), () async {
+      await pump(tester);
+      HeartRouter.of(root(tester)).pushYourDevices(root(tester));
+      await tester.pumpTimes();
+    });
+  }
+
+  group('a day the server names is said in the reader\'s days', () {
+    const ahead = '01a1e000-0000-7000-8000-00000000a001';
+    const same = '01a1e000-0000-7000-8000-00000000a002';
+    const before = '01a1e000-0000-7000-8000-00000000a003';
+    const earlier = '01a1e000-0000-7000-8000-00000000a004';
+
+    /// Devices last seen on the reader's [date], the UTC day after it, the
+    /// day before it and a week before it.
+    void seenAround(DateTime date) {
+      final on = DateTime.utc(date.year, date.month, date.day);
+      when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+        (_) async => CryptoDevices([
+          phone,
+          another(ahead, createdAt: DateTime.utc(2026, 11, 2), lastSeenOn: on.add(const Duration(days: 1))),
+          another(same, createdAt: DateTime.utc(2026, 11, 2), lastSeenOn: on),
+          another(before, createdAt: DateTime.utc(2026, 11, 2), lastSeenOn: on.subtract(const Duration(days: 1))),
+          another(earlier, createdAt: DateTime.utc(2026, 11, 2), lastSeenOn: on.subtract(const Duration(days: 7))),
+        ]),
+      );
+    }
+
+    Finder under(String id, String words) => find.descendant(
+      of: find.byKey(AppKeys.deviceRow(id)),
+      matching: find.textContaining(RegExp('${RegExp.escape(words)}\$')),
+    );
+
+    testWidgets('in the evening behind UTC, a device seen on the server\'s day is seen today, not tomorrow', (
+      tester,
+    ) async {
+      // Los Angeles at eight in the evening: the server is on the 28th
+      final evening = DateTime(2026, 11, 27, 20);
+      seenAround(evening);
+      await openAt(tester, evening);
+
+      expect(under(ahead, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(same, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(before, l(tester).deviceSeenYesterday), findsOneWidget);
+      expect(
+        under(earlier, l(tester).deviceSeenOn(DateFormat.MMMd('en').format(DateTime(2026, 11, 20)))),
+        findsOneWidget,
+      );
+      expect(find.textContaining(DateFormat.MMMd('en').format(DateTime(2026, 11, 28))), findsNothing);
+    });
+
+    testWidgets('on Dec 31, the server already in the new year says nothing of next year', (tester) async {
+      final evening = DateTime(2026, 12, 31, 20);
+      seenAround(evening);
+      await openAt(tester, evening);
+
+      expect(under(ahead, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(same, l(tester).deviceSeenToday), findsOneWidget);
+      expect(under(before, l(tester).deviceSeenYesterday), findsOneWidget);
+      expect(
+        under(earlier, l(tester).deviceSeenOn(DateFormat.MMMd('en').format(DateTime(2026, 12, 24)))),
+        findsOneWidget,
+      );
+      expect(find.textContaining('2027'), findsNothing);
+      final added = l(tester).deviceAddedOn(DateFormat.MMMd('en').format(DateTime.utc(2026, 11, 2).toLocal()));
+      expect(
+        find.textContaining(RegExp('^${RegExp.escape(added)} ')),
+        findsWidgets,
+        reason: 'this year, by the clock, goes unsaid',
+      );
+    });
+  });
 
   testWidgets('a comparison abandoned under the sheet can no longer be answered (#668)', (tester) async {
     final code = await sheetAt(tester, const Size(360, 780));

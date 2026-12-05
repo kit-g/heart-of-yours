@@ -9,7 +9,6 @@ import 'package:heart/core/env/ongoing_workout.dart';
 import 'package:heart/core/env/watch.dart';
 import 'package:heart/core/theme/tokens.dart';
 import 'package:heart_state/heart_state.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
 
 /// The active workout as Android's ongoing notification (#133), checked at the
 /// plugin's method channel — the last point before the platform.
@@ -29,7 +28,6 @@ void main() {
   late List<Map<String, Object?>> pending;
 
   setUpAll(() {
-    tz.initializeTimeZones();
     // no plugin registrant runs under `flutter test` — see notification_refusal_test
     FlutterLocalNotificationsPlatform.instance = AndroidFlutterLocalNotificationsPlugin();
   });

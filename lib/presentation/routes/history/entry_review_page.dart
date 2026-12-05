@@ -1,34 +1,28 @@
 part of 'history.dart';
 
-/// History's way to the list of suspicious entries (#428): there while the
-/// feature is on and the server has flagged anything, pending or decided, with
-/// a dot while one is still to look at. The dot is the most the feature ever
-/// says on its own: never a notification.
-class _EntryReviewButton extends StatelessWidget {
-  final VoidCallback onPressed;
-
-  const new({required this.onPressed});
-
-  @override
-  Widget build(BuildContext context) {
-    final anomalies = Provider.of<Anomalies?>(context);
-    if (anomalies == null || anomalies.isEmpty || !Preferences.watch(context).isOn(.entryReview)) {
-      return const SizedBox.shrink();
-    }
-    final l = L.of(context);
-    final pending = anomalies.pending.length;
-    const icon = Icon(Icons.flag_outlined);
-
-    return IconButton(
-      key: AppKeys.entryReviewButton,
-      tooltip: pending == 0 ? l.entryReview : l.entryReviewPending(pending),
-      onPressed: onPressed,
-      icon: switch (pending) {
-        0 => icon,
-        _ => Badge(smallSize: 8, backgroundColor: Theme.of(context).colorScheme.tertiary, child: icon),
-      },
-    );
+/// The flag that opens the entry review, as History's header shows it: there
+/// only while the feature is on and the server has flagged something, and
+/// marked while some of it is still to decide.
+HeaderAction? _entryReviewAction(BuildContext context, VoidCallback onPressed) {
+  final anomalies = Provider.of<Anomalies?>(context);
+  if (anomalies == null || anomalies.isEmpty || !Preferences.watch(context).isOn(.entryReview)) {
+    return null;
   }
+  final l = L.of(context);
+  final pending = anomalies.pending.length;
+  const icon = Icon(Icons.flag_outlined);
+
+  return HeaderAction(
+    key: AppKeys.entryReviewButton,
+    label: pending == 0 ? l.entryReview : l.entryReviewPending(pending),
+    onPressed: (_) => onPressed(),
+    icon: switch (pending) {
+      0 => icon,
+      _ => Badge(smallSize: 8, backgroundColor: Theme.of(context).colorScheme.tertiary, child: icon),
+    },
+    marked: pending > 0,
+    rank: 1,
+  );
 }
 
 /// The one ask for suspicious entries (`docs/opt-in.md`), at the top of

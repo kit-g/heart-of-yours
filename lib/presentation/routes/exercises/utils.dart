@@ -113,12 +113,8 @@ extension on Duration {
   static String _pad(int n) => n.toString().padLeft(2, '0');
 }
 
-/// The width both ⋯ menus here take where there is room for it, so a long
-/// label wraps inside the menu rather than pushing it off the screen's edge.
-const _optionsMenuWidth = 240.0;
-
 /// Shows [items] in a menu hanging off [button], its right edge on the
-/// button's: [_optionsMenuWidth] wide where there is room, narrower where
+/// button's: [optionsMenuWidth] wide where there is room, narrower where
 /// there is not (see [menuEndingUnder]).
 ///
 /// [showMenu] rather than a [PopupMenuButton]: the button's own menu starts at
@@ -126,7 +122,7 @@ const _optionsMenuWidth = 240.0;
 /// left, which, for the trailing button of a narrow master pane, is out over
 /// the detail pane.
 Future<T?> _showOptions<T>(BuildContext button, List<PopupMenuEntry<T>> items) {
-  final (:position, :constraints) = menuEndingUnder(button, width: _optionsMenuWidth);
+  final (:position, :constraints) = menuEndingUnder(button, width: optionsMenuWidth);
   return showMenu<T>(context: button, position: position, constraints: constraints, items: items);
 }
 
@@ -160,13 +156,13 @@ Future<void> _onExerciseMenu(
     button,
     options.map((option) {
       final (icon, title) = _exerciseOptionLook(l, option);
-      return _optionItem(option, icon: icon, title: title);
+      return optionItem(option, icon: icon, title: title);
     }).toList(),
   );
   if (!button.mounted) return;
   switch (picked) {
     case .edit:
-      showNewExerciseDialog(button, editable: exercise);
+      unawaited(showEditExerciseDialog(button, exercise));
     case .moveHistory:
       if (onHistoryMoved case final onMoved?) _onMoveHistory(button, exercise, onMoved: onMoved);
     case .archive:
@@ -185,18 +181,6 @@ Future<void> _onExerciseMenu(
     .archive => (Icons.archive_rounded, l.archive),
     .unarchive => (Icons.restore_outlined, l.unarchive),
   };
-}
-
-/// A choice in one of the ⋯ menus: its icon where a checked choice has its
-/// check, so the two kinds line up.
-PopupMenuItem<T> _optionItem<T>(T value, {required IconData icon, required String title}) {
-  return PopupMenuItem<T>(
-    value: value,
-    child: ListTile(
-      leading: Icon(icon),
-      title: Text(title),
-    ),
-  );
 }
 
 /// Asks before archiving; confirmed, leaves the page, then archives.
@@ -308,59 +292,6 @@ Future<void> Function() _putAway(
       messenger.snack(failure);
     }
   };
-}
-
-/// What the Exercises tab's ⋯ answers with.
-sealed class _LibraryOption {
-  const new();
-}
-
-final class _NewExercise extends _LibraryOption {
-  const new();
-}
-
-final class _ShowArchived extends _LibraryOption {
-  const new();
-}
-
-final class _GroupBy extends _LibraryOption {
-  final PickerGrouping grouping;
-
-  const new(this.grouping);
-}
-
-/// The Exercises tab's ⋯, hanging off [button]: a new exercise, how the
-/// library and every picker group (#620), and the archive when it holds
-/// anything. The groupings are in the menu itself, the one in force checked,
-/// so the choice is made where the button is (#710).
-Future<void> _onExerciseOptions(
-  BuildContext button, {
-  required VoidCallback onShowArchived,
-  bool hasArchived = false,
-}) async {
-  final l = L.of(button);
-  final shown = ShownPickerGrouping.of(Preferences.of(button));
-  final picked = await _showOptions<_LibraryOption>(button, [
-    _optionItem(const _NewExercise(), icon: Icons.add_circle_outline_rounded, title: l.newExercise),
-    const PopupMenuDivider(),
-    MenuHeading(l.settingsPickerGrouping),
-    ...shown.items<_LibraryOption>(l, _GroupBy.new),
-    if (hasArchived) ...[
-      const PopupMenuDivider(),
-      _optionItem(const _ShowArchived(), icon: Icons.archive_outlined, title: l.showArchived),
-    ],
-  ]);
-  if (!button.mounted) return;
-  switch (picked) {
-    case _NewExercise():
-      showNewExerciseDialog(button);
-    case _ShowArchived():
-      onShowArchived();
-    case _GroupBy(:final grouping):
-      shown.apply(Preferences.of(button), grouping);
-    case null:
-      break;
-  }
 }
 
 extension on Exercise {

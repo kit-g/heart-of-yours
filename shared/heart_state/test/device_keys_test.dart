@@ -21,6 +21,7 @@ void main() {
     RemoteAccess? remote,
     DateTime Function()? now,
     bool Function()? sharesNoteKeys,
+    DeviceKind? Function()? kind,
   }) {
     final keys = DeviceKeys(
       service: server.as(userId),
@@ -29,6 +30,7 @@ void main() {
       onError: (error, {stacktrace}) => errors.add(error),
       now: now,
       sharesNoteKeys: sharesNoteKeys,
+      kind: kind,
     );
     // what it left running reads no more
     addTearDown(keys.dispose);
@@ -83,6 +85,35 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test('a device says what kind it is as it publishes, and the account reads it back (#785)', () async {
+      final phone = device('dana', kind: () => .iphone);
+      await phone.start('dana');
+      final tablet = device('dana', kind: () => .androidTablet);
+      await tablet.start('dana');
+      // one from a build before kinds, or where the app can't tell
+      final old = device('dana');
+      await old.start('dana');
+
+      await phone.devicesOf('dana');
+
+      expect(server.devices[phone.deviceId]!.kind, DeviceKind.iphone);
+      expect(phone.kindOf(phone.deviceId!), DeviceKind.iphone);
+      expect(phone.kindOf(tablet.deviceId!), DeviceKind.androidTablet);
+      expect(phone.kindOf(old.deviceId!), isNull, reason: 'it never said');
+      expect(phone.kindOf('nobody'), isNull, reason: 'not on the list');
+      expect(errors, isEmpty);
+    });
+
+    test('an app that fails to tell its kind still publishes, without one', () async {
+      final phone = device('dana', kind: () => throw StateError('no display'));
+
+      await phone.start('dana');
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(server.devices[phone.deviceId]!.kind, isNull);
+      expect(errors.single, isA<StateError>());
+    });
+
     test('nothing is made or sent before a start, nor without a vault', () async {
       final vault = _Vault();
       device('dana', vault: vault);
@@ -120,16 +151,19 @@ void main() {
       expect(vault.entries.keys, everyElement(startsWith('keys.dana.')));
     });
 
-    test('a device removed for good starts over under a new id', () async {
+    test('an id the server refuses as removed, and never took from here, starts over under a new one', () async {
       final vault = _Vault();
       final phone = device('dana', vault: vault);
       await phone.start('dana');
       final old = phone.deviceId!;
       server.remove(old);
 
-      // the vault says published, the server says removed: the next publish is
-      // a new device, as a phone restored over a removed one would be
-      final again = device('dana', vault: vault..unpublish('dana'));
+      // keys this install never published, under an id the server says was
+      // removed: as a phone restored over a removed one would be
+      vault
+        ..unpublish('dana')
+        ..entries.remove('keys.dana.known');
+      final again = device('dana', vault: vault);
       await again.start('dana');
 
       expect(again.deviceId, isNot(old));
@@ -138,17 +172,514 @@ void main() {
     });
 
     test('a refusal leaves the keys unpublished and is reported, not thrown', () async {
-      server.refuseNext['publish'] = refusedAs({'error': 'conflict', 'code': 'device_limit'}, status: 409);
+      server.refuseNext['publish'] = refusedAs({'error': 'conflict', 'code': 'rate_limited'}, status: 429);
       final phone = device('dana');
 
       await phone.start('dana');
 
       expect(phone.status, DeviceKeysStatus.failed);
       expect(errors, [
-        isRefusal('device_limit'),
+        isRefusal('rate_limited'),
       ]);
       await phone.refresh();
       expect(phone.status, DeviceKeysStatus.published);
+    });
+  });
+
+  group('a full account (#750)', () {
+    Object full() => refusedAs({'error': 'conflict', 'code': 'device_limit'}, status: 409);
+
+    test('a device the account has no room for waits, says so, and reports nothing', () async {
+      server.refuseNext['publish'] = full();
+      final phone = device('dana');
+
+      await phone.start('dana');
+
+      expect(phone.status, DeviceKeysStatus.full);
+      expect(phone.deviceId, isNotNull);
+      expect(errors, isEmpty);
+      // nothing else goes out for a device the server doesn't know
+      expect(server.calls.where((each) => !each.startsWith('publish')), isEmpty);
+    });
+
+    test('it goes on by itself at the next resume once there is room', () async {
+      server.refuseNext['publish'] = full();
+      final phone = device('dana');
+      await phone.start('dana');
+
+      await phone.refresh();
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(server.devices.keys, [phone.deviceId]);
+    });
+
+    test("it goes on as soon as another device of the account's is removed elsewhere", () async {
+      final tablet = device('dana');
+      await tablet.start('dana');
+      server.refuseNext['publish'] = full();
+      final phone = device('dana');
+      await phone.start('dana');
+      expect(phone.status, DeviceKeysStatus.full);
+
+      server.remove(tablet.deviceId!);
+      await phone.devicesChanged('dana');
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(errors, isEmpty);
+    });
+
+    test('it removes nothing: the server knows nothing of it to take its word', () async {
+      final tablet = device('dana');
+      await tablet.start('dana');
+      server.refuseNext['publish'] = full();
+      final phone = device('dana');
+      await phone.start('dana');
+
+      await expectLater(
+        phone.remove(tablet.deviceId!),
+        throwsA(isA<RemovalRefused>().having((refused) => refused.reason, 'reason', RemovalRefusal.notJoined)),
+      );
+      expect(server.calls.where((each) => each.startsWith('remove')), isEmpty);
+      expect(server.devices.keys, contains(tablet.deviceId));
+    });
+
+    test('still full after a removal elsewhere: it waits again, quietly', () async {
+      final tablet = device('dana');
+      await tablet.start('dana');
+      server.refuseNext['publish'] = full();
+      final phone = device('dana');
+      await phone.start('dana');
+
+      server.refuseNext['publish'] = full();
+      await phone.devicesChanged('dana');
+
+      expect(phone.status, DeviceKeysStatus.full);
+      expect(errors, isEmpty);
+    });
+  });
+
+  group('waiting for a place (#750)', () {
+    late DeviceKeys tablet;
+    late DeviceKeys phone;
+
+    /// The tablet in the account's one place, the phone waiting for it.
+    Future<void> waiting() async {
+      server.places = 1;
+      tablet = device('dana');
+      await tablet.start('dana');
+      server.calls.clear();
+      phone = device('dana');
+      await phone.start('dana');
+    }
+
+    test('what it seals goes to nobody, and the send says it is waiting (#777)', () async {
+      await waiting();
+      final student = device('sam');
+      await student.start('sam');
+      await phone.seal('thread-1', 'hello');
+
+      await expectLater(
+        phone.share('thread-1', userId: 'sam'),
+        throwsA(isA<KeysNotPublished>().having((e) => e.status, 'status', DeviceKeysStatus.waiting)),
+      );
+    });
+
+    test('the server records it, it says so, and reports nothing', () async {
+      await waiting();
+
+      expect(phone.status, DeviceKeysStatus.waiting);
+      expect(server.waiting.keys, [phone.deviceId]);
+      expect(errors, isEmpty);
+      expect(server.calls, ['publish dana'], reason: 'nothing it would use the queue or its keys for');
+    });
+
+    test('the account lists it as waiting, apart from the devices sent to', () async {
+      await waiting();
+
+      await tablet.devicesOf('dana');
+
+      expect(tablet.peer('dana')!.devices.map((each) => each.id), [tablet.deviceId]);
+      expect(tablet.waiting.map((each) => each.id), [phone.deviceId]);
+    });
+
+    test('a waiting device added after this one is removed from here at once', () async {
+      server.places = 1;
+      phone = device('dana');
+      await phone.start('dana');
+      tablet = device('dana');
+      await tablet.start('dana');
+      expect(tablet.status, DeviceKeysStatus.waiting);
+
+      await phone.devicesOf('dana');
+      await phone.remove(tablet.deviceId!);
+
+      expect(server.waiting, isEmpty);
+      expect(server.removals.single.removedBy, phone.deviceId);
+      expect(errors, isEmpty);
+    });
+
+    test('one added before it waits for its first day, said with when, and not reported', () async {
+      await waiting();
+      await phone.devicesOf('dana');
+      final predicted = phone.removableAt(server.devices[tablet.deviceId]!);
+
+      RemovalRefused? refused;
+      try {
+        await phone.remove(tablet.deviceId!);
+      } on RemovalRefused catch (caught) {
+        refused = caught;
+      }
+
+      expect(refused?.reason, RemovalRefusal.tooNew);
+      final at = server.waiting[phone.deviceId]!.createdAt.add(const Duration(days: 1));
+      expect(refused?.removableAt?.difference(at).inSeconds.abs(), lessThan(1));
+      expect(predicted?.difference(at).inSeconds.abs(), lessThan(1), reason: 'told here before it is asked');
+      expect(server.devices.keys, contains(tablet.deviceId));
+      expect(errors, isEmpty);
+    });
+
+    test('a day on, it removes the older one, and takes its place at once', () async {
+      await waiting();
+      server.age(phone.deviceId!, const Duration(days: 1, minutes: 1));
+      await phone.devicesOf('dana');
+      expect(phone.removableAt(server.devices[tablet.deviceId]!), isNull);
+
+      await phone.remove(tablet.deviceId!);
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(server.devices.keys, [phone.deviceId]);
+      expect(phone.peer('dana')!.devices.map((each) => each.id), [phone.deviceId]);
+      expect(errors, isEmpty);
+    });
+
+    test('removed from elsewhere while it waits, it forgets its keys and comes back only when asked', () async {
+      await waiting();
+      final old = phone.deviceId!;
+
+      server.remove(old, by: tablet.deviceId);
+      // nothing tells it but its next try for a place
+      await phone.refresh();
+
+      expect(phone.status, DeviceKeysStatus.removed);
+      expect(phone.deviceId, isNull);
+      expect(server.devices.keys, [tablet.deviceId], reason: 'no new device by itself');
+      expect(server.waiting, isEmpty);
+      expect(errors, isEmpty);
+    });
+
+    test('a device whose place went to another while it was away waits again, keys kept', () async {
+      final vault = _Vault();
+      phone = device('dana', vault: vault);
+      final student = device('sam');
+      await phone.start('dana');
+      await student.start('sam');
+      final id = phone.deviceId!;
+      final sealed = await phone.seal('thread-1', 'hello');
+      // not seen for long: the server gave its place away, and keeps it waiting
+      server
+        ..waiting[id] = server.devices.remove(id)!
+        ..places = 0;
+
+      await phone.devicesOf('dana');
+
+      expect(phone.status, DeviceKeysStatus.waiting);
+      expect(phone.deviceId, id);
+      final opened = await phone.open('thread-1', [
+        (id: 'm1', senderId: 'dana', content: sealed.content, commitment: sealed.commitment),
+      ]);
+      expect((opened.single as Opened).text, 'hello', reason: 'nothing forgotten');
+
+      server.places = 1;
+      await phone.refresh();
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(phone.deviceId, id);
+      expect(errors, isEmpty);
+    });
+
+    test("it takes a place as soon as one is free, on a change to the account's devices", () async {
+      await waiting();
+
+      server.remove(tablet.deviceId!);
+      await phone.devicesChanged('dana');
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(phone.peer('dana')!.devices.map((each) => each.id), [phone.deviceId]);
+    });
+  });
+
+  group('signing a removal (#750)', () {
+    test('the message is these bytes, the removed id in lower case and the account id as it is', () {
+      final message = DeviceKeys.removeMessage(
+        ownerId: 'MuffinUid551191',
+        deviceId: '01A1B7D4-BDD4-7E28-A0CD-B45015FF37B3',
+        signedAt: 1764115200,
+      );
+
+      expect(
+        utf8.encode(message),
+        utf8.encode(
+          'heart-of.me/remove-device/v1\n'
+          'MuffinUid551191\n'
+          '01a1b7d4-bdd4-7e28-a0cd-b45015ff37b3\n'
+          '1764115200',
+        ),
+      );
+    });
+
+    test("each removal is signed by this device's key, over that message, now", () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      final before = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+      await phone.remove(tablet.deviceId!);
+
+      final signed = server.signedRemovals.single;
+      expect(signed.removedBy, phone.deviceId);
+      expect(signed.signedAt, inInclusiveRange(before, before + 5));
+      expect(
+        Sealbox.verifySignature(
+          signingKey: server.devices[phone.deviceId]!.signingKey,
+          message: DeviceKeys.removeMessage(ownerId: 'dana', deviceId: tablet.deviceId!, signedAt: signed.signedAt),
+          signature: signed.signature,
+        ),
+        isTrue,
+      );
+    });
+
+    test("a clock too far off is said as that, and isn't reported", () async {
+      final phone = device('dana', now: () => DateTime.now().subtract(const Duration(hours: 1)));
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+
+      await expectLater(
+        phone.remove(tablet.deviceId!),
+        throwsA(isA<RemovalRefused>().having((refused) => refused.reason, 'reason', RemovalRefusal.clock)),
+      );
+      expect(errors, isEmpty);
+    });
+
+    test('a signature the server refuses goes to whoever asked, as it came', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      server.refuseNext['remove'] = refusedAs({'error': 'bad request', 'code': 'bad_signature'});
+
+      await expectLater(phone.remove(tablet.deviceId!), throwsA(isRefusal('bad_signature')));
+    });
+
+    test("one the server doesn't know is said, and reported: it thought it did", () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      server.refuseNext['remove'] = refusedAs({'error': 'bad request', 'code': 'unknown_device'});
+
+      await expectLater(
+        phone.remove(tablet.deviceId!),
+        throwsA(isA<RemovalRefused>().having((refused) => refused.reason, 'reason', RemovalRefusal.notJoined)),
+      );
+      expect(errors, [isRefusal('unknown_device')]);
+    });
+
+    test('a device removed itself, on the way, forgets its keys and answers quietly', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      final ipad = device('dana');
+      for (final keys in [phone, tablet, ipad]) {
+        await keys.start('dana');
+      }
+      server.remove(phone.deviceId!, by: tablet.deviceId);
+
+      await phone.remove(ipad.deviceId!);
+
+      expect(phone.status, DeviceKeysStatus.removed);
+      expect(server.devices.keys, contains(ipad.deviceId));
+      expect(errors, isEmpty);
+    });
+  });
+
+  group('what the account removed lately (#750)', () {
+    test('is read with its devices, newest first, each by which device', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      final ipad = device('dana');
+      for (final keys in [phone, tablet, ipad]) {
+        await keys.start('dana');
+      }
+      server.remove(ipad.deviceId!, by: tablet.deviceId);
+      await phone.remove(tablet.deviceId!);
+      await phone.devicesOf('dana');
+
+      expect(phone.removedLately.map((each) => (each.id, each.removedBy)), [
+        (tablet.deviceId, phone.deviceId),
+        (ipad.deviceId, tablet.deviceId),
+      ]);
+    });
+
+    test('naming this device says it was removed, before its absence would', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      server.remove(phone.deviceId!, by: tablet.deviceId);
+
+      await expectLater(phone.devicesOf('dana'), throwsStateError);
+
+      expect(phone.status, DeviceKeysStatus.removed);
+      expect(errors, isEmpty);
+    });
+  });
+
+  group('a device the server removed (#750)', () {
+    test('learns it from a refusal, forgets every key it held, and says so without a report', () async {
+      final vault = _Vault();
+      final phone = device('dana', vault: vault);
+      final student = device('sam');
+      await phone.start('dana');
+      await student.start('sam');
+      await phone.seal('thread-1', 'hello');
+      await phone.share('thread-1', userId: 'sam');
+      await phone.sealNote('n1', connectionId: 'connection-sam', text: 'a note');
+      expect(vault.entries.length, greaterThan(5));
+
+      server.remove(phone.deviceId!);
+      await phone.refresh();
+
+      expect(phone.status, DeviceKeysStatus.removed);
+      expect(phone.deviceId, isNull);
+      expect(vault.entries.keys, ['keys.dana.removed'], reason: 'nothing but the mark that it was');
+      expect(errors, isEmpty);
+      expect(phone.seal('thread-1', 'again'), throwsStateError);
+      expect(await phone.open('thread-1', []), isEmpty);
+      // what a message still waiting here meets: a state, said as one (#777)
+      await expectLater(
+        phone.share('thread-1', userId: 'sam'),
+        throwsA(isA<KeysNotPublished>().having((e) => e.status, 'status', DeviceKeysStatus.removed)),
+      );
+    });
+
+    test('learns it from the account list it reads, as on a change to the devices', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+
+      server.remove(phone.deviceId!);
+      await phone.devicesChanged('dana');
+
+      expect(phone.status, DeviceKeysStatus.removed);
+      expect(errors, isEmpty);
+    });
+
+    test('a device not on the server yet is not removed by a list without it', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await tablet.start('dana');
+      server.refuseNext['publish'] = refusedAs({'error': 'conflict', 'code': 'device_limit'}, status: 409);
+      await phone.start('dana');
+
+      await phone.devicesOf('dana');
+
+      expect(phone.status, DeviceKeysStatus.full);
+    });
+
+    test('cut short while forgetting, a relaunch forgets the rest before it could seal or answer', () async {
+      final vault = _Vault();
+      final phone = device('dana', vault: vault);
+      final student = device('sam');
+      await phone.start('dana');
+      await student.start('sam');
+      final sealed = await phone.seal('thread-1', 'hello');
+      phone.stop();
+      // the mark went in, and the app was gone before the rest
+      vault.entries['keys.dana.removed'] = '1';
+
+      final again = device('dana', vault: vault);
+      await again.start('dana');
+
+      expect(again.status, DeviceKeysStatus.removed);
+      expect(vault.entries.keys, ['keys.dana.removed']);
+      expect(again.seal('thread-1', 'more'), throwsStateError);
+      final opened = await again.open('thread-1', [
+        (id: 'm1', senderId: 'dana', content: sealed.content, commitment: sealed.commitment),
+      ]);
+      expect(opened.single, isA<Locked>());
+      expect(server.calls.where((each) => each.startsWith('enqueue')), isEmpty);
+      expect(errors, isEmpty);
+    });
+
+    test('comes back only when asked, as a new device', () async {
+      final vault = _Vault();
+      final phone = device('dana', vault: vault);
+      await phone.start('dana');
+      final old = phone.deviceId;
+      server.remove(old!);
+      await phone.refresh();
+      await phone.refresh();
+      expect(phone.status, DeviceKeysStatus.removed, reason: 'not by itself');
+
+      await phone.startOver();
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(phone.deviceId, isNot(old));
+      expect(server.devices.keys, [phone.deviceId]);
+      expect(vault.entries.keys, isNot(contains('keys.dana.removed')));
+      expect(errors, isEmpty);
+    });
+  });
+
+  group('removing a device (#750)', () {
+    test('this device is never removed from here', () async {
+      final phone = device('dana');
+      await phone.start('dana');
+
+      expect(phone.remove(phone.deviceId!), throwsArgumentError);
+      expect(server.removed, isEmpty);
+    });
+
+    test('what the server says goes to whoever asked, and nothing changes', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      server.refuseNext['remove'] = refusedAs({'error': 'forbidden', 'code': 'forbidden'}, status: 403);
+
+      await expectLater(phone.remove(tablet.deviceId!), throwsA(isRefusal('forbidden')));
+      expect(server.devices.keys, contains(tablet.deviceId));
+    });
+
+    test('one removed already, elsewhere, counts as removed from here', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      await phone.devicesOf('dana');
+      server.remove(tablet.deviceId!);
+
+      await phone.remove(tablet.deviceId!);
+
+      expect(phone.peer('dana')!.devices.map((each) => each.id), [phone.deviceId]);
+      expect(errors, isEmpty);
+    });
+
+    test('removed, even when the list after it fails to read: the removal is kept', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      await phone.devicesOf('dana');
+      server.refuseNext['devices'] = TimeoutException('offline');
+
+      await phone.remove(tablet.deviceId!);
+
+      expect(server.removed, {tablet.deviceId});
+      expect(phone.peer('dana')!.devices.map((each) => each.id), [phone.deviceId]);
+      expect(errors, [isA<TimeoutException>()]);
     });
   });
 
@@ -845,6 +1376,108 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    group('requests (#778)', () {
+      late DeviceKeys coachPhone;
+      late DeviceKeys coachTablet;
+      late DeviceKeys phone;
+      late DeviceKeys tablet;
+
+      /// Two people with two devices each; sam's two trust each other.
+      setUp(() async {
+        coachPhone = device('dana');
+        coachTablet = device('dana');
+        phone = device('sam');
+        tablet = device('sam');
+        for (final (keys, user) in [(coachPhone, 'dana'), (coachTablet, 'dana'), (phone, 'sam'), (tablet, 'sam')]) {
+          await keys.start(user);
+        }
+        await approve(phone, tablet);
+        await phone.devicesOf('sam');
+        server.calls.clear();
+        server.batches.clear();
+      });
+
+      test('pinned: a first share is five requests, and a later one none', () async {
+        final first = await phone.seal(thread, 'one');
+        await phone.share(thread, userId: 'dana');
+
+        // each reader's devices once, a key claimed from each reader's, and
+        // one request carrying the key to all three devices
+        expect(server.calls, [
+          'devices sam dana',
+          'devices sam sam',
+          'claim sam dana',
+          'claim sam sam',
+          'enqueue sam thread_key',
+        ]);
+        expect(server.batches, [3]);
+
+        server.calls.clear();
+        await phone.seal(thread, 'two');
+        await phone.share(thread, userId: 'dana');
+        expect(server.calls, isEmpty);
+
+        for (final keys in [coachPhone, coachTablet, tablet]) {
+          await keys.receive();
+          expect((await keys.open(thread, [item('m1', first, 'sam')])).single, isA<Opened>());
+        }
+        expect(errors, isEmpty);
+      });
+
+      test('a device removed after its list was read is refused by the server, and the others hold the key', () async {
+        final sealed = await phone.seal(thread, 'one');
+        // a session with each of dana's, so the removed one is still sealed to
+        await phone.deliver(userId: 'dana', kind: 'sample', payload: 'hello');
+        server.holds['enqueue'] = Completer();
+        server.calls.clear();
+        final sharing = phone.share(thread, userId: 'dana');
+        await server.called('enqueue');
+        server.remove(coachTablet.deviceId!);
+        server.holds.remove('enqueue')!.complete();
+
+        await expectLater(sharing, throwsA(isRefusal('forbidden')));
+        await coachPhone.receive();
+        await tablet.receive();
+        for (final keys in [coachPhone, tablet]) {
+          expect((await keys.open(thread, [item('m1', sealed, 'sam')])).single, isA<Opened>());
+        }
+        expect(
+          server.queue.where((each) => each.recipientDeviceId == coachTablet.deviceId).map((each) => each.kind),
+          ['sample'],
+        );
+
+        // the next share reads the lists again, and sends nothing twice
+        server.calls.clear();
+        await phone.share(thread, userId: 'dana');
+        expect(server.calls, ['devices sam dana', 'devices sam sam']);
+      });
+
+      test('an item the queue refuses throws as sending it alone did, whatever the code', () async {
+        for (final code in ['forbidden', 'id_taken', 'queue_full']) {
+          server.refuseItems[coachTablet.deviceId!] = code;
+          await expectLater(
+            phone.deliver(userId: 'dana', kind: 'sample', payload: code),
+            throwsA(isRefusal(code)),
+          );
+        }
+        // the other device got each of them
+        expect(server.queue.where((each) => each.recipientDeviceId == coachPhone.deviceId), hasLength(3));
+      });
+
+      test("a key the queue took for none of the other person's devices holds the message back", () async {
+        await phone.seal(thread, 'one');
+        server.refuseItems.addAll({coachPhone.deviceId!: 'queue_full', coachTablet.deviceId!: 'queue_full'});
+
+        await expectLater(phone.share(thread, userId: 'dana'), throwsA(isRefusal('queue_full')));
+
+        // nothing counts as shared with dana: the next share sends again
+        server.refuseItems.clear();
+        server.batches.clear();
+        await phone.share(thread, userId: 'dana');
+        expect(server.batches, [2]);
+      });
+    });
+
     test('the franking key proves the words against the commitment', () async {
       final coach = device('dana');
       final student = device('sam');
@@ -999,6 +1632,86 @@ void main() {
       expect(sessionOf(second), isNot(sessionOf(first)));
       final opened = await phone.open(thread, [item('m1', first, 'sam'), item('m2', second, 'sam')]);
       expect(opened.map((each) => (each as Opened).text), ['before', 'after']);
+    });
+
+    test('removed from here, the next message seals under a new key before anything is read again', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      final student = device('sam');
+      await phone.start('dana');
+      await tablet.start('dana');
+      await student.start('sam');
+      await approve(phone, tablet);
+      await phone.devicesOf('dana');
+      final first = await phone.seal(thread, 'before');
+      await phone.share(thread, userId: 'sam');
+
+      await phone.remove(tablet.deviceId!);
+      final second = await phone.seal(thread, 'after');
+
+      expect(sessionOf(second), isNot(sessionOf(first)));
+    });
+
+    test('a removal heard before a relaunch replaces the key at the first seal after it', () async {
+      final vault = _Vault();
+      final phone = device('dana', vault: vault);
+      final tablet = device('dana');
+      final student = device('sam');
+      await phone.start('dana');
+      await tablet.start('dana');
+      await student.start('sam');
+      await approve(phone, tablet);
+      final mine = await phone.seal(thread, 'mine before');
+      await phone.share(thread, userId: 'sam');
+
+      // removed elsewhere, and heard of here
+      server.remove(tablet.deviceId!);
+      await phone.devicesChanged('dana');
+      phone.stop();
+      // the same phone, launched again: offline, nothing read yet
+      final again = device('dana', vault: vault, remote: RemoteAccess(allowed: false));
+      await again.start('dana');
+      final after = await again.seal(thread, 'mine after');
+
+      expect(sessionOf(after), isNot(sessionOf(mine)));
+    });
+
+    test("the other person's device removed: the next message seals under a new key, after a relaunch too", () async {
+      final vault = _Vault();
+      final coach = device('dana', vault: vault);
+      final phone = device('sam');
+      final tablet = device('sam');
+      await coach.start('dana');
+      await phone.start('sam');
+      await tablet.start('sam');
+      final first = await coach.seal(thread, 'before');
+      await coach.share(thread, userId: 'sam');
+      server.remove(tablet.deviceId!);
+      await coach.devicesChanged('sam');
+      coach.stop();
+      final again = device('dana', vault: vault, remote: RemoteAccess(allowed: false));
+      await again.start('dana');
+
+      final second = await again.seal(thread, 'after');
+
+      expect(sessionOf(second), isNot(sessionOf(first)));
+    });
+
+    test('a key nobody removed keeps sealing, before and after a relaunch', () async {
+      final vault = _Vault();
+      final phone = device('dana', vault: vault);
+      final student = device('sam');
+      await phone.start('dana');
+      await student.start('sam');
+      final first = await phone.seal(thread, 'one');
+      await phone.share(thread, userId: 'sam');
+      phone.stop();
+      final again = device('dana', vault: vault, remote: RemoteAccess(allowed: false));
+      await again.start('dana');
+
+      final second = await again.seal(thread, 'two');
+
+      expect(sessionOf(second), sessionOf(first));
     });
 
     test('someone with no device to read it on is shared nothing, so what waits for it stays back', () async {
@@ -1175,6 +1888,48 @@ void main() {
 
       expect(((await tablet.open(thread, items)).single as Opened).text, 'from the phone');
       expect(errors, isEmpty);
+    });
+
+    test('a request no device could take is not tried with every read of the thread', () async {
+      var now = DateTime.utc(2026, 11, 15, 9);
+      final phone = device('dana');
+      await phone.start('dana');
+      final sealed = await phone.seal(thread, 'from the phone');
+      // not trusted, so none of the account's can be asked
+      final tablet = device('dana', now: () => now);
+      await tablet.start('dana');
+      final items = [item('m1', sealed, 'dana')];
+      int reads() => server.calls.where((each) => each.startsWith('devices')).length;
+
+      await tablet.ask(thread, items);
+      final first = reads();
+      await tablet.ask(thread, items);
+      await tablet.ask(thread, items);
+      expect(reads(), first, reason: 'tried a moment ago');
+
+      now = now.add(const Duration(minutes: 1));
+      await tablet.ask(thread, items);
+      expect(reads(), greaterThan(first));
+    });
+
+    test('one sender no device answers for does not stop a request to another who can', () async {
+      final phone = device('dana');
+      final student = device('sam');
+      await phone.start('dana');
+      await student.start('sam');
+      final own = await phone.seal(thread, 'from the phone');
+      final theirs = await student.seal(thread, 'from sam');
+      await student.share(thread, userId: 'dana');
+      final requests = answering(student);
+      // not trusted: none of the account's can be asked
+      final tablet = device('dana');
+      await tablet.start('dana');
+
+      await tablet.ask(thread, [item('m1', own, 'dana')]);
+      await tablet.ask(thread, [item('m1', own, 'dana'), item('m2', theirs, 'sam')]);
+      await student.receive();
+
+      expect(requests.map((each) => each.deviceId), [tablet.deviceId]);
     });
 
     test('a key asked for stays asked for across a relaunch', () async {
@@ -1391,6 +2146,50 @@ void main() {
       expect(keyOf(second), isNot(keyOf(first)));
       final opened = await phone.openNotes([stored('n1', first), stored('n2', second)]);
       expect(opened.map((each) => (each as ReadNote).text), ['before', 'after']);
+    });
+
+    test('removed from here, the next note seals under a new key, after a relaunch too', () async {
+      final vault = _Vault();
+      final phone = device('dana', vault: vault);
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      await approve(phone, tablet);
+      final first = await phone.sealNote('n1', connectionId: client, text: 'before');
+      await phone.shareNoteKeys();
+
+      await phone.remove(tablet.deviceId!);
+      phone.stop();
+      final again = device('dana', vault: vault, remote: RemoteAccess(allowed: false), sharesNoteKeys: () => false);
+      await again.start('dana');
+      final second = await again.sealNote('n2', connectionId: client, text: 'after');
+
+      String keyOf(String content) => content.split('.')[1];
+      expect(keyOf(second), isNot(keyOf(first)));
+    });
+
+    test("one of the account's own removed: a device sealing under a key it was given makes its own", () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      final ipad = device('dana');
+      for (final keys in [phone, tablet, ipad]) {
+        await keys.start('dana');
+      }
+      await approve(phone, tablet);
+      await approve(tablet, ipad);
+      final given = await tablet.sealNote('n1', connectionId: client, text: 'from the tablet');
+      await tablet.shareNoteKeys();
+      await phone.receive();
+      await ipad.receive();
+
+      // the iPad held the tablet's key, which the phone can't know
+      await phone.remove(ipad.deviceId!);
+      final mine = await phone.sealNote('n2', connectionId: client, text: 'from the phone');
+
+      String keyOf(String content) => content.split('.')[1];
+      expect(keyOf(mine), isNot(keyOf(given)));
+      final again = await phone.sealNote('n3', connectionId: client, text: 'again');
+      expect(keyOf(again), keyOf(mine), reason: 'its own from then on');
     });
 
     test('with notes off, a device the account adds hears nothing of them until they are used', () async {
@@ -2258,6 +3057,9 @@ class _Vault implements KeyVault {
   @override
   Future<void> delete(String key) async => entries.remove(key);
 
+  @override
+  Future<Iterable<String>> names() async => [...entries.keys];
+
   /// As though the last publish never reached the server.
   void unpublish(String userId) {
     entries['keys.$userId.device'] = entries['keys.$userId.device']!.replaceFirst(
@@ -2280,6 +3082,15 @@ class _Server {
   /// The devices each claim named, in order: null for one that named none.
   final claims = <List<String>?>[];
 
+  /// How many items each request to the queue carried, in order.
+  final batches = <int>[];
+
+  /// Devices whose items the queue refuses, each with the code it says.
+  final refuseItems = <String, String>{};
+
+  /// Every removal asked for, as signed.
+  final signedRemovals = <({String deviceId, String removedBy, int signedAt, String signature})>[];
+
   /// What the next call of a name throws, once: a refusal, or no network.
   final refuseNext = <String, Object>{};
 
@@ -2301,10 +3112,48 @@ class _Server {
 
   bool _shares(String reader, String owner) => reader == owner || _pairs.contains((reader, owner));
 
-  void remove(String deviceId) {
-    devices.remove(deviceId);
+  /// The places an account has; past them a device waits, and past as many
+  /// waiting it is refused. The server's is ten; tests that aren't about it
+  /// have room.
+  var places = 100;
+
+  /// Devices that asked to publish while their account had no place.
+  final waiting = <String, CryptoDevice>{};
+
+  /// Removals, newest first, as the account's own list shows them.
+  final removals = <CryptoDevice>[];
+
+  void remove(String deviceId, {String? by}) {
+    final device = devices.remove(deviceId) ?? waiting.remove(deviceId);
     removed.add(deviceId);
     oneTimeKeys.remove(deviceId);
+    if (device == null) return;
+    removals.insert(0, _copy(device, removedAt: DateTime.now(), removedBy: by));
+  }
+
+  /// [deviceId] as added [by] ago, in its place or waiting.
+  void age(String deviceId, Duration by) {
+    for (final held in [devices, waiting]) {
+      if (held[deviceId] case final CryptoDevice device) {
+        held[deviceId] = _copy(device, createdAt: device.createdAt.subtract(by));
+      }
+    }
+  }
+
+  static CryptoDevice _copy(CryptoDevice device, {DateTime? createdAt, DateTime? removedAt, String? removedBy}) {
+    return CryptoDevice(
+      id: device.id,
+      userId: device.userId,
+      identityKey: device.identityKey,
+      signingKey: device.signingKey,
+      fallbackKey: device.fallbackKey,
+      signature: device.signature,
+      vouchedBy: device.vouchedBy,
+      createdAt: createdAt ?? device.createdAt,
+      removedAt: removedAt,
+      removedBy: removedBy,
+      lastSeenOn: device.lastSeenOn,
+    );
   }
 
   CryptoDevice vouch(String deviceId, {required String by, required String signature}) {
@@ -2380,29 +3229,51 @@ class _As implements RemoteKeyService {
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   }) async {
     server.calls.add('publish $me');
     await _answer('publish');
     if (server.removed.contains(id)) throw refusedAs({'error': 'forbidden', 'code': 'device_removed'});
-    return server.devices[id] ??= CryptoDevice(
-      id: id,
-      userId: me,
-      identityKey: identityKey,
-      signingKey: signingKey,
-      fallbackKey: fallbackKey,
-      signature: vouch?.signature,
-      vouchedBy: vouch?.vouchedBy,
-      createdAt: DateTime.now(),
-    );
+    if (server.devices[id] case final CryptoDevice device) return device;
+    final made =
+        server.waiting[id] ??
+        CryptoDevice(
+          id: id,
+          userId: me,
+          identityKey: identityKey,
+          signingKey: signingKey,
+          fallbackKey: fallbackKey,
+          signature: vouch?.signature,
+          vouchedBy: vouch?.vouchedBy,
+          createdAt: DateTime.now(),
+          kind: kind,
+        );
+    bool mine(CryptoDevice each) => each.userId == me;
+    if (server.devices.values.where(mine).length >= server.places) {
+      if (!server.waiting.containsKey(id) && server.waiting.values.where(mine).length >= server.places) {
+        throw refusedAs({'error': 'conflict', 'code': 'device_limit'}, status: 409);
+      }
+      // recorded, its day counting from now
+      server.waiting[id] = made;
+      throw refusedAs({'error': 'conflict', 'code': 'device_waiting'}, status: 409);
+    }
+    server.waiting.remove(id);
+    return server.devices[id] = made;
   }
 
   @override
-  Future<List<CryptoDevice>> getCryptoDevices({String? userId}) async {
+  Future<CryptoDevices> getCryptoDevices({String? userId}) async {
     final owner = userId ?? me;
     server.calls.add('devices $me $owner');
     await _answer('devices');
     if (!server._shares(me, owner)) throw refusedAs({'error': 'forbidden', 'code': 'forbidden'});
-    return [...server.devices.values.where((each) => each.userId == owner)];
+    final devices = [...server.devices.values.where((each) => each.userId == owner)];
+    if (owner != me) return CryptoDevices(devices);
+    return CryptoDevices(
+      devices,
+      waiting: [...server.waiting.values.where((each) => each.userId == me)],
+      removed: [...server.removals.where((each) => each.userId == me)],
+    );
   }
 
   @override
@@ -2422,6 +3293,44 @@ class _As implements RemoteKeyService {
       (final by, final said) when by == vouchedBy && said == signature => device,
       _ => throw refusedAs({'error': 'conflict', 'code': 'already_vouched'}),
     };
+  }
+
+  /// As heart-api#483: signed by a device of the account's, in its place or
+  /// waiting; one added before it only after its first day.
+  @override
+  Future<void> removeCryptoDevice(
+    String deviceId, {
+    required String removedBy,
+    required int signedAt,
+    required String signature,
+  }) async {
+    server.calls.add('remove $me');
+    server.signedRemovals.add((deviceId: deviceId, removedBy: removedBy, signedAt: signedAt, signature: signature));
+    await _answer('remove');
+    if (server.removed.contains(removedBy)) {
+      throw refusedAs({'error': 'forbidden', 'code': 'device_removed'}, status: 403);
+    }
+    final remover = server.devices[removedBy] ?? server.waiting[removedBy];
+    if (remover == null || remover.userId != me) throw refusedAs({'error': 'bad request', 'code': 'unknown_device'});
+    final message = DeviceKeys.removeMessage(ownerId: me, deviceId: deviceId, signedAt: signedAt);
+    if (!Sealbox.verifySignature(signingKey: remover.signingKey, message: message, signature: signature)) {
+      throw refusedAs({'error': 'bad request', 'code': 'bad_signature'});
+    }
+    final now = DateTime.now();
+    if ((now.millisecondsSinceEpoch ~/ 1000 - signedAt).abs() > 600) {
+      throw refusedAs({'error': 'bad request', 'code': 'signature_expired'});
+    }
+    final target = server.devices[deviceId] ?? server.waiting[deviceId];
+    if (target == null || target.userId != me) throw refusedAs({'error': 'not found', 'code': 'not_found'});
+    final removableAt = remover.createdAt.add(const Duration(days: 1));
+    if (target.createdAt.isBefore(remover.createdAt) && now.isBefore(removableAt)) {
+      throw refusedAs({
+        'error': 'forbidden',
+        'code': 'device_too_new',
+        'removableAt': removableAt.toUtc().toIso8601String(),
+      }, status: 403);
+    }
+    server.remove(deviceId, by: removedBy);
   }
 
   @override
@@ -2494,34 +3403,45 @@ class _As implements RemoteKeyService {
     ];
   }
 
+  /// As heart-api#497: one request, each item answered for itself.
   @override
-  Future<void> enqueueKeyItem({
-    required String id,
-    required String recipientDeviceId,
+  Future<List<EnqueuedItem>> enqueueKeyItems({
     required String senderDeviceId,
-    required String kind,
-    required String content,
+    required List<OutgoingItem> items,
   }) async {
-    server.calls.add('enqueue $me $kind');
+    server.calls.add('enqueue $me ${items.map((each) => each.kind).toSet().join(',')}');
+    server.batches.add(items.length);
     await _answer('enqueue');
     _mine(senderDeviceId);
-    final recipient = server.devices[recipientDeviceId];
-    if (recipient == null || !server._shares(me, recipient.userId)) {
-      throw refusedAs({'error': 'not found', 'code': 'not_found'});
+    if (items.isEmpty || items.length > 50 || items.any((each) => each.content.length > 1024)) {
+      throw refusedAs({'error': 'bad request', 'code': 'bad_request'});
     }
-    if (content.length > 1024) throw refusedAs({'error': 'bad request', 'code': 'bad_request'});
-    server.queue.add(
-      QueuedItem(
-        id: id,
-        recipientDeviceId: recipientDeviceId,
-        senderDeviceId: senderDeviceId,
-        // the account the server knows sent it, from the sending device's row
-        senderUserId: me,
-        kind: kind,
-        content: content,
-        createdAt: DateTime.now(),
-      ),
-    );
+    return [
+      for (final item in items)
+        switch (server.devices[item.recipientDeviceId]) {
+          _ when server.refuseItems.containsKey(item.recipientDeviceId) => EnqueuedItem(
+            item.id,
+            refused: server.refuseItems[item.recipientDeviceId],
+          ),
+          final CryptoDevice recipient when server._shares(me, recipient.userId) => () {
+            server.queue.add(
+              QueuedItem(
+                id: item.id,
+                recipientDeviceId: item.recipientDeviceId,
+                senderDeviceId: senderDeviceId,
+                // the account the server knows sent it, from the sending device's row
+                senderUserId: me,
+                kind: item.kind,
+                content: item.content,
+                createdAt: DateTime.now(),
+              ),
+            );
+            return EnqueuedItem(item.id);
+          }(),
+          // removed, or of someone out of reach
+          _ => EnqueuedItem(item.id, refused: EnqueuedItem.forbidden),
+        },
+    ];
   }
 
   @override

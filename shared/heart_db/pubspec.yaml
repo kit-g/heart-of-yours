@@ -17,7 +17,7 @@ dependencies:
       url: "https://github.com/kit-g/heart-api.git"
       path: "shared/heart_models"
       ref: "main"
-    version: ^2.59.0
+    version: ^2.70.0
   logging: ^1.3.0
   path: ^1.9.0
   sqflite: ^2.4.6
@@ -26,7 +26,7 @@ dependencies:
   # sqlite3 3.x bundles the native SQLite (JSON1 enabled) via Dart build hooks,
   # replacing the deprecated sqlite3_flutter_libs. sqflite_common_ffi opens
   # through this, so the FFI path uses the bundled lib, not the OS one.
-  sqlite3: ^3.9.1
+  sqlite3: ^3.9.2
 
 resolution: workspace
 

@@ -55,6 +55,15 @@ class CoachMePage extends StatelessWidget {
             trailing: const Icon(Icons.chevron_right_rounded),
             onTap: onSettings,
           ),
+          // the one place it is said whatever the titles have room for
+          ListTile(
+            key: AppKeys.coachingBeta,
+            contentPadding: const .symmetric(horizontal: 16),
+            leading: const Icon(Icons.science_outlined),
+            title: Text(l.betaTitle),
+            trailing: const Icon(Icons.chevron_right_rounded),
+            onTap: () => showBeta(context),
+          ),
           ListTile(
             key: AppKeys.coachingLogOut,
             contentPadding: const .symmetric(horizontal: 16),
@@ -98,7 +107,8 @@ class _CoachingPage extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(title),
+        // still early, and said on every page of the space
+        title: BetaTitle(title),
         actions: [
           ...actions,
           if (LayoutProvider.of(context) == .compact) _YourTrainingButton(onPressed: onYourTraining),

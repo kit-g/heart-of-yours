@@ -5,7 +5,8 @@ part of '../api.dart';
 /// The server holds public keys and sealed items only: nothing here ever
 /// carries a private key or words in the clear. A refusal is a
 /// [ServerRefusal], as everywhere, so a caller branches on its `code`
-/// (`device_removed`, `device_limit`, `rate_limited`, `queue_full`).
+/// (`device_removed`, `device_waiting`, `device_limit`, `device_too_new`,
+/// `rate_limited`, `queue_full`).
 /// The most devices one claim may name (heart-api#424).
 const _claimLimit = 10;
 
@@ -19,6 +20,7 @@ mixin _KeyRoutes on Requests {
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   }) async {
     final (json, _) = await post(
       Router.cryptoDevices,
@@ -29,14 +31,17 @@ mixin _KeyRoutes on Requests {
         'fallbackKey': fallbackKey,
         'signature': ?vouch?.signature,
         'vouchedBy': ?vouch?.vouchedBy,
+        'kind': ?kind?.value,
       },
     );
     return CryptoDevice.fromJson(json);
   }
 
   /// The account's own devices, or, with [userId], those of someone it has or
-  /// had a connection with.
-  Future<List<CryptoDevice>> getCryptoDevices({String? userId}) async {
+  /// had a connection with. The account's own list also says which of its
+  /// devices wait for a place, which were removed lately, by which device,
+  /// and the day each was last seen (heart-api#483).
+  Future<CryptoDevices> getCryptoDevices({String? userId}) async {
     final (json, _) = await get(
       Router.cryptoDevices,
       // null rather than empty: an empty map still leaves a bare `?` on the path
@@ -45,7 +50,7 @@ mixin _KeyRoutes on Requests {
         null => null,
       },
     );
-    return CryptoDevices.fromJson(json).devices;
+    return CryptoDevices.fromJson(json);
   }
 
   /// Vouches for [deviceId], one of the account's devices that already
@@ -65,8 +70,25 @@ mixin _KeyRoutes on Requests {
   }
 
   /// Removes one of the account's devices for good: it can't come back under
-  /// its id.
-  Future<void> removeCryptoDevice(String deviceId) => delete(Router.cryptoDevice(deviceId));
+  /// its id. [removedBy], this device, signed the removal ([signature]) at
+  /// [signedAt], in seconds since the epoch (heart-api#483). Answered with
+  /// nothing.
+  ///
+  /// Refused with `device_too_new` (and `removableAt`) for a device added
+  /// before [removedBy] while [removedBy] is in its first day,
+  /// `unknown_device`, `bad_signature`, `signature_expired`, and
+  /// `device_removed` when [removedBy] itself was removed.
+  Future<void> removeCryptoDevice(
+    String deviceId, {
+    required String removedBy,
+    required int signedAt,
+    required String signature,
+  }) {
+    return delete(
+      Router.cryptoDevice(deviceId),
+      query: {'removedBy': removedBy, 'signedAt': '$signedAt', 'signature': signature},
+    );
+  }
 
   /// Adds single-use keys, by the name the device knows each by. Answers how
   /// many the server now holds for the device.
@@ -129,6 +151,44 @@ mixin _KeyRoutes on Requests {
       },
     );
   }
+
+  /// Sends several sealed items from [senderDeviceId] in one request, each to
+  /// its own device (heart-api#497), and answers what became of each, in the
+  /// order given. One the server didn't take says why
+  /// ([EnqueuedItem.refused]: `forbidden`, `id_taken`, `queue_full`) and
+  /// costs the others nothing. Each `id` is the sender's, so a retry delivers
+  /// once. In runs of the most the server takes at once, each waited for
+  /// before the next, so items for one device keep their order.
+  ///
+  /// The whole run is refused, a [ServerRefusal], only for what isn't about
+  /// one item: a sending device that isn't the account's (`not_found`), or
+  /// one waiting for a place (`device_waiting`).
+  Future<List<EnqueuedItem>> enqueueKeyItems({
+    required String senderDeviceId,
+    required List<OutgoingItem> items,
+  }) async {
+    final runs = Iterable.generate(
+      (items.length / _enqueueable).ceil(),
+      (index) => items.skip(index * _enqueueable).take(_enqueueable),
+    );
+    final answers = <EnqueuedItem>[];
+    for (final run in runs) {
+      final (json, _) = await post(
+        Router.keyQueueBatch,
+        body: {
+          'senderDeviceId': senderDeviceId,
+          'items': [
+            for (final (:id, :recipientDeviceId, :kind, :content) in run)
+              {'id': id, 'recipientDeviceId': recipientDeviceId, 'kind': kind, 'content': content},
+          ],
+        },
+      );
+      answers.addAll(EnqueuedItems.fromJson(json).items);
+    }
+    return answers;
+  }
+
+  static const _enqueueable = 50;
 
   /// Everything waiting for [deviceId] that it hasn't confirmed, in the
   /// server's order.

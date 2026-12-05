@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_charts/src/nice_axis.dart';
 
@@ -234,6 +236,137 @@ void main() {
         expect(a.interval % 1, 0, reason: 'fractional step at $max');
         expect(a.max, greaterThanOrEqualTo(max.toDouble()), reason: 'clipped at $max');
         expect(ticks(a.max, a.interval), lessThanOrEqualTo(7), reason: 'too many labels at $max');
+      }
+    });
+  });
+
+  // #824: 160 lb kept as two kilogram values a rounding apart (72.5747792 and
+  // 72.575) comes back as 160.0000… and 160.0005. Labels to one decimal call
+  // both 160, and the axis used to scale itself to the half-thousandth
+  // between them: a cliff, under six gridlines that all read 160.0.
+  group('niceYAxis — a range below what the labels show', () {
+    const pounds = 2.20462262185;
+    final a = 72.5747792 * pounds;
+    final b = 72.575 * pounds;
+
+    String label(double value) => value.toStringAsFixed(1);
+
+    test('without a precision the axis scales to the rounding (the bug)', () {
+      final axis = niceYAxis(a, b);
+      expect(interiorTicks(axis).map(label).toSet(), hasLength(1));
+      expect(interiorTicks(axis).length, greaterThan(1));
+    });
+
+    test('values the labels cannot tell apart are drawn as one value', () {
+      final axis = niceYAxis(a, b, precision: .1);
+      // the band a flat series gets: both sit in its middle, a hair apart
+      expect(axis.max - axis.min, greaterThan(1));
+      expect((b - a) / (axis.max - axis.min), lessThan(.001));
+      expect((a + b) / 2, closeTo((axis.min + axis.max) / 2, 1e-9));
+    });
+
+    test('no two gridlines read the same, however tight the range', () {
+      for (final (lo, hi) in [(a, b), (160.0, 160.04), (160.0, 160.1), (160.0, 160.2), (159.95, 160.3), (0.0, 0.15)]) {
+        final axis = niceYAxis(lo, hi, precision: .1);
+        final labels = interiorTicks(axis).map(label).toList();
+        expect(labels.toSet(), hasLength(labels.length), reason: '($lo, $hi) labels $labels');
+        expect(axis.min, lessThanOrEqualTo(lo));
+        expect(axis.max, greaterThanOrEqualTo(hi));
+      }
+    });
+
+    test('whole-number labels never get a fractional step', () {
+      // a range the precision can show, whose natural step would be a fraction
+      expect(niceYAxis(10, 11.5, precision: 1).interval, 1);
+      expect(niceYAxis(10, 10.4, precision: 1).interval, greaterThanOrEqualTo(1));
+    });
+
+    test('a change of exactly one label step is a change, not a flat line', () {
+      expect(niceYAxis(10, 11, precision: 1), (min: 9.0, max: 12.0, interval: 1.0));
+      for (final (lo, hi) in [(5.0, 5.1), (160.0, 160.1), (2.5, 2.6), (20.0, 20.1)]) {
+        final axis = niceYAxis(lo, hi, precision: .1);
+        expect(axis.max - axis.min, lessThan(1), reason: '($lo, $hi) drew flat: $axis');
+      }
+    });
+
+    test('a range a double barely holds is flat even with no precision given', () {
+      final axis = niceYAxis(160, 160 + 3e-14);
+      expect(axis.interval, greaterThanOrEqualTo(1));
+    });
+
+    test('a precision changes nothing for a range it can show', () {
+      expect(niceYAxis(10, 12, precision: .1), niceYAxis(10, 12));
+      expect(niceYAxis(60, 105, precision: .1), niceYAxis(60, 105));
+    });
+  });
+
+  // The examples above are the cases someone thought of. These are the two
+  // promises themselves, held over thousands of ranges nobody picked: at
+  // every size, with the range a hair either side of what the labels show.
+  group('niceYAxis — the promises, over ranges nobody picked', () {
+    final random = Random(824);
+
+    String tenths(double value) => value.toStringAsFixed(1);
+    String whole(double value) => value.round().toString();
+
+    // sizes from a fraction of a unit to a year's volume, and ranges from a
+    // rounding error up to several times the size
+    Iterable<(double, double)> ranges(double precision) sync* {
+      for (var i = 0; i < 4000; i++) {
+        final lo = pow(10, random.nextDouble() * 7 - 1).toDouble() * (random.nextInt(8) == 0 ? -1 : 1);
+        final range = switch (random.nextInt(4)) {
+          // around the precision itself, where flat turns into a slope
+          0 => precision * (.5 + random.nextDouble()),
+          // a few label steps
+          1 => precision * (1 + random.nextInt(30)),
+          // what a unit conversion leaves behind
+          2 => lo.abs() * pow(10, -3 - random.nextDouble() * 9).toDouble(),
+          _ => pow(10, random.nextDouble() * 8 - 4).toDouble(),
+        };
+        yield (lo, lo + range);
+      }
+    }
+
+    for (final (precision, label) in [(.1, tenths), (1.0, whole)]) {
+      test('no two gridlines read the same at precision $precision', () {
+        for (final (lo, hi) in ranges(precision)) {
+          final axis = niceYAxis(lo, hi, precision: precision);
+          final labels = interiorTicks(axis).map(label).toList();
+          expect(labels, isNotEmpty, reason: '($lo, $hi) $axis');
+          expect(labels.toSet(), hasLength(labels.length), reason: '($lo, $hi) $axis reads $labels');
+          expect(axis.interval, greaterThanOrEqualTo(precision * (1 - 1e-9)), reason: '($lo, $hi) $axis');
+          expect(axis.min, lessThanOrEqualTo(lo), reason: '($lo, $hi) $axis');
+          expect(axis.max, greaterThanOrEqualTo(hi), reason: '($lo, $hi) $axis');
+          expect((axis.max - axis.min) / axis.interval, lessThanOrEqualTo(12), reason: '($lo, $hi) $axis');
+        }
+      });
+
+      test('at precision $precision a range the labels cannot show is flat, and one they can is not', () {
+        for (final (lo, hi) in ranges(precision)) {
+          final axis = niceYAxis(lo, hi, precision: precision);
+          // how much of the chart's height the line's rise takes
+          final rise = (hi - lo) / (axis.max - axis.min);
+          switch (hi - lo) {
+            case final range when range < precision * .999:
+              // the #824 cliff was a rise of most of the chart
+              expect(rise, lessThan(.5), reason: '($lo, $hi) $axis');
+              expect((lo + hi) / 2, closeTo((axis.min + axis.max) / 2, axis.interval * 1e-6), reason: '($lo, $hi)');
+            case final range when range > precision * 1.001:
+              expect(rise, greaterThan(.15), reason: '($lo, $hi) drew flat: $axis');
+          }
+        }
+      });
+    }
+
+    test('step candidates and a precision together still never repeat a label', () {
+      const steps = <double>[15, 30, 60, 120, 300, 600, 900, 1800, 3600];
+      for (final (lo, hi) in ranges(1)) {
+        if (lo < 0) continue;
+        final axis = niceYAxis(lo, hi, stepCandidates: steps, precision: 1);
+        final labels = interiorTicks(axis).map(whole).toList();
+        expect(labels.toSet(), hasLength(labels.length), reason: '($lo, $hi) $axis reads $labels');
+        expect(axis.min, lessThanOrEqualTo(lo));
+        expect(axis.max, greaterThanOrEqualTo(hi));
       }
     });
   });

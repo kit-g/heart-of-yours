@@ -71,8 +71,10 @@ class _InvitationPageState extends State<InvitationPage> {
 
   /// A no to Your coach, when it is still the question: the one notice, and
   /// then the switch is the only way on. An earlier coach's yes stays a yes.
-  void _no(ScaffoldMessengerState messenger, L l) {
-    final preferences = Preferences.of(context);
+  ///
+  /// [preferences] is read before whatever was awaited: the page may be gone
+  /// by now, and the no is recorded all the same (#775).
+  void _no(ScaffoldMessengerState messenger, L l, Preferences preferences) {
     switch (preferences.featureAnswer(.yourCoach)) {
       case .unasked || .pending:
         preferences.answerOffer(.yourCoach, yes: false);
@@ -115,7 +117,8 @@ class _InvitationPageState extends State<InvitationPage> {
         // after the yes, the OS's own ask (#567): what a coach sends, and
         // what they write, reaches a student by push
         if (mounted) await askForPushes(context);
-        widget.onDone();
+        // a page that has gone has nowhere to leave from (#775)
+        if (mounted) widget.onDone();
       } catch (error) {
         switch (error) {
           case ServerRefusal(code: 'invitation_gone'):
@@ -133,10 +136,11 @@ class _InvitationPageState extends State<InvitationPage> {
     return _answer(() async {
       final messenger = ScaffoldMessenger.of(context);
       final l = L.of(context);
+      final preferences = Preferences.of(context);
       try {
         await Coaching.of(context).decline(widget.token);
-        _no(messenger, l);
-        widget.onDone();
+        _no(messenger, l, preferences);
+        if (mounted) widget.onDone();
       } catch (_) {
         messenger.snack(l.invitationFailed);
       }
@@ -147,11 +151,12 @@ class _InvitationPageState extends State<InvitationPage> {
     return _answer(() async {
       final messenger = ScaffoldMessenger.of(context);
       final l = L.of(context);
+      final preferences = Preferences.of(context);
       try {
         await Coaching.of(context).blockInviter(widget.token);
         messenger.snack(l.invitationBlocked);
-        _no(messenger, l);
-        widget.onDone();
+        _no(messenger, l, preferences);
+        if (mounted) widget.onDone();
       } catch (_) {
         messenger.snack(l.invitationFailed);
       }
@@ -160,7 +165,7 @@ class _InvitationPageState extends State<InvitationPage> {
 
   /// Closed with the ask on screen: a dismissal, which the contract reads as no.
   void _close() {
-    if (_asked) _no(ScaffoldMessenger.of(context), L.of(context));
+    if (_asked) _no(ScaffoldMessenger.of(context), L.of(context), Preferences.of(context));
     widget.onDone();
   }
 
@@ -175,6 +180,8 @@ class _InvitationPageState extends State<InvitationPage> {
     return Scaffold(
       appBar: AppBar(
         leading: CloseButton(onPressed: _close),
+        // said before the answer: what is being offered is still early
+        actions: const [BetaTag(), SizedBox(width: 8)],
       ),
       body: Align(
         alignment: .topCenter,

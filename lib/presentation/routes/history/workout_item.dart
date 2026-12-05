@@ -315,10 +315,9 @@ class WorkoutItem extends StatelessWidget {
   /// Who logged this session for the user, by name (#560): only while Your
   /// coach is on — off, it is a workout like any other.
   String? _coach(BuildContext context) {
-    return switch (workout.loggedByName?.trim()) {
-      final String coach when coach.isNotEmpty && Preferences.watch(context).isOn(.yourCoach) => coach,
-      _ => null,
-    };
+    if (!Preferences.watch(context).isOn(.yourCoach)) return null;
+    // as their connection names them now, over the name the workout came with
+    return coachNameOf(context, workout.loggedBy, held: workout.loggedByName, listen: true);
   }
 
   /// The card's badges and its menu, at the end of its first line: the same
@@ -540,7 +539,7 @@ class WorkoutItem extends StatelessWidget {
                 PopupMenuItem(
                   key: AppKeys.messageCoachPick(coach.connectionId!),
                   value: coach.connectionId,
-                  child: Text(coachName(context, coach)),
+                  child: Text(coachLabel(context, coach)),
                 ),
             ],
           ),

@@ -153,7 +153,7 @@ class _ClientsPageState extends State<ClientsPage> {
         (.failed, [], []) => _Empty(
           icon: Icons.cloud_off_rounded,
           title: l.coachingRosterFailed,
-          action: OutlinedButton(onPressed: roster.load, child: Text(l.retry)),
+          action: QuietButton(onPressed: roster.load, child: Text(l.retry)),
         ),
         // nobody coached and nobody who was: the first invitation
         (_, [], []) when roster.former.isEmpty => _Empty(

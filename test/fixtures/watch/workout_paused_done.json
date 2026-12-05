@@ -71,6 +71,31 @@
           "next": "All done"
         }
       ]
+    },
+    {
+      "id": "elliptical",
+      "name": "Elliptical Machine",
+      "step": 2.5,
+      "weighted": false,
+      "counted": false,
+      "sets": [
+        {
+          "id": "e1",
+          "mark": "1",
+          "measured": "2.5 km · 12:00",
+          "done": true,
+          "position": "Set 1 of 2",
+          "next": "Next: Set 2"
+        },
+        {
+          "id": "e2",
+          "mark": "2",
+          "measured": "",
+          "done": false,
+          "position": "Set 2 of 2",
+          "next": "All done"
+        }
+      ]
     }
   ],
   "done": "Done",

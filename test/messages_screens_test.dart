@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
+import 'package:feedback/feedback.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/env/config.dart';
 import 'package:heart/presentation/widgets/message_text.dart';
@@ -13,6 +14,7 @@ import 'package:heart/presentation/widgets/responsive/responsive_builder.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'support/harness.dart';
@@ -65,6 +67,7 @@ void main() {
           ChangeNotifierProvider<Preferences>.value(value: preferences),
           ChangeNotifierProvider<Coaching>.value(value: coaching),
           Provider<Analytics>.value(value: Analytics(service: recorded)),
+          Provider<AppConfig>.value(value: AppConfig.test()),
         ],
         child: MaterialApp(
           localizationsDelegates: localizationsDelegates,
@@ -76,10 +79,52 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  testWidgets('a conversation says beta beside the name, and feedback never pictures what was said', (tester) async {
+    server.items = [_item('i1', 'Between the two of us', sender: 'muffin', cursor: 'c1')];
+    tester.view.physicalSize = const Size(400, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider<Messages>.value(value: messages),
+          ChangeNotifierProvider<Preferences>.value(value: preferences),
+          ChangeNotifierProvider<Coaching>.value(value: coaching),
+          ChangeNotifierProvider<Auth>.value(value: _Auth()),
+          Provider<Analytics>.value(value: Analytics(service: recorded)),
+          Provider<AppConfig>.value(value: AppConfig.test(allowsFeedbackFeature: true)),
+        ],
+        child: BetterFeedback(
+          child: MaterialApp(
+            localizationsDelegates: localizationsDelegates,
+            supportedLocales: L.supportedLocales,
+            home: LayoutProvider(currentStack: 0, builder: (_, _, _) => const ThreadPage(connectionId: 'c-muffin')),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(AppKeys.betaTag), findsOneWidget);
+    final words = find.byKey(AppKeys.message('i1'));
+    expect(words, findsOneWidget);
+    bool hidden() => tester
+        .widgetList<Opacity>(find.descendant(of: words, matching: find.byType(Opacity)))
+        .any((each) => each.opacity == 0);
+    expect(hidden(), isFalse);
+
+    BetterFeedback.of(tester.element(words)).show((_) {});
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(hidden(), isTrue, reason: 'the capture goes to the server, which never reads a message');
+  });
+
   testWidgets('a message about something this device doesn\'t hold says what kind, and opens nothing', (tester) async {
     server.items = [
       _item('i1', 'That third set?', sender: 'whiskers', cursor: 'c1', subjectType: 'exercise_set', subjectId: 's3'),
-      _item('i2', 'And the day', sender: 'muffin', cursor: 'c2', subjectType: 'workout', subjectId: 'w9'),
+      _item('i2', 'Ok', sender: 'muffin', cursor: 'c2', subjectType: 'workout', subjectId: 'w9'),
       _item('i3', 'Later kinds', sender: 'muffin', cursor: 'c3', subjectType: 'skip', subjectId: 'k1'),
     ];
     var opened = 0;
@@ -92,6 +137,31 @@ void main() {
     expect(find.text('About a set'), findsOneWidget);
     expect(find.text('About a workout'), findsOneWidget);
     expect(find.byKey(AppKeys.messageSubject), findsNWidgets(2), reason: "a kind this build doesn't know shows none");
+    // quoted inside its bubble, which keeps its round corners: one shape,
+    // not a tab on top of another box
+    for (final id in ['i1', 'i2']) {
+      final bubble = find.descendant(
+        of: find.byKey(AppKeys.message(id)),
+        matching: find.ancestor(of: find.byType(MessageText), matching: find.byType(DecoratedBox)),
+      );
+      expect(find.descendant(of: bubble.first, matching: find.byKey(AppKeys.messageSubject)), findsOneWidget);
+      final radius = (tester.widget<DecoratedBox>(bubble.first).decoration as BoxDecoration).borderRadius!.resolve(
+        .ltr,
+      );
+      expect([radius.topLeft, radius.topRight], everyElement(isNot(Radius.zero)));
+    }
+    // short words under a longer quote: the bubble is the quote's width, and
+    // the words are given all of it, so their time ends at the far edge
+    final short = find.descendant(
+      of: find.byKey(AppKeys.message('i2')),
+      matching: find.ancestor(of: find.byType(MessageText), matching: find.byType(DecoratedBox)),
+    );
+    final box = tester.getRect(short.first);
+    final quote = tester.getRect(find.descendant(of: short.first, matching: find.byKey(AppKeys.messageSubject)));
+    final text = tester.getRect(find.descendant(of: short.first, matching: find.byType(MessageText)));
+    expect(quote.width, box.width);
+    expect(text.right, box.right - 12);
+    expect(text.left, box.left + 14);
     expect(
       find.descendant(of: find.byKey(AppKeys.messageSubject), matching: find.byType(QuietButton), matchRoot: true),
       findsNothing,
@@ -246,10 +316,128 @@ void main() {
       expectSaid('Some messages will open when Muffin next opens Heart.');
     });
 
+    testWidgets("a student's own name for their coach is who the conversation is with (#753)", (tester) async {
+      connections
+        ..role = .student
+        ..given = 'Whiskers';
+      await coaching.load();
+      keys.others = {'tablet': .unverified};
+      await open(tester);
+      expectSaid('Some messages will open when Whiskers next opens Heart.');
+    });
+
+    testWidgets('a name taken back is gone from the conversation, though its thread still holds it (#753)', (
+      tester,
+    ) async {
+      // the thread was read while the name stood; the connection is what
+      // the take-back changed
+      server.name = 'Coach W';
+      connections
+        ..role = .student
+        ..goesBy = 'Whiskers';
+      await coaching.load();
+      keys.others = {'tablet': .unverified};
+      await open(tester);
+      expectSaid('Some messages will open when Whiskers next opens Heart.');
+    });
+
+    testWidgets("a coach with no name anywhere is theirs since when, in the conversation's title (#753)", (
+      tester,
+    ) async {
+      server.name = null;
+      connections.role = .student;
+      await coaching.load();
+      await open(tester);
+      final since = DateFormat.yMMMd('en').format(DateTime.utc(2026, 11, 7).toLocal());
+      expect(find.text('Coach since $since'), findsWidgets);
+    });
+
     testWidgets('in a conversation that is over never open', (tester) async {
       connections.status = .severed;
       await coaching.load();
       keys.others = {'tablet': .pinned};
+      await open(tester);
+      expectSaid("Some messages can't be opened any more.");
+    });
+
+    /// What stands where the box would be on a device with no place among
+    /// the account's, said once: not also beside the locked messages.
+    void expectNoPlace(String words, {bool link = false}) {
+      final notice = find.byKey(AppKeys.messagesNoPlace);
+      expect(find.descendant(of: notice, matching: find.text(words)), findsOneWidget);
+      expect(find.byKey(AppKeys.messageBox), findsNothing, reason: 'what it wrote would only wait');
+      expect(line, findsNothing, reason: 'said once');
+      expect(copy, link ? findsOneWidget : findsNothing);
+    }
+
+    testWidgets('on a device waiting for a place the box gives way to why, and no link is offered: it removes one '
+        'itself (#750)', (tester) async {
+      keys
+        ..status = .waiting
+        ..others = {'tablet': .pinned};
+      await open(tester, from: ['muffin', 'whiskers']);
+      expectNoPlace(
+        "This device can't send or open messages yet: your account has as many devices as it can hold. "
+        'Remove one you no longer use in Your devices.',
+      );
+    });
+
+    testWidgets('with nowhere even to wait, send the person to another device, with the link for it (#750)', (
+      tester,
+    ) async {
+      keys
+        ..status = .full
+        ..others = {'tablet': .pinned};
+      await open(tester, from: ['muffin', 'whiskers']);
+      expectNoPlace(
+        "This device can't send or open messages yet: your account has as many devices as it can hold. "
+        'Remove one you no longer use from another of your devices.',
+        link: true,
+      );
+    });
+
+    testWidgets('on a device the account removed say so, with no link (#750)', (tester) async {
+      keys.status = .removed;
+      await open(tester, from: ['muffin', 'whiskers']);
+      expectNoPlace(
+        "This device was removed from your account and can't send or open messages. Use it again from Your devices.",
+      );
+    });
+
+    testWidgets('at the largest text on a small phone it scrolls, and leaves the messages their room', (
+      tester,
+    ) async {
+      keys
+        ..status = .full
+        ..others = {'tablet': .pinned};
+      await open(tester, from: ['muffin', 'whiskers'], size: const Size(360, 640), textScale: 2);
+
+      expect(tester.takeException(), isNull, reason: 'nothing overflows');
+      final notice = tester.getSize(find.byKey(AppKeys.messagesNoPlace));
+      expect(notice.height, lessThanOrEqualTo(220));
+      expect(tester.getSize(find.byKey(AppKeys.thread)).height, greaterThan(100));
+      await tester.ensureVisible(copy);
+      expect(copy.hitTestable(), findsOneWidget, reason: 'the link is reached by scrolling the notice');
+    });
+
+    testWidgets('with nothing locked to say it beside, a device with no place still has no box', (tester) async {
+      // a message written here was sealed for nobody and hung as "Not sent
+      // yet", with no word of why
+      keys.status = .waiting;
+      store.items.clear();
+      await open(tester, from: []);
+      expectNoPlace(
+        "This device can't send or open messages yet: your account has as many devices as it can hold. "
+        'Remove one you no longer use in Your devices.',
+      );
+    });
+
+    testWidgets("over, with only the other person's locked, a full account isn't the reason (#750)", (tester) async {
+      connections.status = .severed;
+      await coaching.load();
+      keys
+        ..status = .full
+        ..others = {'tablet': .pinned};
       await open(tester);
       expectSaid("Some messages can't be opened any more.");
     });
@@ -664,6 +852,12 @@ ThreadItem _item(
 class _Connections implements CoachingService {
   ConnectionStatus status = .active;
   ConnectionRole role = .coach;
+
+  /// The name this person gave the other one, when they did (#753).
+  String? given;
+
+  /// What the other one goes by in Heart, when the connection says.
+  String? goesBy;
   final statuses = <ConnectionStatus>[];
 
   Connection _muffin() {
@@ -675,6 +869,9 @@ class _Connections implements CoachingService {
       createdAt: DateTime.utc(2026, 11, 7),
       connectionId: 'c-muffin',
       acceptedAt: DateTime.utc(2026, 11, 7),
+      name: given ?? goesBy,
+      namedByYou: given != null,
+      nameSetByYou: given != null,
     );
   }
 

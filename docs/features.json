@@ -91,7 +91,7 @@
       "id": "past-workouts",
       "category": "train",
       "title": "Log a past workout",
-      "pitch": "Forgot to log at the gym? Say when it was, then what you did, and it goes straight to History. Optional.",
+      "pitch": "Forgot to log at the gym? Tap the day on the calendar, say what you did, or copy a template or a past workout, and it goes straight to History. Optional.",
       "since": "1.17.0",
       "tier": "free",
       "platforms": [
@@ -267,6 +267,19 @@
       "highlight": true
     },
     {
+      "id": "coaching",
+      "category": "train",
+      "title": "Coaching",
+      "pitch": "Work with a coach, by invitation: programs, your logged workouts and end-to-end encrypted messages. You choose what they see. Needs an account. Early access; to coach, write to info@heart-of.me.",
+      "since": "1.18.0",
+      "tier": "coach",
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "highlight": true
+    },
+    {
       "id": "not-today",
       "category": "train",
       "title": "Not today",
@@ -335,7 +348,7 @@
       "id": "exercise-library",
       "category": "train",
       "title": "Exercise library",
-      "pitch": "Search by name, other names, abbreviations like OHP or RDL, muscle words, or with a typo, or filter by muscle and pattern. Create your own from the picker and tag the muscles they work.",
+      "pitch": "Search by name, abbreviations like OHP, muscle words or with a typo. Group the list by category, muscle or movement. Create your own from the picker, with muscles and instructions.",
       "since": "1.0.5",
       "tier": "free",
       "platforms": [
@@ -387,7 +400,7 @@
       "id": "history",
       "category": "progress",
       "title": "Your whole history",
-      "pitch": "Every workout you have ever logged, kept for good. Edit one, correct its times, repeat it or share it, and browse it month by month on a calendar.",
+      "pitch": "Every workout you have ever logged, on a calendar or in a list. Filter by muscle group, template and date, start a workout from today, and edit, repeat or share any of them.",
       "since": "1.0.5",
       "tier": "free",
       "platforms": [
@@ -503,8 +516,8 @@
     {
       "id": "live-records",
       "category": "progress",
-      "title": "Live records",
-      "pitch": "A quiet note the moment a ticked set beats your best. Optional.",
+      "title": "Live records and goals",
+      "pitch": "A quiet note the moment a ticked set beats your best or reaches a goal. Optional.",
       "since": "1.17.0",
       "tier": "free",
       "platforms": [
@@ -701,6 +714,19 @@
       "title": "Four themes",
       "pitch": "Four looks, each with its own type and colours, in light and dark.",
       "since": "1.6.0",
+      "tier": "free",
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "highlight": false
+    },
+    {
+      "id": "exercises-tab",
+      "category": "everywhere",
+      "title": "Three tabs or four",
+      "pitch": "Don't browse the exercise library? Leave its tab out and the bar has three. You still pick and create exercises inside a workout.",
+      "since": "1.18.0",
       "tier": "free",
       "platforms": [
         "ios",

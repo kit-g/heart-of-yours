@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
@@ -144,6 +146,29 @@ void main() {
     expect(find.text('You can always turn this on in Settings › Features.'), findsOneWidget);
   });
 
+  testWidgets('a decline that answers after the page has gone is still a no, and not a failure (#775)', (
+    tester,
+  ) async {
+    final answer = Completer<void>();
+    when(api.declineInvitation(token)).thenAnswer((_) => answer.future);
+    await pump(tester);
+
+    router.openInvitation(token);
+    await tester.pumpTimes();
+    await tester.ensureVisible(find.byKey(AppKeys.invitationDecline));
+    await tester.tapByKey(AppKeys.invitationDecline);
+    router.config.go('/profile');
+    await tester.pumpTimes();
+    expect(find.byKey(AppKeys.invitationDecline), findsNothing);
+
+    answer.complete();
+    await tester.pumpTimes();
+
+    expect(tester.takeException(), isNull);
+    expect(preferencesOf(tester).featureAnswer(.yourCoach), FeatureAnswer.off);
+    expect(find.text("That didn't go through. Try again."), findsNothing);
+  });
+
   testWidgets('closing the ask is a dismissal, which reads as no', (tester) async {
     await pump(tester);
 
@@ -271,6 +296,104 @@ void main() {
       await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
       expect(
         find.descendant(of: find.byKey(AppKeys.yourCoach('c1')), matching: find.text('Alex Rivera')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a student names their coach, and takes the name back (#753)', (tester) async {
+      Connection named(String? name) => Connection(
+        targetId: 'alex',
+        role: .student,
+        domain: .fitness,
+        status: .active,
+        createdAt: DateTime.utc(2026, 11, 8),
+        connectionId: 'c1',
+        acceptedAt: DateTime.utc(2026, 11, 8),
+        // taken back: to what they go by in Heart
+        name: name ?? 'Whiskers',
+        namedByYou: name != null,
+        nameSetByYou: name != null,
+        fallbackName: switch (name) {
+          null => null,
+          String() => 'Whiskers',
+        },
+      );
+      when(api.getConnections()).thenAnswer((_) async => [named(null)]);
+      when(api.nameConnection('c1', any)).thenAnswer((invocation) async {
+        return named(invocation.positionalArguments.last as String?);
+      });
+      await pump(tester, prefs: {'feature-yourCoach': 'on'});
+      await openFeatures(tester);
+      final card = find.byKey(AppKeys.yourCoach('c1'));
+      await tester.scrollUntilVisible(card, 200);
+      expect(find.descendant(of: card, matching: find.text('Whiskers')), findsOneWidget);
+
+      await tester.tapByKey(AppKeys.yourCoachRename('c1'));
+      await tester.pumpTimes();
+      expect(find.text('Only you see this name.'), findsOneWidget);
+      expect(find.byKey(AppKeys.personNameRemove), findsNothing, reason: 'Whiskers is the name they go by');
+      await tester.enterText(find.byKey(AppKeys.personNameField), ' Coach W ');
+      await tester.pump();
+      await tester.tapByKey(AppKeys.personNameSave);
+      await tester.pumpTimes();
+
+      verify(api.nameConnection('c1', 'Coach W')).called(1);
+      expect(find.byKey(AppKeys.personNameField), findsNothing, reason: 'the dialog closed');
+      expect(find.descendant(of: card, matching: find.text('Coach W')), findsOneWidget);
+      expect(find.text('Message Coach W'), findsOneWidget, reason: 'wherever the card names them');
+
+      await tester.tapByKey(AppKeys.yourCoachRename('c1'));
+      await tester.pumpTimes();
+      expect(tester.widget<TextField>(find.byKey(AppKeys.personNameField)).controller?.text, 'Coach W');
+      await tester.tapByKey(AppKeys.personNameRemove);
+      await tester.pumpTimes();
+
+      verify(api.nameConnection('c1', null)).called(1);
+      expect(find.descendant(of: card, matching: find.text('Whiskers')), findsOneWidget);
+      expect(find.text('Coach W'), findsNothing);
+    });
+
+    testWidgets('a name that does not save says so, and the dialog stays (#753)', (tester) async {
+      when(api.getConnections()).thenAnswer((_) async => [coach(name: 'Whiskers')]);
+      when(api.nameConnection('c1', any)).thenThrow(Exception('unavailable'));
+      await pump(tester, prefs: {'feature-yourCoach': 'on'});
+      await openFeatures(tester);
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
+
+      await tester.tapByKey(AppKeys.yourCoachRename('c1'));
+      await tester.pumpTimes();
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'Coach W');
+      await tester.pump();
+      await tester.tapByKey(AppKeys.personNameSave);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.personNameField), findsOneWidget);
+      expect(find.text('Coach W'), findsOneWidget, reason: 'only in the field: nothing was renamed');
+    });
+
+    testWidgets('two coaches with no name at all are told apart by when they became one (#753)', (tester) async {
+      Connection nameless(String id, DateTime since) => Connection(
+        targetId: id,
+        role: .student,
+        domain: .fitness,
+        status: .active,
+        createdAt: since,
+        connectionId: id,
+        acceptedAt: since,
+      );
+      when(api.getConnections()).thenAnswer(
+        (_) async => [nameless('a', DateTime.utc(2026, 11, 1, 12)), nameless('b', DateTime.utc(2026, 11, 8, 12))],
+      );
+      await pump(tester, prefs: {'feature-yourCoach': 'on'});
+      await openFeatures(tester);
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('b')), 200);
+
+      expect(
+        find.descendant(of: find.byKey(AppKeys.yourCoach('a')), matching: find.text('Coach since Nov 1, 2026')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byKey(AppKeys.yourCoach('b')), matching: find.text('Coach since Nov 8, 2026')),
         findsOneWidget,
       );
     });

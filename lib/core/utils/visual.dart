@@ -140,15 +140,18 @@ const dialogWidth = 560.0;
 /// calendar view (#609) centres itself in whatever is wider.
 const calendarWidth = 400.0;
 
+/// The house dialog: a title, a body and buttons on one margin.
+///
+/// [actionsPadding] is for buttons that bring space of their own, as a pair
+/// of [QuietButton]s does with the band that takes their taps.
 Future<T?> showBrandedDialog<T>(
   BuildContext context, {
   required Widget title,
   Widget? content,
   Widget? icon,
-  TextStyle? titleTextStyle,
-  TextStyle? contentTextStyle,
   List<Widget>? actions,
   EdgeInsetsGeometry padding = const .only(left: 16, right: 16, bottom: 12),
+  EdgeInsets actionsPadding = const .fromLTRB(16, 0, 16, 16),
   bool scrollable = false,
 }) {
   return showDialog<T>(
@@ -158,12 +161,30 @@ Future<T?> showBrandedDialog<T>(
       // system dark-mode flip, a preset switch — repaints the title with it
       // rather than leaving it in the colours it opened under
       final ThemeData(:textTheme) = Theme.of(context);
+      final titleStyle = textTheme.titleMedium;
+      // the dialog narrows the title's and the body's side padding as text
+      // grows, and leaves the buttons' alone: they follow here, so the three
+      // stay on one margin at any text size
+      final size = titleStyle?.fontSize ?? 16;
+      final grown = (MediaQuery.textScalerOf(context).scale(size) / size).clamp(1.0, 2.0);
+      final narrowed = 1 - (grown - 1) * 2 / 3;
       return AlertDialog(
         shape: const RoundedRectangleBorder(borderRadius: .all(.circular(8))),
         contentPadding: padding,
+        // one margin for the title, the body and the buttons: the dialog's
+        // own defaults put each on a different one. An icon above brings its
+        // own space over the title
+        titlePadding: switch (icon) {
+          null => const .fromLTRB(16, 20, 16, 12),
+          _ => const .fromLTRB(16, 0, 16, 12),
+        },
+        actionsPadding: actionsPadding.copyWith(
+          left: actionsPadding.left * narrowed,
+          right: actionsPadding.right * narrowed,
+        ),
         icon: icon,
         title: title,
-        titleTextStyle: titleTextStyle ?? textTheme.titleMedium,
+        titleTextStyle: titleStyle,
         // An AlertDialog is as wide as its widest part, so content that wants
         // to expand — a picker, a list — dragged the whole dialog out to the
         // screen edge.
@@ -174,7 +195,6 @@ Future<T?> showBrandedDialog<T>(
             child: c,
           ),
         },
-        contentTextStyle: contentTextStyle,
         actions: actions,
         // content that can outgrow a short screen, or a large text size,
         // scrolls under the title rather than overflowing it
@@ -347,6 +367,33 @@ MenuPlacement menuEndingUnder(BuildContext context, {required double width}) {
   final fitted = math.max(0.0, math.min(width, dx + w - 8 - inset));
   return (
     position: RelativeRect.fromLTRB(dx + w - fitted, dy + h, overlayBox.size.width - (dx + w), dy + h),
+    constraints: .tightFor(width: fitted),
+  );
+}
+
+/// [menuEndingUnder] for a button with others after it: a menu under the
+/// widget [context] belongs to, its right edge on the widget's where there is
+/// room for [width] to its left, and moved right past that edge where there
+/// is not. It keeps its width: a button in the middle of a header has a
+/// screen to its right, where a trailing one has a pane's edge, and a menu
+/// squeezed into what is left of it breaks its labels mid-word (#827).
+MenuPlacement menuWideUnder(BuildContext context, {required double width}) {
+  final box = context.findRenderObject();
+  final overlay = Navigator.of(context).overlay?.context;
+  final overlayBox = overlay?.findRenderObject();
+  if (box is! RenderBox || overlay == null || overlayBox is! RenderBox) {
+    return (position: RelativeRect.fill, constraints: .tightFor(width: width));
+  }
+  final Offset(:dx, :dy) = box.localToGlobal(Offset.zero, ancestor: overlayBox);
+  final Size(width: w, height: h) = box.size;
+  final insets = MediaQuery.maybePaddingOf(overlay) ?? EdgeInsets.zero;
+  // the popup's own 8pt margin, inside the safe area
+  final start = insets.left + 8;
+  final end = overlayBox.size.width - insets.right - 8;
+  final fitted = math.max(0.0, math.min(width, end - start));
+  final left = math.max(start, math.min(dx + w - fitted, end - fitted));
+  return (
+    position: RelativeRect.fromLTRB(left, dy + h, overlayBox.size.width - left - fitted, dy + h),
     constraints: .tightFor(width: fitted),
   );
 }

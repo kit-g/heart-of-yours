@@ -3,6 +3,58 @@ import 'package:material_ui/material_ui.dart';
 
 import 'supersets.dart';
 
+/// [template]'s exercises as fresh objects under fresh ids: every set with its
+/// values, type and target, and each exercise with its note, rest, superset,
+/// open slot and total reps. A copy shares no id with what it came from, so
+/// neither can be saved over the other. An exercise without sets is not
+/// carried, as [Template.toWorkout] carries none; the note is why this is not
+/// that, which leaves it behind.
+///
+/// A set whose share is of one occurrence's base ([SetTarget.ofSlot], a
+/// template exercise's id) follows that occurrence to its copy, as
+/// `ProgramLibrary.copy` has it follow: left naming the original, it would
+/// point into another template. One whose occurrence isn't carried falls back
+/// to its exercise's own base.
+List<WorkoutExercise> copiedExercises(Template template) {
+  WorkoutExercise copyOf(WorkoutExercise exercise) {
+    final copy = WorkoutExercise(starter: exercise.first.copy())
+      ..note = exercise.note
+      ..rest = exercise.rest
+      ..superset = exercise.superset
+      ..pattern = exercise.pattern
+      ..totalReps = exercise.totalReps;
+    exercise.skip(1).map((set) => set.copy()).forEach(copy.add);
+    return copy;
+  }
+
+  final copies = {
+    for (final exercise in template)
+      if (exercise.isNotEmpty) exercise.id: copyOf(exercise),
+  };
+  for (final set in copies.values.expand((exercise) => exercise)) {
+    if (set.target case SetTarget(:final String ofSlot) && final target) {
+      set.target = target.withOfSlot(copies[ofSlot]?.id);
+    }
+  }
+  return [...copies.values];
+}
+
+/// A session of a program started from [template]: its name, its note and a
+/// copy of its exercises ([copiedExercises]) under an id of its own, [order]
+/// in the program. Where the template is filed, whose it is and which program
+/// it is a session of stay behind: the session is the program's, and the
+/// template goes on as it was.
+Template sessionFrom(Template template, {required int order}) {
+  final session = Template.fromJson({
+    'id': uuidV7(),
+    'order': order,
+    'name': template.name,
+    'note': ?template.note,
+  });
+  copiedExercises(template).forEach(session.append);
+  return session;
+}
+
 /// A template being edited, and every change the template editor makes to
 /// it, whoever keeps the template: [Templates] for the user's own, a coach's
 /// library for a session of one of its programs (#557).

@@ -382,7 +382,7 @@ void main() {
   });
 
   testWidgets("a silent push that someone's devices changed reads that person's devices (#555)", (tester) async {
-    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => []);
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => const CryptoDevices([]));
     await pump(tester, {'feature-yourCoach': 'on'}, keyVault: MemoryKeyVault());
     clearInteractions(api);
 
@@ -405,6 +405,7 @@ void main() {
           signingKey: anyNamed('signingKey'),
           fallbackKey: anyNamed('fallbackKey'),
           vouch: anyNamed('vouch'),
+          kind: anyNamed('kind'),
         ),
       ).thenAnswer(
         (invocation) async => CryptoDevice(
@@ -601,18 +602,18 @@ void main() {
       }
 
       testWidgets('each person is named as everywhere else', (tester) async {
-        Connection coach(String id, {String? name}) => Connection(
+        Connection coach(String id, {String? name, int day = 8}) => Connection(
           targetId: 'coach-$id',
           role: .student,
           domain: .fitness,
           status: .active,
-          createdAt: DateTime.utc(2026, 11, 8),
+          createdAt: DateTime.utc(2026, 11, day, 12),
           connectionId: id,
-          acceptedAt: DateTime.utc(2026, 11, 8),
+          acceptedAt: DateTime.utc(2026, 11, day, 12),
           name: name,
         );
         when(api.getConnections()).thenAnswer(
-          (_) async => [coach('c1', name: 'Kit G.'), coach('c2'), coach('c3')],
+          (_) async => [coach('c1', name: 'Kit G.'), coach('c2'), coach('c3'), coach('c4', day: 1)],
         );
         when(api.getPushSettings()).thenAnswer(
           (_) async => PushSettings(
@@ -627,7 +628,10 @@ void main() {
 
         expect(find.text('Kit G.'), findsOneWidget, reason: "their profile's, over the invitation's");
         expect(find.text('Alex'), findsOneWidget);
-        expect(find.text('Your coach'), findsOneWidget);
+        // two with no name anywhere, told apart by since when (#753)
+        expect(find.text('Coach since Nov 8, 2026'), findsOneWidget);
+        expect(find.text('Coach since Nov 1, 2026'), findsOneWidget);
+        expect(find.text('Your coach'), findsNothing);
       });
 
       testWidgets("a coach is offered only the topics a student's side can choose for them", (tester) async {

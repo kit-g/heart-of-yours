@@ -32,6 +32,7 @@ void main() {
         signingKey: anyNamed('signingKey'),
         fallbackKey: anyNamed('fallbackKey'),
         vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
       ),
     ).thenAnswer(
       (invocation) async => CryptoDevice(
@@ -74,6 +75,7 @@ void main() {
         signingKey: anyNamed('signingKey'),
         fallbackKey: anyNamed('fallbackKey'),
         vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
       ),
     );
     verifyNever(api.addOneTimeKeys(any, any));
@@ -104,6 +106,7 @@ void main() {
         signingKey: anyNamed('signingKey'),
         fallbackKey: anyNamed('fallbackKey'),
         vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
       ),
     ).captured.single;
     expect(id, matches(RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-7')), reason: 'a UUIDv7 the device chose');

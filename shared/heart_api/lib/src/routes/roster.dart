@@ -47,18 +47,56 @@ mixin _RosterRoutes on Requests, _ExerciseNaming {
   /// connection ends.
   Future<({List<Workout> items, String? cursor})> getClientWorkouts(String studentId, {String? cursor}) async {
     final path = Router.clientWorkouts(studentId);
-    final (workouts, page) = _listIn(await get(path, query: _cursor(cursor)), 'workouts', from: path);
+    return _clientWorkouts(await get(path, query: _cursor(cursor)), from: path);
+  }
+
+  /// When a client skipped a session, never why.
+  Future<List<TrainingSkip>> getClientSkips(String studentId) async {
+    final path = Router.clientSkips(studentId);
+    return _clientSkips(await get(path), from: path);
+  }
+
+  /// What a coach opens a client's page with, in one read (heart-api#499):
+  /// the newest page of their workouts, the copies the coach manages for
+  /// them, and their skips. Each part is what its own read answers, under
+  /// the same rules, so [getClientWorkouts], [getClientPrograms] and
+  /// [getClientSkips] stay as they are, and an older page of workouts is
+  /// [getClientWorkouts] with the cursor this answers. A coach's alone: a
+  /// [ServerRefusal] `403` for anyone else, and once the connection ends.
+  Future<({({List<Workout> items, String? cursor}) workouts, List<Program> programs, List<TrainingSkip> skips})>
+  getClientRecord(String studentId) async {
+    final path = Router.clientRecord(studentId);
+    final (json, status) = await get(path);
+    Response part(String key) {
+      return switch (json[key]) {
+        final Map<String, dynamic> body => (body, status),
+        _ => throw UnreadableAnswer(statusCode: status, path: '/$path'),
+      };
+    }
+
+    return (
+      workouts: _clientWorkouts(part('workouts'), from: path),
+      programs: _clientPrograms(part('programs'), from: path),
+      skips: _clientSkips(part('skips'), from: path),
+    );
+  }
+
+  ({List<Workout> items, String? cursor}) _clientWorkouts(Response response, {required String from}) {
+    final (workouts, page) = _listIn(response, 'workouts', from: from);
     return (
       items: _readable(_namedAll(workouts), Workout.fromJson),
       cursor: page['cursor'] as String?,
     );
   }
 
-  /// When a client skipped a session, never why.
-  Future<List<TrainingSkip>> getClientSkips(String studentId) async {
-    final path = Router.clientSkips(studentId);
-    final (skips, _) = _listIn(await get(path), 'skips', from: path);
+  List<TrainingSkip> _clientSkips(Response response, {required String from}) {
+    final (skips, _) = _listIn(response, 'skips', from: from);
     return _readable(skips, TrainingSkip.fromJson);
+  }
+
+  List<Program> _clientPrograms(Response response, {required String from}) {
+    final (programs, _) = _listIn(response, 'programs', from: from);
+    return _readable(programs, Program.fromJson);
   }
 
   /// What a client's workout was asked to be, to put target beside done; null
@@ -93,8 +131,7 @@ mixin _RosterRoutes on Requests, _ExerciseNaming {
   /// The copies the coach manages for a client.
   Future<List<Program>> getClientPrograms(String studentId) async {
     final path = Router.clientPrograms(studentId);
-    final (programs, _) = _listIn(await get(path), 'programs', from: path);
-    return _readable(programs, Program.fromJson);
+    return _clientPrograms(await get(path), from: path);
   }
 
   /// One copy as the coach can see it: its sessions, and its position worked

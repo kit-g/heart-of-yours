@@ -2,8 +2,9 @@ import 'dart:async';
 
 import 'package:heart/core/env/notifications.dart';
 import 'package:heart/core/env/push.dart';
+import 'package:heart/core/env/sentry.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
-import 'package:heart/presentation/routes/messages/messages.dart' show threadName;
+import 'package:heart/presentation/routes/messages/messages.dart' show coachNameOf, threadName;
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/push_note.dart';
 import 'package:heart_models/heart_models.dart' show Program, Thread;
@@ -101,13 +102,28 @@ Future<void> pushesSettled(BuildContext context) async {
 
 const _settlesWithin = Duration(seconds: 5);
 
+/// Whether this install has asked for the notification permission for
+/// pushes, whatever the answer was.
+const _askedForPushes = 'push.asked';
+
 /// Asks for the notification permission, in context: from the first thing
 /// that would push, after the person's own yes to the feature, never at
-/// launch (`docs/opt-in.md`). Does nothing where the push client cannot run,
-/// and the OS asks only once whatever the number of calls.
+/// launch (`docs/opt-in.md`). Once per install, whichever place asks first:
+/// Android would show its dialog again after a no. Does nothing where the
+/// push client cannot run, or on a platform no push reaches.
 Future<void> askForPushes(BuildContext context) async {
   final client = context.findAncestorStateOfType<_PushPresenterState>()?.widget.client;
-  await client?.askPermission(analytics: Analytics.of(context));
+  if (client == null || pushPlatform(Theme.of(context).platform) == null) return;
+  final analytics = Analytics.of(context);
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_askedForPushes) ?? false) return;
+    await prefs.setBool(_askedForPushes, true);
+    await client.askPermission(analytics: analytics);
+  } catch (error, stacktrace) {
+    // an ask that could not be made is not the caller's to handle
+    reportToSentry(error, stacktrace: stacktrace);
+  }
 }
 
 class _PushPresenterState extends State<PushPresenter> {
@@ -461,10 +477,8 @@ class _PushPresenterState extends State<PushPresenter> {
   }
 
   String _coachOf(Program program) {
-    return switch (program.coachName?.trim()) {
-      final String name when name.isNotEmpty => name,
-      _ => L.of(context).yourCoach,
-    };
+    // as their connection names them now, over the name the copy came with
+    return coachNameOf(context, program.coachId, held: program.coachName) ?? L.of(context).yourCoach;
   }
 
   void _withdraw() {

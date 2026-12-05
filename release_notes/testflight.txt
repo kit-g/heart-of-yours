@@ -1,16 +1,57 @@
-Bug fixes and performance improvements.
+Coaching arrives: early, and by invitation.
+
+- A coach can invite you. Before you answer, you see exactly what
+  they will see and what they never will. You choose whether to share
+  your earlier workouts and your goals, and you can change that or
+  leave at any time.
+- Your coach can send you programs, see the workouts you log against
+  the plan, and adjust the program as you go. You see what changed.
+- Messages between you and your coach are end-to-end encrypted. Heart
+  cannot read them. A second device is let in by comparing a code.
+- Coaching needs an account. It is early and will change: tap the tag
+  beside it to tell us what works and what is missing.
+- Want to coach? Message us at info@heart-of.me to sign up.
+
+Also new
+- History is a calendar. Go a month at a time or jump to a date, and
+  tap today to start a workout. History remembers the view you leave
+  it on.
+- With Past workouts on, tap an empty past day to log a workout on
+  it, or copy one from a template or a past workout.
+- Filter History by muscle group, template and date. History cards
+  can be compact.
+- The exercise picker can group its list by category, target muscle
+  or movement.
+- Your own exercises can carry instructions: setup, cues, which
+  machine.
+- Apple Watch: editing a set shows last session's numbers, one tap to
+  use them.
+- Reaching a goal mid-workout gets a quiet note, if Live records and
+  goals is on.
+- Program cards show the weeks as a bar and this week's sessions as
+  rings.
+- Don't use the Exercises tab? Leave it out in Settings, Features.
+- iPad: lists and their details sit side by side on more screens.
+- Bug fixes and performance improvements.
 
 What to test
-- Your own exercise, on a slow connection: tap Save, then try to close
-  the dialog (back, the close button, a tap outside) before it finishes.
-  It stays open until the save is done, closes itself, and the screen
-  behind it still works.
-- A workout with a very long exercise name (your own, or in Russian):
-  the name wraps or is cut short, and the timer and options buttons
-  stay on screen and work.
-- History: an exercise with sets you planned but never ticked shows no
-  best set, and total volume counts ticked sets only.
-- A weekly goal on a top set or estimated 1RM: its line now shows on
-  the exercise's charts and on its Profile chart.
-- iPad, both orientations: Exercises and History tabs, select
-  something, clear it, switch tabs.
+- Cold start, signed in: Profile, Workout, History and Exercises all
+  load. An empty screen is the failure, not an error.
+- History: switch between list and calendar, change months, jump to a
+  date, tap today and start a workout. Tap an empty past day: the
+  first time it asks about Past workouts, after a yes it logs there.
+- History filter: pick a muscle group, a template, a date range,
+  then clear it.
+- Start a workout, add an exercise with the picker grouped each way.
+- Apple Watch: edit a set's weight. Last session's value shows under
+  the editor and one tap uses it.
+- Finish a workout with sets filled in but not ticked: you are asked
+  whether to save them.
+- Any dialog: the title is not indented from the text, and the text
+  does not run past the buttons on the right, at any text size.
+- Background the app for a minute and come back mid-workout.
+- iPad, both orientations: History, Exercises, Settings.
+- If you were invited by a coach: accept, start the program they
+  sent, log a workout, send a message, delete the conversation.
+- If you coach: invite, send a program, open a client's workout,
+  message about it. Tap the Beta tag, then the feedback button.

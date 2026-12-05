@@ -176,7 +176,10 @@ ThemeData theme(Preset preset, Brightness brightness) {
       confirmButtonStyle: pickerActionStyle,
       cancelButtonStyle: pickerActionStyle,
     ),
-    listTileTheme: const ListTileThemeData(enableFeedback: true),
+    // 16 on both sides, as everything else on a page is: Material's own row
+    // ends 24 from the edge, which sets every trailing button adrift of the
+    // page's margin
+    listTileTheme: const ListTileThemeData(enableFeedback: true, contentPadding: .symmetric(horizontal: 16)),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         textStyle: textTheme.titleMedium?.copyWith(fontFamily: font),

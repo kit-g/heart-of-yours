@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/src/remote.dart';
+import 'package:heart_state/src/template_drafting.dart';
 import 'package:heart_state/src/templates.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
@@ -488,6 +489,83 @@ void main() {
         verify(local.deleteTemplate('draft-1')).called(1);
       });
 
+      test('a reread leaves a draft out of the list, and its row is still deleted on discard (#616)', () async {
+        templates.userId = 'u1';
+        addTearDown(() => templates.userId = null);
+        when(
+          local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+        ).thenAnswer((_) async => Template.empty(id: 'draft-2', order: 1));
+        when(local.deleteTemplate('draft-2')).thenAnswer((_) async {});
+        await templates.add(ex('Push Up'));
+        final draft = templates.editable!;
+        // the mirror has the draft's bare row from its first exercise
+        when(local.getTemplates(any)).thenAnswer((_) async => [Template.empty(id: 'draft-2', order: 1)]);
+        addTearDown(() => when(local.getTemplates(any)).thenAnswer((_) async => []));
+
+        await templates.reread();
+
+        expect(templates.length, 0);
+        expect(templates.editable, same(draft));
+        await templates.discardEditable();
+        verify(local.deleteTemplate('draft-2')).called(1);
+      });
+
+      test(
+        'a reread takes the mirror\'s copy of a template open in the editor, and saving puts the edit back (#616)',
+        () async {
+          templates.userId = 'u1';
+          addTearDown(() => templates.userId = null);
+          when(
+            local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+          ).thenAnswer((_) async => Template.empty(id: 'kept-2', order: 1));
+          when(remote.saveTemplate(any)).thenAnswer((inv) async => inv.positionalArguments.first as Template);
+          when(remote.editTemplate(any)).thenThrow(Exception('Connection failed'));
+          await templates.add(ex('Push Up'));
+          await templates.saveEditable();
+          final editing = templates.editable = templates.first;
+          final mirrored = Template.empty(id: 'kept-2', order: 1);
+          when(local.getTemplates(any)).thenAnswer((_) async => [mirrored]);
+          addTearDown(() => when(local.getTemplates(any)).thenAnswer((_) async => []));
+
+          await templates.reread();
+          // re-keyed rows (a history move, #338) must reach the list
+          expect(templates.single, same(mirrored));
+          expect(templates.editable, same(editing));
+
+          // saved with the server out of reach: the edit, not the mirror's copy
+          await templates.saveEditable();
+          expect(templates.single, same(editing));
+        },
+      );
+
+      test('a save that lands while the mirror is read is not wiped by the read (#616)', () async {
+        templates.userId = 'u1';
+        addTearDown(() => templates.userId = null);
+        when(
+          local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+        ).thenAnswer((_) async => Template.empty(id: 'draft-3', order: 1));
+        when(remote.saveTemplate(any)).thenAnswer((inv) async => inv.positionalArguments.first as Template);
+        await templates.add(ex('Push Up'));
+        final draft = templates.editable!;
+        final reads = <Completer<Iterable<Template>>>[];
+        when(local.getTemplates(any)).thenAnswer((_) {
+          reads.add(Completer());
+          return reads.last.future;
+        });
+        addTearDown(() => when(local.getTemplates(any)).thenAnswer((_) async => []));
+
+        final rereading = templates.reread();
+        await templates.saveEditable();
+        // read before the save: the draft's bare row, which the list must not lose the save to
+        reads.first.complete([Template.empty(id: 'draft-3', order: 1)]);
+        await pumpEventQueue();
+        reads.last.complete([draft]);
+        await rereading;
+
+        expect(reads, hasLength(2));
+        expect(templates.map((each) => each.id), ['draft-3']);
+      });
+
       test('discardEditable keeps a saved template it was only editing', () async {
         when(
           local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
@@ -625,7 +703,9 @@ void main() {
       setUp(() {
         clearInteractions(local);
         clearInteractions(remote);
-        final bench = wEx(ex('Bench Press'), sets: 2)..note = 'pause at the chest';
+        final bench = wEx(ex('Bench Press'), sets: 2)
+          ..note = 'pause at the chest'
+          ..rest = 120;
         bench.first
           ..setMeasurements(weight: 60, reps: 8)
           ..setType = .warmup;
@@ -650,6 +730,7 @@ void main() {
         expect(copy.map((e) => e.length), [2, 1]);
         // Template.toWorkout drops the note; a copy must not
         expect(copy.first.note, 'pause at the chest');
+        expect(copy.first.rest, 120, reason: 'the plan around the sets comes too');
         final ExerciseSet(:weight, :reps, :setType) = copy.first.first;
         expect((weight, reps, setType), (60.0, 8, SetType.warmup));
         expect(copy.first.id, isNot(original.first.id));
@@ -658,6 +739,26 @@ void main() {
         verify(local.updateTemplate(copy)).called(1);
         verify(remote.saveTemplate(copy)).called(1);
         expect(probe.notifications, 2, reason: 'once with the copy in the list, once with the server\'s row');
+      });
+
+      test("a share of one occurrence's base follows it to the copy, or falls back when it isn't carried", () {
+        final squat = wEx(ex('Squat'));
+        final volume = wEx(ex('Squat'));
+        final front = wEx(ex('Front Squat'));
+        final empty = wEx(ex('Leg Press'));
+        empty.remove(empty.first);
+        volume.first.target = SetTarget(const {}, share: 0.9, of: 'id-squat', ofSlot: squat.id);
+        front.first.target = SetTarget(const {}, share: 0.6, of: 'id-leg-press', ofSlot: empty.id);
+        final legs = tmpl(id: 'legs', name: 'Legs', exercises: [squat, volume, front, empty]);
+
+        final [first, second, third] = copiedExercises(legs);
+
+        expect(second.first.target?.ofSlot, first.id, reason: "the copy's own squat, not the template's");
+        expect(second.first.target?.ofSlot, isNot(squat.id));
+        expect((second.first.target?.share, second.first.target?.of), (0.9, 'id-squat'));
+        expect(third.first.target?.ofSlot, isNull, reason: 'its occurrence has no sets, and is not carried');
+        expect((third.first.target?.share, third.first.target?.of), (0.6, 'id-leg-press'));
+        expect(volume.first.target?.ofSlot, squat.id, reason: 'the template keeps its own');
       });
 
       test('edits to the copy leave the original alone', () async {

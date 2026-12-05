@@ -36,6 +36,11 @@ String leaveOutDiscarded(String alias) {
   )""";
 }
 
+/// Which of [count] exercises, by id, the store holds a row for.
+String heldExercises(int count) {
+  return 'SELECT id FROM exercises WHERE id IN (${List.filled(count, '?').join(', ')})';
+}
+
 /// The session in progress *on this device*.
 ///
 /// `synced = 0` is what makes it this device's: the app never posts an
@@ -594,6 +599,28 @@ INNER JOIN workouts ON we.workout_id = workouts.id
 WHERE workouts.user_id = ?
   AND we.exercise_id = ?
   AND workouts.id IS NOT ?
+  AND sets.completed
+  AND sets.set_type IS NOT 'warmup'
+  /*discarded:sets*/
+ORDER BY workouts.start, workouts.id;
+''';
+
+/// [recordSets] from one moment on: the sets a best of the year is the best
+/// of (#550). The moment is a UTC instant in ISO 8601, as `start` is stored.
+const recordSetsSince = '''
+SELECT
+    sets.weight,
+    sets.reps,
+    sets.duration,
+    sets.distance,
+    workouts.id AS workout_id,
+    workouts.start AS start
+FROM sets
+INNER JOIN workout_exercises we ON sets.exercise_id = we.id
+INNER JOIN workouts ON we.workout_id = workouts.id
+WHERE workouts.user_id = ?
+  AND we.exercise_id = ?
+  AND workouts.start >= ?
   AND sets.completed
   AND sets.set_type IS NOT 'warmup'
   /*discarded:sets*/

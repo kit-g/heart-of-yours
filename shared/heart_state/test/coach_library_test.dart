@@ -180,6 +180,79 @@ void main() {
     expect(server.saves.length, saves);
   });
 
+  group('a session started from a template', () {
+    late Template push;
+
+    setUp(() {
+      final bench = wEx(ex('Bench Press'), sets: 2)
+        ..note = 'pause at the chest'
+        ..rest = 120;
+      bench.first
+        ..setMeasurements(weight: 60, reps: 8)
+        ..setType = .warmup;
+      push = tmpl(id: 'push', order: 4, name: 'Push', exercises: [bench, wEx(ex('Dip'))], folder: fldr());
+    });
+
+    test('is a copy under fresh ids, and nothing is saved until the editor saves', () async {
+      final program = await written();
+      final saves = server.saves.length;
+
+      library.startSessionFrom(program, push);
+
+      final draft = library.editable!;
+      expect(server.saves.length, saves);
+      expect(library.lookup(program.id)!.sessions.map((each) => each.name), ['Day A']);
+      expect(draft.name, 'Push');
+      expect(draft.order, 1, reason: 'after the one session the program holds');
+      expect((draft.folder, draft.programId), (null, null));
+      expect(draft.map((each) => each.exercise.id), ['id-bench-press', 'id-dip']);
+      expect(draft.map((each) => each.length), [2, 1]);
+      expect((draft.first.note, draft.first.rest), ('pause at the chest', 120));
+      final ExerciseSet(:weight, :reps, :setType) = draft.first.first;
+      expect((weight, reps, setType), (60.0, 8, SetType.warmup));
+      final ids = {
+        draft.id,
+        for (final each in draft) ...[each.id, ...each.map((set) => set.id)],
+      };
+      final theirs = {
+        push.id,
+        for (final each in push) ...[each.id, ...each.map((set) => set.id)],
+      };
+      expect(ids.intersection(theirs), isEmpty);
+    });
+
+    test('saved, it is the last session of the program, with the copied exercises in the body', () async {
+      final program = await written();
+
+      library.startSessionFrom(program, push);
+      final id = library.editable!.id;
+      await library.saveEditable();
+
+      final [first, last] = (server.saves.last['sessions'] as List).cast<Map>();
+      expect((first['name'], last['name'], last['id']), ('Day A', 'Push', id));
+      final [bench, dip] = (last['exercises'] as List).cast<Map>();
+      expect((bench['exercise'], dip['exercise']), ('id-bench-press', 'id-dip'));
+      expect(bench['note'], 'pause at the chest');
+      expect((bench['sets'] as List).length, 2);
+      expect(library.editable, isNull);
+    });
+
+    test('left unsaved, changes neither the program nor the template', () async {
+      final program = await written();
+      final saves = server.saves.length;
+
+      library.startSessionFrom(program, push);
+      library.addSet(library.editable!.first);
+      library.editable!.first.first.setMeasurements(weight: 100, reps: 3);
+      await library.discardEditable();
+
+      expect(server.saves.length, saves);
+      expect(library.lookup(program.id)!.sessions.map((each) => each.name), ['Day A']);
+      expect(push.map((each) => each.length), [2, 1]);
+      expect(push.first.first.weight, 60);
+    });
+  });
+
   test('a session saved again stays where it was', () async {
     final program = await library.create(Program(name: 'Strength block'));
     for (final name in ['Day A', 'Day B']) {

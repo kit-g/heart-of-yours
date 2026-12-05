@@ -194,6 +194,15 @@ row at a time. A literal in a widget is a finding.
   shapes get called out in review; contrast and affordance are chosen. Buttons
   are the `PrimaryButton` family and the theme's tokens, not ad-hoc
   `ElevatedButton`s with inline colours.
+- **No outlined button.** Material's `OutlinedButton` is not drawn in the
+  app: a page's way on is `PrimaryButton` (wide, as a workout's Add exercises
+  and a program's Add a session are), a side action or a Retry is
+  `QuietButton`. The sign-in screen's provider buttons are the one exception.
+- **16 on both sides.** A page's content, its list rows and its buttons start
+  and end 16 from the edge: the theme gives `ListTile` that, where Material's
+  own row ends at 24. A trailing `IconButton` draws its glyph 12 inside its
+  48, so its row ends at 4 and the glyph still sits on the 16. Anything else
+  is a special case, and says why in a comment.
 - **No tall text button.** A `TextButton` stretched to 48pt with `minimumSize`
   is not drawn anywhere: a dialog's way out, a Retry, a page's side action is
   `QuietButton`, and the action beside it `PrimaryButton.shrunk` with a
@@ -218,6 +227,9 @@ row at a time. A literal in a widget is a finding.
   exception is a primary action whose absence would leave the user guessing
   why (a library program's Start when its sessions don't fit the template
   allowance): it stays, disabled, with the reason and the way out beside it.
+  So does a form's way on: a dialog's Save or Make a link is there from the
+  start and disabled until the form can be sent, never appearing as the user
+  types.
 
 ## UX
 
@@ -233,6 +245,16 @@ most design arguments:
   the footnote.
 - Prefer visible, clearable, session-scoped state to a persistent setting
   that becomes invisible three months later.
+- **Symbols over words.** An action with a glyph of its own is an icon
+  button named by its tooltip, not a labelled button, and sibling actions
+  take one form: never one glyph beside two labels. Say a thing once per
+  screen; a clarification is a tooltip, not a line of text.
+- **One thing, one widget.** A kind of thing looks like itself on every
+  screen that lists it, as it has one glyph. A program is `ProgramCard`
+  (`presentation/widgets/program_card.dart`) wherever one is shown as a
+  thing to open: build that, with the screen's own extras in its slots,
+  rather than a new card or row. Before a new summary widget for a thing,
+  look for the one it already has.
 
 ## Comments and leftovers
 

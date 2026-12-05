@@ -17,6 +17,7 @@ class RemoteDeviceKeys implements RemoteKeyService {
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   }) {
     return _api.publishCryptoDevice(
       id: id,
@@ -24,15 +25,26 @@ class RemoteDeviceKeys implements RemoteKeyService {
       signingKey: signingKey,
       fallbackKey: fallbackKey,
       vouch: vouch,
+      kind: kind,
     );
   }
 
   @override
-  Future<List<CryptoDevice>> getCryptoDevices({String? userId}) => _api.getCryptoDevices(userId: userId);
+  Future<CryptoDevices> getCryptoDevices({String? userId}) => _api.getCryptoDevices(userId: userId);
 
   @override
   Future<CryptoDevice> vouchForCryptoDevice(String deviceId, {required String vouchedBy, required String signature}) {
     return _api.vouchForCryptoDevice(deviceId, vouchedBy: vouchedBy, signature: signature);
+  }
+
+  @override
+  Future<void> removeCryptoDevice(
+    String deviceId, {
+    required String removedBy,
+    required int signedAt,
+    required String signature,
+  }) {
+    return _api.removeCryptoDevice(deviceId, removedBy: removedBy, signedAt: signedAt, signature: signature);
   }
 
   @override
@@ -50,20 +62,8 @@ class RemoteDeviceKeys implements RemoteKeyService {
   }
 
   @override
-  Future<void> enqueueKeyItem({
-    required String id,
-    required String recipientDeviceId,
-    required String senderDeviceId,
-    required String kind,
-    required String content,
-  }) {
-    return _api.enqueueKeyItem(
-      id: id,
-      recipientDeviceId: recipientDeviceId,
-      senderDeviceId: senderDeviceId,
-      kind: kind,
-      content: content,
-    );
+  Future<List<EnqueuedItem>> enqueueKeyItems({required String senderDeviceId, required List<OutgoingItem> items}) {
+    return _api.enqueueKeyItems(senderDeviceId: senderDeviceId, items: items);
   }
 
   @override

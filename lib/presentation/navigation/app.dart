@@ -24,6 +24,7 @@ import 'package:heart/core/theme/tokens.dart';
 import 'package:heart/core/utils/anomalies.dart';
 import 'package:heart/core/utils/api_tokens.dart';
 import 'package:heart/core/utils/coaching.dart';
+import 'package:heart/core/utils/form_factor.dart';
 import 'package:heart/core/utils/library.dart';
 import 'package:heart/core/utils/roster.dart';
 import 'package:heart/core/utils/backfill.dart';
@@ -41,12 +42,14 @@ import 'package:heart/core/utils/live_records.dart';
 import 'package:heart/core/utils/record_book.dart';
 import 'package:heart/core/utils/charts.dart';
 import 'package:heart/core/utils/stats.dart';
+import 'package:heart/core/utils/skip_snapshots.dart';
 import 'package:heart/core/utils/templates.dart';
 import 'package:heart/core/utils/remote_failures.dart';
 import 'package:heart/core/utils/upsync.dart';
 import 'package:heart/core/utils/headers.dart';
 import 'package:heart/core/utils/lifecycle.dart';
 import 'package:heart/core/utils/scrolls.dart';
+import 'package:heart/core/utils/year_records.dart';
 import 'package:heart/presentation/navigation/coaching.dart';
 import 'package:heart/presentation/navigation/entry_review.dart';
 import 'package:heart/presentation/navigation/goals_widget.dart';
@@ -128,6 +131,11 @@ class HeartApp extends StatelessWidget {
             failures: remoteFailure,
           ),
         ),
+        // What waits for a launch's first reads (#676): above every notifier
+        // and presenter that asks it.
+        ChangeNotifierProvider<OpeningReads>(
+          create: (_) => OpeningReads(),
+        ),
         ChangeNotifierProvider<AppTheme>(
           create: (_) => AppTheme(),
         ),
@@ -147,6 +155,7 @@ class HeartApp extends StatelessWidget {
               catalogService: LocalCatalog(db),
               preferenceService: RemoteExercisePreferences(api),
               renameService: RemoteExerciseRenames(api),
+              pendingService: PendingExerciseEdits(db),
               noteService: ExerciseNotes(db, api),
               moveService: ExerciseMoves(db, api),
               remote: RemoteAccess.of(context),
@@ -164,17 +173,27 @@ class HeartApp extends StatelessWidget {
             // catalog instead, in the user's language (#612)
             api
               ..exerciseOnDevice = ((id) => switch (exercises.lookup(id)) {
-                final exercise? => (name: exercise.name, own: exercise.isMine),
+                // an own exercise's name is the server's to give, unless the
+                // device holds a rename the server has not had yet (#616)
+                final exercise? => (name: exercise.name, own: exercise.isMine && !exercises.isRenamePending(id)),
                 null => null,
               })
-              // before the catalog is in, every exercise is a miss
-              ..onUnnamedExercises = (unnamed, of) {
-                if (exercises.isInitialized) reportUnnamedExercises(unnamed, of);
+              // before the catalog is in, every exercise is a miss. After,
+              // a miss is most often an own exercise that came to be since
+              // start-up, on another device or from a coach: the own list is
+              // read again, and only what it did not bring is a gap between
+              // the catalog and the server worth a report (#776)
+              ..onUnnamedExercises = (unnamed, of) async {
+                if (!exercises.isInitialized) return;
+                await exercises.catchUpOwn();
+                final still = unnamed.where((id) => exercises.lookup(id) == null).length;
+                if (still > 0 && exercises.isInitialized) reportUnnamedExercises(still, of);
               };
             return exercises;
           },
         ),
         Provider<RecordBook>(create: (_) => RecordBook(asOf: db.getRecordAsOf)),
+        Provider<YearRecords>(create: (_) => YearRecords(since: db.getRecordSince)),
         ChangeNotifierProvider<LiveRecords>(
           create: (_) => LiveRecords(without: db.getRecordWithout, onError: reportToSentry),
         ),
@@ -247,6 +266,16 @@ class HeartApp extends StatelessWidget {
             );
             // which sessions are a coach's copy's, written from a revision
             templates.shared = programs;
+            // an own exercise a sync left under another name (#616): the
+            // templates and the workouts holding a copy read it again. Here
+            // because this is the first place that sees all three.
+            final workouts = Workouts.of(context);
+            Exercises.of(context).onOwnRenamed = (renamed) {
+              templates.reread();
+              for (final id in renamed) {
+                workouts.reread(id, active: true);
+              }
+            };
             return programs;
           },
         ),
@@ -388,6 +417,7 @@ class HeartApp extends StatelessWidget {
             // account's hears nothing of them (keys only one who wrote notes
             // holds, so the entitlement adds nothing here)
             sharesNoteKeys: () => Preferences.of(context).isOn(.coachPeople),
+            kind: FormFactorWatch.thisDevice,
           ),
         ),
         // Coaching messages (#556): sealed on this device with its keys,
@@ -428,16 +458,6 @@ class HeartApp extends StatelessWidget {
             analytics: analytics,
           ),
         ),
-        // A coach's roster and feed (#559): server-only, read when the
-        // Clients tab opens, which is there only with Coach people on.
-        ChangeNotifierProvider<Roster>(
-          create: (context) => Roster(
-            service: RemoteRoster(api),
-            remote: RemoteAccess.of(context),
-            onError: reportToSentry,
-            analytics: analytics,
-          ),
-        ),
         // A coach's work on a client's copy (#558): server-only, read when
         // the coach opens it.
         ChangeNotifierProvider<ClientPrograms>(
@@ -446,6 +466,19 @@ class HeartApp extends StatelessWidget {
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
             analytics: analytics,
+          ),
+        ),
+        // A coach's roster and feed (#559): server-only, read when the
+        // Clients tab opens, which is there only with Coach people on. After
+        // [ClientPrograms], which it hands a client's copies to.
+        ChangeNotifierProvider<Roster>(
+          create: (context) => Roster(
+            service: RemoteRoster(api),
+            remote: RemoteAccess.of(context),
+            onError: reportToSentry,
+            analytics: analytics,
+            // the copies sent to a client come with their record
+            onPrograms: (studentId, programs) => ClientPrograms.of(context).keepManaged(studentId, programs),
           ),
         ),
         // A coach's library (#557): server-only, read when the Programs tab
@@ -468,6 +501,30 @@ class HeartApp extends StatelessWidget {
             local: db,
             onError: reportHealthFailure,
           ),
+        ),
+        // What a day looked like when it was set aside (#445): taken as the
+        // skip is made, on this phone only. Health values pass through it, so
+        // it has no remote leg and its errors go through the redacting
+        // reporter, as health's do. Not lazy: it is what Programs tells of a
+        // skip, whether or not a page has asked for one yet.
+        Provider<SkipSnapshots>(
+          lazy: false,
+          create: (context) {
+            final health = Health.of(context);
+            final snapshots = SkipSnapshots(
+              store: LocalSkipSnapshots(db),
+              trainingBefore: (at, userId) async {
+                return trainingOf(await db.getLensSets(at.subtract(skipTrainingReach), at, userId: userId), at);
+              },
+              healthOf: (metric) => health[metric],
+              onError: reportHealthFailure,
+            );
+            Programs.of(context)
+              ..onSkipped = snapshots.take
+              ..onUnskipped = snapshots.drop
+              ..onSkipReplaced = snapshots.move;
+            return snapshots;
+          },
         ),
         ChangeNotifierProvider<Alarms>(
           // same contract as _WorkoutTimeoutScheduler: with notifications off
@@ -575,7 +632,12 @@ class HeartApp extends StatelessWidget {
                 // stays closed until that one's own token lands (#363). The
                 // same uid re-reported — a token refresh, a profile edit —
                 // keeps it.
-                if (user?.id != current) api.unauthenticate();
+                if (user?.id != current) {
+                  api.unauthenticate();
+                  // and whatever waited for its launch is let go: the reads
+                  // find the session gone, and the next launch waits afresh
+                  OpeningReads.maybeOf(context)?.settle();
+                }
                 router.refresh();
                 switch ((keyedUserId(context), user)) {
                   // The session ended without the app's own log out, which
@@ -765,6 +827,8 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     final exercises = Exercises.of(context)..onLocaleChanged(languageTag());
     // and a library start-up went on without (#723)
     if (exercises.libraryUnavailable) exercises.retryLibrary();
+    // an own exercise edited with the server out of reach (#616)
+    if (exercises.hasPendingEdits) exercises.sendPendingEdits();
   }
 
   /// Localized backend content (the exercise catalog) is served per request
@@ -1126,6 +1190,23 @@ Future<void> _initApp(
     final exercises = Exercises.of(context);
     final Exercises(:isInitialized, :init) = exercises;
 
+    // From here the launch dials out, once the token below is on the client.
+    // What the opening page shows goes first; the rest of the session's reads
+    // (flagged entries here, coaching's and the device's keys in their
+    // presenters) wait until that is in, so one launch is not one burst
+    // (#676). Said now, before the first await: the presenters hear of the
+    // token the moment it lands. Only where the full start-up runs for an
+    // account: nothing else has reads to wait for.
+    final opening = OpeningReads.maybeOf(context);
+    final launch = switch (opening) {
+      final OpeningReads opening when !isInitialized && sessionToken != null => opening.begin(),
+      _ => null,
+    };
+    // this launch's alone to open: one that ended says nothing of the next
+    void opened() {
+      if (launch != null) opening?.settle(launch);
+    }
+
     final templates = Templates.of(context);
     final programs = Programs.of(context);
     final prefs = Preferences.of(context);
@@ -1168,7 +1249,18 @@ Future<void> _initApp(
     // token is on the client. The profile may have started a goals run before
     // it was; this one then follows it with the server's copy.
     Goals.of(context).init();
-    Anomalies.of(context).init();
+    // What is flagged and discarded is read from the device at once: totals
+    // leave discarded entries out from the first frame. The server's list
+    // over it is the part that waits.
+    final anomalies = Anomalies.of(context);
+    anomalies.read().whenComplete(() {
+      switch (opening) {
+        case final OpeningReads opening:
+          opening.after(anomalies.pull);
+        case null:
+          anomalies.pull();
+      }
+    });
     // the replay resumes from the ledger, so a launch mid-run picks up where
     // the last one stopped
     if (owed && userId != null) upsync.run(userId);
@@ -1184,35 +1276,41 @@ Future<void> _initApp(
       health.init();
 
       final owner = exercises.userId;
-      init(locale: languageTag()).then<void>(
-        // everything below reads or writes against the exercise catalog —
-        // templates and workouts persist rows with a foreign key onto
-        // `exercises.name`. Running them against an empty catalog trades a
-        // reported failure for a constraint violation, so they wait for one.
-        (_) => exercises.whenInitialized(owner, () {
-          // since workouts initialization looks up exercises
-          // in `Exercises`, we must chain these calls this way
-          workouts.init().then<void>(
-            (_) {
-              router.refresh();
-              // the rest a killed process left counting, if the workout it
-              // belongs to is the one just restored (#141)
-              alarms.restore(workouts.activeWorkout);
-              return _initTrainingData(
-                workouts: workouts,
-                previous: previous,
-                stats: stats,
-                templates: templates,
-                programs: programs,
-                backfill: backfill,
-                upsync: upsync,
-                preferences: prefs,
+      init(locale: languageTag())
+          // no catalog, so none of what follows it either: nothing to wait for
+          .whenComplete(() {
+            if (!exercises.isInitialized) opened();
+          })
+          .then<void>(
+            // everything below reads or writes against the exercise catalog —
+            // templates and workouts persist rows with a foreign key onto
+            // `exercises.name`. Running them against an empty catalog trades a
+            // reported failure for a constraint violation, so they wait for one.
+            (_) => exercises.whenInitialized(owner, () {
+              // since workouts initialization looks up exercises
+              // in `Exercises`, we must chain these calls this way
+              workouts.init().then<void>(
+                (_) {
+                  router.refresh();
+                  // the rest a killed process left counting, if the workout it
+                  // belongs to is the one just restored (#141)
+                  alarms.restore(workouts.activeWorkout);
+                  return _initTrainingData(
+                    workouts: workouts,
+                    previous: previous,
+                    stats: stats,
+                    templates: templates,
+                    programs: programs,
+                    backfill: backfill,
+                    upsync: upsync,
+                    preferences: prefs,
+                    onOpened: opened,
+                  );
+                },
               );
-            },
+              timers.init();
+            }),
           );
-          timers.init();
-        }),
-      );
     }
   });
 }
@@ -1318,6 +1416,7 @@ Future<void> _initTrainingData({
   required Backfill backfill,
   required Upsync upsync,
   required Preferences preferences,
+  VoidCallback? onOpened,
 }) {
   final templatesRead = templates.init();
   final programsRead = programs.init();
@@ -1326,7 +1425,15 @@ Future<void> _initTrainingData({
   // that ran it was opening the History screen — so a workout from the phone
   // reached the tablet's goals and previous-set tags a launch late, after some
   // unrelated visit to History had quietly seeded it.
-  return workouts.initHistory().then<void>(
+  final historyRead = workouts.initHistory();
+  // the opening page has what it shows once these three are in, whatever
+  // became of each: what waited for them goes now (#676)
+  if (onOpened != null) {
+    Future.wait<void>([
+      for (final read in [templatesRead, programsRead, historyRead]) read.then<void>((_) {}, onError: (_) {}),
+    ]).whenComplete(onOpened);
+  }
+  return historyRead.then<void>(
     (_) async {
       // both read training data straight out of that mirror, so they are only
       // correct once it has been filled

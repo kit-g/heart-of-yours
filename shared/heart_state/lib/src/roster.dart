@@ -28,8 +28,11 @@ abstract interface class RosterService {
   /// A client's workouts, newest first, as their coach may read them.
   Future<({List<Workout> items, String? cursor})> getClientWorkouts(String studentId, {String? cursor});
 
-  /// When a client skipped a session, never why.
-  Future<List<TrainingSkip>> getClientSkips(String studentId);
+  /// What a client's page opens with, in one read (heart-api#499): their
+  /// newest workouts, as [getClientWorkouts] answers them, the copies the
+  /// coach manages for them, and when they skipped a session, never why.
+  Future<({({List<Workout> items, String? cursor}) workouts, List<Program> programs, List<TrainingSkip> skips})>
+  getClientRecord(String studentId);
 
   /// One of a client's workouts.
   Future<Workout> getClientWorkout(String studentId, String workoutId);
@@ -123,6 +126,12 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   final void Function(dynamic error, {dynamic stacktrace})? onError;
   final Analytics? analytics;
 
+  /// Handed the copies the coach manages for a client, each time that
+  /// client's record is read: they come with it (heart-api#499), and are
+  /// someone else's to keep.
+  final void Function(String studentId, List<Program> programs)? onPrograms;
+  final DateTime Function() _now;
+
   final _clients = <ClientSummary>[];
   final _former = <ClientSummary>[];
   final _feed = <CoachFeedItem>[];
@@ -143,7 +152,10 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     RemoteAccess? remote,
     this.onError,
     this.analytics,
-  }) : _remote = remote ?? RemoteAccess();
+    this.onPrograms,
+    DateTime Function()? now,
+  }) : _remote = remote ?? RemoteAccess(),
+       _now = now ?? DateTime.now;
 
   static Roster of(BuildContext context) => Provider.of<Roster>(context, listen: false);
 
@@ -190,6 +202,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     _former.clear();
     _feed.clear();
     _status = .idle;
+    _readAt = null;
     _feedStatus = .idle;
     _feedCursor = null;
     _formerStatus = .idle;
@@ -241,7 +254,8 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   bool hasMoreOf(String studentId) => _records[studentId]?.cursor != null;
 
   /// Reads [studentId]'s newest workouts and their skips, replacing what was
-  /// read before.
+  /// read before, and with them the copies the coach manages for them, which
+  /// go to [onPrograms]: one read for all three.
   Future<void> loadRecord(String studentId) async {
     if (!_remote.allowed) return;
     unawaited(sendOwedPlans());
@@ -249,10 +263,8 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     record.status = .loading;
     notifyListeners();
     try {
-      final (page, skips) = await (
-        _service.getClientWorkouts(studentId),
-        _service.getClientSkips(studentId),
-      ).wait;
+      final (workouts: page, :programs, :skips) = await _service.getClientRecord(studentId);
+      onPrograms?.call(studentId, programs);
       record.workouts
         ..clear()
         ..addAll(page.items);
@@ -380,11 +392,30 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
         ..addAll(all);
       _renameSince(began);
       _status = .loaded;
+      _readAt = _now();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       _status = .failed;
     }
     notifyListeners();
+  }
+
+  /// When the roster was last read whole.
+  DateTime? _readAt;
+
+  /// How long a read of the roster stands for a page opened from it.
+  static const _recent = Duration(minutes: 1);
+
+  /// Reads the roster unless it was read in the last minute and still
+  /// stands: a client's page opened from the list the coach was just
+  /// looking at goes by the row that list showed (#784).
+  Future<void> loadStale() async {
+    final recent = switch (_readAt) {
+      final DateTime at => _now().difference(at) < _recent,
+      null => false,
+    };
+    if (_status == .loaded && recent) return;
+    await load();
   }
 
   /// Reads the ended connections.
@@ -476,9 +507,10 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     return all;
   }
 
-  /// Names the coach gave, by student, each with when on [_clock]: a read
-  /// that began before one would bring back the name it replaced.
-  final _names = <String, ({int at, String? name, bool namedByYou})>{};
+  /// Names the coach gave or took back, by student, each as the server
+  /// answered it and with when on [_clock]: a read that began before one
+  /// would bring back the name it replaced.
+  final _names = <String, ({int at, Connection named})>{};
 
   /// Counts renames and reads, to tell which came first.
   var _clock = 0;
@@ -487,17 +519,16 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   /// client it is with, live, paused or former, in any domain: a name is the
   /// coach's for that person (#753).
   void renamed(Connection named) {
-    final name = (at: ++_clock, name: named.name, namedByYou: named.namedByYou);
-    _names[named.targetId] = name;
-    if (_rename(named.targetId, name)) notifyListeners();
+    _names[named.targetId] = (at: ++_clock, named: named);
+    if (_rename(named)) notifyListeners();
   }
 
-  bool _rename(String studentId, ({int at, String? name, bool namedByYou}) name) {
+  bool _rename(Connection named) {
     var changed = false;
     for (final list in [_clients, _former]) {
       for (final (index, row) in list.indexed.toList()) {
-        if (row.studentId != studentId) continue;
-        list[index] = _copy(row, name: name.name, namedByYou: name.namedByYou);
+        if (row.studentId != named.targetId) continue;
+        list[index] = _copy(row, named: named);
         changed = true;
       }
     }
@@ -507,22 +538,28 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   /// Gives back the names given since a read that began at [began], which
   /// the server may have answered before it took them.
   void _renameSince(int began) {
-    for (final MapEntry(key: studentId, value: name) in _names.entries) {
-      if (name.at > began) _rename(studentId, name);
+    for (final (:at, :named) in _names.values) {
+      if (at > began) _rename(named);
     }
   }
 
-  /// [client] with what is given changed, and everything else as it was.
-  static ClientSummary _copy(ClientSummary client, {List<String>? reasons, String? name, bool? namedByYou}) {
+  /// [client] with what is given changed, and everything else as it was:
+  /// with [named], named as that connection is.
+  static ClientSummary _copy(ClientSummary client, {List<String>? reasons, Connection? named}) {
     return ClientSummary(
       connectionId: client.connectionId,
       studentId: client.studentId,
-      name: switch (namedByYou) {
+      name: switch (named) {
         null => client.name,
-        bool() => name,
+        Connection(:final name) => name,
       },
       avatar: client.avatar,
-      namedByYou: namedByYou ?? client.namedByYou,
+      namedByYou: named?.namedByYou ?? client.namedByYou,
+      nameSetByYou: named?.nameSetByYou ?? client.nameSetByYou,
+      fallbackName: switch (named) {
+        null => client.fallbackName,
+        Connection(:final fallbackName) => fallbackName,
+      },
       status: client.status,
       acceptedAt: client.acceptedAt,
       programId: client.programId,
@@ -532,6 +569,11 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
       recent: client.recent,
       lastTrainedAt: client.lastTrainedAt,
       reasons: reasons ?? client.reasons,
+      // only with the reason, as the server sends them
+      changedPrograms: switch ((reasons ?? client.reasons).contains(ClientReason.changed.name)) {
+        true => client.changedPrograms,
+        false => const [],
+      },
       assistant: client.assistant,
     );
   }

@@ -157,8 +157,8 @@ extension ChartDimension on ChartPreferenceType {
   }
 
   Widget Function(double y) leftLabel(TextStyle? style) {
-    // The chart already snaps ticks to nice values (see HistoryChart), so we
-    // label each one exactly — no rounding, no skipping, no duplicates.
+    // To a tenth, or the clock. No two ticks read the same only because the
+    // chart is also given [yPrecision]: a chart built without it can repeat.
     return (double y) => Text(isDuration ? _formatDuration(y.round()) : _trimNumber(y), style: style);
   }
 
@@ -172,6 +172,25 @@ extension ChartDimension on ChartPreferenceType {
   /// conventional 15s/30s/1m/5m/… marks; the rest use generic nice numbers.
   List<double>? get yStepCandidates {
     return isDuration ? const [15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0, 1800.0, 3600.0] : null;
+  }
+
+  /// The smallest difference [leftLabel] tells apart, for the chart's axis:
+  /// a whole second, a tenth of anything else (a week's mean of reps is a
+  /// fraction, and is labelled as one). Two values closer than it read as
+  /// one, and are drawn as one (#824).
+  double get yPrecision {
+    return switch (this) {
+      .cardioDuration || .totalTimeUnderTension => 1,
+      .topSetWeight ||
+      .estimatedOneRepMax ||
+      .averageWorkingWeight ||
+      .assistanceWeight ||
+      .totalVolume ||
+      .totalReps ||
+      .maxConsecutiveReps ||
+      .cardioDistance ||
+      .averagePace => .1,
+    };
   }
 
   _ChartFamily get _family {
@@ -224,8 +243,14 @@ extension ChartDimension on ChartPreferenceType {
   }
 }
 
+/// To one decimal, and whole when that decimal is zero: 160.0004 is 160, as
+/// the tooltip over it says, never "160.0" (#824).
 String _trimNumber(double value) {
-  return value == value.roundToDouble() ? value.toInt().toString() : value.toStringAsFixed(1);
+  final tenths = (value * 10).round();
+  return switch (tenths % 10) {
+    0 => '${tenths ~/ 10}',
+    _ => (tenths / 10).toStringAsFixed(1),
+  };
 }
 
 String _formatDuration(int totalSeconds) {

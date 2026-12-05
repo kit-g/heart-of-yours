@@ -101,7 +101,7 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
           body: _Empty(
             icon: Icons.cloud_off_rounded,
             title: l.coachingProgramOpenFailed,
-            action: OutlinedButton(onPressed: _open, child: Text(l.retry)),
+            action: QuietButton(onPressed: _open, child: Text(l.retry)),
           ),
         ),
         (null, _) => Scaffold(
@@ -151,8 +151,28 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
               }
             },
             itemBuilder: (_) => <PopupMenuEntry<_ProgramAction>>[
-              PopupMenuItem(value: .edit, child: Text(l.editProgram)),
-              PopupMenuItem(key: AppKeys.coachingDeleteProgram, value: .delete, child: Text(l.programDelete)),
+              // an icon before each, as a workout's own menu has
+              PopupMenuItem(
+                value: .edit,
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    const Icon(Icons.edit_rounded),
+                    Flexible(child: Text(l.editProgram)),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                key: AppKeys.coachingDeleteProgram,
+                value: .delete,
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    const Icon(Icons.delete_rounded),
+                    Flexible(child: Text(l.programDelete)),
+                  ],
+                ),
+              ),
             ],
           ),
           const SizedBox(width: 8),
@@ -170,19 +190,21 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
                 footer: Column(
                   crossAxisAlignment: .stretch,
                   children: [
+                    // the page's way on, as Add exercises is a workout's
                     Padding(
                       padding: const .fromLTRB(16, 8, 16, 24),
-                      child: Align(
-                        alignment: .centerLeft,
-                        child: OutlinedButton.icon(
-                          key: AppKeys.coachingAddSession,
-                          onPressed: () {
-                            library.editSession(program);
-                            widget.onEditSession(isNew: true);
-                          },
-                          icon: const Icon(Icons.add_rounded),
-                          label: Text(l.programAddSession),
-                        ),
+                      child: _AddSession(
+                        blankKey: AppKeys.coachingAddSession,
+                        blank: () {
+                          library.editSession(program);
+                          widget.onEditSession(isNew: true);
+                        },
+                        from: (template) {
+                          // as the program is now: a save may have landed
+                          // while the template was being picked
+                          library.startSessionFrom(library.lookup(program.id) ?? program, template);
+                          widget.onEditSession(isNew: true);
+                        },
                       ),
                     ),
                     ValueListenableBuilder(
@@ -414,6 +436,9 @@ class _SessionTile extends StatelessWidget {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     return ListTile(
+      // an icon button draws its glyph 12 inside its 48: this puts the glyph
+      // on the page's 16, over the buttons of the rows below
+      contentPadding: const .only(left: 16, right: 4),
       title: Text(_sessionName(l, session), maxLines: 1, overflow: .ellipsis),
       subtitle: switch (session.map((each) => each.exercise.name).join(', ')) {
         '' => null,
@@ -605,7 +630,7 @@ class _SendPickerState extends State<_SendPicker> {
         children: [
           Text(l.coachingRosterFailed, textAlign: .center),
           const SizedBox(height: 8),
-          OutlinedButton(onPressed: roster.load, child: Text(l.retry)),
+          QuietButton(onPressed: roster.load, child: Text(l.retry)),
         ],
       ),
       (_, []) => Text(l.coachingProgramNoClients, textAlign: .center),
@@ -624,6 +649,9 @@ class _SendPickerState extends State<_SendPicker> {
                       CheckboxListTile(
                         key: AppKeys.coachingSendTo(client.connectionId),
                         contentPadding: const .symmetric(horizontal: 4),
+                        // the row sits inside the dialog's padding: square,
+                        // its ink was a hard box adrift of every edge
+                        shape: const RoundedRectangleBorder(borderRadius: .all(.circular(8))),
                         secondary: Avatar(remote: client.avatar, radius: 18),
                         title: Text(clientLabel(l, client), maxLines: 1, overflow: .ellipsis),
                         subtitle: switch (held[client.connectionId]) {

@@ -11,7 +11,6 @@ import 'package:heart_state/heart_state.dart';
 import 'package:intl/intl.dart' show DateFormat;
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
-import 'package:timezone/data/latest_all.dart' as tz;
 
 import 'mocks.mocks.dart';
 
@@ -45,7 +44,6 @@ void main() {
   setUpAll(() {
     // a tick from the watch schedules the rest notification, as a tick on the
     // phone does; no plugin registrant runs under `flutter test`
-    tz.initializeTimeZones();
     FlutterLocalNotificationsPlatform.instance = AndroidFlutterLocalNotificationsPlugin();
   });
 
@@ -501,6 +499,46 @@ void main() {
       },
     );
 
+    /// The one exercise's set rows, as they cross to the watch.
+    List<Map> rowsOf(WatchWorkout sent) {
+      final [Map exercise] = sent.toMap()['exercises']! as List;
+      return (exercise['sets'] as List).cast<Map>();
+    }
+
+    testWidgets('a set of time and distance comes worded, and empty with nothing in it (#825)', (tester) async {
+      final elliptical = Exercise.fromJson({
+        'id': 'id-elliptical',
+        'name': 'Elliptical Machine',
+        'category': 'Cardio',
+        'target': 'Cardio',
+        'archived': false,
+      });
+      preferences.setFeature(.watchApp, on: true);
+      workout = Workout.fromExercises([
+        WorkoutExercise(starter: ExerciseSet(elliptical, duration: 300, distance: 2.5))..add(ExerciseSet(elliptical)),
+      ], name: 'Cardio');
+      when(local.getActiveWorkout('u1')).thenAnswer((_) async => workout);
+      await pump(tester);
+      await workouts.init();
+      await tester.pumpAndSettle();
+
+      final sent = link.sent.last as WatchWorkout;
+      final exercise = sent.exercises.single;
+      expect((exercise.weighted, exercise.counted), (false, false));
+      final [done, empty] = exercise.sets;
+      // the time as the set's row writes it, not the lock screen's padded clock
+      expect(done.measured, allOf(contains('2.5'), endsWith(' 5:00')));
+      expect(empty.measured, isEmpty, reason: 'nothing yet is said, so the watch can tell it from an older phone');
+      expect(rowsOf(sent).map((row) => row['measured']), [done.measured, '']);
+    });
+
+    testWidgets('a set of weight or reps has no such line: the watch words its own values (#825)', (tester) async {
+      await running(tester);
+      final sent = link.sent.last as WatchWorkout;
+      expect(sent.exercises.single.sets.map((set) => set.measured), everyElement(isNull));
+      expect(rowsOf(sent).any((row) => row.containsKey('measured')), isFalse);
+    });
+
     testWidgets('a bodyweight move done with nothing added reads its last time by the count (#488)', (tester) async {
       final bridge = Exercise.fromJson({
         'id': 'id-bridge',
@@ -648,9 +686,9 @@ void main() {
       await running(tester, prepare: (workout) => workout.first.first.setType = .warmup);
 
       final sent = link.sent.last as WatchWorkout;
-      expect(sent.set?.position, 'Warm up', reason: 'the set up next is the warm-up');
+      expect(sent.set?.position, 'Warm-up', reason: 'the set up next is the warm-up');
       final [first, second] = sent.exercises.single.sets;
-      expect((first.mark, first.type, first.position), ('W', 'Warm up', 'Warm up'));
+      expect((first.mark, first.type, first.position), ('W', 'Warm-up', 'Warm-up'));
       expect((second.mark, second.type, second.position), ('1', null, 'Set 1 of 1'));
     });
 

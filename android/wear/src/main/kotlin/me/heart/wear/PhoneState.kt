@@ -102,6 +102,10 @@ sealed interface PhoneState {
                 val last: Earlier?,
                 val next: String,
                 val before: Earlier? = null,
+                /// A set of time or distance, as the phone words it (#825):
+                /// "2.5 km · 12:00", empty with nothing in it yet. Null for a
+                /// set of weight or reps, and from a phone that predates it.
+                val measured: String? = null,
             )
         }
 
@@ -231,6 +235,7 @@ sealed interface PhoneState {
                         last = row.earlier(line = "previous", values = "last"),
                         next = row.string("next") ?: "",
                         before = row.earlier(line = "before", values = "before"),
+                        measured = row.string("measured"),
                     )
                 },
             )

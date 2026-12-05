@@ -152,7 +152,9 @@ class WorkoutDone extends StatelessWidget {
                               showsRecords: true,
                             ),
                           const SizedBox(height: 72),
-                          OutlinedButton(
+                          // the page's one way on
+                          PrimaryButton.shrunk(
+                            hitHeight: kMinInteractiveDimension,
                             onPressed: onQuit,
                             child: Text(okBang),
                           ),
