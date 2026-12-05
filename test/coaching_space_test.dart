@@ -245,6 +245,70 @@ void main() {
     expect(find.text('Blocked'), findsNothing, reason: 'nobody blocked, nothing shown');
   });
 
+  testWidgets('Me reads who is blocked each time it is shown: a read that failed is asked again (#818)', (
+    tester,
+  ) async {
+    account(coach: true);
+    when(api.getBlocks(cursor: anyNamed('cursor'))).thenThrow(StateError('offline'));
+    await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+    await tester.tapByKey(AppKeys.coachingMeStack);
+    await tester.pumpTimes();
+    expect(find.text('Blocked'), findsNothing);
+
+    // the tab stays built while another shows; someone is blocked meanwhile
+    await tester.tapByKey(AppKeys.coachingClientsStack);
+    await tester.pumpTimes();
+    when(api.getBlocks(cursor: anyNamed('cursor'))).thenAnswer(
+      (_) async => (
+        items: [
+          BlockedPerson.fromJson({'id': 'alex', 'name': 'Alex', 'since': '2026-11-07T21:05:35Z'}),
+        ],
+        cursor: null,
+      ),
+    );
+    await tester.tapByKey(AppKeys.coachingMeStack);
+    await tester.pumpTimes();
+
+    expect(find.text('Blocked'), findsOneWidget);
+    expect(find.text('Alex'), findsOneWidget);
+  });
+
+  for (final (where, size) in [('a phone', const Size(390, 844)), ('a tablet', const Size(1194, 834))]) {
+    testWidgets('the Blocked list on Me fits $where, and tells apart two people with no name (#818)', (tester) async {
+      account(coach: true);
+      when(api.getBlocks(cursor: anyNamed('cursor'))).thenAnswer(
+        (_) async => (
+          items: [
+            BlockedPerson.fromJson({'id': 'alex', 'since': '2026-11-07T21:05:35Z'}),
+            BlockedPerson.fromJson({'id': 'sam', 'since': '2026-11-20T21:05:35Z'}),
+          ],
+          cursor: null,
+        ),
+      );
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, size: size);
+      await tester.tapByKey(AppKeys.coachingMeStack);
+      await tester.pumpTimes();
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoachUnblock('sam')), 200);
+      await tester.pumpTimes();
+
+      expect(tester.takeException(), isNull);
+      // no name anywhere: since when, so the two rows are not one row twice
+      expect(find.text('Blocked since Nov 7, 2026'), findsOneWidget);
+      expect(find.text('Blocked since Nov 20, 2026'), findsOneWidget);
+      final page = tester.getRect(find.byType(CoachMePage));
+      final settings = tester.getRect(find.byKey(AppKeys.coachingSettings));
+      for (final id in ['alex', 'sam']) {
+        final unblock = tester.getRect(find.byKey(AppKeys.yourCoachUnblock(id)));
+        expect(unblock.left, greaterThanOrEqualTo(page.left), reason: '$id on $where');
+        expect(unblock.right, lessThanOrEqualTo(page.right), reason: '$id on $where');
+        // the list keeps the column the page's other rows keep, never the window's width
+        expect(unblock.right, lessThanOrEqualTo(settings.right), reason: '$id on $where');
+        expect(unblock.size.height, greaterThanOrEqualTo(44), reason: 'a target a thumb finds');
+      }
+      expect(settings.width, lessThanOrEqualTo(480), reason: 'a column of prose, however wide the window');
+    });
+  }
+
   testWidgets('the app opens in the space it was left in', (tester) async {
     account(coach: true);
     await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});

@@ -52,7 +52,7 @@ class ThreadMenu extends StatelessWidget {
           ),
         // where Block was, once it was used: only the one who blocked reads
         // the connection as blocked (#818)
-        if (connection?.status == ConnectionStatus.blocked)
+        if (connection?.status == .blocked)
           PopupMenuItem(
             key: AppKeys.threadUnblock,
             value: .unblock,
@@ -105,7 +105,11 @@ class ThreadMenu extends StatelessWidget {
     final sure = await confirmDestructive(
       context,
       title: l.messagesBlockTitle(name),
-      body: l.messagesBlockBody,
+      // a coach lifts it here or on Me; a client's list is in Settings
+      body: switch (connection.role) {
+        .coach => l.messagesBlockBodyCoach,
+        .student || .peer => l.messagesBlockBody,
+      },
       confirm: l.messagesBlock,
       cancel: l.cancel,
       key: AppKeys.threadBlockConfirm,
@@ -143,11 +147,13 @@ Connection? _connectionOf(BuildContext context, String? connectionId, {bool list
   return coaching.all.where((each) => each.connectionId == connectionId).firstOrNull;
 }
 
-/// A connection still standing, which a block would end.
+/// A connection a block may be put on: one still standing, which it would
+/// end, or one already ended, as a block just lifted leaves it. So a slip on
+/// Unblock is taken back where it was made (#818).
 bool _blockable(Connection? connection) {
   return switch (connection?.status) {
-    ConnectionStatus.pending || ConnectionStatus.active || ConnectionStatus.paused => true,
-    ConnectionStatus.declined || ConnectionStatus.severed || ConnectionStatus.blocked || null => false,
+    .pending || .active || .paused || .severed => true,
+    .declined || .blocked || null => false,
   };
 }
 
@@ -155,8 +161,8 @@ bool _blockable(Connection? connection) {
 /// stands between the two.
 bool _ended(Connection? connection) {
   return switch (connection?.status) {
-    ConnectionStatus.blocked || ConnectionStatus.severed || ConnectionStatus.declined => true,
-    ConnectionStatus.pending || ConnectionStatus.active || ConnectionStatus.paused || null => false,
+    .blocked || .severed || .declined => true,
+    .pending || .active || .paused || null => false,
   };
 }
 
@@ -166,23 +172,38 @@ Future<void> _blockNow(BuildContext context, Connection connection, String name)
   final coaching = Coaching.of(context);
   try {
     await coaching.block(connection);
-    messenger.snack(l.messagesBlocked(name));
+    // over "You unblocked …", when this takes a slip back
+    messenger
+      ..hideCurrentSnackBar()
+      ..snack(l.messagesBlocked(name));
   } catch (_) {
-    messenger.snack(l.messagesBlockFailed(name));
+    messenger
+      ..hideCurrentSnackBar()
+      ..snack(l.messagesBlockFailed(name));
   }
 }
 
 /// Lifts the block from the conversation it was made in. Nothing is asked:
 /// it takes nothing away, and Block is back in the menu's place if it was a
-/// slip.
+/// slip. Picked again while the first is on its way, it is the first.
 Future<void> _unblock(BuildContext context, Connection connection, String name) async {
   final l = L.of(context);
   final messenger = ScaffoldMessenger.of(context);
+  final coaching = Coaching.of(context);
+  final roster = Roster.of(context);
+  if (coaching.lifting(connection.targetId)) return;
   try {
-    await Coaching.of(context).unblock(connection);
-    messenger.snack(l.messagesUnblocked(name));
+    await coaching.unblock(connection);
+    // over "You blocked …", which would otherwise stand for its four seconds
+    messenger
+      ..hideCurrentSnackBar()
+      ..snack(l.messagesUnblocked(name));
+    // unblocked, a client is among the coach's former ones again
+    unawaited(roster.reloadFormer());
   } catch (_) {
-    messenger.snack(l.messagesUnblockFailed(name));
+    messenger
+      ..hideCurrentSnackBar()
+      ..snack(l.messagesUnblockFailed(name));
   }
 }
 
