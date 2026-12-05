@@ -806,8 +806,8 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     final auth = Auth.of(context);
     // an account whose launch could not reach the server, now perhaps online
     auth.registerAgain();
-    // the sweep that flags entries runs nightly: a phone left open overnight
-    // learns of the morning's flags when it comes back
+    // decisions still owed go out; the list itself is read once a week,
+    // however often the app comes back (#820)
     Anomalies.of(context).pull();
     // a coach's edits to their copies, whose push may never have come (#558);
     // a coach's programs run under Your coach alone (#593)

@@ -657,8 +657,11 @@ class WorkoutItem extends StatelessWidget {
               onPressed: () async {
                 final scaffold = ScaffoldMessenger.of(context);
                 final workouts = Workouts.of(context);
+                final anomalies = Provider.of<Anomalies?>(context, listen: false);
                 Navigator.of(context, rootNavigator: true).pop();
                 await workouts.deleteWorkout(workout.id);
+                // its flags go with it at the next sweep, read sooner (#820)
+                unawaited(anomalies?.entryChanged(workout.id));
                 onDeleteWorkout?.call(workout);
                 scaffold.showSnackBar(SnackBar(content: Text(deleted)));
               },
