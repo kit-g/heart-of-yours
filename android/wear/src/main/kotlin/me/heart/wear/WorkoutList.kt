@@ -62,9 +62,12 @@ fun WorkoutList(workout: PhoneState.Workout, reachable: Boolean, unsynced: Set<S
                 exercise.sets.forEachIndexed { index, row ->
                     item(key = row.id) {
                         val content = @Composable { Line(index, row, exercise, workout, accent, row.id in unsynced) }
-                        when (controls) {
+                        // nothing to open: an open set the phone would not tick, whose
+                        // stopwatch is on the first page (#839)
+                        val opens = row.done || row.tickable || !exercise.timed
+                        when {
                             // a button's own padding, for a line that is not one
-                            null -> Column(line(spec).padding(horizontal = 18.dp)) { content() }
+                            controls == null || !opens -> Column(line(spec).padding(horizontal = 18.dp)) { content() }
                             else -> FilledTonalButton(
                                 onClick = { editing = exercise to row },
                                 transformation = SurfaceTransformation(spec),
@@ -179,7 +182,9 @@ private fun SetEditor(
     ScreenScaffold(scrollState = list) { padding ->
         TransformingLazyColumn(state = list, contentPadding = listPadding(padding), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             item { ExerciseHeader(exercise.name, accent, spec) }
-            if (exercise.weighted || exercise.counted) {
+            // values go with Save or Done: with neither, a pill would take a
+            // load nothing can send (#839)
+            if ((row.done || row.tickable) && (exercise.weighted || exercise.counted)) {
                 item {
                     Row(line(spec), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (exercise.weighted && exercise.unit != null) {
@@ -213,12 +218,23 @@ private fun SetEditor(
                         Text(controls.notDone, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                     }
                 }
-            } else {
+            } else if (row.tickable) {
                 item {
                     Prominent(controls.done, accent, enabled = counts, spec) {
                         send(Command.Complete(workoutId, row.id, sentWeight, sentReps))
                         close()
                     }
+                }
+            } else if (controls.enterOnPhone.isNotEmpty()) {
+                // the phone would refuse the tick (#839): say where the set is filled in
+                item {
+                    Text(
+                        controls.enterOnPhone,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = line(spec),
+                    )
                 }
             }
         }
@@ -251,12 +267,14 @@ internal const val NOTHING_YET = "–"
 /// A set's values on one line, as the workout page lists them: "60 kg × 5",
 /// "60 kg", "12 Reps". A set that takes neither is the phone's to word (#825):
 /// "2.5 km · 12:00", a dash with nothing in it yet, and nothing at all from a
-/// phone that sends no such line.
+/// phone that sends no such line. A load carried or held reads its distance or
+/// time after the load (#838): "40 kg · 30 m".
 internal fun rowValues(row: PhoneState.Workout.Exercise.Row, exercise: PhoneState.Workout.Exercise, repsLabel: String): String {
     val w = row.weight?.takeIf { exercise.weighted }
     val r = row.reps?.takeIf { exercise.counted }
     return when {
         w != null && r != null -> "${number(w)} ${exercise.unit.orEmpty()} × $r"
+        w != null && !row.measured.isNullOrEmpty() -> "${number(w)} ${exercise.unit.orEmpty()} · ${row.measured}"
         w != null -> "${number(w)} ${exercise.unit.orEmpty()}"
         r != null -> "$r $repsLabel"
         row.measured == null -> ""
