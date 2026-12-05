@@ -63,11 +63,17 @@ mixin _Workouts on _LocalDatabase implements GalleryService, WorkoutService {
   /// What [exercise] plans beyond its sets, as stored: JSON of the keys it
   /// speaks about, a null among them included, so the read gives heart_models
   /// back exactly what it had to send; null when it speaks about none (#346).
-  static String? _encodePlan(WorkoutExercise exercise) {
+  ///
+  /// [noted] keeps the exercise's note there too: a template's exercise has no
+  /// column of its own for one, and a note left out of the mirror was gone at
+  /// the next read of it, and could not be told from a note never written
+  /// (#448). A workout's exercise keeps its note in its own column.
+  static String? _encodePlan(WorkoutExercise exercise, {bool noted = false}) {
     final map = exercise.toMap();
     final plan = {
       for (final key in _planKeys)
         if (map.containsKey(key)) key: map[key],
+      if (noted) 'note': ?map['note'],
     };
     if (plan.isEmpty) return null;
     return jsonEncode(plan);

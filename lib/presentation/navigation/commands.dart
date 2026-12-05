@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:heart/core/env/watch.dart';
 import 'package:heart/core/utils/ongoing_workout.dart';
 import 'package:heart/core/utils/shown_programs.dart';
@@ -151,6 +153,10 @@ bool _complete(
     if (weight != null || reps != null || seconds != null) {
       workouts.editSet(set, weight: kilogramsOf(context, exercise, weight), reps: reps, duration: seconds);
     }
+    // what is still missing comes from the set's target, as a tick on the
+    // phone's row takes it (#173): a planned hold or carry ticks as planned.
+    // The values land before the write does, which nothing here waits on
+    unawaited(workouts.acceptTarget(set));
     if (set.canBeCompleted) {
       workouts.markSetAsComplete(exercise, set, at: at);
       startRest(context, exercise, since: at);

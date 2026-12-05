@@ -180,6 +180,11 @@ const _schema = [
   addExerciseLearned,
   // v37 (#445)
   createSkipSnapshots,
+  // v38 (#448)
+  addTemplatePendingBase,
+  addTemplateAssignedBy,
+  addTemplateSource,
+  addTemplateSyncEnabled,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

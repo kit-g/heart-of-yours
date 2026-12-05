@@ -251,6 +251,26 @@ class _WatchPresenterState extends State<WatchPresenter> {
     };
   }
 
+  /// Whether a tick sent from the watch would land on [set] (#839): with the
+  /// weight and the count the watch sends along, and what its target fills
+  /// in as a tick on the phone's row does (#173), the set holds all its
+  /// category asks for. What can be left is a time or a distance nobody
+  /// planned, the phone's to enter.
+  bool _tickable(WorkoutExercise exercise, ExerciseSet set) {
+    if (set.isCompleted) return true;
+    final (weighted, counted) = _measures(exercise);
+    final target = set.target;
+    // the same set with those filled in: asked what it lacks, not copied about
+    final probe = set.copy(sameId: true)
+      ..setMeasurements(
+        weight: weighted ? 0 : null,
+        reps: counted ? 0 : null,
+        duration: set.duration ?? target?[.duration]?.min.toInt(),
+        distance: set.distance ?? target?[.distance]?.min.toDouble(),
+      );
+    return probe.canBeCompleted;
+  }
+
   /// The whole workout, for the watch's second page: every set, done or not.
   List<WatchExercise> _exercises(L l) {
     final workout = Workouts.of(context).activeWorkout;
@@ -276,12 +296,15 @@ class _WatchPresenterState extends State<WatchPresenter> {
                 id: set.id,
                 weight: _shownWeight(exercise, set),
                 reps: _shownReps(exercise, set),
-                // a set of time or distance: the watch has no values to word
+                // time and distance: the watch has no values to word them from
                 measured: switch (_measures(exercise)) {
                   (false, false) => setValuesLine(context, set) ?? '',
+                  // a carry or a hold: the watch words the load, this the rest
+                  (true, false) => setMeasureLine(context, set) ?? '',
                   _ => null,
                 },
                 done: set.isCompleted,
+                tickable: _tickable(exercise, set),
                 mark: _mark(exercise, index, l),
                 type: _type(exercise, index, l),
                 position: _position(exercise, index, l),
@@ -531,7 +554,9 @@ class _WatchPresenterState extends State<WatchPresenter> {
 
   /// The watch's lines that name the phone: an iPhone beside an Apple Watch,
   /// a phone beside a Wear OS watch.
-  ({String idle, String off, String unreachable, String sending, String finishedAway}) _phone(L l) {
+  ({String idle, String off, String unreachable, String sending, String finishedAway, String enterOnPhone}) _phone(
+    L l,
+  ) {
     return switch (Theme.of(context).platform) {
       .android => (
         idle: l.watchAppIdleAndroid,
@@ -539,6 +564,7 @@ class _WatchPresenterState extends State<WatchPresenter> {
         unreachable: l.watchPhoneUnreachableAndroid,
         sending: l.watchSendingAndroid,
         finishedAway: l.watchFinishedAwayAndroid,
+        enterOnPhone: l.watchEnterOnPhoneAndroid,
       ),
       _ => (
         idle: l.watchAppIdle,
@@ -546,6 +572,7 @@ class _WatchPresenterState extends State<WatchPresenter> {
         unreachable: l.watchPhoneUnreachable,
         sending: l.watchSending,
         finishedAway: l.watchFinishedAway,
+        enterOnPhone: l.watchEnterOnPhone,
       ),
     };
   }
@@ -580,6 +607,7 @@ class _WatchPresenterState extends State<WatchPresenter> {
       pause: l.watchPause,
       resume: l.watchResume,
       paused: l.workoutPaused,
+      enterOnPhone: phone.enterOnPhone,
     );
   }
 
