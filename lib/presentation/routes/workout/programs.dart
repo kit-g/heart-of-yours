@@ -94,11 +94,24 @@ class _ProgramsSection extends StatelessWidget {
             padding: const .symmetric(vertical: 8),
             // the button goes under the heading when it doesn't fit beside
             // it: a longer language at a large text size on a phone (#701)
-            child: HeadingRow(
-              heading: Text(copy.programs, style: textTheme.headlineSmall),
-              actions: [
-                if (folders.isNotEmpty) _FromFolderButton(folders: folders, onPick: onFromFolder),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) => HeadingRow(
+                heading: Text(
+                  copy.programs,
+                  style: textTheme.headlineSmall,
+                  // shrinks before it breaks a word: «Программы» at the
+                  // largest text sizes is wider than a phone (#769)
+                  textScaler: WholeWords.scalerFor(
+                    context,
+                    copy.programs,
+                    style: textTheme.headlineSmall,
+                    width: constraints.maxWidth,
+                  ),
+                ),
+                actions: [
+                  if (folders.isNotEmpty) _FromFolderButton(folders: folders, onPick: onFromFolder),
+                ],
+              ),
             ),
           ),
           // a folder is what it points at: with none, the library row below

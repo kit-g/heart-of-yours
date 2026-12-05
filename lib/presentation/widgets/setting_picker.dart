@@ -1,5 +1,6 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:heart/presentation/widgets/heading_row.dart';
 import 'package:material_ui/material_ui.dart';
 
 class FixedLengthSettingPicker<T extends Object> extends StatelessWidget {
@@ -22,23 +23,23 @@ class FixedLengthSettingPicker<T extends Object> extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4.0),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        spacing: 12,
-        children: [
-          // wraps rather than overflows: a long title beside wide segments
-          // (ru «Карточки истории» beside «Полные | Компактные») outgrew a
-          // 360dp phone at larger text
-          Flexible(
-            child: Text(
-              title,
-              style: textTheme.bodyLarge,
+      // The title wraps beside the segments rather than overflow: a long one
+      // beside wide ones (ru «Карточки истории» beside «Полные | Компактные»)
+      // outgrew a 360dp phone at larger text. At the largest sizes the
+      // segments alone are wider than what a wrapped title leaves, and then
+      // than the phone (#769): they go under the title, and scroll when even
+      // a line of their own is too short for them.
+      child: HeadingRow(
+        headingWraps: true,
+        heading: Text(title, style: textTheme.bodyLarge),
+        actions: [
+          SingleChildScrollView(
+            scrollDirection: .horizontal,
+            child: SettingSwitcher(
+              children: children,
+              value: value,
+              onValueChanged: onValueChanged,
             ),
-          ),
-          SettingSwitcher(
-            children: children,
-            value: value,
-            onValueChanged: onValueChanged,
           ),
         ],
       ),

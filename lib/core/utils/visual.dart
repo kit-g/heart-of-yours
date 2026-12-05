@@ -100,7 +100,43 @@ class FixedHeightHeaderDelegate extends SliverPersistentHeaderDelegate {
     this.backgroundColor,
     this.borderRadius = BorderRadius.zero,
     this.padding = const EdgeInsets.symmetric(horizontal: 8.0, vertical: 4),
+    this.maxTextScale,
   });
+
+  /// A header drawn [height] tall around a line of [text], which grows by
+  /// what that line grows at the reader's text size.
+  ///
+  /// Pinned at [height] flat, the line was cut top and bottom at the largest
+  /// sizes (#769). The text follows the reader as far as [pinnedTextScale]
+  /// and no further: the header is pinned, and what it takes the list under
+  /// it never gets back.
+  factory following(
+    BuildContext context, {
+    required Widget child,
+    required double height,
+    required TextStyle? text,
+    Color? backgroundColor,
+    BorderRadius borderRadius = .zero,
+    EdgeInsets padding = const .symmetric(horizontal: 8.0, vertical: 4),
+    double maxTextScale = pinnedTextScale,
+  }) {
+    final scaler = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: maxTextScale);
+    return .new(
+      height: height + math.max(0, lineExtent(text, scaler) - lineExtent(text, .noScaling)),
+      backgroundColor: backgroundColor,
+      borderRadius: borderRadius,
+      padding: padding,
+      maxTextScale: maxTextScale,
+      child: child,
+    );
+  }
+
+  /// As far as the text of a header that is [following] grows, unless it
+  /// says otherwise.
+  static const pinnedTextScale = 2.0;
+
+  /// The largest text size [child] is drawn at; null is the reader's own.
+  final double? maxTextScale;
 
   @override
   Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
@@ -111,7 +147,12 @@ class FixedHeightHeaderDelegate extends SliverPersistentHeaderDelegate {
       ),
       child: Padding(
         padding: padding,
-        child: SizedBox.expand(child: child),
+        child: SizedBox.expand(
+          child: switch (maxTextScale) {
+            final double most => MediaQuery.withClampedTextScaling(maxScaleFactor: most, child: child),
+            null => child,
+          },
+        ),
       ),
     );
   }
