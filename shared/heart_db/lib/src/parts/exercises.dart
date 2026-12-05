@@ -341,6 +341,17 @@ mixin _Exercises on _LocalDatabase
         .then((rows) => _foldRecords(exercise.category, rows));
   }
 
+  /// [getRecord] over the workouts started at [since] or later: the bests of
+  /// a year, read beside the all-time ones (#550). Null when the exercise has
+  /// not been performed since.
+  Future<Map?> getRecordSince(String userId, Exercise exercise, DateTime since) async {
+    final rows = await _db.rawQuery(
+      _counted(sql.recordSetsSince),
+      [userId, exercise.id, since.toUtc().toIso8601String()],
+    );
+    return _foldRecords(exercise.category, rows);
+  }
+
   @override
   Future<Map<ExerciseId, List<Map<String, dynamic>>>> getPreviousSets(
     String userId,

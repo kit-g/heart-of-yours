@@ -1,5 +1,6 @@
 package me.heart.wear
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -172,6 +173,27 @@ class PagesTest {
         compose.onNodeWithText("2.5 km · 12:00").assertIsDisplayed()
         list.performScrollToNode(hasText(NOTHING_YET))
         compose.onNodeWithText(NOTHING_YET).assertIsDisplayed()
+    }
+
+    /// Wrist down nothing scrolls, so what the page leads with has to be on it
+    /// whole: resting, with a name over two lines, the set's values were cut by
+    /// the foot of a small round screen, under the pager's dots (#502).
+    @Test
+    fun wristDownAtRestTheSetIsWholeOnTheScreen() {
+        compose.setContent {
+            HeartTheme {
+                CompositionLocalProvider(LocalDimmed provides true, LocalAmbientTick provides System.currentTimeMillis()) {
+                    PhoneStateScreen(resting(), reachable = true, send = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithText("Rest").assertIsDisplayed()
+        // a line as wide as the list, so its corners say nothing: its foot does,
+        // clear of the last tenth of the screen, where the circle closes
+        val height = compose.onRoot().fetchSemanticsNode().size.height
+        val values = compose.onNodeWithText("62.5 kg × 5").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue("$values runs into the foot of a screen $height tall", values.bottom <= height * 0.9f)
     }
 
     private fun assertClearOfTheEdge(bounds: Rect) {

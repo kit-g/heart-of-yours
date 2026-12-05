@@ -210,4 +210,7 @@ const _migrations = <int, List<String>>{
   36: [
     addExerciseLearned,
   ],
+  37: [
+    createSkipSnapshots,
+  ],
 };
