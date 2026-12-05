@@ -1,8 +1,10 @@
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show RenderSliverMainAxisGroup, SliverConstraints;
+import 'package:heart/core/env/sentry.dart';
 import 'package:heart/core/utils/headers.dart';
 import 'package:heart/core/utils/misc.dart';
 import 'package:heart/core/utils/scrolls.dart';
@@ -23,6 +25,7 @@ import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 
+part 'archived_dialog.dart';
 part 'badge.dart';
 part 'exercise_item.dart';
 part 'exercise_picker.dart';

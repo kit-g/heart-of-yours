@@ -1143,8 +1143,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     for (final sync in _editedInSync) {
       sync.add(exercise.id);
     }
-    _exercises[exercise.id] = exercise;
+    // the store first: an edit it refuses is not one the lists should show
     await _service.storeExercises([exercise.copyWith(isMine: true)], userId: owner);
+    if (userId == owner) _exercises[exercise.id] = exercise;
     // owed to an account: one the server could not be reached for, or one
     // whose backup is still going up, and has passed this row already
     if (owner != null && (sent || _remote.account)) {
