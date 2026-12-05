@@ -167,12 +167,10 @@ class _HistoryChartState extends State<HistoryChart> {
           lowest,
           highest,
           stepCandidates: widget.yStepCandidates,
-          precision: labelPrecision(
-            widget.yPrecision,
-            significantDigits: widget.ySignificantDigits,
-            largest: max(lowest.abs(), highest.abs()),
-          ),
+          precision: widget.yPrecision,
+          significantDigits: widget.ySignificantDigits,
         );
+        final dated = widget.getBottomLabel;
 
         return LayoutBuilder(
           builder: (_, constraints) {
@@ -270,7 +268,13 @@ class _HistoryChartState extends State<HistoryChart> {
                 ),
                 // on the labels: left to itself the grid picks its own spacing,
                 // and lines fall between the numbers beside them (#841)
-                gridData: FlGridData(horizontalInterval: yAxis.interval),
+                // The same across: a line to a labelled date, none between,
+                // where the grid's own spacing put them on dates nobody named.
+                gridData: FlGridData(
+                  horizontalInterval: yAxis.interval,
+                  verticalInterval: 1,
+                  checkToShowVerticalLine: (x) => dated == null || dated(x.round()).isNotEmpty,
+                ),
                 minY: yAxis.min,
                 maxY: yAxis.max,
                 titlesData: FlTitlesData(
