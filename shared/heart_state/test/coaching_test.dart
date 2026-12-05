@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -23,8 +25,16 @@ class _Server implements CoachingService {
   @override
   Future<List<Connection>> getConnections() async {
     reads++;
-    return List.of(connections);
+    // as the server held them when asked, however late the answer lands
+    final asked = List.of(connections);
+    await holdReads?.future;
+    return asked;
   }
+
+  /// Holds the answer to a connections read, and to a lift, until completed.
+  Completer<void>? holdReads;
+  Completer<void>? holdLifts;
+  var lifts = 0;
 
   @override
   Future<Connection> setConnectionShares(String connectionId, Set<String> shares) async {
@@ -155,11 +165,19 @@ class _Server implements CoachingService {
 
   @override
   Future<({List<BlockedPerson> items, String? cursor})> getBlocks({String? cursor}) async {
-    return (items: List.of(blocked), cursor: null);
+    final asked = List.of(blocked);
+    await holdBlocks?.future;
+    return (items: asked, cursor: null);
   }
 
+  Completer<void>? holdBlocks;
+
   @override
-  Future<void> liftBlock(String userId) async => blocked.removeWhere((each) => each.id == userId);
+  Future<void> liftBlock(String userId) async {
+    lifts++;
+    await holdLifts?.future;
+    blocked.removeWhere((each) => each.id == userId);
+  }
 }
 
 Connection _connection(
@@ -438,6 +456,69 @@ void main() {
     await coaching.lift(coaching.blocks.single);
 
     expect(coaching.all.single.status, ConnectionStatus.severed);
+  });
+
+  test('someone blocked is in the list at once, with no read of it (#818)', () async {
+    server.connections.add(_connection('alex', .coach));
+    await coaching.load();
+
+    await coaching.block(coaching.clients.single);
+
+    expect(coaching.blocks.single.id, 'alex');
+    // and a read that says the same lists them once
+    server.blocked.add(BlockedPerson.fromJson({'id': 'alex', 'name': 'Alex', 'since': '2026-11-07T21:05:35Z'}));
+    await coaching.loadBlocks();
+    expect(coaching.blocks.single.name, 'Alex');
+  });
+
+  test('an unblock asked for twice is lifted once (#818)', () async {
+    server.connections.add(_connection('alex', .coach));
+    await coaching.load();
+    await coaching.block(coaching.clients.single);
+    server.holdLifts = Completer();
+
+    final first = coaching.unblock(coaching.all.single);
+    expect(coaching.lifting('alex'), isTrue);
+    final second = coaching.unblock(coaching.all.single);
+    server.holdLifts!.complete();
+    await (first, second).wait;
+
+    expect(server.lifts, 1);
+    expect(coaching.lifting('alex'), isFalse);
+    expect(coaching.blocks, isEmpty);
+  });
+
+  test('a read that began before a lift does not bring the block back (#818)', () async {
+    server.connections.add(_connection('alex', .coach));
+    await coaching.load();
+    await coaching.block(coaching.clients.single);
+    server.holdReads = Completer();
+
+    final read = coaching.load();
+    await coaching.unblock(coaching.all.single);
+    server.holdReads!.complete();
+    await read;
+
+    expect(coaching.all.single.status, ConnectionStatus.severed);
+  });
+
+  test('a read of the blocks that began before one was made, or lifted, follows what came after (#818)', () async {
+    server.connections
+      ..add(_connection('alex', .coach))
+      ..add(_connection('sam', .coach));
+    server.blocked.add(BlockedPerson.fromJson({'id': 'sam', 'name': 'Sam', 'since': '2026-11-07T21:05:35Z'}));
+    await coaching.load();
+    await coaching.loadBlocks();
+    final held = Completer<void>();
+    server.holdBlocks = held;
+
+    final read = coaching.loadBlocks();
+    await coaching.block(coaching.clients.firstWhere((each) => each.targetId == 'alex'));
+    await coaching.lift(coaching.blocks.firstWhere((each) => each.id == 'sam'));
+    held.complete();
+    await read;
+
+    expect(coaching.blocks.map((each) => each.id), ['alex']);
   });
 
   test('hiding and unhiding a workout', () async {
