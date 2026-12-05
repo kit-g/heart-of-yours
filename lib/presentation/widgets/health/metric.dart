@@ -121,7 +121,12 @@ extension HealthMetricDisplay on HealthMetric {
   double get yPrecision {
     return switch (this) {
       .sleepAsleep || .sleepDeep || .sleepRem || .steps => 1,
-      _ => .1,
+      .restingHeartRate ||
+      .heartRate ||
+      .heartRateVariability ||
+      .activeEnergy ||
+      .bodyMass ||
+      .bodyFatPercentage => .1,
     };
   }
 
@@ -130,14 +135,23 @@ extension HealthMetricDisplay on HealthMetric {
   int? get ySignificantDigits {
     return switch (this) {
       .steps => 3,
-      _ => null,
+      .restingHeartRate ||
+      .heartRate ||
+      .heartRateVariability ||
+      .activeEnergy ||
+      .bodyMass ||
+      .bodyFatPercentage ||
+      .sleepAsleep ||
+      .sleepDeep ||
+      .sleepRem => null,
     };
   }
 
   String _axisLabel(double y, Preferences settings, L l) {
     return switch (this) {
       .sleepAsleep || .sleepDeep || .sleepRem => _hoursAndMinutes(y, l),
-      .steps => NumberFormat.compact().format(y.round()),
+      // the app's language, not the device's: 12.3K, 12,3 тыс.
+      .steps => NumberFormat.compact(locale: l.localeName).format(y.round()),
       // Body mass arrives here already converted by [plot], so this must not
       // convert again — `axisNumber` is the same one-decimal convention
       // `Preferences.weight` applies.

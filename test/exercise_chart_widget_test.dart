@@ -5,6 +5,8 @@
 import 'dart:async';
 import 'dart:math';
 
+// ignore: implementation_imports
+import 'package:fl_chart/src/chart/base/axis_chart/axis_chart_helper.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/presentation/widgets/chart_dimension.dart';
 import 'package:heart/presentation/widgets/exercise_chart.dart';
@@ -220,8 +222,17 @@ void main() {
             _ => pow(10, random.nextDouble() * 6 - 2).toDouble(),
           };
           final axis = niceYAxis(lo, lo + range, stepCandidates: type.yStepCandidates, precision: type.yPrecision);
+          // the chart library's own walk: whole steps from zero, bounds left out
           final labels = [
-            for (var y = axis.min + axis.interval; y < axis.max - 1e-9; y += axis.interval) (label(y) as Text).data,
+            for (final y in AxisChartHelper().iterateThroughAxis(
+              min: axis.min,
+              minIncluded: false,
+              max: axis.max,
+              maxIncluded: false,
+              baseLine: 0,
+              interval: axis.interval,
+            ))
+              (label(y) as Text).data,
           ];
           expect(labels.toSet(), hasLength(labels.length), reason: '($lo, ${lo + range}) $axis reads $labels');
         }

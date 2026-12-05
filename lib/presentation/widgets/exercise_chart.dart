@@ -143,13 +143,14 @@ class _ExerciseChartState extends State<ExerciseChart> {
     final firstValue = widget.converter(reversed.first.$1);
     final lastValue = widget.converter(reversed.last.$1);
     // what the axis draws flat is said flat: a difference its labels cannot show
-    final shown = labelPrecision(
-      widget.yPrecision,
+    final flat = sameOnLabels(
+      firstValue,
+      lastValue,
+      precision: widget.yPrecision,
       significantDigits: widget.ySignificantDigits,
-      largest: max(firstValue.abs(), lastValue.abs()),
     );
     final trend = switch (lastValue - firstValue) {
-      final change when change.abs() < shown => l.exerciseChartTrendFlat,
+      _ when flat => l.exerciseChartTrendFlat,
       > 0 => l.exerciseChartTrendUp,
       < 0 => l.exerciseChartTrendDown,
       _ => l.exerciseChartTrendFlat,

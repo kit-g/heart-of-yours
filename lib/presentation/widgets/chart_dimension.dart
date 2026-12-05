@@ -305,6 +305,16 @@ extension TrainingDimension on TrainingMetric {
   /// told the figures and not one fixed step (#841).
   int get ySignificantDigits => 3;
 
+  /// The smallest difference that means anything on the axis, whatever the
+  /// figures could show: a set is whole, so twelve sets to thirteen never
+  /// gets a gridline at 12.2. Weight and minutes are left to the figures.
+  double get yPrecision {
+    return switch (this) {
+      .sets => 1,
+      .volume || .duration => 0,
+    };
+  }
+
   /// Minutes snap to the marks a clock has; counts and weights take the
   /// chart's own nice numbers.
   List<double>? get yStepCandidates {
