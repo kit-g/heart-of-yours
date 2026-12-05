@@ -305,12 +305,9 @@ class _ApiTokensPageState extends State<ApiTokensPage> with HasHaptic<ApiTokensP
         revokeApiTokenTitle(token.name),
         textAlign: .center,
       ),
-      content: Padding(
-        padding: const .all(8.0),
-        child: Text(
-          revokeApiTokenBody,
-          textAlign: .center,
-        ),
+      content: Text(
+        revokeApiTokenBody,
+        textAlign: .center,
       ),
       icon: Icon(Icons.link_off_rounded, color: colorScheme.error),
       actions: [

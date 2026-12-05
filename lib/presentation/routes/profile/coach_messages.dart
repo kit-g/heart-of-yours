@@ -16,7 +16,7 @@ class _CoachMessages extends StatelessWidget {
       (messages) => messages.unreadIn(coaches.map((each) => each.connectionId)),
     );
     final tooltip = switch (coaches) {
-      [final coach] => l.messagesWith(coachName(context, coach)),
+      [final coach] => messageCoach(context, coach),
       _ => l.coachingMessages,
     };
     return IconButton(
@@ -35,10 +35,38 @@ class _CoachMessages extends StatelessWidget {
         context: context,
         position: menuUnder(context),
         items: [
-          for (final coach in coaches) PopupMenuItem(value: coach.connectionId, child: Text(coachName(context, coach))),
+          for (final coach in coaches)
+            PopupMenuItem(
+              value: coach.connectionId,
+              // which of them wrote: the button's count is all of theirs
+              child: _CoachRow(coach: coach),
+            ),
         ],
       ),
     };
     if (picked != null) router.openThread(picked);
+  }
+}
+
+/// A coach in the menu, with how many of their messages wait unread: read
+/// here, so one that arrives while the menu is open is counted in it.
+class _CoachRow extends StatelessWidget {
+  final Connection coach;
+
+  const new({required this.coach});
+
+  @override
+  Widget build(BuildContext context) {
+    final unread = context.select<Messages, int>((messages) => messages.unreadIn([coach.connectionId]));
+    return Row(
+      children: [
+        Expanded(child: Text(coachLabel(context, coach))),
+        if (unread > 0)
+          Padding(
+            padding: const .only(left: 12),
+            child: UnreadBadge(count: unread),
+          ),
+      ],
+    );
   }
 }

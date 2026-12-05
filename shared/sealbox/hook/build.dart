@@ -120,8 +120,19 @@ Map<String, String> _androidLinker(CodeConfig code, String triple) {
     final other => other,
   };
   final linker = compiler.resolve('$clangTriple${code.android.targetNdkApi}-clang').toFilePath();
-  return {'CARGO_TARGET_${triple.toUpperCase().replaceAll('-', '_')}_LINKER': linker};
+  final target = 'CARGO_TARGET_${triple.toUpperCase().replaceAll('-', '_')}';
+  return {
+    '${target}_LINKER': linker,
+    // Play refuses an app whose 64-bit libraries are not laid out for 16 KB
+    // pages. Said here and not left to the NDK: one before r28 lays them out
+    // for 4 KB, and which NDK a build machine hands the hook is not ours to
+    // pick (1.18.0 shipped a 4 KB library from CI, with r28 named in Gradle).
+    '${target}_RUSTFLAGS': '-C link-arg=-Wl,-z,max-page-size=$_pageSize',
+  };
 }
+
+/// The page size Android libraries are laid out for, in bytes.
+const _pageSize = 16384;
 
 String _rustTriple(CodeConfig code) => switch ((code.targetOS, code.targetArchitecture)) {
   (OS.iOS, Architecture.arm64) => switch (code.iOS.targetSdk) {

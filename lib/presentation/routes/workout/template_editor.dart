@@ -81,8 +81,9 @@ class _TemplateEditorState extends State<TemplateEditor> {
                   duration: const Duration(milliseconds: 200),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8.0),
+                    // the page's one way on, in the accent: a muted fill read as
+                    // switched off
                     child: PrimaryButton.shrunk(
-                      backgroundColor: colorScheme.secondaryContainer,
                       onPressed: switch (enabled) {
                         true => () {
                           Navigator.of(context).pop();

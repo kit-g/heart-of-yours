@@ -1,8 +1,10 @@
 import 'dart:async';
-import 'dart:ui' show Display, Size;
+import 'dart:ui' show Display, FlutterView, Size;
 
+import 'package:flutter/foundation.dart' show TargetPlatform, defaultTargetPlatform;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
+import 'package:heart_models/heart_models.dart' show DeviceKind;
 import 'package:heart_state/heart_state.dart' show FormFactor;
 
 /// Whether this device is a phone, and what that allows: phones stay portrait,
@@ -74,7 +76,7 @@ class FormFactorWatch with WidgetsBindingObserver {
     };
     if (measured != null && measured == _measured && _applied != null) return;
     _measured = measured;
-    final phone = _isPhone(display);
+    final phone = isPhone(display);
     if (phone == null) {
       if (_deferred) return;
       _deferred = true;
@@ -119,11 +121,37 @@ class FormFactorWatch with WidgetsBindingObserver {
   /// was a number believed too early, so it defers rather than guesses. That
   /// happens before the first frame; mid-session the lock stays as it was
   /// until the display has a size again.
-  static bool? _isPhone(Display? display) {
+  static bool? isPhone(Display? display) {
     return switch (display) {
       null => false,
       final display when display.size.isEmpty => null,
       final display => display.size.shortestSide / display.devicePixelRatio < 600,
     };
+  }
+
+  /// What kind of device this is, for the list of the account's devices
+  /// (#785), named for the [platform]. The server keeps the first answer for
+  /// good, so this one must not change with how the device is held: a phone
+  /// that folds is a phone open too, where [isPhone] calls it a tablet. Its
+  /// open display says so itself, by the fold or hinge across it. Null with
+  /// no view or a display with no size yet, and where the app is neither.
+  static DeviceKind? kind(FlutterView? view, TargetPlatform platform) {
+    if (view == null) return null;
+    final folds = view.displayFeatures.any((feature) => feature.type == .fold || feature.type == .hinge);
+    return switch ((isPhone(view.display), platform)) {
+      (null, _) => null,
+      (true, .iOS) => .iphone,
+      (false, .iOS) when folds => .iphone,
+      (false, .iOS) => .ipad,
+      (true, .android) => .androidPhone,
+      (false, .android) when folds => .androidPhone,
+      (false, .android) => .androidTablet,
+      (_, .fuchsia || .linux || .macOS || .windows) => null,
+    };
+  }
+
+  /// [kind] of the device the app runs on, as it stands now.
+  static DeviceKind? thisDevice() {
+    return kind(WidgetsBinding.instance.platformDispatcher.implicitView, defaultTargetPlatform);
   }
 }

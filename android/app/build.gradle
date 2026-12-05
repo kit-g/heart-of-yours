@@ -3,9 +3,9 @@ plugins {
     // START: FlutterFire Configuration
     id 'com.google.gms.google-services'
     // END: FlutterFire Configuration
-    id "kotlin-android"
+    // Kotlin is AGP's own (android.builtInKotlin, #596): no kotlin-android here
     id "com.google.devtools.ksp"
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
+    // The Flutter Gradle Plugin must be applied after the Android Gradle plugin.
     id "dev.flutter.flutter-gradle-plugin"
 }
 
@@ -24,10 +24,6 @@ android {
         coreLibraryDesugaringEnabled true
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
-    }
-
-    kotlinOptions {
-        jvmTarget = '17'
     }
 
     buildFeatures {
@@ -121,9 +117,10 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0'
     // a Wear OS watch's readings into Health Connect (#461). This must be the
     // health plugin's own version: Gradle picks the highest one, and the
-    // plugin's compiled calls break on a newer alpha (1.2.0-alpha06 dropped an
-    // ExerciseSessionRecord constructor, and finishing a workout crashed)
-    implementation 'androidx.health.connect:connect-client:1.2.0-alpha02'
+    // plugin's compiled calls break when the two differ (alpha06 dropped an
+    // ExerciseSessionRecord constructor that health 13 called, and finishing a
+    // workout crashed). health 14 compiles against alpha06.
+    implementation 'androidx.health.connect:connect-client:1.2.0-alpha06'
 
     testImplementation 'junit:junit:4.13.2'
     // org.json on the JVM, for the plans' tests; on the device it is the platform's
@@ -146,6 +143,7 @@ ksp {
 // carry. A module name of our own.
 kotlin {
     compilerOptions {
+        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
         moduleName = "heart"
     }
 }

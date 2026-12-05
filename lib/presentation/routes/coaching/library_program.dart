@@ -151,8 +151,28 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
               }
             },
             itemBuilder: (_) => <PopupMenuEntry<_ProgramAction>>[
-              PopupMenuItem(value: .edit, child: Text(l.editProgram)),
-              PopupMenuItem(key: AppKeys.coachingDeleteProgram, value: .delete, child: Text(l.programDelete)),
+              // an icon before each, as a workout's own menu has
+              PopupMenuItem(
+                value: .edit,
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    const Icon(Icons.edit_rounded),
+                    Flexible(child: Text(l.editProgram)),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                key: AppKeys.coachingDeleteProgram,
+                value: .delete,
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    const Icon(Icons.delete_rounded),
+                    Flexible(child: Text(l.programDelete)),
+                  ],
+                ),
+              ),
             ],
           ),
           const SizedBox(width: 8),
@@ -172,16 +192,19 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
                   children: [
                     // the page's way on, as Add exercises is a workout's
                     Padding(
-                      padding: const .fromLTRB(8, 8, 8, 24),
-                      child: PrimaryButton.wide(
-                        key: AppKeys.coachingAddSession,
-                        // the house 32pt look, and a full tap target
-                        hitHeight: kMinInteractiveDimension,
-                        onPressed: () {
+                      padding: const .fromLTRB(16, 8, 16, 24),
+                      child: _AddSession(
+                        blankKey: AppKeys.coachingAddSession,
+                        blank: () {
                           library.editSession(program);
                           widget.onEditSession(isNew: true);
                         },
-                        child: Center(child: Text(l.programAddSession)),
+                        from: (template) {
+                          // as the program is now: a save may have landed
+                          // while the template was being picked
+                          library.startSessionFrom(library.lookup(program.id) ?? program, template);
+                          widget.onEditSession(isNew: true);
+                        },
                       ),
                     ),
                     ValueListenableBuilder(

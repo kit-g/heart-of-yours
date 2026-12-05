@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/env/calendar.dart';
 import 'package:heart/core/utils/program_calendar.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
+import 'package:heart/presentation/widgets/exercises/exercises.dart' show GoEasyRow;
 import 'package:heart/presentation/routes/workout/workout.dart' show ProgramPage;
 import 'package:heart/presentation/widgets/feature_offer.dart';
 import 'package:heart/presentation/widgets/keys.dart';
@@ -181,16 +182,14 @@ void main() {
 
       final band = find.byKey(AppKeys.programBand('p1'));
       expect(band, findsOneWidget);
-      // the week, and when the program would end at this pace (#F33)
-      // the week, and on a line of its own when the program would end at
-      // this pace (#F33, #F42): never cut short
-      final status = find.byKey(AppKeys.programBandStatus('p1'));
+      // the week, and under the name when the program would end at this
+      // pace (#F33, #F42): never cut short
       // of so many weeks is the bar's to say, and the count the rings'
       expect(find.text('Week 1 of 8'), findsNothing);
       final weeks = tester.widget<ProgramWeeksBar>(find.byKey(AppKeys.programBandWeeks('p1')));
       expect((weeks.week, weeks.weeks, weeks.done), (1, 8, 0));
       expect(find.bySemanticsLabel(RegExp('Week 1 of 8')), findsWidgets);
-      expect(find.descendant(of: status, matching: find.textContaining(RegExp(r'^ends '))), findsOneWidget);
+      expect(find.descendant(of: band, matching: find.textContaining(RegExp(r'^ends '))), findsOneWidget);
       final count = tester.widget<WeekCount>(find.descendant(of: band, matching: find.byType(WeekCount)));
       expect((count.done, count.target), (0, 3));
       expect(find.bySemanticsLabel(RegExp('0 of 3 this week')), findsWidgets);
@@ -246,6 +245,34 @@ void main() {
       );
       when(api.startProgram('c1')).thenAnswer((_) async {});
     }
+
+    testWidgets("says whose it is by the student's own name for that coach, over the one it came with (#753)", (
+      tester,
+    ) async {
+      withSent();
+      when(api.getConnections()).thenAnswer(
+        (_) async => [
+          Connection(
+            targetId: 'coach-muffin',
+            role: .student,
+            domain: .fitness,
+            status: .active,
+            createdAt: DateTime.utc(2026, 11, 1),
+            connectionId: 'c-muffin',
+            name: 'Coach M',
+            namedByYou: true,
+            nameSetByYou: true,
+          ),
+        ],
+      );
+      await openWorkoutTab(tester);
+
+      final card = find.byKey(AppKeys.programWaiting('c1'));
+      expect(
+        find.descendant(of: card, matching: find.text('From Coach M · Waiting for you to start it')),
+        findsOneWidget,
+      );
+    });
 
     testWidgets('waits beside what the user follows, saying whose it is, and plans nothing yet', (tester) async {
       withSent();
@@ -686,7 +713,7 @@ void main() {
       await openWorkoutTab(tester);
 
       final end = find.descendant(
-        of: find.byKey(AppKeys.programBandStatus('p1')),
+        of: find.byKey(AppKeys.programBand('p1')),
         matching: find.textContaining(RegExp(r'^ends ')),
       );
       final text = tester.widget<Text>(end);
@@ -703,7 +730,7 @@ void main() {
       final card = tester.getRect(band);
 
       final week = tester.getRect(find.byKey(AppKeys.programBandWeeks('p1')));
-      expect(start.right, closeTo(card.right - 12, 1));
+      expect(start.right, closeTo(card.right - 16, 1));
       expect(start.right, closeTo(week.right, 1));
     });
 
@@ -1531,7 +1558,12 @@ void main() {
 
       final arms = tester.getRect(find.byKey(AppKeys.programSessionCandidate('t3')));
       final legs = tester.getRect(find.byKey(AppKeys.programSessionCandidate('t4')));
-      expect(arms.top, lessThan(legs.top), reason: "the program's folder first");
+      // cards in a grid: first is over, or before on the same row
+      expect(
+        arms.top < legs.top || (arms.top == legs.top && arms.left < legs.left),
+        isTrue,
+        reason: "the program's folder first",
+      );
       expect(
         find.byKey(AppKeys.programSessionCandidate('t1')),
         findsNothing,
@@ -1590,6 +1622,72 @@ void main() {
       await tester.tap(find.descendant(of: find.byKey(AppKeys.programBand('p1')), matching: find.text('Split')));
       await tester.pumpTimes();
     }
+
+    testWidgets('refused by the OS, the way on is Settings: nothing here can be saved', (tester) async {
+      await openPage(tester, calendar: _NoCalendar(denied: true));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      expect(find.textContaining("Heart can't see your calendars"), findsOneWidget);
+      expect(find.byKey(AppKeys.programCalendarOpenSettings), findsOneWidget);
+      expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
+      expect(find.text('Cancel'), findsOneWidget);
+    });
+
+    testWidgets('with no calendar on the device, the dialog only closes', (tester) async {
+      await openPage(tester, calendar: _NoCalendar(denied: false));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
+      expect(find.byKey(AppKeys.programCalendarOpenSettings), findsNothing);
+      await tester.tap(find.text('Close'));
+      await tester.pumpTimes();
+      expect(find.textContaining('Every event is called'), findsNothing);
+    });
+
+    testWidgets('Open Settings closes the dialog on its way out', (tester) async {
+      final opened = <String>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        const MethodChannel('com.spencerccf.app_settings/methods'),
+        (call) async {
+          opened.add(call.method);
+          return null;
+        },
+      );
+      await openPage(tester, calendar: _NoCalendar(denied: true));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.programCalendarOpenSettings);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.programCalendarOpenSettings), findsNothing);
+      expect(opened, hasLength(1));
+    });
+
+    testWidgets('calendars that are all read-only are none to add to', (tester) async {
+      await openPage(tester, calendar: _NoCalendar(denied: false, readOnly: true));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      expect(find.text("There's no calendar on this device Heart can add to."), findsOneWidget);
+      expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
+      expect(find.text('Close'), findsOneWidget);
+    });
+
+    testWidgets('a listing that failed says so, and is not taken for a phone with no calendar', (tester) async {
+      await openPage(tester, calendar: _NoCalendar(denied: false, failing: true));
+      await scrollTo(tester, find.byKey(AppKeys.programCalendarRow));
+      await tester.tapByKey(AppKeys.programCalendarRow);
+      await tester.pumpTimes();
+
+      expect(find.textContaining("Heart couldn't read your calendars"), findsOneWidget);
+      expect(find.byKey(AppKeys.programCalendarSave), findsNothing);
+    });
 
     testWidgets('a row on the page; a calendar and days put the sessions in it, titled one plain word', (
       tester,
@@ -1661,7 +1759,7 @@ void main() {
 
       final remove = tester.getRect(find.byKey(AppKeys.programCalendarRemove));
       final save = tester.getRect(find.byKey(AppKeys.programCalendarSave));
-      final cancel = tester.getRect(find.widgetWithText(TextButton, 'Cancel'));
+      final cancel = tester.getRect(find.text('Cancel'));
       expect(save.center.dy, closeTo(cancel.center.dy, 1), reason: 'Cancel and Save on one line');
       expect(remove.bottom, lessThanOrEqualTo(cancel.top), reason: 'Remove above them');
       expect(find.text('Remove from calendar'), findsOneWidget);
@@ -1782,6 +1880,28 @@ void main() {
       await tester.pumpTimes();
     }
 
+    testWidgets("the page's rows share one ink and one column of chevrons", (tester) async {
+      await openPage(tester);
+      await scrollTo(tester, find.byKey(AppKeys.programConstraint));
+      expect(find.byKey(AppKeys.programCalendarRow), findsOneWidget);
+
+      // every row of the page proper: a card's tile is the card's
+      final rows = tester.widgetList<ListTile>(
+        find.descendant(of: find.byType(ProgramPage), matching: find.byType(ListTile)).hitTestable(),
+      );
+      expect(rows.length, greaterThan(2));
+      expect(rows.map((each) => each.contentPadding).toSet(), {GoEasyRow.padding});
+      expect(rows.map((each) => each.shape).toSet(), {GoEasyRow.shape});
+
+      final chevrons = find
+          .descendant(of: find.byType(ProgramPage), matching: find.byIcon(Icons.chevron_right_rounded))
+          .evaluate()
+          .map((each) => each.renderObject! as RenderBox)
+          .toList();
+      expect(chevrons.length, greaterThan(1));
+      expect({for (final box in chevrons) box.localToGlobal(box.size.topRight(Offset.zero)).dx}, hasLength(1));
+    });
+
     testWidgets('the page names it, and a choice is the program\'s, synced with it', (tester) async {
       await openPage(tester);
       await scrollTo(tester, find.byKey(AppKeys.programConstraint));
@@ -1831,6 +1951,25 @@ void main() {
       expect(find.byKey(AppKeys.programConstraint), findsNothing);
     });
   });
+}
+
+/// A device that said no to the calendar, or one with none.
+class _NoCalendar extends _Calendar {
+  final bool denied;
+  final bool readOnly;
+  final bool failing;
+
+  new({required this.denied, this.readOnly = false, this.failing = false});
+
+  @override
+  Future<List<CalendarChoice>> calendars() async {
+    if (denied) throw const CalendarDenied();
+    if (failing) throw StateError('no provider');
+    if (!readOnly) return const [];
+    return [
+      (id: 'c2', title: 'US Holidays', account: 'Subscribed', color: const Color(0xFF33CC66), writable: false),
+    ];
+  }
 }
 
 /// The device's calendars, as far as a test needs them: one to pick, and the

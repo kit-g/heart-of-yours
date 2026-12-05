@@ -391,8 +391,9 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     _status = .loading;
     notifyListeners();
     try {
-      final threads = await _service.getThreads();
+      final read = await _service.getThreads();
       if (userId != _userId) return;
+      final threads = [for (final each in read) _stillWritten(each)];
       await _local.storeThreads(userId, threads);
       _setThreads(threads);
       await _forgetCleared(userId, threads);
@@ -403,6 +404,18 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       onError?.call(error, stacktrace: stacktrace);
     }
     notifyListeners();
+  }
+
+  /// [read] with the time of a message written here that the server has not
+  /// taken yet: one waiting to be sent after a deletion still counts as the
+  /// conversation's last, until the server has a time of its own.
+  Thread _stillWritten(Thread read) {
+    if (read.lastAt != null) return read;
+    return switch ((lookup(read.id)?.lastAt, read.clearedAt)) {
+      (final DateTime written, null) => _copy(read, lastAt: written),
+      (final DateTime written, final DateTime cleared) when written.isAfter(cleared) => _copy(read, lastAt: written),
+      _ => read,
+    };
   }
 
   /// The inbox as this device holds it, when nothing was read yet.
@@ -459,10 +472,11 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
 
   /// Deletes [threadId]'s messages for both people: on the server, which
   /// tells the other person, and here at once, whatever the inbox read after
-  /// it says. Throws what the server threw.
+  /// it says. Throws what the server threw. Done once the deletion is: the
+  /// inbox is read after it, and nobody waits for that.
   Future<void> clear(String threadId) async {
     await _clear(threadId);
-    await load();
+    unawaited(load());
   }
 
   /// Deletes every conversation in [holding], all at once, then reads the
@@ -493,17 +507,23 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     await _service.clearThread(threadId);
     analytics?.conversationDeleted(role: _roleOf(threadId));
     if (userId != _userId) return;
-    if (lookup(threadId) case final Thread thread) {
-      // the server drops the time of the last message with them: so does this
-      // device, rather than weighing its clock against the server's
-      final cleared = _copy(thread, unread: 0, clearedAt: _now().toUtc(), clearedBy: userId, emptied: true);
-      await _local.storeThread(userId, cleared);
-      _setThreads([for (final each in _threads) each.id == threadId ? cleared : each]);
-      notifyListeners();
+    // deleted, whatever happens to this device's copy after: a failure here
+    // is not the deletion's
+    try {
+      if (lookup(threadId) case final Thread thread) {
+        // the server drops the time of the last message with them: so does
+        // this device, rather than weighing its clock against the server's
+        final cleared = _copy(thread, unread: 0, clearedAt: _now().toUtc(), clearedBy: userId, emptied: true);
+        _setThreads([for (final each in _threads) each.id == threadId ? cleared : each]);
+        notifyListeners();
+        await _local.storeThread(userId, cleared);
+      }
+      // everything the server held went: by its clock, which this one may
+      // not match, so not by time
+      await _forgetBefore(userId, threadId, null);
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
     }
-    // everything the server held went: by its clock, which this one may not
-    // match, so not by time
-    await _forgetBefore(userId, threadId, null);
   }
 
   /// A copy of [thread] with what is given; [emptied] for one that no longer
@@ -602,7 +622,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
   /// Reads [threadId] again, as [open] does, for a screen already showing it.
   Future<void> refresh(String threadId) async {
     await _show(threadId);
-    await pull(threadId);
+    await pull(threadId, asked: true);
     await flush(threadId);
     await markRead(threadId);
   }
@@ -610,9 +630,14 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
   /// Reads what arrived in [threadId] since the newest this device holds, or
   /// the newest page when it holds none. One read at a time per thread; a
   /// call during one gets another after it.
-  Future<void> pull(String threadId) => _pulls(threadId, () => _pull(threadId));
+  ///
+  /// [asked] is a read the user asked for, by pulling or with Retry: it reads
+  /// the key queue for what is locked however lately that was done.
+  Future<void> pull(String threadId, {bool asked = false}) {
+    return _pulls(threadId, () => _pull(threadId, asked: asked));
+  }
 
-  Future<void> _pull(String threadId) async {
+  Future<void> _pull(String threadId, {bool asked = false}) async {
     final userId = _userId;
     if (userId == null) return;
     // nothing can be asked: what is locked stays so
@@ -626,20 +651,26 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       final arrived = <StoredItem>[];
       switch (newest?.item.cursor) {
         case final String cursor:
-          var since = cursor;
-          var next = newest!.position! + 1;
-          while (true) {
-            final page = await _readSince(threadId, since);
-            for (final item in page.items) {
-              arrived.add((item: item, position: known[item.id]?.position ?? next++, pending: false));
-            }
-            if (page.cursor case final String more when page.items.isNotEmpty) {
-              since = more;
-            } else {
-              break;
+          // opened again since the app started: whether more wait before what
+          // is held is not known yet, and the newest page says that and what
+          // arrived, in one read
+          final read = !_older.containsKey(threadId) && await _reopen(threadId, placed, known, arrived);
+          if (!read) {
+            var since = cursor;
+            var next = newest!.position! + 1;
+            while (true) {
+              final page = await _readSince(threadId, since);
+              for (final item in page.items) {
+                arrived.add((item: item, position: known[item.id]?.position ?? next++, pending: false));
+              }
+              if (page.cursor case final String more when page.items.isNotEmpty) {
+                since = more;
+              } else {
+                break;
+              }
             }
           }
-          // opened again since the app started: one item asks whether more wait
+          // one item asks whether more wait, where the newest page couldn't say
           if (!_older.containsKey(threadId)) {
             _older[threadId] = switch (placed.map((each) => each.item.cursor).nonNulls.firstOrNull) {
               final String oldest => (await _service.getThreadItems(
@@ -676,11 +707,23 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
             ),
       ];
       if (locked.isNotEmpty) {
-        await _cipher.receive();
-        if (userId != _userId) return;
-        // what it opened is shown before the rest counts as locked
-        await _show(threadId);
-        if (userId != _userId) return;
+        // once in a while for the same locked messages, not with every read
+        // of their thread: a key that comes says so with a push, and this
+        // is for the push that didn't. One locked since is read for at once
+        final ids = {for (final each in locked) each.id};
+        final lately = switch (_queueRead[threadId]) {
+          (:final at, ids: final read) => _within(at, _queueAgain) && read.containsAll(ids),
+          null => false,
+        };
+        if (asked || !lately) {
+          await _cipher.receive();
+          if (userId != _userId) return;
+          // counted only once it answered: one that failed is read again
+          _queueRead[threadId] = (at: _now(), ids: ids);
+          // what it opened is shown before the rest counts as locked
+          await _show(threadId);
+          if (userId != _userId) return;
+        }
         _lookedFor(threadId);
         // nothing here waits on it: the answer comes as a key, whenever it does
         if (lookup(threadId) case final Thread thread) {
@@ -693,6 +736,35 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       _lookedFor(threadId);
       onError?.call(error, stacktrace: stacktrace);
     }
+  }
+
+  /// Reads the newest page of [threadId] for a device that holds [placed] of
+  /// it, in order, and hasn't asked this run whether older messages wait:
+  /// one read for both (#778).
+  ///
+  /// Answers whether the page reaches back to the newest held: what came
+  /// after it then goes into [arrived]. Not when more than a page arrived
+  /// since, which is read from the newest held on, as ever. [_older] is set
+  /// when the page holds the oldest held too, and so says what waits before
+  /// it; a device that holds further back than a page still has to ask.
+  Future<bool> _reopen(
+    String threadId,
+    List<StoredItem> placed,
+    Map<String, StoredItem> known,
+    List<StoredItem> arrived,
+  ) async {
+    final page = await _service.getThreadItems(threadId, limit: _page);
+    // newest first, as read
+    final ids = [for (final item in page.items) item.id];
+    final (newest, oldest) = (ids.indexOf(placed.last.item.id), ids.indexOf(placed.first.item.id));
+    if (oldest >= 0) _older[threadId] = oldest < ids.length - 1 || page.cursor != null;
+    if (newest < 0) return false;
+    final after = placed.last.position! + 1;
+    arrived.addAll([
+      for (final (index, item) in page.items.take(newest).toList().reversed.indexed)
+        (item: item, position: known[item.id]?.position ?? after + index, pending: false),
+    ]);
+    return true;
   }
 
   /// A page after [since], or, when the server no longer knows that cursor,
@@ -996,6 +1068,20 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// When the queue was last read for a thread with something locked, and
+  /// for which messages.
+  final _queueRead = <String, ({DateTime at, Set<String> ids})>{};
+
+  /// Whether [at] is less than [span] ago. A time ahead of the clock, which
+  /// a clock set back leaves behind, is not.
+  bool _within(DateTime at, Duration span) {
+    final since = _now().difference(at);
+    return !since.isNegative && since < span;
+  }
+
+  /// How long before a thread still locked reads the queue again.
+  static const _queueAgain = Duration(minutes: 1);
+
   /// Every message locked in [threadId] now is one whose key was looked for.
   void _lookedFor(String threadId) {
     if (!_views.containsKey(threadId)) return;
@@ -1035,6 +1121,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
   }
 
   void _forget() {
+    _queueRead.clear();
     for (final timer in _retries.values) {
       timer.cancel();
     }

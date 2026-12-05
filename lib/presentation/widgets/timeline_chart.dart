@@ -52,6 +52,9 @@ class TimelineChart extends StatefulWidget {
   final Color? color;
   final double leftAxisSize;
   final List<double>? yStepCandidates;
+
+  /// The smallest difference the y-axis labels show; see [HistoryChart].
+  final double yPrecision;
   final Widget Function(double y)? getLeftLabel;
   final String Function(double y)? getTooltip;
 
@@ -84,6 +87,7 @@ class TimelineChart extends StatefulWidget {
     this.color,
     this.leftAxisSize = historyChartLeftAxisSize,
     this.yStepCandidates,
+    this.yPrecision = 0,
     this.getLeftLabel,
     this.getTooltip,
     this.initialRange,
@@ -224,6 +228,7 @@ class _TimelineChartState extends State<TimelineChart> {
                       indicatorStrokeColor: colorScheme.surface,
                       bottomAxisLabelStyle: textTheme.bodySmall,
                       yStepCandidates: widget.yStepCandidates,
+                      yPrecision: widget.yPrecision,
                       leftAxisSize: widget.leftAxisSize,
                       thresholds: widget.thresholds,
                       topLabel: switch (widget.topLabel) {
@@ -405,7 +410,9 @@ class _TimelineChartState extends State<TimelineChart> {
 
     final first = points.first.value;
     final last = points.last.value;
-    final trend = switch (last.compareTo(first)) {
+    // what the axis draws flat is said flat: a difference its labels cannot show
+    final trend = switch (last - first) {
+      final change when change.abs() < widget.yPrecision => l.exerciseChartTrendFlat,
       > 0 => l.exerciseChartTrendUp,
       < 0 => l.exerciseChartTrendDown,
       _ => l.exerciseChartTrendFlat,

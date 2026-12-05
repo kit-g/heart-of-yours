@@ -1,5 +1,60 @@
 [
   {
+    "version": "1.18.0",
+    "items": [
+      {
+        "id": "coaching",
+        "title": "Le coaching, en bêta",
+        "body": "Travaillez avec un coach, sur invitation. Avant de répondre, vous voyez exactement ce qu’il verra et ce qu’il ne verra jamais, et vous choisissez quoi partager en plus. Votre coach vous envoie des programmes, voit les séances que vous enregistrez face au plan et l’ajuste en cours de route. Nécessite un compte.\n\nC’est une première version : touchez **Beta** à côté pour nous dire ce qui marche et ce qui manque. Envie de coacher ? Écrivez à info\\@heart-of.me."
+      },
+      {
+        "id": "coach-messages",
+        "title": "Messages avec votre coach",
+        "body": "Chiffrés de bout en bout : Heart ne peut pas les lire. Un message peut porter sur une séance ou sur l’une de ses séries. Un deuxième appareil est admis en comparant un code."
+      },
+      {
+        "id": "history-calendar",
+        "title": "L’historique est un calendrier",
+        "body": "Avancez mois par mois ou allez à une date, chaque jour aux couleurs des muscles travaillés. Touchez aujourd’hui pour lancer une séance. L’historique retient la vue sur laquelle vous le quittez."
+      },
+      {
+        "id": "calendar-log",
+        "title": "Enregistrez sur un jour passé",
+        "body": "Touchez un jour passé vide du calendrier pour y enregistrer une séance, ou la copier depuis un modèle ou une séance passée. Fait partie de Séances passées."
+      },
+      {
+        "id": "history-filter",
+        "title": "Filtrez votre historique",
+        "body": "Par groupe musculaire, modèle ou date. Les cartes de l’historique peuvent aussi être compactes."
+      },
+      {
+        "id": "picker-groups",
+        "title": "Groupez le sélecteur d’exercices",
+        "body": "Par catégorie, muscle ciblé ou mouvement, chaque groupe sous un titre qui se replie."
+      },
+      {
+        "id": "exercise-instructions",
+        "title": "Des instructions sur vos exercices",
+        "body": "Réglages, repères, quelle machine : écrits une fois, présents chaque fois que vous ouvrez l’exercice."
+      },
+      {
+        "id": "last-time",
+        "title": "La dernière fois, sur votre montre",
+        "body": "Sur Apple Watch ou Wear OS, en modifiant une série, vous voyez ce que vous avez fait à la dernière séance, et un geste le reprend."
+      },
+      {
+        "id": "live-goals",
+        "title": "Vos objectifs, dès qu’ils sont atteints",
+        "body": "Une série qui atteint un objectif reçoit la même note discrète qu’un record, et quelques confettis."
+      },
+      {
+        "id": "exercises-tab",
+        "title": "Retirez l’onglet Exercices",
+        "body": "Vous ne l’utilisez pas ? Désactivez-le et la barre garde trois onglets. Vous choisissez et créez toujours des exercices dans une séance."
+      }
+    ]
+  },
+  {
     "version": "1.17.0",
     "items": [
       {

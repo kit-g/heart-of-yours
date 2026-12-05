@@ -41,6 +41,10 @@ class _Run {
   /// When each thread last shared its keys with every device it knew of.
   final sharedAt = <String, DateTime>{};
 
+  /// When a request for keys last reached none of someone's devices, by
+  /// whose they are.
+  final unreachedAt = <String, DateTime>{};
+
   /// Each thread's shares, one after another.
   final sharing = <String, Future<void>>{};
 
@@ -92,6 +96,7 @@ class _Run {
     peers.clear();
     ownListing = null;
     sharedAt.clear();
+    unreachedAt.clear();
     owing.clear();
     arrived = false;
     received = false;

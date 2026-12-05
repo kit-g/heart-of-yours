@@ -222,10 +222,7 @@ class _AccountManagementPageState extends State<AccountManagementPage>
     return showBrandedDialog<void>(
       context,
       title: Text(resetPassword, textAlign: TextAlign.center),
-      content: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: Text(resetPasswordBody, textAlign: TextAlign.center),
-      ),
+      content: Text(resetPasswordBody, textAlign: TextAlign.center),
       actions: [
         Column(
           spacing: 8,
@@ -287,19 +284,16 @@ class _AccountManagementPageState extends State<AccountManagementPage>
       context,
       scrollable: true,
       title: Text(deleteAccountTitle, textAlign: .center),
-      content: Padding(
-        padding: const .all(8),
-        child: Column(
-          mainAxisSize: .min,
-          spacing: 12,
-          children: [
-            Text(
-              deleteAccountBody(AppConfig.of(context).accountDeletionDeadline),
-              textAlign: .center,
-            ),
-            if (coaching) _ConversationsStay(messages: messages, clearing: _clearing, failed: _clearFailed),
-          ],
-        ),
+      content: Column(
+        mainAxisSize: .min,
+        spacing: 12,
+        children: [
+          Text(
+            deleteAccountBody(AppConfig.of(context).accountDeletionDeadline),
+            textAlign: .center,
+          ),
+          if (coaching) _ConversationsStay(messages: messages, clearing: _clearing, failed: _clearFailed),
+        ],
       ),
       icon: Icon(Icons.auto_delete_rounded, color: colorScheme.error),
       actions: [
@@ -371,21 +365,18 @@ class _AccountManagementPageState extends State<AccountManagementPage>
     return showBrandedDialog(
       context,
       title: Text(confirmDeleteAccountTitle, textAlign: TextAlign.center),
-      content: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: ValueListenableBuilder<bool>(
-          valueListenable: _obscurityController,
-          builder: (_, hide, _) {
-            return TextField(
-              autocorrect: false,
-              controller: _passwordController,
-              obscureText: hide,
-              decoration: InputDecoration(hintText: yourPassword),
-              textAlign: .center,
-              selectionControls: context.platformSpecificSelectionControls(),
-            );
-          },
-        ),
+      content: ValueListenableBuilder<bool>(
+        valueListenable: _obscurityController,
+        builder: (_, hide, _) {
+          return TextField(
+            autocorrect: false,
+            controller: _passwordController,
+            obscureText: hide,
+            decoration: InputDecoration(hintText: yourPassword),
+            textAlign: .center,
+            selectionControls: context.platformSpecificSelectionControls(),
+          );
+        },
       ),
       icon: Icon(Icons.auto_delete_rounded, color: colorScheme.error),
       actions: [

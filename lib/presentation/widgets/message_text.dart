@@ -96,7 +96,7 @@ class MessageText extends LeafRenderObjectWidget {
 }
 
 /// Where a layout put the words and the time, for the width it was given.
-typedef _Placement = ({Size size, Offset words, Offset time, double width});
+typedef _Placement = ({Size size, Offset words, Offset time, double width, double least});
 
 /// Lays out and paints [MessageText].
 class RenderMessageText extends RenderBox {
@@ -296,19 +296,26 @@ class RenderMessageText extends RenderBox {
     );
   }
 
-  /// Lays both painters out for [maxWidth], and places them.
-  _Placement _place(double maxWidth) {
-    if (_placement case final _Placement placement when placement.width == maxWidth) return placement;
+  /// Lays both painters out for [maxWidth], and places them. In a box made
+  /// wider than they need ([minWidth]: a bubble as wide as what sits over
+  /// the words), the time still ends at the box's far edge.
+  _Placement _place(double maxWidth, [double minWidth = 0]) {
+    if (_placement case final _Placement placement when placement.width == maxWidth && placement.least == minWidth) {
+      return placement;
+    }
     _words.layout(maxWidth: maxWidth);
     _meta.layout(maxWidth: maxWidth);
     final last = _words.computeLineMetrics().lastOrNull;
     final lastWidth = last?.width ?? 0;
     final besideWidth = lastWidth + _gap + _meta.width;
     final beside = last != null && besideWidth <= maxWidth;
-    final width = math.max(_words.width, switch (beside) {
-      true => besideWidth,
-      false => _meta.width,
-    });
+    final width = math.max(
+      minWidth,
+      math.max(_words.width, switch (beside) {
+        true => besideWidth,
+        false => _meta.width,
+      }),
+    );
     final metaTop = switch ((beside, last)) {
       // on the last line's baseline, not its bottom: the two sizes of type
       // then read as one line
@@ -320,18 +327,18 @@ class RenderMessageText extends RenderBox {
       .ltr => (Offset.zero, Offset(width - _meta.width, metaTop)),
       .rtl => (Offset(width - _words.width, 0), Offset(0, metaTop)),
     };
-    return _placement = (size: Size(width, height), words: words, time: time, width: maxWidth);
+    return _placement = (size: Size(width, height), words: words, time: time, width: maxWidth, least: minWidth);
   }
 
   @override
   void performLayout() {
-    final placement = _place(constraints.maxWidth);
+    final placement = _place(constraints.maxWidth, constraints.minWidth);
     size = constraints.constrain(placement.size);
   }
 
   @override
   Size computeDryLayout(covariant BoxConstraints constraints) {
-    return constraints.constrain(_place(constraints.maxWidth).size);
+    return constraints.constrain(_place(constraints.maxWidth, constraints.minWidth).size);
   }
 
   @override
@@ -354,13 +361,13 @@ class RenderMessageText extends RenderBox {
 
   @override
   double? computeDistanceToActualBaseline(TextBaseline baseline) {
-    final placement = _place(constraints.maxWidth);
+    final placement = _laidOut;
     return placement.words.dy + _words.computeDistanceToActualBaseline(baseline);
   }
 
   /// What this frame was laid out for: intrinsics and dry layouts in between
   /// may have laid the painters out for another width.
-  _Placement get _laidOut => _place(constraints.maxWidth);
+  _Placement get _laidOut => _place(constraints.maxWidth, constraints.minWidth);
 
   @override
   bool hitTestSelf(Offset position) => true;

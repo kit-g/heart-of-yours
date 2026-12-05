@@ -195,7 +195,11 @@ List<GrowthMove> growthOf(
 /// The step a test's training max is rounded down to: its rule's, or 2.5.
 num _stepOf(GrowthRule? rule) {
   return switch (rule) {
-    AddWeight(:final step) || RangeThenWeight(:final step) || ShareOfMax(:final step) || Stages(:final step) => step,
+    AddWeight(:final step) ||
+    RangeThenWeight(:final step) ||
+    EffortThenWeight(:final step) ||
+    ShareOfMax(:final step) ||
+    Stages(:final step) => step,
     _ => 2.5,
   };
 }
@@ -312,7 +316,7 @@ List<ExerciseSet>? _setsOf(Workout workout, _Group group, {Template? session}) {
 /// [Longer] grows a length, so neither has one.
 bool growsWeightBase(GrowthRule? rule) {
   return switch (rule) {
-    AddWeight() || RangeThenWeight() || ShareOfMax() || Stages() => true,
+    AddWeight() || RangeThenWeight() || EffortThenWeight() || ShareOfMax() || Stages() => true,
     _ => false,
   };
 }

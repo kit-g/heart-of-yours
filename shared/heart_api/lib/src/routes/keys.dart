@@ -20,6 +20,7 @@ mixin _KeyRoutes on Requests {
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   }) async {
     final (json, _) = await post(
       Router.cryptoDevices,
@@ -30,6 +31,7 @@ mixin _KeyRoutes on Requests {
         'fallbackKey': fallbackKey,
         'signature': ?vouch?.signature,
         'vouchedBy': ?vouch?.vouchedBy,
+        'kind': ?kind?.value,
       },
     );
     return CryptoDevice.fromJson(json);
@@ -149,6 +151,44 @@ mixin _KeyRoutes on Requests {
       },
     );
   }
+
+  /// Sends several sealed items from [senderDeviceId] in one request, each to
+  /// its own device (heart-api#497), and answers what became of each, in the
+  /// order given. One the server didn't take says why
+  /// ([EnqueuedItem.refused]: `forbidden`, `id_taken`, `queue_full`) and
+  /// costs the others nothing. Each `id` is the sender's, so a retry delivers
+  /// once. In runs of the most the server takes at once, each waited for
+  /// before the next, so items for one device keep their order.
+  ///
+  /// The whole run is refused, a [ServerRefusal], only for what isn't about
+  /// one item: a sending device that isn't the account's (`not_found`), or
+  /// one waiting for a place (`device_waiting`).
+  Future<List<EnqueuedItem>> enqueueKeyItems({
+    required String senderDeviceId,
+    required List<OutgoingItem> items,
+  }) async {
+    final runs = Iterable.generate(
+      (items.length / _enqueueable).ceil(),
+      (index) => items.skip(index * _enqueueable).take(_enqueueable),
+    );
+    final answers = <EnqueuedItem>[];
+    for (final run in runs) {
+      final (json, _) = await post(
+        Router.keyQueueBatch,
+        body: {
+          'senderDeviceId': senderDeviceId,
+          'items': [
+            for (final (:id, :recipientDeviceId, :kind, :content) in run)
+              {'id': id, 'recipientDeviceId': recipientDeviceId, 'kind': kind, 'content': content},
+          ],
+        },
+      );
+      answers.addAll(EnqueuedItems.fromJson(json).items);
+    }
+    return answers;
+  }
+
+  static const _enqueueable = 50;
 
   /// Everything waiting for [deviceId] that it hasn't confirmed, in the
   /// server's order.

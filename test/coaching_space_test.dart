@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:heart/core/env/push.dart' show PushClient;
 import 'package:heart/presentation/routes/coaching/coaching.dart';
 import 'package:heart/presentation/routes/history/history.dart' show WorkoutEditor;
 import 'package:heart/presentation/routes/messages/messages.dart' show ThreadPage, ThreadView;
@@ -10,6 +11,7 @@ import 'package:heart/presentation/routes/profile/profile.dart';
 import 'package:heart/presentation/routes/workout/workout.dart' show TemplateEditor;
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/program_progress.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart' show WorkoutDetail, WorkoutDetailKeys;
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -21,6 +23,7 @@ import 'package:share_plus_platform_interface/share_plus_platform_interface.dart
 
 import 'mocks.mocks.dart';
 import 'support/harness.dart';
+import 'support/push_client.dart';
 
 class _FakeShare extends SharePlatform with MockPlatformInterfaceMixin {
   final shared = <ShareParams>[];
@@ -78,6 +81,16 @@ void main() {
     });
     when(api.getThreadItems(any, limit: anyNamed('limit')))
         .thenAnswer((_) async => (items: <ThreadItem>[], cursor: null));
+    // a client's record is the three reads in one (#784): it answers with
+    // whatever each of them is stubbed to, so a test stubs the part it is about
+    when(api.getClientRecord(any)).thenAnswer((invocation) async {
+      final studentId = invocation.positionalArguments.single as String;
+      return (
+        workouts: await api.getClientWorkouts(studentId),
+        programs: await api.getClientPrograms(studentId),
+        skips: await api.getClientSkips(studentId),
+      );
+    });
     share.shared.clear();
   });
 
@@ -90,6 +103,7 @@ void main() {
     Size? size,
     KeyVault? keyVault,
     AnalyticsService? analytics,
+    PushClient? pushClient,
   }) async {
     tester.view.physicalSize = size ?? (wide ? const Size(1200, 2400) : const Size(1179, 2556));
     tester.view.devicePixelRatio = (wide || size != null) ? 1 : 3;
@@ -106,6 +120,7 @@ void main() {
         signedIn: true,
       ),
       keyVault: keyVault,
+      pushClient: pushClient,
       analytics: switch (analytics) {
         final AnalyticsService service => Analytics(service: service),
         null => null,
@@ -154,6 +169,36 @@ void main() {
     await tester.pumpTimes();
     expect(find.byType(ProfilePage), findsOneWidget);
     expect(Preferences.of(tester.element(find.byType(ProfilePage))).inCoachingSpace, isFalse);
+  });
+
+  testWidgets('every page of the space says beta, and the tag opens the ways to answer', (tester) async {
+    account(coach: true);
+    // room for the titles in the test's square letters: the tag never cuts one short
+    await pump(tester, {'feature-coachPeople': 'on'}, size: const Size(560, 900));
+    await tester.tapByKey(AppKeys.coachingButton);
+    await tester.pumpTimes();
+
+    for (final tab in [
+      AppKeys.coachingClientsStack,
+      AppKeys.coachingMessagesStack,
+      AppKeys.coachingProgramsStack,
+      AppKeys.coachingMeStack,
+    ]) {
+      await tester.tapByKey(tab);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.betaTag), findsOneWidget, reason: '$tab');
+    }
+
+    expect(find.byKey(AppKeys.coachingBeta), findsOneWidget, reason: 'on Me whatever the titles have room for');
+
+    await tester.tapByKey(AppKeys.betaTag);
+    await tester.pumpTimes();
+    expect(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('Coaching is in beta')),
+      findsOneWidget,
+    );
+    expect(find.byKey(AppKeys.betaMail), findsOneWidget);
+    expect(find.byKey(AppKeys.betaFeedback), findsNothing, reason: 'this build runs without the feedback tool');
   });
 
   testWidgets("Me's rows line up with the page's edges: the tile's own inset, not the list's on top", (tester) async {
@@ -233,8 +278,8 @@ void main() {
   });
 
   group('inviting someone (#553)', () {
-    Invitation invitation({String? token, String status = 'pending'}) => Invitation(
-      id: 'i1',
+    Invitation invitation({String? token, String status = 'pending', String id = 'i1'}) => Invitation(
+      id: id,
       name: 'Biscuit',
       status: status,
       role: 'COACH',
@@ -243,6 +288,29 @@ void main() {
       createdAt: DateTime.utc(2026, 11, 8),
       token: token,
     );
+
+    testWidgets('the notification permission is asked once per install, however many links are made', (tester) async {
+      final client = FakePushClient();
+      account(coach: true);
+      var made = 0;
+      when(api.createInvitation(any, programId: anyNamed('programId')))
+          .thenAnswer((_) async => invitation(token: 'abc', id: 'i${++made}'));
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, wide: true, pushClient: client);
+      expect(client.calls, isNot(contains('ask')), reason: 'never at launch');
+
+      // the empty tab's own button, then the bar's once someone waits there
+      for (final (name, button) in [('Biscuit', AppKeys.coachingInvite), ('Pip', AppKeys.coachingInviteAction)]) {
+        await tester.tapByKey(button);
+        await tester.pumpTimes();
+        await tester.enterText(find.byKey(AppKeys.coachingInviteName), name);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.coachingMakeLink);
+        await tester.pumpTimes();
+      }
+
+      // Android shows its dialog again after a no: the app asks it once
+      expect(client.calls.where((call) => call == 'ask'), hasLength(1));
+    });
 
     testWidgets('a name makes a link, which goes to the share sheet and waits on Clients', (tester) async {
       account(coach: true);
@@ -253,7 +321,8 @@ void main() {
 
       await tester.tapByKey(AppKeys.coachingInvite);
       await tester.pumpTimes();
-      expect(find.byKey(AppKeys.coachingMakeLink), findsNothing, reason: 'no one to make it for yet');
+      // there from the start, and dead until there is someone to make it for
+      expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingMakeLink)).onPressed, isNull);
       await tester.enterText(find.byKey(AppKeys.coachingInviteName), '  Biscuit ');
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingMakeLink);
@@ -655,13 +724,13 @@ void main() {
       await tester.pumpTimes();
       expect(find.text('Only you see this name.'), findsOneWidget);
       expect(
-        tester.widget<TextField>(find.byKey(AppKeys.coachingClientNameField)).controller?.text,
+        tester.widget<TextField>(find.byKey(AppKeys.personNameField)).controller?.text,
         isEmpty,
         reason: 'Sam is the name they go by',
       );
-      await tester.enterText(find.byKey(AppKeys.coachingClientNameField), '  Sammy ');
+      await tester.enterText(find.byKey(AppKeys.personNameField), '  Sammy ');
       await tester.pump();
-      await tester.tapByKey(AppKeys.coachingClientNameSave);
+      await tester.tapByKey(AppKeys.personNameSave);
       await tester.pumpTimes();
 
       verify(api.nameConnection('c-sam', 'Sammy')).called(1);
@@ -670,14 +739,66 @@ void main() {
 
       await tester.tapByKey(AppKeys.coachingClientRename);
       await tester.pumpTimes();
-      expect(tester.widget<TextField>(find.byKey(AppKeys.coachingClientNameField)).controller?.text, 'Sammy');
-      await tester.enterText(find.byKey(AppKeys.coachingClientNameField), 'S.');
+      expect(tester.widget<TextField>(find.byKey(AppKeys.personNameField)).controller?.text, 'Sammy');
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'S.');
       await tester.pump();
-      await tester.tapByKey(AppKeys.coachingClientNameSave);
+      await tester.tapByKey(AppKeys.personNameSave);
       await tester.pumpTimes();
 
       expect(find.text('S.'), findsWidgets);
       expect(find.text('Sammy'), findsNothing);
+    });
+
+    testWidgets('a name the coach set can be taken back, and one they never set has nothing to take (#753)', (
+      tester,
+    ) async {
+      withSam();
+      Connection named(String? name) => Connection(
+        targetId: 'sam',
+        role: .coach,
+        domain: .fitness,
+        status: .active,
+        createdAt: DateTime.utc(2026, 11, 1),
+        connectionId: 'c-sam',
+        // taken back: to what they go by in Heart
+        name: name ?? 'Sam',
+        namedByYou: name != null,
+        nameSetByYou: name != null,
+        fallbackName: switch (name) {
+          null => null,
+          String() => 'Sam',
+        },
+      );
+      when(api.nameConnection('c-sam', any)).thenAnswer((invocation) async {
+        return named(invocation.positionalArguments.last as String?);
+      });
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingClientRename);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.personNameRemove), findsNothing, reason: 'Sam is the name they go by');
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'Sammy');
+      await tester.pump();
+      await tester.tapByKey(AppKeys.personNameSave);
+      await tester.pumpTimes();
+      expect(find.text('Sammy'), findsWidgets);
+
+      await tester.tapByKey(AppKeys.coachingClientRename);
+      await tester.pumpTimes();
+      expect(find.text('Remove this name'), findsOneWidget);
+      await tester.tapByKey(AppKeys.personNameRemove);
+      await tester.pumpTimes();
+
+      verify(api.nameConnection('c-sam', null)).called(1);
+      expect(find.byType(ClientPage), findsOneWidget, reason: 'the dialog closed, and only the dialog');
+      expect(find.text('Sammy'), findsNothing);
+      expect(find.text('Sam'), findsWidgets, reason: 'the page and the roster under it');
+
+      await tester.tapByKey(AppKeys.coachingClientRename);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.personNameRemove), findsNothing, reason: 'nothing of theirs is left to take back');
     });
 
     testWidgets('while a name saves, nothing closes the dialog, and the page under it stays', (tester) async {
@@ -689,16 +810,16 @@ void main() {
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.coachingClientRename);
       await tester.pumpTimes();
-      await tester.enterText(find.byKey(AppKeys.coachingClientNameField), 'Sammy');
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'Sammy');
       await tester.pump();
-      await tester.tapByKey(AppKeys.coachingClientNameSave);
+      await tester.tapByKey(AppKeys.personNameSave);
       await tester.pump();
 
       await tester.tap(find.text('Cancel'));
       await tester.pumpTimes();
       await tester.binding.handlePopRoute();
       await tester.pumpTimes();
-      expect(find.byKey(AppKeys.coachingClientNameField), findsOneWidget, reason: 'still saving');
+      expect(find.byKey(AppKeys.personNameField), findsOneWidget, reason: 'still saving');
 
       answer.complete(
         Connection(
@@ -714,7 +835,7 @@ void main() {
       );
       await tester.pumpTimes();
 
-      expect(find.byKey(AppKeys.coachingClientNameField), findsNothing);
+      expect(find.byKey(AppKeys.personNameField), findsNothing);
       expect(find.byType(ClientPage), findsOneWidget);
     });
 
@@ -727,12 +848,12 @@ void main() {
 
       await tester.tapByKey(AppKeys.coachingClientRename);
       await tester.pumpTimes();
-      await tester.enterText(find.byKey(AppKeys.coachingClientNameField), 'Sammy');
+      await tester.enterText(find.byKey(AppKeys.personNameField), 'Sammy');
       await tester.pump();
-      await tester.tapByKey(AppKeys.coachingClientNameSave);
+      await tester.tapByKey(AppKeys.personNameSave);
       await tester.pumpTimes();
 
-      expect(find.byKey(AppKeys.coachingClientNameField), findsOneWidget);
+      expect(find.byKey(AppKeys.personNameField), findsOneWidget);
       expect(find.text('Something went wrong'), findsOneWidget);
     });
 
@@ -752,6 +873,38 @@ void main() {
 
       expect(find.text('Client since Nov 1, 2026'), findsOneWidget);
       expect(find.text('Client since Nov 8, 2026'), findsOneWidget);
+    });
+
+    testWidgets("a tab tapped again closes the pages open over it, as in the user's own space", (tester) async {
+      withSam();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      // two pages deep: the client, then one of their workouts
+      await tester.tapByKey(AppKeys.coachingClientWorkout('w1'));
+      await tester.pumpTimes();
+      expect(find.byType(ClientPage), findsNothing, reason: 'the workout covers it');
+
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget, reason: 'the roster, in one tap');
+      expect(find.byKey(AppKeys.coachingClientWorkout('w1')), findsNothing);
+
+      // at its first page there is nothing to go back to
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget);
+
+      // another tab's pages wait for it: only its own tab closes them
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingMeStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingMeStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      expect(find.byType(ClientPage), findsOneWidget, reason: 'as left');
     });
 
     testWidgets('on a phone, a client opens over the roster: their week, their workouts and skips', (tester) async {
@@ -990,6 +1143,68 @@ void main() {
       );
     }
 
+    for (final wide in [false, true]) {
+      testWidgets('a conversation deleted closes, and is gone from the inbox (wide: $wide)', (tester) async {
+        withThread([about('i1', 'workout', 'w1')]);
+        var cleared = false;
+        Thread thread() => Thread(
+          id: 't-sam',
+          connectionId: 'c-sam',
+          otherId: 'sam',
+          otherName: 'Sam',
+          lastAt: cleared ? null : DateTime.utc(2026, 11, 8, 9),
+          clearedAt: cleared ? DateTime.utc(2026, 11, 9) : null,
+          clearedBy: cleared ? 'muffin' : null,
+        );
+        when(api.getThreads()).thenAnswer((_) async => [thread()]);
+        when(api.clearThread('t-sam')).thenAnswer((_) async => cleared = true);
+        await pump(
+          tester,
+          {'feature-coachPeople': 'on', 'coachingSpace': true},
+          keyVault: MemoryKeyVault(),
+          wide: wide,
+        );
+        await tester.tapByKey(AppKeys.coachingMessagesStack);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.inboxThread('t-sam'));
+        await tester.pumpTimes();
+        // a page of its own on a phone, beside the list on a tablet
+        expect(find.byType(ThreadPage), wide ? findsNothing : findsOneWidget);
+        expect(find.byType(ThreadView), findsOneWidget);
+
+        await tester.tapByKey(AppKeys.threadMenu);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.threadDelete);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.threadDeleteConfirm);
+        await tester.pumpTimes();
+
+        expect(find.byType(ThreadView), findsNothing, reason: 'nothing left to stay on');
+        expect(find.byKey(AppKeys.inboxThread('t-sam')), findsNothing, reason: 'until someone writes in it again');
+        expect(find.text('No messages yet'), findsOneWidget);
+      });
+    }
+
+    testWidgets('the inbox lists a conversation never written in, and not one a deletion emptied', (tester) async {
+      withThread([]);
+      Thread thread(String id, {DateTime? clearedAt}) => Thread(
+        id: 't-$id',
+        connectionId: 'c-$id',
+        otherId: id,
+        otherName: id,
+        clearedAt: clearedAt,
+        clearedBy: clearedAt == null ? null : id,
+      );
+      when(api.getThreads())
+          .thenAnswer((_) async => [thread('sam'), thread('pip', clearedAt: DateTime.utc(2026, 11, 9))]);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, keyVault: MemoryKeyVault());
+      await tester.tapByKey(AppKeys.coachingMessagesStack);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.inboxThread('t-sam')), findsOneWidget, reason: 'where the first message is written');
+      expect(find.byKey(AppKeys.inboxThread('t-pip')), findsNothing);
+    });
+
     testWidgets("opened straight from Messages, a client's subjects are read, a workout further back by itself", (
       tester,
     ) async {
@@ -1089,6 +1304,31 @@ void main() {
       await tester.pumpTimes();
       expect(find.byKey(AppKeys.coachingClientPane), findsNothing);
       expect(find.text('Last 7 days'), findsOneWidget);
+    });
+
+    testWidgets('pinned: a client opened from the roster is one read of their record, and none of the roster (#784)', (
+      tester,
+    ) async {
+      withSam();
+      when(api.getClientRecord('sam')).thenAnswer(
+        (_) async => (
+          workouts: (items: [dayA], cursor: null),
+          programs: <Program>[],
+          skips: [TrainingSkip(at: DateTime.utc(2026, 11, 8, 9))],
+        ),
+      );
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      verify(api.getClients(former: false, cursor: anyNamed('cursor'))).called(1);
+
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      expect(find.text('Day A'), findsWidgets);
+      verify(api.getClientRecord('sam')).called(1);
+      verifyNever(api.getClients(former: anyNamed('former'), cursor: anyNamed('cursor')));
+      verifyNever(api.getClientWorkouts('sam', cursor: anyNamed('cursor')));
+      verifyNever(api.getClientSkips('sam'));
+      verifyNever(api.getClientPrograms('sam'));
     });
 
     testWidgets('beside the roster, another client opens in the same pane, read after the build', (tester) async {
@@ -1225,6 +1465,49 @@ void main() {
       expect(find.text('Lighter'), findsOneWidget);
     });
   });
+
+  /// The coach's own templates, as on their Workout tab, for start-up to read.
+  void withTemplates(List<Template> own) {
+    when(cdn.getSampleTemplates()).thenAnswer((_) async => <Template>[]);
+    // the samples are the rows of no user
+    when(db.getTemplates(any)).thenAnswer(
+      (invocation) async => [if (invocation.positionalArguments.single != null) ...own],
+    );
+    when(api.getTemplates()).thenAnswer((_) async => null);
+  }
+
+  /// Push, a template of the coach's own: [exercise] for two sets of eight
+  /// at 60, with a note. [beside] are their other templates.
+  Template withTemplate(Exercise exercise, {List<Template> beside = const []}) {
+    final push = Template.empty(id: 't-push', order: 0)..name = 'Push';
+    final lift = push.add(exercise)..note = 'pause at the bottom';
+    lift
+      ..first.setMeasurements(weight: 60, reps: 8)
+      ..add(lift.first.copy());
+    withTemplates([push, ...beside]);
+    return push;
+  }
+
+  /// Someday, a template named and not yet written: nothing in it to copy.
+  Template someday() => Template.empty(id: 't-someday', order: 1)..name = 'Someday';
+
+  /// Reads the coach's templates, as start-up does once the catalog is in:
+  /// this harness never reads the catalog by itself, so nothing after it runs.
+  Future<void> readTemplates(WidgetTester tester) async {
+    await Templates.of(tester.element(find.byType(MaterialApp))).init();
+    await tester.pumpTimes();
+  }
+
+  /// Every id a template is made of: its own, its exercises' and their sets'.
+  Set<String> idsOf(Map template) {
+    return {
+      template['id'] as String,
+      for (final exercise in (template['exercises'] as List).cast<Map>()) ...[
+        exercise['id'] as String,
+        for (final set in (exercise['sets'] as List).cast<Map>()) set['id'] as String,
+      ],
+    };
+  }
 
   group("a client's copy, edited by both (#558)", () {
     final bench = Exercise(name: 'Bench Press', category: .barbell, target: .chest);
@@ -1436,7 +1719,7 @@ void main() {
 
       await tester.ensureVisible(find.byKey(AppKeys.coachingLogFor));
       // both before a frame: the second reaches the button as it was
-      final button = tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingLogFor));
+      final button = tester.widget<IconButton>(find.byKey(AppKeys.coachingLogFor));
       button.onPressed!();
       button.onPressed!();
       await tester.pump();
@@ -1466,6 +1749,68 @@ void main() {
       await tester.tapByKey(AppKeys.coachingClientProgram);
       await tester.pumpTimes();
     }
+
+    testWidgets('their page says the program once, and what the coach does is glyphs in its bar', (tester) async {
+      withCopy();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      // on the card alone, not over it too, and the week as its bar
+      final page = find.byType(ClientPage);
+      expect(find.descendant(of: page, matching: find.text('Strength block')), findsOneWidget);
+      expect(find.descendant(of: page, matching: find.textContaining('week 2')), findsNothing);
+      final weeks = tester.widget<ProgramWeeksBar>(find.descendant(of: page, matching: find.byType(ProgramWeeksBar)));
+      expect((weeks.week, weeks.weeks), (2, 4));
+      for (final key in [AppKeys.coachingClientMessages, AppKeys.coachingLogFor, AppKeys.coachingClientRename]) {
+        final button = find.descendant(of: find.byType(AppBar), matching: find.byKey(key));
+        expect(tester.widget(button), isA<IconButton>().having((it) => it.tooltip, 'tooltip', isNotEmpty));
+      }
+      expect(find.byTooltip('Log a workout'), findsOneWidget);
+      // named under the bar, with room for all of the name
+      expect(find.descendant(of: find.byType(AppBar), matching: find.text('Sam')), findsNothing);
+      expect(find.descendant(of: find.byType(ClientPage), matching: find.text('Sam')), findsOneWidget);
+
+      // the log starts from the bar as it does from the pane
+      await tester.tapByKey(AppKeys.coachingLogFor);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingLogSession('s1')), findsOneWidget);
+    });
+
+    testWidgets('a program with no length says its week in words, and a paused client beside it', (tester) async {
+      withCopy(
+        client: ClientSummary(
+          connectionId: 'c-sam',
+          studentId: 'sam',
+          name: 'Sam',
+          status: 'paused',
+          programId: 'p1',
+          programName: 'Strength block',
+          programWeek: 7,
+        ),
+      );
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      final card = find.byKey(AppKeys.coachingClientProgram);
+      expect(find.descendant(of: card, matching: find.text('Week 7 · Paused')), findsOneWidget);
+      expect(find.descendant(of: card, matching: find.byType(ProgramWeeksBar)), findsNothing);
+    });
+
+    testWidgets('in the tablet pane the glyphs are in the header, and the name is theirs to change there', (
+      tester,
+    ) async {
+      withCopy();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, wide: true);
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      final pane = find.byKey(AppKeys.coachingClientPane);
+      await tester.tap(find.descendant(of: pane, matching: find.byKey(AppKeys.coachingClientRename)));
+      await tester.pumpTimes();
+      expect(find.byType(TextField), findsWidgets, reason: 'the name, to change');
+    });
 
     testWidgets('from their page: the sessions, and what changed, newest first, by whom', (tester) async {
       withCopy();
@@ -1521,6 +1866,138 @@ void main() {
       // set number and the tick leave, as on one's own (padding 8 a side)
       final row = tester.getSize(find.byType(WorkoutDetail)).width - 16 - 44 - 32;
       expect(tester.getSize(weight).width, moreOrLessEquals(row / 5));
+    });
+
+    testWidgets('the tab tapped again asks before a session with changes goes, and stops there', (tester) async {
+      withCopy();
+      await openCopy(tester);
+      await tester.tapByKey(AppKeys.coachingCopySession('s1'));
+      await tester.pumpTimes();
+      tester.widget<WorkoutDetail>(find.byType(WorkoutDetail)).onAddExercises([bench]);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingClientsStack);
+      await tester.pumpTimes();
+      // the editor's own question, and nothing under it gone meanwhile
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.byType(AlertDialog), findsOneWidget);
+    });
+
+    testWidgets('Add a session offers a template of the coach\'s own, and its copy is what is sent', (tester) async {
+      withCopy();
+      final push = withTemplate(bench);
+      await openCopy(tester);
+      await readTemplates(tester);
+
+      await tester.ensureVisible(find.byKey(AppKeys.coachingSessionFromTemplate));
+      expect(find.byKey(AppKeys.coachingCopyAddSession), findsOneWidget);
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingSessionTemplate('t-push'));
+      await tester.pumpTimes();
+
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('Push'), findsOneWidget);
+      expect(find.text('Bench Press'), findsWidgets);
+      verifyNever(
+        api.editClientSession(any, any, any, baseRevision: anyNamed('baseRevision'), changeId: anyNamed('changeId')),
+      );
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpTimes();
+
+      final sent =
+          verify(
+                api.editClientSession(
+                  'sam',
+                  'p1',
+                  captureAny,
+                  baseRevision: 0,
+                  changeId: anyNamed('changeId'),
+                ),
+              ).captured.single
+              as Template;
+      expect(sent.name, 'Push');
+      expect(sent.single.exercise.id, bench.id);
+      expect(sent.single.map((set) => (set.weight, set.reps)), [(60.0, 8), (60.0, 8)]);
+      expect(sent.single.note, 'pause at the bottom');
+      expect(idsOf(sent.toMap()).intersection(idsOf(push.toMap())), isEmpty);
+    });
+
+    /// A read of the copy lands with a session more than the page shows, as
+    /// after Sam added one: every row under the sessions moves down one, and
+    /// what was built at its place is built anew.
+    Future<void> growUnder(WidgetTester tester) async {
+      final grown = CoachProgramView.fromJson({
+        'program': {
+          'id': 'p1',
+          'name': 'Strength block',
+          'perWeek': 2,
+          'weeks': 4,
+          'sessions': ['s0', 's1'],
+          'revision': 1,
+          'sessionRevisions': {'s0': 0, 's1': 0},
+        },
+        'sessions': [
+          {'id': 's0', 'name': 'Day 0', 'order': 0, 'programId': 'p1', 'exercises': <Object>[]},
+          {'id': 's1', 'name': 'Day A', 'order': 1, 'programId': 'p1', 'exercises': <Object>[]},
+        ],
+        'position': {'week': 2},
+      });
+      when(api.getClientProgram('sam', 'p1')).thenAnswer((_) async => grown);
+      await ClientPrograms.of(tester.element(find.byType(ClientProgramPage))).open('sam', 'p1');
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.coachingCopySession('s0')), findsOneWidget);
+    }
+
+    testWidgets('the list changing under the open list of templates loses no pick', (tester) async {
+      withCopy();
+      withTemplate(bench);
+      await openCopy(tester);
+      await readTemplates(tester);
+
+      await tester.ensureVisible(find.byKey(AppKeys.coachingSessionFromTemplate));
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+      await growUnder(tester);
+      expect(find.byKey(AppKeys.coachingSessionTemplate('t-push')), findsOneWidget);
+      await tester.tapByKey(AppKeys.coachingSessionTemplate('t-push'));
+      await tester.pumpTimes();
+
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('Bench Press'), findsWidgets);
+    });
+
+    testWidgets("the list changing under a session's open menu, Remove still removes it", (tester) async {
+      withCopy();
+      await openCopy(tester);
+
+      await tester.tapByKey(AppKeys.coachingCopySessionMenu('s1'));
+      await tester.pumpTimes();
+      await growUnder(tester);
+      await tester.tap(find.widgetWithText(PopupMenuItem<bool>, 'Remove'));
+      await tester.pumpTimes();
+
+      verify(api.deleteClientSession('sam', 'p1', 's1')).called(1);
+    });
+
+    testWidgets("with no templates of the coach's own, Add a session opens a blank one at once", (tester) async {
+      withCopy();
+      withTemplates([]);
+      await openCopy(tester);
+      await readTemplates(tester);
+
+      await tester.ensureVisible(find.byKey(AppKeys.coachingCopyAddSession));
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingCopyAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
+      await tester.tapByKey(AppKeys.coachingCopyAddSession);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(find.byType(TemplateEditor), findsOneWidget);
     });
 
     testWidgets("their own program they see, and can't change: no editing, nothing to put back", (tester) async {
@@ -1615,30 +2092,9 @@ void main() {
           programWeek: 2,
           programWeeks: 4,
           reasons: ['changed'],
+          // which copy, and when: the roster's own word (heart-api#489)
+          changedPrograms: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))],
         ),
-      );
-      when(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since'))).thenAnswer(
-        (_) async => [
-          ProgramChange(
-            id: 'ch1',
-            programId: 'p1',
-            sessionId: 's1',
-            actorId: 'sam',
-            kind: 'edit',
-            revision: 1,
-            before: const {'name': 'Day A'},
-            after: const {'name': 'Legs'},
-            at: DateTime.utc(2026, 11, 9, 18),
-          ),
-          ProgramChange(
-            id: 'ch2',
-            programId: 'p1',
-            actorId: 'coach',
-            kind: 'edit',
-            revision: 2,
-            at: DateTime.utc(2026, 11, 10, 18),
-          ),
-        ],
       );
       when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
@@ -1651,10 +2107,10 @@ void main() {
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
 
-      // Sam's change, not the coach's later one
       final at = DateFormat.MMMEd('en').add_jm().format(DateTime.utc(2026, 11, 9, 18).toLocal());
       expect(find.text('Changed by them, $at'), findsOneWidget);
       verify(api.markReviewed('c-sam', at: anyNamed('at'))).called(1);
+      verifyNever(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since')));
 
       await tester.tapByKey(AppKeys.coachingClientProgram);
       await tester.pumpTimes();
@@ -1664,7 +2120,7 @@ void main() {
       expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing, reason: 'opened since');
     });
 
-    ClientSummary changedSam() {
+    ClientSummary changedSam({List<ChangedProgram> changed = const []}) {
       return ClientSummary(
         connectionId: 'c-sam',
         studentId: 'sam',
@@ -1675,64 +2131,109 @@ void main() {
         programWeek: 2,
         programWeeks: 4,
         reasons: ['changed', 'note'],
+        changedPrograms: changed,
       );
     }
 
-    testWidgets("a change that couldn't be read isn't looked away: the row keeps it", (tester) async {
-      withCopy(client: changedSam());
-      when(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since'))).thenThrow(Exception('unavailable'));
+    testWidgets("a change whose copies couldn't be read isn't looked away: the row keeps it", (tester) async {
+      withCopy(client: changedSam(changed: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))]));
+      when(api.getClientPrograms('sam')).thenThrow(Exception('unavailable'));
       when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
 
-      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing);
       verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
     });
 
-    testWidgets('a change no copy shows, as a session added, is kept until a copy is opened', (tester) async {
-      withCopy(client: changedSam());
-      // only the coach's change in the history: what the roster counted is
-      // elsewhere
-      when(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since'))).thenAnswer(
-        (_) async => [
-          ProgramChange(
-            id: 'ch2',
-            programId: 'p1',
-            actorId: 'coach',
-            kind: 'edit',
-            revision: 1,
-            at: DateTime.utc(2026),
-          ),
-        ],
+    testWidgets('a row whose read just failed is not looked from: what it names may be old (#753)', (tester) async {
+      withCopy(client: changedSam(changed: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))]));
+      // the roster reads once for the list, and fails from then on
+      var reads = 0;
+      when(api.getClients(former: false, cursor: anyNamed('cursor'))).thenAnswer((_) async {
+        if (reads++ > 0) throw Exception('unavailable');
+        return (
+          items: [
+            changedSam(changed: [ChangedProgram('p1', DateTime.utc(2026, 11, 9, 18))]),
+          ],
+          cursor: null,
+        );
+      });
+      when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      // read a moment ago, the roster would stand for the page (#784): pulled
+      // down, its read fails, and the page reads it again
+      await tester.fling(find.byKey(AppKeys.coachingClient('c-sam')), const Offset(0, 400), 1000);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      expect(reads, 3, reason: 'the list, the pull that failed, and the page');
+      verify(api.getClientPrograms('sam')).called(greaterThan(0));
+      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing, reason: 'nothing flagged from a stale row');
+      verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
+    });
+
+    testWidgets("opening a copy sees a change the roster dates after this device's clock (heart-api#489)", (
+      tester,
+    ) async {
+      // a session they added is in no history row, and the server's clock
+      // may run ahead: seen has to reach when the roster says it changed
+      final ahead = DateTime.now().toUtc().add(const Duration(hours: 6));
+      withCopy(
+        client: ClientSummary(
+          connectionId: 'c-sam',
+          studentId: 'sam',
+          name: 'Sam',
+          status: 'active',
+          programId: 'p1',
+          programName: 'Strength block',
+          programWeek: 2,
+          programWeeks: 4,
+          reasons: ['changed'],
+          changedPrograms: [ChangedProgram('p1', ahead)],
+        ),
       );
       when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
-
-      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing);
-      verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
+      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsOneWidget);
 
       await tester.tapByKey(AppKeys.coachingClientProgram);
       await tester.pumpTimes();
-      verify(api.markReviewed('c-sam', at: anyNamed('at'))).called(1);
+      await tester.pageBack();
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing, reason: 'opened since');
     });
 
-    testWidgets("the coach's own change marks nothing, and with no reason the changes aren't read", (tester) async {
+    testWidgets('a change on a copy no card shows is kept until a copy is opened', (tester) async {
+      // one the coach sees no card for, or a row from a server that names none
+      for (final changed in [
+        [ChangedProgram('p9', DateTime.utc(2026, 11, 9, 18))],
+        const <ChangedProgram>[],
+      ]) {
+        withCopy(client: changedSam(changed: changed));
+        when(api.markReviewed('c-sam', at: anyNamed('at'))).thenAnswer((_) async {});
+        await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+        await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+        await tester.pumpTimes();
+
+        expect(find.byKey(AppKeys.coachingCopyChanged('p1')), findsNothing);
+        verifyNever(api.markReviewed('c-sam', at: anyNamed('at')));
+
+        await tester.tapByKey(AppKeys.coachingClientProgram);
+        await tester.pumpTimes();
+        verify(api.markReviewed('c-sam', at: anyNamed('at'))).called(1);
+
+        await tester.pumpWidget(const SizedBox());
+        clearInteractions(api);
+      }
+    });
+
+    testWidgets("a row with no reason marks nothing, and no copy's changes are read for it", (tester) async {
       withCopy();
-      when(api.getClientProgramChanges('sam', 'p1', since: anyNamed('since'))).thenAnswer(
-        (_) async => [
-          ProgramChange(
-            id: 'ch2',
-            programId: 'p1',
-            actorId: 'coach',
-            kind: 'edit',
-            revision: 1,
-            at: DateTime.utc(2026),
-          ),
-        ],
-      );
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
       await tester.tapByKey(AppKeys.coachingClient('c-sam'));
       await tester.pumpTimes();
@@ -1922,6 +2423,224 @@ void main() {
       expect(((session['exercises'] as List).single as Map)['exercise'], squat.id);
       expect(find.byType(CoachProgramPage), findsOneWidget);
       expect(find.text('Day A, heavy'), findsOneWidget);
+    });
+
+    testWidgets('with only a template that has nothing to copy, there is the one button', (tester) async {
+      withTemplates([someday()]);
+      written();
+      await openPrograms(tester);
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
+      await tester.tapByKey(AppKeys.coachingAddSession);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(find.byType(TemplateEditor), findsOneWidget);
+    });
+
+    testWidgets('a template with nothing to copy is in the list, greyed, saying why, and is not picked', (
+      tester,
+    ) async {
+      withTemplate(squat, beside: [someday()]);
+      written();
+      await openPrograms(tester);
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+
+      final empty = find.byKey(AppKeys.coachingSessionTemplate('t-someday'));
+      expect(find.descendant(of: empty, matching: find.text('Someday')), findsOneWidget);
+      expect(find.descendant(of: empty, matching: find.text('No exercises to copy')), findsOneWidget);
+      expect(tester.widget<InkWell>(find.descendant(of: empty, matching: find.byType(InkWell))).onTap, isNull);
+      // said to a screen reader on the node that holds the words
+      final said = tester.getSemantics(find.descendant(of: empty, matching: find.byType(InkWell)));
+      expect(said, isSemantics(isButton: true, isEnabled: false, hasEnabledState: true));
+      expect(said.label, contains('Someday'));
+      // a card is a full tap target, and as tall with a reason as with exercises
+      expect(tester.getSize(empty).height, greaterThanOrEqualTo(48));
+      expect(
+        tester.getSize(find.byKey(AppKeys.coachingSessionTemplate('t-push'))).height,
+        greaterThanOrEqualTo(48),
+      );
+
+      await tester.tap(empty);
+      await tester.pumpTimes();
+
+      expect(find.byType(TemplateEditor), findsNothing);
+      expect(empty, findsOneWidget, reason: 'the list stays open');
+    });
+
+    testWidgets('while the templates are still being read, both buttons show, and the list waits for them', (
+      tester,
+    ) async {
+      withTemplate(squat);
+      written();
+      await openPrograms(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+      final templates = Templates.of(tester.element(find.byType(MaterialApp)));
+      expect((templates.hasLoaded, templates.isEmpty), (false, true), reason: 'start-up has not got to them');
+
+      expect(find.byKey(AppKeys.coachingAddSession), findsOneWidget);
+      expect(
+        find.byKey(AppKeys.coachingSessionFromTemplate),
+        findsOneWidget,
+        reason: 'not taken for a coach with none',
+      );
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byKey(AppKeys.coachingSessionTemplate('t-push')), findsNothing);
+
+      await readTemplates(tester);
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      await tester.tapByKey(AppKeys.coachingSessionTemplate('t-push'));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('Squat'), findsWidgets);
+    });
+
+    testWidgets('read, and none after all: the list that was waiting says so', (tester) async {
+      withTemplates([]);
+      written();
+      await openPrograms(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+
+      await readTemplates(tester);
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text('No templates yet'), findsOneWidget);
+    });
+
+    testWidgets("with no templates of the coach's own, Add a session opens a blank one at once", (tester) async {
+      withTemplates([]);
+      written();
+      await openPrograms(tester);
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.coachingAddSession), matching: find.text('Add a session')),
+        findsOneWidget,
+      );
+      await tester.tapByKey(AppKeys.coachingAddSession);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsNothing);
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('New session'), findsOneWidget);
+    });
+
+    testWidgets('New session and From a template sit side by side, each one tap from what it does', (tester) async {
+      withTemplate(squat);
+      written();
+      // the test face is far wider than a real one: only a tablet's page has
+      // room for both of its labels in a row
+      await openPrograms(tester, wide: true);
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+
+      final fresh = tester.getRect(find.byKey(AppKeys.coachingAddSession));
+      final copied = tester.getRect(find.byKey(AppKeys.coachingSessionFromTemplate));
+      expect(fresh.top, copied.top, reason: 'one row');
+      expect(fresh.right, lessThan(copied.left));
+      expect(fresh.width, moreOrLessEquals(copied.width, epsilon: 1), reason: 'halves');
+      expect(find.descendant(of: find.byKey(AppKeys.coachingAddSession), matching: find.text('New session')), findsOne);
+
+      await tester.tapByKey(AppKeys.coachingAddSession);
+      await tester.pumpTimes();
+
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('Squat'), findsNothing);
+    });
+
+    testWidgets('the buttons and the list of templates hold at the largest text on a small phone', (tester) async {
+      withTemplate(squat);
+      written();
+      account(coach: true);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, size: const Size(360, 780));
+      await Exercises.of(tester.element(find.byType(ClientsPage))).init();
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingProgramsStack);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+      tester.platformDispatcher.textScaleFactorTestValue = 3;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.pumpTimes();
+
+      // at this size the button is below the fold, and not built until reached
+      await tester.scrollUntilVisible(
+        find.byKey(AppKeys.coachingSessionFromTemplate),
+        200,
+        scrollable: find.descendant(of: find.byType(CoachProgramPage), matching: find.byType(Scrollable)).first,
+      );
+      await tester.ensureVisible(find.byKey(AppKeys.coachingSessionFromTemplate));
+      await tester.pumpTimes();
+      // no room for two labels of this size in a row: one over the other
+      expect(
+        tester.getRect(find.byKey(AppKeys.coachingAddSession)).bottom,
+        lessThanOrEqualTo(tester.getRect(find.byKey(AppKeys.coachingSessionFromTemplate)).top),
+      );
+      expect(tester.takeException(), isNull);
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(AppKeys.coachingSessionTemplate('t-push')), findsOneWidget);
+    });
+
+    testWidgets('a template picked opens the editor on its copy, and saving adds it to the program', (tester) async {
+      final push = withTemplate(squat);
+      written();
+      await openPrograms(tester);
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.coachingLibraryProgram(programId));
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+      await tester.pumpTimes();
+      final choice = find.byKey(AppKeys.coachingSessionTemplate('t-push'));
+      expect(find.descendant(of: choice, matching: find.text('Push')), findsOneWidget);
+      expect(find.descendant(of: choice, matching: find.text('Squat')), findsOneWidget);
+      expect(tester.getSize(choice).width, lessThanOrEqualTo(560));
+      await tester.tap(choice);
+      await tester.pumpTimes();
+
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      expect(find.text('New session'), findsOneWidget);
+      expect(find.text('Push'), findsOneWidget, reason: "the template's name, in the name field");
+      expect(find.text('Squat'), findsWidgets);
+      verifyNever(api.saveLibraryProgram(any, any));
+
+      await tester.tap(find.text('Save'));
+      await tester.pumpTimes();
+
+      final body = verify(api.saveLibraryProgram(programId, captureAny)).captured.single as Map;
+      final [first as Map, last as Map] = body['sessions'] as List;
+      expect((first['name'], last['name']), ('Day A', 'Push'));
+      final exercise = (last['exercises'] as List).single as Map;
+      expect((exercise['exercise'], exercise['note']), (squat.id, 'pause at the bottom'));
+      expect([for (final set in exercise['sets'] as List) ((set as Map)['weight'], set['reps'])], [(60, 8), (60, 8)]);
+      expect(idsOf(last).intersection(idsOf(push.toMap())), isEmpty);
+      expect(find.byType(CoachProgramPage), findsOneWidget);
+      expect(find.text('Push'), findsOneWidget);
     });
 
     testWidgets("the kg header fills nothing from the coach's own last squat (#591)", (tester) async {

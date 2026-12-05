@@ -39,11 +39,10 @@ class _ExercisesPageState extends State<ExercisesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData(scaffoldBackgroundColor: backgroundColor, :platform) = Theme.of(context);
+    final ThemeData(scaffoldBackgroundColor: backgroundColor) = Theme.of(context);
     final exercises = Exercises.watch(context);
-    final L(exercises: exCopy, :exerciseOptions) = L.of(context);
     final layout = LayoutProvider.of(context);
-    final listview = ExercisePicker(
+    Widget list({required bool rounded}) => ExercisePicker(
       // the library, not a picker: no recently done above it
       showsRecent: false,
       appBar: SliverAppBar(
@@ -57,25 +56,12 @@ class _ExercisesPageState extends State<ExercisesPage> {
           centerTitle: true,
         ),
         actions: [
-          // a Builder for the button's own context: the options menu hangs
-          // off the button
-          Builder(
-            builder: (button) => IconButton(
-              tooltip: exerciseOptions,
-              onPressed: () {
-                _onExerciseOptions(
-                  button,
-                  onShowArchived: widget.onShowArchived,
-                  hasArchived: exercises.archived.isNotEmpty,
-                );
-              },
-              icon: Icon(
-                switch (platform) {
-                  .iOS || .macOS => Icons.more_horiz_rounded,
-                  _ => Icons.more_vert_rounded,
-                },
-              ),
-            ),
+          LibraryOptionsButton(
+            onNewExercise: () => showNewExerciseDialog(context),
+            onShowArchived: exercises.archived.isNotEmpty ? widget.onShowArchived : null,
+            // a search lists by match whatever the grouping: without this a
+            // grouping picked over one looks as if it did nothing
+            onGrouped: _searchController.clear,
           ),
         ],
       ),
@@ -88,17 +74,21 @@ class _ExercisesPageState extends State<ExercisesPage> {
       // the search that found nothing is the name the new one most likely
       // has; created, it is what that search finds (#529)
       onCreateExercise: (name) => showNewExerciseDialog(context, name: name),
+      rounded: rounded,
     );
 
     return Scaffold(
       body: SafeArea(
         child: switch (layout) {
-          .compact => listview,
+          .compact => list(rounded: false),
           // nothing picked, the list has the page; a pick opens beside it
-          .wide => MasterDetail(
-            masterWidth: (width) => width * 2 / 5,
-            master: listview,
-            detail: widget.detail,
+          .wide => LayoutBuilder(
+            builder: (context, constraints) => MasterDetail(
+              masterWidth: (width) => width * 2 / 5,
+              // alone and centred, its rows stand clear of the page's edges
+              master: list(rounded: widget.detail == null && MasterDetail.centres(constraints.maxWidth)),
+              detail: widget.detail,
+            ),
           ),
         },
       ),

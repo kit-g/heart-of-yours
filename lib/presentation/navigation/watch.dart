@@ -110,6 +110,8 @@ class _WatchPresenterState extends State<WatchPresenter> {
     L.of(context);
     AppTheme.watch(context);
     Preferences.watch(context);
+    // an exercise's unit, switched mid-workout, rewords its rows
+    Exercises.watch(context);
     // a rest timer set mid-workout is the rest the watch starts on its own
     Timers.watch(context);
     _sync();
@@ -274,6 +276,11 @@ class _WatchPresenterState extends State<WatchPresenter> {
                 id: set.id,
                 weight: _shownWeight(exercise, set),
                 reps: _shownReps(exercise, set),
+                // a set of time or distance: the watch has no values to word
+                measured: switch (_measures(exercise)) {
+                  (false, false) => setValuesLine(context, set) ?? '',
+                  _ => null,
+                },
                 done: set.isCompleted,
                 mark: _mark(exercise, index, l),
                 type: _type(exercise, index, l),

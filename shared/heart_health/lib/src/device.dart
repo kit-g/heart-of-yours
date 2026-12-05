@@ -116,7 +116,7 @@ class DeviceHealthStore implements HealthService {
     required DateTime to,
   }) async {
     await _ensureConfigured();
-    final types = _typesFor(metrics);
+    final types = await _readable(_typesFor(metrics));
     if (types.isEmpty) return const [];
 
     try {
@@ -146,14 +146,37 @@ class DeviceHealthStore implements HealthService {
     }
   }
 
+  /// The [types] a read may ask for.
+  ///
+  /// Android only narrows them. Since health 14, a type the app may write but
+  /// not read answers with the app's own records — a watch's readings (#461),
+  /// say — where it used to answer with nothing. Someone who declined the
+  /// reads would get a card built from what Heart itself wrote. Health Connect
+  /// answers a permission check honestly, so ask it. HealthKit never does,
+  /// which is why iOS reads and sees.
+  Future<List<plugin.HealthDataType>> _readable(List<plugin.HealthDataType> types) async {
+    if (defaultTargetPlatform != .android) return types;
+    try {
+      final granted = await Future.wait(types.map((type) => _plugin.hasPermissions([type])));
+      return [
+        for (final (index, type) in types.indexed)
+          if (granted[index] ?? false) type,
+      ];
+    } catch (error, stacktrace) {
+      _logger.warning('Health read permission check failed', error, stacktrace);
+      return const [];
+    }
+  }
+
   /// Whether [error] is the platform declining rather than something broken.
   ///
-  /// Matched on the message because that is all either platform gives us —
-  /// HealthKit raises a generic `HEALTH_ERROR` whose text is the only thing
-  /// distinguishing "you never asked" from a genuine query failure. Narrow by
-  /// design: anything unrecognised stays a warning.
+  /// The plugin's own code for a refusal first. The message match is for
+  /// refusals it still reports as a generic `HEALTH_ERROR`, where the text is
+  /// the only thing telling "you never asked" from a genuine query failure.
+  /// Narrow by design: anything unrecognised stays a warning.
   bool _isUnauthorized(Object error) {
     if (error is! PlatformException) return false;
+    if (error case plugin.HealthException(errorCode: .permissionDenied)) return true;
     final message = (error.message ?? '').toLowerCase();
     return message.contains('authorization not determined') || message.contains('not authorized');
   }
@@ -370,7 +393,12 @@ class DeviceHealthStore implements HealthService {
       source: HealthSource(
         id: point.sourceId,
         name: point.sourceName,
-        deviceModel: point.deviceModel,
+        // iOS only, as the health contract says. health 14 reports one on
+        // Android too; storing it there is a change to that contract first.
+        deviceModel: switch (defaultTargetPlatform) {
+          .iOS => point.deviceModel,
+          _ => null,
+        },
       ),
       isManual: point.recordingMethod == plugin.RecordingMethod.manual,
     );

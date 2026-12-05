@@ -29,6 +29,11 @@ class HistoryChart extends StatefulWidget {
   /// When null, a generic 1/2/5·10ⁿ step is chosen from the data range.
   final List<double>? yStepCandidates;
 
+  /// The smallest difference [getLeftLabel] can show: 0.1 for labels to one
+  /// decimal. Values closer than it draw as one value, and no gridline is
+  /// finer, so no label repeats (#824). Zero leaves the axis to the data.
+  final double yPrecision;
+
   /// When set, the line, fill and tooltip all use this single hue — the
   /// meaningful per-family color. When null, falls back to the legacy 3-stop
   /// gradient (the `gradientColor*` args).
@@ -74,6 +79,7 @@ class HistoryChart extends StatefulWidget {
     this.topLabel,
     this.getTooltip,
     this.yStepCandidates,
+    this.yPrecision = 0,
     this.color,
     this.showDots = true,
     this.barWidth = 4,
@@ -152,6 +158,7 @@ class _HistoryChartState extends State<HistoryChart> {
           [series.lowerBoundaryY, ...marks].reduce(min),
           [series.upperBoundaryY, ...marks].reduce(max),
           stepCandidates: widget.yStepCandidates,
+          precision: widget.yPrecision,
         );
 
         return LayoutBuilder(

@@ -17,6 +17,7 @@ void main() {
   late List<Object> errors;
   late Messages messages;
   var ids = 0;
+  var clock = DateTime.utc(2026, 11, 12, 9);
 
   const me = 'muffin';
   const coach = 'whiskers';
@@ -31,12 +32,13 @@ void main() {
       onError: (error, {stacktrace}) => errors.add(error),
       fingerprintFor: (thread) => 'print-${thread.connectionId}',
       newId: () => 'mine-${ids++}',
-      now: () => DateTime.utc(2026, 11, 12, 9),
+      now: () => clock,
     )..userId = me;
   }
 
   setUp(() {
     ids = 0;
+    clock = DateTime.utc(2026, 11, 12, 9);
     server = _Server();
     store = _Store();
     cipher = _Cipher();
@@ -237,6 +239,56 @@ void main() {
       expect(messages.thread(threadId).messages.single.text, 'queued');
     });
 
+    test('one that stays locked reads the queue once in a while, not with every read of its thread', () async {
+      clock = DateTime.utc(2026, 11, 12, 9);
+      server.items = [_item('stuck', cursor: 'c1')];
+      cipher.missing.add('stuck');
+      await messages.load();
+
+      await messages.open(threadId);
+      await messages.pull(threadId);
+      await messages.pull(threadId);
+      await pumpEventQueue();
+      expect(cipher.receives, 1);
+
+      clock = clock.add(const Duration(minutes: 1));
+      await messages.pull(threadId);
+      expect(cipher.receives, 2);
+    });
+
+    test('a read the user asked for, and one for a message locked since, read the queue at once', () async {
+      server.items = [_item('stuck', cursor: 'c1')];
+      cipher.missing.add('stuck');
+      await messages.load();
+      await messages.open(threadId);
+      await pumpEventQueue();
+      expect(cipher.receives, 1);
+
+      await messages.pull(threadId, asked: true);
+      expect(cipher.receives, 2);
+
+      server.items = [_item('stuck', cursor: 'c1'), _item('newer', cursor: 'c2')];
+      cipher.missing.add('newer');
+      await messages.pull(threadId);
+      expect(cipher.receives, 3);
+      await messages.pull(threadId);
+      expect(cipher.receives, 3);
+    });
+
+    test('a queue read that failed is not counted: the next read of the thread reads it again', () async {
+      server.items = [_item('stuck', cursor: 'c1')];
+      cipher.missing.add('stuck');
+      await messages.load();
+      cipher.receiveFails = StateError('offline');
+
+      await messages.open(threadId);
+      await pumpEventQueue();
+      expect(cipher.receives, 1);
+
+      await messages.pull(threadId);
+      expect(cipher.receives, 2);
+    });
+
     test('one counts as locked only once its key was looked for', () async {
       server.items = [_item('stuck', cursor: 'c1')];
       cipher.missing.add('stuck');
@@ -394,6 +446,38 @@ void main() {
       expect(messages.lookup(threadId)!.lastAt, DateTime.utc(2026, 11, 12, 9));
     });
 
+    test('one written in after a deletion and still waiting keeps its time through an inbox read', () async {
+      await messages.load();
+      server.clearedAt = DateTime.utc(2026, 11, 11);
+      await messages.clear(threadId);
+      access.account = false;
+      await messages.send(threadId, 'one more thing');
+      access.account = true;
+
+      // the server has the deletion and no message since
+      await messages.load();
+
+      expect(messages.lookup(threadId)!.lastAt, DateTime.utc(2026, 11, 12, 9));
+      expect(messages.holding.map((each) => each.id), [threadId]);
+    });
+
+    test('a deletion by the other person after the last message here takes its time', () async {
+      await messages.load();
+      server.threads = [
+        Thread(
+          id: threadId,
+          connectionId: 'c1',
+          otherId: coach,
+          clearedAt: DateTime.utc(2026, 11, 13),
+          clearedBy: coach,
+        ),
+      ];
+
+      await messages.load();
+
+      expect(messages.lookup(threadId)!.lastAt, isNull);
+    });
+
     test('deleting them all goes at once, reads the inbox once, and counts what failed', () async {
       server.threads = [
         ...server.threads,
@@ -548,6 +632,90 @@ void main() {
       await messages.resume();
 
       expect(messages.thread(thread.id).messages.map((each) => each.text), ['a', 'b']);
+    });
+  });
+
+  group('requests (#778)', () {
+    test('pinned: opening reads the items once, and each send posts, then reads them and the inbox once', () async {
+      server.items = [_item('a', sender: coach, cursor: 'c1')];
+      await messages.load();
+      server.calls.clear();
+
+      await messages.open(threadId);
+      expect(server.calls, ['items t1 newest', 'read t1 c1']);
+
+      server.calls.clear();
+      await messages.send(threadId, 'one');
+      expect(server.calls, ['post t1 mine-0', 'items t1 since c1', 'threads']);
+
+      server.items = [...server.items, _mine('mine-0', 'one', cursor: 'c2')];
+      server.calls.clear();
+      await messages.send(threadId, 'two');
+      expect(server.calls, ['post t1 mine-1', 'items t1 since c1', 'threads']);
+    });
+
+    test('pinned: opened again after a restart, one read says what arrived and whether older wait', () async {
+      server.items = [
+        for (final each in ['a', 'b']) _item(each, cursor: 'c-$each'),
+      ];
+      await messages.load();
+      await messages.open(threadId);
+      messages.close(threadId);
+      server.items = [...server.items, _item('c', cursor: 'c-c')];
+
+      final again = build();
+      await again.load();
+      server.calls.clear();
+      await again.open(threadId);
+
+      expect(server.calls, ['items t1 newest', 'read t1 c-c']);
+      expect(again.thread(threadId).messages.map((each) => each.text), ['a', 'b', 'c']);
+      expect(again.thread(threadId).hasOlder, isFalse);
+    });
+
+    test('a device that holds further back than a page asks once more whether older wait', () async {
+      server.items = [
+        for (final each in ['a', 'b', 'c']) _item(each, cursor: 'c-$each'),
+      ];
+      server.pageSize = 2;
+      await messages.load();
+      await messages.open(threadId);
+      await messages.older(threadId);
+      messages.close(threadId);
+      server.items = [...server.items, _item('d', cursor: 'c-d')];
+
+      final again = build();
+      await again.load();
+      server.calls.clear();
+      await again.open(threadId);
+
+      expect(server.calls, ['items t1 newest', 'items t1 before c-a', 'read t1 c-d']);
+      expect(again.thread(threadId).messages.map((each) => each.text), ['a', 'b', 'c', 'd']);
+      expect(again.thread(threadId).hasOlder, isFalse);
+    });
+
+    test('more than a page arrived since: read from the newest held on, and nothing is skipped', () async {
+      server.items = [_item('a', cursor: 'c-a')];
+      await messages.load();
+      await messages.open(threadId);
+      messages.close(threadId);
+      server.items = [
+        for (final each in ['a', 'b', 'c', 'd']) _item(each, cursor: 'c-$each'),
+      ];
+      server.pageSize = 2;
+
+      final again = build();
+      await again.load();
+      server.calls.clear();
+      await again.open(threadId);
+
+      expect(server.calls.where((each) => each.startsWith('items')), [
+        'items t1 newest',
+        'items t1 since c-a',
+        'items t1 since c-c',
+        'items t1 before c-a',
+      ]);
+      expect(again.thread(threadId).messages.map((each) => each.text), ['a', 'b', 'c', 'd']);
     });
   });
 
@@ -1070,6 +1238,9 @@ class _Cipher implements ThreadCipher {
   Set<String> queued = {};
   int receives = 0;
 
+  /// What the next [receive] throws.
+  Object? receiveFails;
+
   /// Holds [receive] until completed.
   Completer<void>? holdReceive;
 
@@ -1079,6 +1250,10 @@ class _Cipher implements ThreadCipher {
   Future<void> receive() async {
     receives++;
     await holdReceive?.future;
+    if (receiveFails case final Object failure) {
+      receiveFails = null;
+      throw failure;
+    }
     if (queued.isEmpty) return;
     missing.clear();
     for (final each in queued) {

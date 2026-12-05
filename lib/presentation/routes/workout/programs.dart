@@ -247,6 +247,23 @@ const _bandGap = 8.0;
 
 /// A band's width in [width]: as many columns as fit [_bandMaxWidth], and
 /// the room shared between them.
+/// A card as wide as a band, at the section's start: not across a tablet.
+class _Banded extends StatelessWidget {
+  final Widget child;
+
+  const new({required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) => Align(
+        alignment: AlignmentDirectional.topStart,
+        child: SizedBox(width: _bandWidth(constraints.maxWidth), child: child),
+      ),
+    );
+  }
+}
+
 double _bandWidth(double width) {
   final columns = columnsFor(width, maxExtent: _bandMaxWidth);
   return (width - _bandGap * (columns - 1)) / columns;
@@ -340,133 +357,103 @@ class _ProgramBand extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final copy = L.of(context);
-    final ThemeData(:textTheme, :colorScheme, :dividerColor) = Theme.of(context);
     final ProgramPosition(:done, :next, :paused, :finished, :thisWeek) = position;
     final upNext = sessions.where((session) => session.id == next).firstOrNull;
-    final muted = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
 
-    return Material(
+    return ProgramCard(
       key: AppKeys.programBand(program.id),
-      color: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: dividerColor, width: .5),
-        borderRadius: const .all(.circular(12)),
-      ),
-      clipBehavior: .antiAlias,
-      child: InkWell(
-        onTap: onOpen,
-        child: Padding(
-          padding: const .all(12),
-          child: Column(
-            crossAxisAlignment: .start,
-            spacing: 8,
+      name: program.name,
+      // where it stands and when it would end. A week of so many is the
+      // bar's to say
+      status: switch (_statusParts(context, program, position)) {
+        (final status, final String end) when program.weeks == null || finished || paused => '$status · $end',
+        (final status, null) when program.weeks == null || finished || paused => status,
+        (_, final end) => end,
+      },
+      progress: switch ((program.weeks, finished)) {
+        (final int weeks, false) => ProgramWeeksBar(
+          key: AppKeys.programBandWeeks(program.id),
+          week: position.week,
+          weeks: weeks,
+          done: switch (sessions) {
+            [] => 0,
+            _ => sessions.where((each) => done.contains(each.id) || skipped.contains(each.id)).length / sessions.length,
+          },
+          paused: paused,
+        ),
+        _ => null,
+      },
+      onTap: onOpen,
+      children: [
+        ?_coachChanges(context, program),
+        if (!finished && sessions.isNotEmpty)
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
             children: [
-              Row(
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: Text(program.name, style: textTheme.titleMedium, maxLines: 1, overflow: .ellipsis),
-                  ),
-                  // the status over its projected end, on a line each: a
-                  // phone's card is too narrow for both beside a name, and the
-                  // date is never the part cut short. A week of so many is the
-                  // bar's to say
-                  if (_statusParts(context, program, position) case (final status, final end))
-                    Column(
-                      key: AppKeys.programBandStatus(program.id),
-                      crossAxisAlignment: .end,
-                      children: [
-                        if (program.weeks == null || finished || paused) Text(status, style: muted, textAlign: .end),
-                        if (end != null) Text(end, style: muted, textAlign: .end),
-                      ],
-                    ),
-                ],
-              ),
-              if ((program.weeks, finished) case (final int weeks, false))
-                ProgramWeeksBar(
-                  key: AppKeys.programBandWeeks(program.id),
-                  week: position.week,
-                  weeks: weeks,
-                  done: switch (sessions) {
-                    [] => 0,
-                    _ =>
-                      sessions.where((each) => done.contains(each.id) || skipped.contains(each.id)).length /
-                          sessions.length,
+              for (final session in sessions)
+                _SessionChip(
+                  name: _sessionName(copy, session),
+                  state: switch (session.id) {
+                    final id when skipped.contains(id) => .skipped,
+                    final id when done.contains(id) => .done,
+                    final id when id == next => .next,
+                    _ => .ahead,
                   },
-                  paused: paused,
-                ),
-              ?_coachChanges(context, program),
-              if (!finished && sessions.isNotEmpty)
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  children: [
-                    for (final session in sessions)
-                      _SessionChip(
-                        name: _sessionName(copy, session),
-                        state: switch (session.id) {
-                          final id when skipped.contains(id) => .skipped,
-                          final id when done.contains(id) => .done,
-                          final id when id == next => .next,
-                          _ => .ahead,
-                        },
-                      ),
-                  ],
-                ),
-              // the count on the left, the actions flush with the card's right
-              // inset: both sides loose, so what neither uses goes between
-              // them rather than after the button
-              if (!finished)
-                Row(
-                  mainAxisAlignment: .spaceBetween,
-                  spacing: 8,
-                  children: [
-                    Flexible(
-                      child: switch ((program.perWeek, paused)) {
-                        (final int target, false) => WeekCount(
-                          key: AppKeys.programBandCount(program.id),
-                          done: thisWeek,
-                          target: target,
-                        ),
-                        _ => const SizedBox.shrink(),
-                      },
-                    ),
-                    Flexible(
-                      flex: 2,
-                      child: Row(
-                        mainAxisSize: .min,
-                        spacing: 8,
-                        children: [
-                          // nothing is due while paused, so there is nothing to set aside
-                          if ((upNext, paused) case (final Template session, false))
-                            TextButton(
-                              key: AppKeys.programNotToday(program.id),
-                              onPressed: () => _notToday(context, program, session, fromBand: true),
-                              child: Text(copy.programNotToday),
-                            ),
-                          // a paused program can still be started: a program
-                          // workout resumes it, so the button is never a dead end
-                          if (upNext case final Template session)
-                            Flexible(
-                              child: PrimaryButton.shrunk(
-                                key: AppKeys.programStart(program.id),
-                                onPressed: () => onStart(session),
-                                child: Text(
-                                  copy.programStartSession(_sessionName(copy, session)),
-                                  maxLines: 1,
-                                  overflow: .ellipsis,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
                 ),
             ],
           ),
-        ),
-      ),
+        // the count on the left, the actions flush with the card's right
+        // inset: both sides loose, so what neither uses goes between
+        // them rather than after the button
+        if (!finished)
+          Row(
+            mainAxisAlignment: .spaceBetween,
+            spacing: 8,
+            children: [
+              Flexible(
+                child: switch ((program.perWeek, paused)) {
+                  (final int target, false) => WeekCount(
+                    key: AppKeys.programBandCount(program.id),
+                    done: thisWeek,
+                    target: target,
+                  ),
+                  _ => const SizedBox.shrink(),
+                },
+              ),
+              Flexible(
+                flex: 2,
+                child: Row(
+                  mainAxisSize: .min,
+                  spacing: 8,
+                  children: [
+                    // nothing is due while paused, so there is nothing to set aside
+                    if ((upNext, paused) case (final Template session, false))
+                      TextButton(
+                        key: AppKeys.programNotToday(program.id),
+                        onPressed: () => _notToday(context, program, session, fromBand: true),
+                        child: Text(copy.programNotToday),
+                      ),
+                    // a paused program can still be started: a program
+                    // workout resumes it, so the button is never a dead end
+                    if (upNext case final Template session)
+                      Flexible(
+                        child: PrimaryButton.shrunk(
+                          key: AppKeys.programStart(program.id),
+                          onPressed: () => onStart(session),
+                          child: Text(
+                            copy.programStartSession(_sessionName(copy, session)),
+                            maxLines: 1,
+                            overflow: .ellipsis,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+      ],
     );
   }
 }
@@ -610,7 +597,7 @@ class _SessionChip extends StatelessWidget {
   }
 }
 
-/// A program the user stopped following: a line under the bands, so the way
+/// A program the user stopped following: a card under the bands, so the way
 /// back to it ("Follow again" on its page) is never lost.
 class _StoppedProgram extends StatelessWidget {
   final Program program;
@@ -620,23 +607,10 @@ class _StoppedProgram extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    final muted = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
-    return InkWell(
-      onTap: onOpen,
-      borderRadius: const .all(.circular(8)),
-      child: Padding(
-        padding: const .symmetric(horizontal: 4, vertical: 12),
-        child: Row(
-          spacing: 8,
-          children: [
-            Expanded(
-              child: Text(program.name, style: muted, maxLines: 1, overflow: .ellipsis),
-            ),
-            Text(L.of(context).programStopped, style: textTheme.bodySmall?.copyWith(color: colorScheme.outline)),
-            Icon(Icons.chevron_right_rounded, size: 18, color: colorScheme.outline),
-          ],
-        ),
+    return Padding(
+      padding: const .only(top: 8),
+      child: _Banded(
+        child: ProgramCard(name: program.name, status: L.of(context).programStopped, onTap: onOpen),
       ),
     );
   }

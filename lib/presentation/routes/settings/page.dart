@@ -394,7 +394,7 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                         );
                       },
                     ),
-                    if (!isAnonymous)
+                    if (feedbackOpener(context) case final VoidCallback openFeedback)
                       ListTile(
                         leading: const Icon(Icons.feedback_rounded),
                         title: Text('$leaveFeedback $heart'),
@@ -402,7 +402,6 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                           showBrandedDialog(
                             context,
                             title: Text(leaveFeedback),
-                            titleTextStyle: textTheme.titleMedium,
                             icon: Icon(
                               Icons.feedback_rounded,
                               color: onPrimaryContainer,
@@ -427,7 +426,10 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                                 child: Center(
                                   child: Text(toFeedback),
                                 ),
-                                onPressed: () => _openFeedback(context),
+                                onPressed: () {
+                                  Navigator.of(context, rootNavigator: true).pop();
+                                  openFeedback();
+                                },
                               ),
                             ],
                           );
@@ -465,12 +467,9 @@ class SettingsPage extends StatelessWidget with HasHaptic {
         eraseDataTitle,
         textAlign: TextAlign.center,
       ),
-      content: Padding(
-        padding: const EdgeInsets.all(8.0),
-        child: Text(
-          eraseDataBody,
-          textAlign: TextAlign.center,
-        ),
+      content: Text(
+        eraseDataBody,
+        textAlign: TextAlign.center,
       ),
       icon: Icon(
         Icons.delete_forever_rounded,
@@ -498,39 +497,6 @@ class SettingsPage extends StatelessWidget with HasHaptic {
     await eraseState(context);
     if (!context.mounted) return;
     onErased();
-  }
-
-  void _openFeedback(BuildContext context) {
-    Navigator.of(context, rootNavigator: true).pop();
-    final L(:feedbackReceived, :feedbackFailed) = L.of(context);
-    final heart = AppTheme.of(context).heart();
-
-    final messenger = ScaffoldMessenger.of(context);
-
-    BetterFeedback.of(context).show(
-      (feedback) {
-        Api.instance
-            .submitFeedback(
-              feedback: feedback.text,
-              screenshot: feedback.screenshot,
-              mimeType: 'image/jpg',
-            )
-            .then(
-              (success) {
-                if (success) {
-                  messenger.showSnackBar(
-                    SnackBar(content: Text('$feedbackReceived $heart')),
-                  );
-                }
-              },
-              // what the user wrote did not arrive: said so, and reported
-              onError: (Object error, StackTrace stacktrace) {
-                messenger.snack(feedbackFailed);
-                reportToSentry(error, stacktrace: stacktrace);
-              },
-            );
-      },
-    );
   }
 }
 

@@ -114,6 +114,9 @@ extension _Threads on DeviceKeys {
   /// How long before a key asked for and still missing is asked for again.
   static const _askAgain = Duration(minutes: 15);
 
+  /// How long before a request that reached no device is tried again.
+  static const _reachAgain = Duration(minutes: 1);
+
   /// The most keys one request names: it travels in a single queue item.
   static const _keysPerAsk = 4;
 
@@ -188,20 +191,23 @@ extension _Threads on DeviceKeys {
     if (fresh && record.own.every((key) => readers.every((reader) => _covers(run, key, reader)))) return;
 
     await _sharing(run, threadId, () async {
-      for (final reader in readers) {
-        // only the other person's devices answer to the link's fingerprint
-        final checked = switch (reader == userId) {
-          true => fingerprint,
-          false => null,
-        };
-        final peer = await devicesOf(reader, fingerprint: checked);
-        if (peer.check == .mismatch) throw KeyMismatch(reader);
-        // the other person with no device to read it on: nothing is sent yet
-        if (reader == userId && peer.devices.isEmpty) throw const KeyFailure('no_devices');
-        await _shareWith(run, threadId, peer, fingerprint: checked, other: reader == userId);
-      }
+      final peers = [
+        for (final reader in readers) await _reader(reader, other: userId, fingerprint: fingerprint),
+      ];
+      await _shareWith(run, threadId, peers, other: userId);
     });
     run.sharedAt[threadId] = _now();
+  }
+
+  /// [reader]'s devices, read and checked for a share with [other]: only the
+  /// other person's answer to the link's [fingerprint]. Throws [KeyMismatch]
+  /// when they don't, and [KeyFailure] `no_devices` for the other person
+  /// with no device to read on: nothing is sent yet.
+  Future<Peer> _reader(String reader, {required String other, String? fingerprint}) async {
+    final peer = await devicesOf(reader, fingerprint: reader == other ? fingerprint : null);
+    if (peer.check == .mismatch) throw KeyMismatch(reader);
+    if (reader == other && peer.devices.isEmpty) throw const KeyFailure('no_devices');
+    return peer;
   }
 
   /// Runs [step], one of [threadId]'s shares, after any other under way: each
@@ -215,56 +221,82 @@ extension _Threads on DeviceKeys {
     return done;
   }
 
-  /// Hands every key this device made for [threadId] to [peer]'s devices
-  /// that get them and don't hold them yet. A key that reached none of the
-  /// [other] person's devices throws: what it seals would wait.
+  /// Hands every key this device made for [threadId] to the devices of
+  /// [peers] that get them and don't hold them yet, all in one request.
+  /// Each of [peers] is someone's devices as just read and checked: they are
+  /// not read again here, and one removed since is the server's to refuse.
+  /// A key that reached none of the [other] person's devices throws: what it
+  /// seals would wait.
   ///
   /// [resend] names keys a device asked for, which it gets again even when
   /// they reached it before: they never opened there.
+  ///
+  /// In one turn, so a key sealed meanwhile waits for it. What the server
+  /// took is kept as shared even when it refused another item, whose
+  /// [ServerRefusal] is thrown then, as sending that item alone would have.
   Future<void> _shareWith(
     _Run run,
     String threadId,
-    Peer peer, {
-    String? fingerprint,
-    required bool other,
+    List<Peer> peers, {
+    String? other,
     ({String deviceId, Set<String> sessions})? resend,
   }) async {
-    final reader = peer.userId;
-    final receiving = {
-      for (final each in peer.devices)
-        if (_receives(run, peer, each)) each.id,
-    };
-    final record = await _serial(run, () => _ThreadRecord.read(run, threadId));
-    for (final key in record.own) {
-      final again = switch (resend) {
-        (:final deviceId, :final sessions) when sessions.contains(key.sessionId) => deviceId,
-        _ => null,
-      };
-      final missing = receiving
-          .where((id) => id != run.device?.id && (!key.shared.containsKey(id) || id == again))
-          .toSet();
-      if (missing.isEmpty) continue;
-      final reached = await deliver(
-        userId: reader,
-        kind: DeviceKeys.threadKeyKind,
-        payload: jsonEncode({'t': threadId, 'k': key.sessionKey}),
-        fingerprint: fingerprint,
-        to: (device) => missing.contains(device.id),
-      );
-      if (reached.isEmpty) {
+    final (:answers, :unreached) = await _serial(run, () async {
+      final device = await _local(run);
+      final record = await _ThreadRecord.read(run, threadId);
+      final items = <OutgoingItem>[];
+      // whose device each item is for, and the key it carries
+      final carried = <({String reader, _OwnKey key})>[];
+      // the keys some device of the other person's still lacks
+      final owed = <_OwnKey>{};
+      for (final peer in peers) {
+        final reader = peer.userId;
+        final receiving = {
+          for (final each in peer.devices)
+            if (_receives(run, peer, each)) each.id,
+        };
+        for (final key in record.own) {
+          final again = switch (resend) {
+            (:final deviceId, :final sessions) when sessions.contains(key.sessionId) => deviceId,
+            _ => null,
+          };
+          final missing = receiving
+              .where((id) => id != device.id && (!key.shared.containsKey(id) || id == again))
+              .toSet();
+          if (missing.isEmpty) continue;
+          _checkSends(run, device);
+          if (reader == other) owed.add(key);
+          final sealed = await _sealTo(
+            run,
+            device,
+            peer,
+            kind: DeviceKeys.threadKeyKind,
+            payload: jsonEncode({'t': threadId, 'k': key.sessionKey}),
+            to: (each) => missing.contains(each.id),
+          );
+          items.addAll(sealed);
+          carried.addAll(sealed.map((_) => (reader: reader, key: key)));
+        }
+      }
+      final answers = await _enqueue(run, device, items);
+      final reached = [
+        for (final (index, answer) in answers.indexed)
+          if (answer.queued) (to: items[index].recipientDeviceId, of: carried[index]),
+      ];
+      for (final (:to, of: (:reader, :key)) in reached) {
+        key.shared[to] = reader;
+      }
+      if (reached.isNotEmpty) await record.save(run);
+      return (
+        answers: answers,
         // a key none of the other person's devices holds: what it seals
         // waits; one of the account's own can catch up later
-        if (other && !key.shared.containsValue(reader)) throw const KeyFailure('key_unreached');
-        continue;
-      }
-      await _serial(run, () async {
-        final latest = await _ThreadRecord.read(run, threadId);
-        for (final each in latest.own.where((each) => each.sessionId == key.sessionId)) {
-          each.shared.addAll({for (final id in reached) id: reader});
-        }
-        await latest.save(run);
-      });
-    }
+        unreached: owed.any((key) => !key.shared.containsValue(other)),
+      );
+    });
+    _changed(run);
+    if (DeviceKeys._refusalIn(answers) case final ServerRefusal refusal) throw refusal;
+    if (unreached) throw const KeyFailure('key_unreached');
   }
 
   /// Hands the keys of every thread this device made one for to the
@@ -276,7 +308,7 @@ extension _Threads on DeviceKeys {
     if (threads.isEmpty) return;
     final own = run.peers[run.userId] ?? await devicesOf(run.userId);
     for (final threadId in threads) {
-      await _sharing(run, threadId, () => _shareWith(run, threadId, own, other: false));
+      await _sharing(run, threadId, () => _shareWith(run, threadId, [own]));
     }
   }
 
@@ -352,10 +384,19 @@ extension _Threads on DeviceKeys {
   Future<void> _ask(String threadId, List<ThreadCiphertext> items, String? fingerprint) async {
     final run = _run;
     if (run == null || !_remote.allowed || !(run.device?.published ?? false)) return;
+    final now = _now();
+    // someone whose devices could take no request a moment ago is not asked
+    // again with every read of a thread, each of which reads their devices:
+    // soon, and at once when a device comes to be trusted
+    bool reachable(String sender) => switch (run.unreachedAt[sender]) {
+      final DateTime at => now.isBefore(at) || now.difference(at) >= _reachAgain,
+      null => true,
+    };
+    final senders = items.map((item) => item.senderId).nonNulls.toSet().where(reachable).toList();
+    if (senders.isEmpty) return;
     final (inbound, asked) = await _serial(run, () async {
       return (await _InboundKeys.read(run, threadId), await _Asked.read(run, threadId));
     });
-    final now = _now();
     bool wants(String sessionId) {
       if (inbound.keys.containsKey(sessionId)) return false;
       return switch (asked.at[sessionId]) {
@@ -366,7 +407,7 @@ extension _Threads on DeviceKeys {
 
     // sender → the keys of theirs this device lacks and hasn't asked for lately
     final wanted = {
-      for (final sender in items.map((item) => item.senderId).nonNulls.toSet())
+      for (final sender in senders)
         sender: {
           for (final item in items)
             if ((item.senderId, _ThreadEnvelope.decode(item.content))
@@ -383,8 +424,12 @@ extension _Threads on DeviceKeys {
       for (final batch in _batches(sessions.toList(), _keysPerAsk)) {
         final asked = await _askOnce(run, sender, threadId, batch, own ? null : fingerprint, own: own);
         // a request that reached no device, as when none of the account's own
-        // is trusted yet, is asked again as soon as one could answer it
-        if (!asked) continue;
+        // is trusted yet, is asked again soon, when one could answer it. The
+        // rest of their keys would reach no one either
+        if (!asked) {
+          run.unreachedAt[sender] = now;
+          break;
+        }
         await _serial(run, () async {
           final latest = await _Asked.read(run, threadId);
           latest.at.removeWhere((_, at) => now.difference(at) >= _askAgain);
@@ -476,9 +521,7 @@ extension _Threads on DeviceKeys {
       await _shareWith(
         run,
         request.threadId,
-        peer,
-        fingerprint: checked,
-        other: false,
+        [peer],
         resend: (deviceId: request.deviceId, sessions: request.sessions),
       );
     });

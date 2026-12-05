@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/presentation/widgets/exercises/exercises.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/program_card.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
@@ -507,14 +508,11 @@ void main() {
       await scrollTo(tester, find.byKey(AppKeys.goEasyRow));
       final easy = tester.widget<ListTile>(find.byKey(AppKeys.goEasyRow));
       await scrollTo(tester, find.byKey(AppKeys.libraryNext('full_body_muscle')));
-      final next = tester.widget<ListTile>(find.byKey(AppKeys.libraryNext('full_body_muscle')));
-      expect(next.shape, easy.shape);
-      expect(next.contentPadding, easy.contentPadding);
-      expect(next.leading, isNotNull, reason: 'titles line up with the go-easy row\'s');
+      // a program to go on to is a program: the card every list of them shows
+      expect(tester.widget(find.byKey(AppKeys.libraryNext('full_body_muscle'))), isA<ProgramCard>());
       // a pointer resting where a row was tapped lit it again on the way
       // back: neither row paints hover
       expect(easy.hoverColor, Colors.transparent);
-      expect(next.hoverColor, Colors.transparent);
     });
   });
 }

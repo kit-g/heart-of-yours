@@ -33,6 +33,7 @@ import androidx.wear.compose.foundation.lazy.rememberTransformingLazyColumnState
 import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.AnimatedPage
+import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.HorizontalPagerScaffold
 import androidx.wear.compose.material3.Icon
 import androidx.wear.compose.material3.LinearProgressIndicator
@@ -78,7 +79,15 @@ fun WorkoutScreen(
     LaunchedEffect(dimmed) {
         if (dimmed) pages.scrollToPage(0)
     }
-    HorizontalPagerScaffold(pages) {
+    HorizontalPagerScaffold(
+        pages,
+        // wrist down there is one page and nothing to swipe, and the dots sat
+        // over the set's values at the foot of a small round screen (#502)
+        pageIndicator = when (dimmed) {
+            true -> null
+            false -> { { HorizontalPageIndicator(pages) } }
+        },
+    ) {
         HorizontalPager(pages) { page ->
             AnimatedPage(page, pages) {
                 when (page) {
@@ -218,10 +227,15 @@ private fun Rest(rest: PhoneState.Workout.Rest, now: Long, accent: Color, modifi
     // the rest ends is true all minute long
     if (LocalDimmed.current) {
         // centred: the page's top is where a round screen is narrowest, and a
-        // label at either end meets its edge (#502)
-        Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-            Muted(rest.label)
-            Text(timeOfDay(rest.end), style = MaterialTheme.typography.numeralSmall)
+        // label at either end meets its edge. One line, so the set's values
+        // below stay on a small screen that cannot be scrolled (#502)
+        Row(
+            modifier,
+            horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Muted(rest.label, Modifier.weight(1f, fill = false))
+            Text(timeOfDay(rest.end), style = MaterialTheme.typography.titleMedium, maxLines = 1)
         }
         return
     }

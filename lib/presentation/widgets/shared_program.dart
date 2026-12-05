@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
@@ -85,9 +87,53 @@ String describeProgramChange(L l, ProgramChange change, {required String who}) {
     _ => '',
   };
   return switch (change) {
-    ProgramChange(sessionId: null) => l.coachingCopyChangedProgram(who),
+    ProgramChange(sessionId: null) => _describeFields(l, change, who: who),
     ProgramChange(before: null) => l.coachingCopyAddedSession(who, session),
     ProgramChange(after: null) => l.coachingCopyRemovedSession(who, session),
     _ => l.coachingCopyChangedSession(who, session),
   };
 }
+
+/// What a change to a program's own fields was, when it was one kind of
+/// thing: its name, its note, its days, how it grows or what it goes easy
+/// on. Several at once, or nothing this build can name, are its details.
+String _describeFields(L l, ProgramChange change, {required String who}) {
+  final ProgramChange(:before, :after) = change;
+  if (before == null || after == null) return l.coachingCopyChangedProgram(who);
+  final changed = {
+    for (final key in {...before.keys, ...after.keys})
+      if (!_bookkeeping.contains(key) && jsonEncode(before[key]) != jsonEncode(after[key])) _fieldKinds[key],
+  };
+  return switch (changed.toList()) {
+    [.name] => switch (after['name']) {
+      final String name when name.trim().isNotEmpty => l.coachingCopyRenamedProgram(who, name.trim()),
+      _ => l.coachingCopyChangedProgram(who),
+    },
+    [.note] => l.coachingCopyChangedNote(who),
+    [.days] => l.coachingCopyChangedDays(who),
+    [.growth] => l.coachingCopyChangedGrowth(who),
+    [.easy] => l.coachingCopyChangedEasy(who),
+    _ => l.coachingCopyChangedProgram(who),
+  };
+}
+
+enum _FieldKind { name, note, days, growth, easy }
+
+/// What each of a program's fields is a change to, as a person would say it.
+/// One not here is told as details.
+const _fieldKinds = <String, _FieldKind>{
+  'name': .name,
+  'note': .note,
+  'perWeek': .days,
+  'days': .days,
+  'weeks': .growth,
+  'rules': .growth,
+  'deload': .growth,
+  'phases': .growth,
+  'tests': .growth,
+  'constraint': .easy,
+};
+
+/// Fields that move with any change, or with the sessions: not what was
+/// changed.
+const _bookkeeping = {'id', 'revision', 'sessionRevisions', 'sessions', 'joined', 'createdAt', 'waitingSince'};

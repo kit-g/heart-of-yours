@@ -18,9 +18,13 @@ import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
 import 'package:heart/presentation/routes/messages/messages.dart';
 import 'package:heart/presentation/widgets/avatar.dart';
+import 'package:heart/presentation/widgets/beta.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/menu.dart';
+import 'package:heart/presentation/widgets/person_name.dart';
+import 'package:heart/presentation/widgets/program_card.dart';
+import 'package:heart/presentation/widgets/program_progress.dart';
 import 'package:heart/presentation/widgets/workout/past_workout.dart';
 import 'package:heart/presentation/widgets/shared_program.dart';
 import 'package:heart/presentation/widgets/responsive/master_detail.dart';
@@ -28,9 +32,9 @@ import 'package:heart/presentation/widgets/responsive/metrics.dart';
 import 'package:heart/presentation/widgets/responsive/responsive_builder.dart';
 import 'package:heart/presentation/widgets/setting_picker.dart';
 import 'package:heart/presentation/widgets/tab_frame.dart';
+import 'package:heart/presentation/widgets/template_card.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:flutter/semantics.dart' show CustomSemanticsAction;
-import 'package:flutter/services.dart' show TextInputFormatter;
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:intl/intl.dart';
@@ -39,7 +43,6 @@ import 'package:share_plus/share_plus.dart';
 
 part 'activity.dart';
 part 'client.dart';
-part 'client_name.dart';
 part 'client_program.dart';
 part 'clients.dart';
 part 'desk.dart';
@@ -53,6 +56,7 @@ part 'log_for.dart';
 part 'notes.dart';
 part 'pages.dart';
 part 'review.dart';
+part 'session_start.dart';
 
 /// [coachingSpaceRuns], read off [context]: off for either reason, the app
 /// looks as if coaching had never been built.

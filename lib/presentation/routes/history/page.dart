@@ -142,7 +142,7 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
     final layout = LayoutProvider.of(context);
     final view = preferences.historyView;
     final compact = preferences.historyDensity == .compact;
-    SliverAppBar appBar(double height) => SliverAppBar(
+    SliverAppBar bar(double height, double extent) => SliverAppBar(
       // Narrows every view to some workouts (#610, #740). On the leading side,
       // which the centred title leaves free: the actions already reach the
       // title on a phone with Copy for AI and Past workouts on, and in a
@@ -158,38 +158,49 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
         false => null,
       },
       actions: [
-        // Copy for AI (#259): a stretch of training, while it is on
-        if (preferences.isOn(.copyForAi) && workouts.history.isNotEmpty)
-          IconButton(
-            key: AppKeys.copyForAiHistory,
-            tooltip: L.of(context).copyForAi,
-            icon: const Icon(Icons.auto_awesome_outlined),
-            onPressed: () => copyPeriodForAi(context),
-          ),
-        if (widget.onEntryReview case final VoidCallback open) _EntryReviewButton(onPressed: open),
-        // a workout that already happened (#530), while it is on
-        if ((widget.onLogPastWorkout, preferences.isOn(.pastWorkouts)) case (
-          final void Function({DateTime? on}) log,
-          true,
-        ))
-          IconButton(
-            key: AppKeys.logPastWorkout,
-            tooltip: L.of(context).logPastWorkout,
-            icon: const Icon(Icons.more_time_rounded),
-            onPressed: () => log(),
-          ),
-        // the menu of the views (#609, #739), remembered as the view
-        // History opens on
-        Builder(
-          builder: (context) => IconButton(
-            key: AppKeys.historyViewSwitch,
-            tooltip: L.of(context).historyChangeView,
-            icon: _SwitchGlyph(view: view),
-            onPressed: () {
-              buzz();
-              showHistoryViewMenu(context);
-            },
-          ),
+        _HistoryActions(
+          extent: extent,
+          onEntryReview: widget.onEntryReview,
+          before: [
+            // Copy for AI (#259): a stretch of training, while it is on
+            if (preferences.isOn(.copyForAi) && workouts.history.isNotEmpty)
+              HeaderAction(
+                key: AppKeys.copyForAiHistory,
+                label: L.of(context).copyForAi,
+                icon: const Icon(Icons.auto_awesome_outlined),
+                onPressed: (_) => copyPeriodForAi(context),
+                rank: 3,
+              ),
+          ],
+          after: [
+            // a workout that already happened (#530), while it is on
+            if ((widget.onLogPastWorkout, preferences.isOn(.pastWorkouts)) case (
+              final void Function({DateTime? on}) log,
+              true,
+            ))
+              HeaderAction(
+                key: AppKeys.logPastWorkout,
+                label: L.of(context).logPastWorkout,
+                icon: const Icon(Icons.more_time_rounded),
+                onPressed: (_) => log(),
+                rank: 2,
+              ),
+            // the menu of the views (#609, #739), remembered as the view
+            // History opens on. Last, and the last to give way: the button
+            // at the far end is always this one
+            HeaderAction(
+              key: AppKeys.historyViewSwitch,
+              label: L.of(context).historyChangeView,
+              icon: _SwitchGlyph(view: view),
+              // the glyph turns with the swap, which the menu is no part of
+              menuIcon: Icon(view.icon),
+              onPressed: (anchor) {
+                buzz();
+                showHistoryViewMenu(anchor);
+              },
+              rank: 0,
+            ),
+          ],
         ),
       ],
       scrolledUnderElevation: 0,
@@ -197,14 +208,14 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
       pinned: true,
       expandedHeight: height,
       flexibleSpace: FlexibleSpaceBar(
-        title: Text(L.of(context).history),
+        title: _HistoryTitle(extent: extent),
         centerTitle: true,
       ),
     );
     // built only for the view on screen, and for the one leaving while the
     // two swap: the rows are a pass over all of history, and Workouts
     // notifies every second of an active workout
-    Widget listview() {
+    Widget listview(Widget Function(double height) appBar) {
       final oldest = byMonth.values.lastOrNull?.lastOrNull?.start;
       final items = switch (shows) {
         final bool Function(Workout) shows => _historyRows(
@@ -340,11 +351,15 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                       TrainingSkip skip => _SkipItem(skip: skip, onTap: widget.onTapSkip),
                       _ => const SizedBox.shrink(),
                     };
+                    // a column of its own width in the middle of a wide page:
+                    // held to the start, it left half the page empty beside it
                     return Align(
-                      alignment: AlignmentDirectional.centerStart,
+                      alignment: .topCenter,
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(maxWidth: _rowWidth),
-                        child: row,
+                        // the month's heading takes the column's width too,
+                        // and so starts where its cards do
+                        child: SizedBox(width: double.infinity, child: row),
                       ),
                     );
                   },
@@ -378,7 +393,7 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
     // what is left under the header and any offer; when that is too little for a month (a small phone, large text,
     // an offer showing), it takes the screen under the collapsed bar instead,
     // and the header and offer scroll away to make room.
-    Widget calendar({required bool paged}) {
+    Widget calendar(Widget Function(double height) appBar, {required bool paged}) {
       return CustomScrollView(
         physics: const ClampingScrollPhysics(),
         slivers: [
@@ -440,12 +455,21 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
     }
 
     // the views turn into each other under a header that stays put (#712)
-    final page = _ViewSwitch(
-      view: view,
-      builder: (view) => switch (view) {
-        .list => listview(),
-        .calendar => calendar(paged: false),
-        .month => calendar(paged: true),
+    // The header is told its width: its actions have to stop short of the
+    // centred title, which a row of buttons cannot see (#826). Measured
+    // around the views and not inside their scroll, whose constraints change
+    // with every frame of a fling and would rebuild the header with them.
+    final page = LayoutBuilder(
+      builder: (_, constraints) {
+        Widget appBar(double height) => bar(height, constraints.maxWidth);
+        return _ViewSwitch(
+          view: view,
+          builder: (view) => switch (view) {
+            .list => listview(appBar),
+            .calendar => calendar(appBar, paged: false),
+            .month => calendar(appBar, paged: true),
+          },
+        );
       },
     );
 
@@ -654,6 +678,79 @@ class _HistoryTail extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
       child: Center(child: child),
+    );
+  }
+}
+
+/// History's actions in the room the title leaves them (#826). The flag
+/// that opens the entry review is built here, under the header: what it
+/// reads rebuilds these buttons and not the page, a pass over all of history.
+class _HistoryActions extends StatelessWidget {
+  final double extent;
+
+  /// The actions ahead of the flag, and those after it.
+  final List<HeaderAction> before;
+  final List<HeaderAction> after;
+
+  /// Opens the entry review; null where the page has none.
+  final VoidCallback? onEntryReview;
+
+  const new({required this.extent, required this.before, required this.after, this.onEntryReview});
+
+  @override
+  Widget build(BuildContext context) {
+    return HeaderActions(
+      actions: [
+        ...before,
+        if (onEntryReview case final VoidCallback open) ?_entryReviewAction(context, open),
+        ...after,
+      ],
+      width: headerActionsWidth(extent: extent, title: _HistoryTitle.widthIn(context, extent)),
+    );
+  }
+}
+
+/// History's title, centred in a header [extent] wide. On one line, and
+/// scaled down where the largest text would carry it into the buttons at
+/// either end.
+class _HistoryTitle extends StatelessWidget {
+  final double extent;
+
+  const new({required this.extent});
+
+  /// What the open header draws its title at: [FlexibleSpaceBar]'s default.
+  static const _open = 1.5;
+
+  /// What the glyph of a button at either end takes: the filter's at the
+  /// leading one, and at least the menu's at the trailing. The glyph and not
+  /// the button's box, whose padding the title may run under: in a tablet's
+  /// narrowest list pane the whole boxes left the title less than it needs.
+  static const _ends = 2 * 40.0;
+
+  /// The widest the title is laid out, before the open header scales it.
+  static double _most(double extent) => math.max(0, extent - _ends) / _open;
+
+  /// How wide the title is drawn in a header [extent] wide, at its largest.
+  static double widthIn(BuildContext context, double extent) {
+    final painter = TextPainter(
+      text: TextSpan(text: L.of(context).history, style: Theme.of(context).textTheme.titleLarge),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final width = math.min(painter.width, _most(extent)) * _open;
+    painter.dispose();
+    return width;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: _most(extent)),
+      child: FittedBox(
+        fit: .scaleDown,
+        child: Text(L.of(context).history, maxLines: 1),
+      ),
     );
   }
 }

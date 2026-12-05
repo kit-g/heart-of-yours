@@ -160,8 +160,8 @@ void main() {
   group('runs', () {
     final noon = DateTime(2026, 11, 12, 12);
 
-    RunMessage at(int minutes, {bool mine = true, bool headed = false}) {
-      return (at: noon.add(Duration(minutes: minutes)), mine: mine, headed: headed);
+    RunMessage at(int minutes, {bool mine = true}) {
+      return (at: noon.add(Duration(minutes: minutes)), mine: mine);
     }
 
     test('one writer within a few minutes is one run, opened by its first and closed by its last', () {
@@ -185,13 +185,6 @@ void main() {
       expect(places.map((each) => each.firstOfRun), [true, true, true, true]);
       expect(places.map((each) => each.lastOfRun), [true, true, true, true]);
       expect(places.map((each) => each.newDay), [true, false, false, true]);
-    });
-
-    test('a message with a line of its own above it opens a run, and closes the one before', () {
-      final places = const MessageRuns().of([at(0), at(1, headed: true), at(2)]);
-
-      expect(places.map((each) => each.firstOfRun), [true, true, false]);
-      expect(places.map((each) => each.lastOfRun), [true, false, true]);
     });
   });
 }

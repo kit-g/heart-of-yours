@@ -7,18 +7,21 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:clock/clock.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:heart/core/env/config.dart';
 import 'package:heart/core/utils/message_runs.dart';
 import 'package:heart/core/utils/records.dart';
 import 'package:heart/core/utils/visual.dart';
-import 'package:heart/presentation/navigation/pushes.dart' show pushesOn;
+import 'package:heart/presentation/navigation/pushes.dart' show askForPushes, pushesOn;
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
+import 'package:heart/presentation/widgets/beta.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/message_text.dart';
+import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -43,10 +46,13 @@ class ThreadPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final thread = Messages.watch(context).threadOf(connectionId);
+    final route = ModalRoute.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: Text(threadName(context, thread, connectionId: connectionId, fallback: name, listen: true)),
-        actions: [ThreadMenu(connectionId: connectionId)],
+        title: BetaTitle(threadName(context, thread, connectionId: connectionId, fallback: name, listen: true)),
+        // deleted, there is no conversation to stay on: back to where it was
+        // opened from, if this is still the page in front
+        actions: [ThreadMenu(connectionId: connectionId, onDeleted: () => popIfCurrent(route))],
       ),
       body: SafeArea(
         top: false,
@@ -62,17 +68,18 @@ class ThreadPage extends StatelessWidget {
   }
 }
 
-/// [child] with how many messages wait unread, as the inbox shows them, the
-/// count said as unread to a screen reader. Nothing over it at none.
+/// How many messages wait unread, as the inbox shows them, the count said as
+/// unread to a screen reader: over [child], or standing alone without one.
+/// Nothing at none.
 class UnreadBadge extends StatelessWidget {
   final int count;
-  final Widget child;
+  final Widget? child;
 
-  const new({super.key, required this.count, required this.child});
+  const new({super.key, required this.count, this.child});
 
   @override
   Widget build(BuildContext context) {
-    if (count == 0) return child;
+    if (count == 0) return child ?? const SizedBox.shrink();
     final colorScheme = Theme.of(context).colorScheme;
     return Badge(
       label: Text('$count', semanticsLabel: L.of(context).messagesUnread(count)),
@@ -87,11 +94,11 @@ class UnreadBadge extends StatelessWidget {
 /// read as a back and forth.
 const threadWidth = 720.0;
 
-/// Who a conversation is with: a name this person gave them, which a rename
-/// since the threads were read changes at once (#753), else the name the
-/// thread holds, else the one [fallback] gives, else the one their connection
-/// carries, else the role they play for this person. Before the thread is
-/// read, [connectionId] says which conversation it is.
+/// Who a conversation is with: as their connection names them, which a name
+/// given or taken back since the threads were read changes at once (#753),
+/// else the name the thread holds, else the one [fallback] gives, else, for a
+/// coach, as [coachLabel] has them, else the word for a client. Before the
+/// thread is read, [connectionId] says which conversation it is.
 ///
 /// [listen] where it is built, so a rename shows there at once; never from a
 /// callback.
@@ -102,12 +109,13 @@ String threadName(
   String? fallback,
   bool listen = false,
 }) {
-  final l = L.of(context);
-  final connection = thread?.connectionId ?? connectionId;
-  return switch (_knownName(context, thread, connectionId: connectionId, fallback: fallback, listen: listen)) {
-    final String name => name,
-    null when _isCoach(context, connection) => l.yourCoach,
-    null => l.coachingClientUnnamed,
+  final id = thread?.connectionId ?? connectionId;
+  final coach = Coaching.of(context).coaches.where((each) => id != null && each.connectionId == id).firstOrNull;
+  return switch ((_knownName(context, thread, connectionId: connectionId, fallback: fallback, listen: listen), coach)) {
+    (final String name, _) => name,
+    // with no name anywhere, since when: two such are told apart
+    (null, final Connection coach) => coachLabel(context, coach),
+    (null, null) => L.of(context).coachingClientUnnamed,
   };
 }
 
@@ -127,15 +135,12 @@ String? _knownName(
 }) {
   final id = thread?.connectionId ?? connectionId;
   final connection = _connectionOf(context, id, listen: listen);
-  final given = switch (connection) {
-    Connection(namedByYou: true, :final name?) => name,
-    _ => null,
-  };
-  return switch ((given?.trim(), thread?.otherName?.trim(), fallback?.trim(), connection?.name?.trim())) {
-    (final String name, _, _, _) when name.isNotEmpty => name,
-    (_, final String name, _, _) when name.isNotEmpty => name,
-    (_, _, final String name, _) when name.isNotEmpty => name,
-    (_, _, _, final String name) when name.isNotEmpty => name,
+  // the connection first: it is what a name given or taken back changes, and
+  // the thread's copy of the name is as old as its last read
+  return switch ((connection?.name?.trim(), thread?.otherName?.trim(), fallback?.trim())) {
+    (final String name, _, _) when name.isNotEmpty => name,
+    (_, final String name, _) when name.isNotEmpty => name,
+    (_, _, final String name) when name.isNotEmpty => name,
     _ => switch (id) {
       final String id when _isCoach(context, id) => Preferences.of(context).coachName(id),
       _ => null,
@@ -155,12 +160,63 @@ List<Connection> coachesToWrite(Coaching coaching) {
 /// A coach as their student names them: as their connection does, which
 /// carries a name the student gave once the server keeps one (heart-api#480)
 /// and else what the coach goes by in Heart, else as their invitation did on
-/// this device. The one place a coach's name is decided.
-String coachName(BuildContext context, Connection coach) {
+/// this device.
+String coachName(BuildContext context, Connection coach) => knownCoachName(context, coach) ?? L.of(context).yourCoach;
+
+/// [coach]'s name where there is one, by the same rule: the one place a
+/// coach's name is decided. Null for one with no name anywhere, so a
+/// sentence can say "your coach" in its own words.
+String? knownCoachName(BuildContext context, Connection coach) {
   return switch ((coach.name?.trim(), coach.connectionId)) {
     (final String name, _) when name.isNotEmpty => name,
-    (_, final String id) => Preferences.of(context).coachName(id) ?? L.of(context).yourCoach,
-    _ => L.of(context).yourCoach,
+    (_, final String id) => Preferences.of(context).coachName(id),
+    _ => null,
+  };
+}
+
+/// The words on the way to [coach]'s conversation: by name, or "your coach"
+/// inside the sentence for one with no name anywhere.
+String messageCoach(BuildContext context, Connection coach) {
+  final l = L.of(context);
+  return switch (knownCoachName(context, coach)) {
+    final String name => l.messagesWith(name),
+    null => l.messagesYourCoach,
+  };
+}
+
+/// [coach]'s name where it stands alone, as a card's title or a row among
+/// other coaches: for one with no name at all, since when they are this
+/// person's coach, so two such can be told apart (#753).
+String coachLabel(BuildContext context, Connection coach) {
+  final l = L.of(context);
+  return switch ((knownCoachName(context, coach), coach.acceptedAt)) {
+    (final String name, _) => name,
+    (null, final DateTime since) => l.yourCoachSince(DateFormat.yMMMd(l.localeName).format(since.toLocal())),
+    (null, null) => l.yourCoach,
+  };
+}
+
+/// What a student calls the coach whose account is [coachId], where
+/// something they hold names that coach itself: a program's `coachName`, a
+/// workout's `loggedByName`. As their connection names them, so a name given
+/// or taken back shows at once, and not only once what holds the older one
+/// is read again (#753). A coach they have left is named the same way, by the
+/// connection that ended, so what they sent and what they logged agree.
+/// [held] is that older name: what stands where no connection carries one.
+/// Null with neither.
+///
+/// [listen] where it is built; never from a callback.
+String? coachNameOf(BuildContext context, String? coachId, {String? held, bool listen = false}) {
+  final coaching = listen ? Coaching.watch(context) : Coaching.of(context);
+  // a live connection before an ended one with the same coach
+  final theirs = [
+    ...coaching.coaches,
+    ...coaching.all.where((each) => each.role == .student),
+  ].where((each) => coachId != null && each.targetId == coachId).firstOrNull;
+  return switch ((theirs?.name?.trim(), held?.trim())) {
+    (final String name, _) when name.isNotEmpty => name,
+    (_, final String name) when name.isNotEmpty => name,
+    _ => null,
   };
 }
 
@@ -286,6 +342,10 @@ class _ThreadViewState extends State<ThreadView> {
     _text.clear();
     try {
       await _messages.send(threadId, text);
+      // the answer to what was just written comes by push: the OS's own
+      // ask, on a device that never sent or took the invitation (a second
+      // phone, a reinstall) and so was never asked
+      if (mounted) unawaited(askForPushes(context));
     } catch (_) {
       // nothing was kept: the words go back where they were written
       if (_text.text.isEmpty) _text.text = text;
@@ -357,7 +417,7 @@ class _Conversation extends StatelessWidget {
     final shown = thread.messages.reversed.toList();
     final newestLocked = thread.locked.lastOrNull?.id;
     final places = const MessageRuns().of([
-      for (final each in thread.messages) (at: each.at, mine: each.mine, headed: each.subject != null),
+      for (final each in thread.messages) (at: each.at, mine: each.mine),
     ]);
     return Column(
       children: [
@@ -374,7 +434,7 @@ class _Conversation extends StatelessWidget {
               null => _Note(icon: Icons.lock_outline_rounded, title: l.messagesEmpty, body: l.messagesEmptyBody),
             },
             _ => RefreshIndicator.adaptive(
-              onRefresh: () => messages.pull(threadId),
+              onRefresh: () => messages.pull(threadId, asked: true),
               child: ListView.builder(
                 key: AppKeys.thread,
                 reverse: true,
@@ -709,20 +769,44 @@ class _Bubble extends StatelessWidget {
     };
     // on the writer's side a run reads as one: the corners that meet a
     // neighbour of the same run are tight, and the run's first and last are
-    // round where nothing follows. Under what it is about, the corner the
-    // tab sits on is square: the two are one piece
+    // round where nothing follows. What it is about sits inside, so the
+    // bubble keeps its shape
     const round = Radius.circular(18);
     const tight = Radius.circular(6);
-    final top = switch ((message.subject, place.firstOfRun)) {
-      (MessageSubject(), _) => Radius.zero,
-      (null, true) => round,
-      (null, false) => tight,
-    };
+    final top = place.firstOfRun ? round : tight;
     final bottom = place.lastOfRun ? round : tight;
     final radius = switch (mine) {
       true => BorderRadius.only(topLeft: round, bottomLeft: round, topRight: top, bottomRight: bottom),
       false => BorderRadius.only(topRight: round, bottomRight: round, topLeft: top, bottomLeft: bottom),
     };
+    // never in a feedback screenshot: the words are the two people's, and
+    // the capture goes to the server, which can read neither otherwise
+    final content = RedactedInCapture(
+      child: MessageText(
+        text: text,
+        style: style,
+        linkStyle: style.copyWith(color: link, decoration: .underline, decorationColor: link),
+        time: time,
+        // tight: the time is a quiet stamp, never a second line of words
+        timeStyle:
+            textTheme.labelSmall?.copyWith(
+              color: quiet,
+              fontSize: 11,
+              letterSpacing: 0,
+              height: 1,
+              fontFeatures: const [.tabularFigures()],
+            ) ??
+            TextStyle(color: quiet, fontSize: 11),
+        status: status,
+        leading: leading,
+        onLink: switch (message.opened) {
+          Opened() => _open,
+          _ => null,
+        },
+        linkAction: l.messagesOpenLink,
+        semanticsLabel: [text, time, ?said].join(', '),
+      ),
+    );
     return Padding(
       key: AppKeys.message(message.id),
       padding: .only(
@@ -737,9 +821,6 @@ class _Bubble extends StatelessWidget {
           false => .start,
         },
         children: [
-          // what it's about, above it: a workout or one set, opened from here
-          if (message.subject case final MessageSubject subject)
-            _SubjectLine(subject: subject, connectionId: connectionId, mine: mine, onOpenWorkout: onOpenWorkout),
           LayoutBuilder(
             builder: (context, constraints) => ConstrainedBox(
               // a bubble a hand can follow: never across the whole pane
@@ -751,33 +832,22 @@ class _Bubble extends StatelessWidget {
                 },
                 child: DecoratedBox(
                   decoration: BoxDecoration(color: background, borderRadius: radius),
-                  child: Padding(
-                    padding: const .fromLTRB(14, 8, 12, 7),
-                    child: MessageText(
-                      text: text,
-                      style: style,
-                      linkStyle: style.copyWith(color: link, decoration: .underline, decorationColor: link),
-                      time: time,
-                      // tight: the time is a quiet stamp, never a second line of words
-                      timeStyle:
-                          textTheme.labelSmall?.copyWith(
-                            color: quiet,
-                            fontSize: 11,
-                            letterSpacing: 0,
-                            height: 1,
-                            fontFeatures: const [.tabularFigures()],
-                          ) ??
-                          TextStyle(color: quiet, fontSize: 11),
-                      status: status,
-                      leading: leading,
-                      onLink: switch (message.opened) {
-                        Opened() => _open,
-                        _ => null,
-                      },
-                      linkAction: l.messagesOpenLink,
-                      semanticsLabel: [text, time, ?said].join(', '),
+                  child: switch (message.subject) {
+                    // what it's about, quoted at the top of the bubble: a
+                    // workout or one set, opened from there
+                    final MessageSubject subject => _Quoted(
+                      quote: _SubjectLine(
+                        subject: subject,
+                        connectionId: connectionId,
+                        ink: foreground,
+                        tint: quiet,
+                        accent: link,
+                        onOpenWorkout: onOpenWorkout,
+                      ),
+                      words: Padding(padding: const .fromLTRB(14, 0, 12, 7), child: content),
                     ),
-                  ),
+                    null => Padding(padding: const .fromLTRB(14, 8, 12, 7), child: content),
+                  },
                 ),
               ),
             ),
@@ -785,7 +855,10 @@ class _Bubble extends StatelessWidget {
           if (message.delivery == .closed && mine)
             Padding(
               padding: const .only(top: 2, right: 4),
-              child: Text(l.messagesNotSent, style: textTheme.labelSmall?.copyWith(color: colorScheme.error)),
+              // said once: the bubble's own label ends with it
+              child: ExcludeSemantics(
+                child: Text(l.messagesNotSent, style: textTheme.labelSmall?.copyWith(color: colorScheme.error)),
+              ),
             ),
         ],
       ),
@@ -801,9 +874,29 @@ class _Bubble extends StatelessWidget {
       context: context,
       position: menuAt(context, at),
       items: [
-        PopupMenuItem(value: .copy, child: Text(l.messagesCopy)),
+        PopupMenuItem(
+          value: .copy,
+          child: Row(
+            spacing: 6,
+            children: [
+              const Icon(Icons.content_copy_rounded),
+              Flexible(child: Text(l.messagesCopy)),
+            ],
+          ),
+        ),
         // only what the other person wrote is theirs to answer for
-        if (!message.mine) PopupMenuItem(key: AppKeys.messageReport, value: .report, child: Text(l.messagesReport)),
+        if (!message.mine)
+          PopupMenuItem(
+            key: AppKeys.messageReport,
+            value: .report,
+            child: Row(
+              spacing: 6,
+              children: [
+                const Icon(Icons.flag_outlined),
+                Flexible(child: Text(l.messagesReport)),
+              ],
+            ),
+          ),
       ],
     );
     switch (picked) {
@@ -904,22 +997,36 @@ class _Composer extends StatelessWidget {
 /// absent where there's nowhere to open it.
 typedef WorkoutOpeners = ({ValueChanged<String>? client, ValueChanged<String>? own});
 
-/// What a message is about, above it: tapped, the workout opens, where it
-/// is one this device holds and there's somewhere to open it.
+/// What a message is about, quoted at the top of its bubble: tapped, the
+/// workout opens, where it is one this device holds and there's somewhere to
+/// open it.
 class _SubjectLine extends StatelessWidget {
   final MessageSubject subject;
   final String connectionId;
 
-  /// Whose message it heads: the tab sits on that side's edge.
-  final bool mine;
+  /// The bubble's own ink, which the quote is written in.
+  final Color ink;
+
+  /// Its quiet ink, which tints the quote's box.
+  final Color tint;
+
+  /// The bar down its leading edge: the bubble's own accent.
+  final Color accent;
   final WorkoutOpeners? onOpenWorkout;
 
-  const new({required this.subject, required this.connectionId, required this.mine, this.onOpenWorkout});
+  const new({
+    required this.subject,
+    required this.connectionId,
+    required this.ink,
+    required this.tint,
+    required this.accent,
+    this.onOpenWorkout,
+  });
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final textTheme = Theme.of(context).textTheme;
     final place = _placeOf(context, subject, connectionId);
     final words = l.messagesAbout(_subjectLabel(context, subject, place));
     // a client's opens as the coach reads it, one's own as History does
@@ -928,62 +1035,137 @@ class _SubjectLine extends StatelessWidget {
       ((:final workout, own: true, exercise: _, set: _), (own: final open?, client: _)) => () => open(workout.id),
       _ => null,
     };
-    final style = textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant);
-    // a folder's tab on the bubble it belongs to: a light box flush on the
-    // bubble's top, on its writer's edge, square where the two meet. It may
-    // be wider than a short message, so its other bottom corner is round
-    const corner = Radius.circular(10);
-    final tab = DecoratedBox(
-      decoration: BoxDecoration(
-        // the design system's light fill: surfaceContainerHigh is the page
-        color: colorScheme.surfaceContainerHighest,
-        borderRadius: switch (mine) {
-          true => const .only(topLeft: corner, topRight: corner, bottomLeft: corner),
-          false => const .only(topLeft: corner, topRight: corner, bottomRight: corner),
-        },
-      ),
-      child: Padding(
-        padding: const .fromLTRB(10, 5, 10, 5),
-        child: Row(
-          mainAxisSize: .min,
-          spacing: 6,
-          children: [
-            Icon(_subjectIcon(subject), size: 16, color: colorScheme.onSurfaceVariant),
-            Flexible(
-              child: Text(words, style: style, maxLines: 1, overflow: .ellipsis),
+    // a quote, as a reply wears one: a tint of the bubble's own ink with a
+    // bar down its leading edge. Inside the bubble, so the two are one shape
+    // whichever side wrote it, and never a second grey box on a grey one
+    final quote = Padding(
+      padding: const .fromLTRB(8, 8, 8, 8),
+      child: ClipRRect(
+        borderRadius: const .all(.circular(8)),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: tint.withValues(alpha: .14),
+            border: BorderDirectional(start: BorderSide(color: accent, width: 3)),
+          ),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 32),
+            child: Padding(
+              // room above and below at any text size, not only the least
+              padding: const .symmetric(horizontal: 8, vertical: 5),
+              child: Row(
+                // as wide as its words: the bubble decides the rest
+                mainAxisSize: .min,
+                spacing: 6,
+                children: [
+                  Icon(_subjectIcon(subject), size: 16, color: ink),
+                  // two lines before it is cut: the end of a set's name is
+                  // its weight and reps
+                  Flexible(
+                    child: Text(
+                      words,
+                      style: textTheme.labelMedium?.copyWith(color: ink),
+                      maxLines: 2,
+                      overflow: .ellipsis,
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ],
+          ),
         ),
       ),
     );
     return switch (open) {
-      // the tab is drawn its own height and answers taps over a full
-      // target, the band above it taking the tap too
+      // with the space around it, the quote answers taps over a full target
       final VoidCallback open => Semantics(
         key: AppKeys.messageSubject,
         button: true,
         label: words,
         excludeSemantics: true,
         onTap: open,
-        child: GestureDetector(
-          behavior: .opaque,
-          onTap: open,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: kMinInteractiveDimension, minWidth: kMinInteractiveDimension),
-            child: Align(
-              alignment: switch (mine) {
-                true => .bottomRight,
-                false => .bottomLeft,
-              },
-              widthFactor: 1,
-              child: tab,
-            ),
-          ),
-        ),
+        child: GestureDetector(behavior: .opaque, onTap: open, child: quote),
       ),
-      null => KeyedSubtree(key: AppKeys.messageSubject, child: tab),
+      null => KeyedSubtree(key: AppKeys.messageSubject, child: quote),
     };
   }
+}
+
+/// A bubble's two parts, one over the other: what it is about, quoted, and
+/// its words. As wide as the wider of the two as they are laid out, so words
+/// that wrap still hug their longest line, and a short message under a long
+/// quote is given the quote's width to end its time at.
+class _Quoted extends MultiChildRenderObjectWidget {
+  new({required Widget quote, required Widget words}) : super(children: [quote, words]);
+
+  @override
+  RenderObject createRenderObject(BuildContext context) => _RenderQuoted();
+}
+
+class _QuotedData extends ContainerBoxParentData<RenderBox>;
+
+class _RenderQuoted extends RenderBox
+    with ContainerRenderObjectMixin<RenderBox, _QuotedData>, RenderBoxContainerDefaultsMixin<RenderBox, _QuotedData> {
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _QuotedData) child.parentData = _QuotedData();
+  }
+
+  Size _layout(BoxConstraints constraints, Size Function(RenderBox, BoxConstraints) lay, {bool place = false}) {
+    final quote = firstChild!;
+    final words = childAfter(quote)!;
+    final loose = BoxConstraints(maxWidth: constraints.maxWidth);
+    final natural = lay(words, loose);
+    // the quote at least as wide as the words, and the words then as wide as
+    // the quote where that is wider
+    final quoted = lay(quote, BoxConstraints(minWidth: natural.width, maxWidth: constraints.maxWidth));
+    final written = switch (quoted.width > natural.width) {
+      true => lay(words, BoxConstraints.tightFor(width: quoted.width)),
+      false => natural,
+    };
+    if (place) (words.parentData! as _QuotedData).offset = Offset(0, quoted.height);
+    return constraints.constrain(Size(quoted.width, quoted.height + written.height));
+  }
+
+  @override
+  void performLayout() {
+    size = _layout(constraints, (child, constraints) {
+      child.layout(constraints, parentUsesSize: true);
+      return child.size;
+    }, place: true);
+  }
+
+  @override
+  Size computeDryLayout(covariant BoxConstraints constraints) {
+    return _layout(constraints, (child, constraints) => child.getDryLayout(constraints));
+  }
+
+  double _widest(double Function(RenderBox) of) {
+    final quote = firstChild!;
+    return math.max(of(quote), of(childAfter(quote)!));
+  }
+
+  @override
+  double computeMinIntrinsicWidth(double height) => _widest((child) => child.getMinIntrinsicWidth(height));
+
+  @override
+  double computeMaxIntrinsicWidth(double height) => _widest((child) => child.getMaxIntrinsicWidth(height));
+
+  @override
+  double computeMinIntrinsicHeight(double width) => computeMaxIntrinsicHeight(width);
+
+  @override
+  double computeMaxIntrinsicHeight(double width) {
+    final quote = firstChild!;
+    return quote.getMaxIntrinsicHeight(width) + childAfter(quote)!.getMaxIntrinsicHeight(width);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return defaultHitTestChildren(result, position: position);
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) => defaultPaint(context, offset);
 }
 
 IconData _subjectIcon(MessageSubject subject) {

@@ -6,7 +6,11 @@ part of 'messages.dart';
 class ThreadMenu extends StatelessWidget {
   final String connectionId;
 
-  const new({super.key, required this.connectionId});
+  /// Once the conversation was deleted: what showed it has nothing left to
+  /// show, and closes.
+  final VoidCallback? onDeleted;
+
+  const new({super.key, required this.connectionId, this.onDeleted});
 
   @override
   Widget build(BuildContext context) {
@@ -52,7 +56,7 @@ class ThreadMenu extends StatelessWidget {
     final name = threadName(context, thread, connectionId: connectionId);
     switch (picked) {
       case .delete:
-        await _delete(context, thread, name);
+        if (await _delete(context, thread, name)) onDeleted?.call();
       case .report:
         await showReportSheet(context, thread, name: name);
       case .block:
@@ -63,7 +67,8 @@ class ThreadMenu extends StatelessWidget {
   }
 
   /// Deleting takes every message from both people at once, so it is asked.
-  static Future<void> _delete(BuildContext context, Thread thread, String name) async {
+  /// Answers whether it went.
+  static Future<bool> _delete(BuildContext context, Thread thread, String name) async {
     final l = L.of(context);
     final messenger = ScaffoldMessenger.of(context);
     final messages = Messages.of(context);
@@ -75,11 +80,13 @@ class ThreadMenu extends StatelessWidget {
       cancel: l.cancel,
       key: AppKeys.threadDeleteConfirm,
     );
-    if (!sure) return;
+    if (!sure) return false;
     try {
       await messages.clear(thread.id);
+      return true;
     } catch (_) {
       messenger.snack(l.messagesDeleteFailed);
+      return false;
     }
   }
 

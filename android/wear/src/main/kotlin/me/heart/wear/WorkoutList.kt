@@ -97,14 +97,15 @@ private fun Line(
     unsynced: Boolean,
 ) {
     val mark = row.mark.ifEmpty { "${index + 1}" }
-    val values = rowValues(row.weight, row.reps, exercise, workout.controls?.reps.orEmpty())
+    val values = rowValues(row, exercise, workout.controls?.reps.orEmpty())
     Row(
         Modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {
                 contentDescription = listOfNotNull(
                     row.type ?: mark,
-                    values,
+                    // a dash is for the eye: a set with nothing in it has nothing to say
+                    values.takeIf { it.isNotEmpty() && it != NOTHING_YET },
                     workout.controls?.done?.takeIf { row.done },
                     workout.controls?.unreachable?.takeIf { unsynced },
                 ).joinToString(", ")
@@ -122,7 +123,9 @@ private fun Line(
             values,
             style = MaterialTheme.typography.bodyMedium,
             color = if (row.done) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
+            // a distance and an hour-long time is more than a small round
+            // screen has in one line (#825); cut text is what Play refuses
+            maxLines = 2,
             modifier = Modifier.weight(1f),
         )
         if (unsynced) {
@@ -241,15 +244,25 @@ private fun TransformingLazyColumnItemScope.Prominent(
     }
 }
 
+/// What an empty set of time or distance reads (#825): a row left blank
+/// looks broken.
+internal const val NOTHING_YET = "–"
+
 /// A set's values on one line, as the workout page lists them: "60 kg × 5",
-/// "60 kg", "12 Reps", or nothing for a set that takes neither.
-internal fun rowValues(weight: Double?, reps: Int?, exercise: PhoneState.Workout.Exercise, repsLabel: String): String {
-    val w = weight?.takeIf { exercise.weighted }
-    val r = reps?.takeIf { exercise.counted }
+/// "60 kg", "12 Reps". A set that takes neither is the phone's to word (#825):
+/// "2.5 km · 12:00", a dash with nothing in it yet, and nothing at all from a
+/// phone that sends no such line.
+internal fun rowValues(row: PhoneState.Workout.Exercise.Row, exercise: PhoneState.Workout.Exercise, repsLabel: String): String {
+    val w = row.weight?.takeIf { exercise.weighted }
+    val r = row.reps?.takeIf { exercise.counted }
     return when {
         w != null && r != null -> "${number(w)} ${exercise.unit.orEmpty()} × $r"
         w != null -> "${number(w)} ${exercise.unit.orEmpty()}"
         r != null -> "$r $repsLabel"
-        else -> ""
+        row.measured == null -> ""
+        // ticked on the watch, its values not yet worded by the phone: no
+        // dash beside a tick, the set holds something
+        row.measured.isEmpty() -> if (row.done) "" else NOTHING_YET
+        else -> row.measured
     }.trim()
 }

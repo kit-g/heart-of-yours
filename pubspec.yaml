@@ -2,7 +2,7 @@ name: heart
 description: "Another fitness tracker"
 publish_to: none
 
-version: 1.17.1+1 # build number is managed by the GH action, version should be bumped manually
+version: 1.18.1+1 # build number is managed by the GH action, version should be bumped manually
 
 environment:
   sdk: ">=3.14.0"
@@ -39,11 +39,11 @@ dependencies:
   flutter_driver: { sdk: flutter }
   # 23.x is a pre-release, and its Android side needs compileSdk 37: it
   # failed v1.12.0's Play builds. Stay on the stable major.
-  flutter_local_notifications: ^23.0.3
+  flutter_local_notifications: ^23.0.4
   # a device's encryption keys (#555): the Keychain and the Keystore, on this
   # device only and out of backups
   flutter_secure_storage: ^11.2.0
-  flutter_svg: ^2.3.2
+  flutter_svg: ^2.5.1
   flutter_web_plugins: { sdk: flutter }
   go_router: ^18.1.4
   google_sign_in_web: 1.1.3 # required for the sign-in button on the web
@@ -63,12 +63,12 @@ dependencies:
       url: "https://github.com/kit-g/heart-api.git"
       path: "shared/heart_models"
       ref: "main"
-    version: ^2.66.0
+    version: ^2.70.0
   heart_state:
   # used directly by main.dart, which owns the app's one http.Client;
   # pinned to match shared/heart_api
   http: 1.6.0
-  image_cropper: ^13.0.0
+  image_cropper: ^14.0.0
   image_picker: ^1.2.4
   intl: ^0.20.2
   logging: ^1.3.0
@@ -107,7 +107,7 @@ dev_dependencies:
   flutter_launcher_icons: ^0.14.3
   flutter_test: { sdk: flutter }
   flutter_lints: ^6.0.0
-  health: any
+  health: ^14.0.0
   # walks the What's new bodies in test/whats_new_content_test.dart; the
   # parser markdown_widget renders them with
   markdown: any

@@ -278,42 +278,17 @@ class _LibraryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final copy = L.of(context);
-    final ThemeData(:textTheme, :colorScheme, :dividerColor) = Theme.of(context);
-    final muted = textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
-
-    return Material(
+    final ThemeData(:textTheme) = Theme.of(context);
+    return ProgramCard(
       key: AppKeys.libraryProgram(program.key),
-      color: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: dividerColor, width: .5),
-        borderRadius: const .all(.circular(12)),
-      ),
-      clipBehavior: .antiAlias,
-      child: InkWell(
-        onTap: onTap,
-        child: Padding(
-          padding: const .all(12),
-          child: Column(
-            crossAxisAlignment: .start,
-            spacing: 4,
-            children: [
-              Row(
-                spacing: 8,
-                crossAxisAlignment: .start,
-                children: [
-                  Expanded(child: Text(program.name.of(tag), style: textTheme.titleMedium)),
-                  // what the user has done with it, small, beside its name
-                  if (_history(context, program.key) case final String history)
-                    _HistoryPill(programKey: program.key, history: history),
-                ],
-              ),
-              Text(_facts(copy, program), style: muted),
-              if (program.note case final ContentText note)
-                Text(note.of(tag), style: textTheme.bodyMedium, maxLines: 3, overflow: .ellipsis),
-            ],
-          ),
-        ),
-      ),
+      name: program.name.of(tag),
+      // what the user has done with it, then the facts that pick one
+      status: [?_history(context, program.key), _facts(copy, program)].join(' · '),
+      onTap: onTap,
+      children: [
+        if (program.note case final ContentText note)
+          Text(note.of(tag), style: textTheme.bodyMedium, maxLines: 3, overflow: .ellipsis),
+      ],
     );
   }
 }
@@ -505,17 +480,15 @@ class _LibraryProgramPageState extends State<LibraryProgramPage> {
                     if (next.isNotEmpty) ...[
                       heading(copy.libraryNext, Icons.east_rounded),
                       for (final each in next)
-                        // the go-easy row's shape, inset and ink (#488)
-                        ListTile(
-                          key: AppKeys.libraryNext(each.key),
-                          contentPadding: GoEasyRow.padding,
-                          shape: GoEasyRow.shape,
-                          hoverColor: Colors.transparent,
-                          leading: const Icon(Icons.auto_stories_outlined),
-                          title: Text(each.name.of(tag)),
-                          subtitle: Text(_facts(copy, each)),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: () => widget.onLibraryProgram(each.key),
+                        // a program, as every list of them shows one
+                        Padding(
+                          padding: const .only(bottom: 8),
+                          child: ProgramCard(
+                            key: AppKeys.libraryNext(each.key),
+                            name: each.name.of(tag),
+                            status: _facts(copy, each),
+                            onTap: () => widget.onLibraryProgram(each.key),
+                          ),
                         ),
                       claims(program.claimsAbout('next')),
                     ],

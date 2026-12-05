@@ -141,3 +141,20 @@ class _MenuHeadingState<T> extends State<MenuHeading<T>> {
     );
   }
 }
+
+/// The width an options (⋯) menu takes where there is room for it, so a long
+/// label wraps inside the menu rather than pushing it off the screen's edge.
+const optionsMenuWidth = 240.0;
+
+/// A choice in an options (⋯) menu: its icon where a checked choice has its
+/// check, so the two kinds line up.
+PopupMenuItem<T> optionItem<T>(T value, {Key? key, required IconData icon, required String title}) {
+  return PopupMenuItem<T>(
+    key: key,
+    value: value,
+    child: ListTile(
+      leading: Icon(icon),
+      title: Text(title),
+    ),
+  );
+}

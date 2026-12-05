@@ -176,6 +176,28 @@ void main() {
     expect(texts(), ['the key came']);
   });
 
+  test('pinned: a locked note the device already holds reads the queue once on the way in (#784)', () async {
+    final locked = CoachNote(
+      id: 's1',
+      connectionId: client,
+      content: 'locked:s1',
+      updatedAt: DateTime.utc(2026, 11, 13),
+    );
+    server.notes['s1'] = locked;
+    store.notes[me] = {'s1': (note: locked, pending: false, deleted: false)};
+
+    await notes.load();
+    await pumpEventQueue();
+
+    expect(notes.on(client).single.opened, isA<LockedNote>());
+    expect(cipher.receives, 1);
+
+    // and once more with the next read
+    await notes.load();
+    await pumpEventQueue();
+    expect(cipher.receives, 2);
+  });
+
   test('one locked before its key came opens on the next showing, with no word of the key', () async {
     server.notes['s1'] = CoachNote(
       id: 's1',

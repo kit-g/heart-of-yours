@@ -21,6 +21,7 @@ void main() {
     RemoteAccess? remote,
     DateTime Function()? now,
     bool Function()? sharesNoteKeys,
+    DeviceKind? Function()? kind,
   }) {
     final keys = DeviceKeys(
       service: server.as(userId),
@@ -29,6 +30,7 @@ void main() {
       onError: (error, {stacktrace}) => errors.add(error),
       now: now,
       sharesNoteKeys: sharesNoteKeys,
+      kind: kind,
     );
     // what it left running reads no more
     addTearDown(keys.dispose);
@@ -81,6 +83,35 @@ void main() {
       expect(server.devices.keys, [phone.deviceId]);
       expect(server.oneTimeKeys[phone.deviceId], hasLength(Sealbox.maxOneTimeKeys));
       expect(errors, isEmpty);
+    });
+
+    test('a device says what kind it is as it publishes, and the account reads it back (#785)', () async {
+      final phone = device('dana', kind: () => .iphone);
+      await phone.start('dana');
+      final tablet = device('dana', kind: () => .androidTablet);
+      await tablet.start('dana');
+      // one from a build before kinds, or where the app can't tell
+      final old = device('dana');
+      await old.start('dana');
+
+      await phone.devicesOf('dana');
+
+      expect(server.devices[phone.deviceId]!.kind, DeviceKind.iphone);
+      expect(phone.kindOf(phone.deviceId!), DeviceKind.iphone);
+      expect(phone.kindOf(tablet.deviceId!), DeviceKind.androidTablet);
+      expect(phone.kindOf(old.deviceId!), isNull, reason: 'it never said');
+      expect(phone.kindOf('nobody'), isNull, reason: 'not on the list');
+      expect(errors, isEmpty);
+    });
+
+    test('an app that fails to tell its kind still publishes, without one', () async {
+      final phone = device('dana', kind: () => throw StateError('no display'));
+
+      await phone.start('dana');
+
+      expect(phone.status, DeviceKeysStatus.published);
+      expect(server.devices[phone.deviceId]!.kind, isNull);
+      expect(errors.single, isA<StateError>());
     });
 
     test('nothing is made or sent before a start, nor without a vault', () async {
@@ -1345,6 +1376,108 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    group('requests (#778)', () {
+      late DeviceKeys coachPhone;
+      late DeviceKeys coachTablet;
+      late DeviceKeys phone;
+      late DeviceKeys tablet;
+
+      /// Two people with two devices each; sam's two trust each other.
+      setUp(() async {
+        coachPhone = device('dana');
+        coachTablet = device('dana');
+        phone = device('sam');
+        tablet = device('sam');
+        for (final (keys, user) in [(coachPhone, 'dana'), (coachTablet, 'dana'), (phone, 'sam'), (tablet, 'sam')]) {
+          await keys.start(user);
+        }
+        await approve(phone, tablet);
+        await phone.devicesOf('sam');
+        server.calls.clear();
+        server.batches.clear();
+      });
+
+      test('pinned: a first share is five requests, and a later one none', () async {
+        final first = await phone.seal(thread, 'one');
+        await phone.share(thread, userId: 'dana');
+
+        // each reader's devices once, a key claimed from each reader's, and
+        // one request carrying the key to all three devices
+        expect(server.calls, [
+          'devices sam dana',
+          'devices sam sam',
+          'claim sam dana',
+          'claim sam sam',
+          'enqueue sam thread_key',
+        ]);
+        expect(server.batches, [3]);
+
+        server.calls.clear();
+        await phone.seal(thread, 'two');
+        await phone.share(thread, userId: 'dana');
+        expect(server.calls, isEmpty);
+
+        for (final keys in [coachPhone, coachTablet, tablet]) {
+          await keys.receive();
+          expect((await keys.open(thread, [item('m1', first, 'sam')])).single, isA<Opened>());
+        }
+        expect(errors, isEmpty);
+      });
+
+      test('a device removed after its list was read is refused by the server, and the others hold the key', () async {
+        final sealed = await phone.seal(thread, 'one');
+        // a session with each of dana's, so the removed one is still sealed to
+        await phone.deliver(userId: 'dana', kind: 'sample', payload: 'hello');
+        server.holds['enqueue'] = Completer();
+        server.calls.clear();
+        final sharing = phone.share(thread, userId: 'dana');
+        await server.called('enqueue');
+        server.remove(coachTablet.deviceId!);
+        server.holds.remove('enqueue')!.complete();
+
+        await expectLater(sharing, throwsA(isRefusal('forbidden')));
+        await coachPhone.receive();
+        await tablet.receive();
+        for (final keys in [coachPhone, tablet]) {
+          expect((await keys.open(thread, [item('m1', sealed, 'sam')])).single, isA<Opened>());
+        }
+        expect(
+          server.queue.where((each) => each.recipientDeviceId == coachTablet.deviceId).map((each) => each.kind),
+          ['sample'],
+        );
+
+        // the next share reads the lists again, and sends nothing twice
+        server.calls.clear();
+        await phone.share(thread, userId: 'dana');
+        expect(server.calls, ['devices sam dana', 'devices sam sam']);
+      });
+
+      test('an item the queue refuses throws as sending it alone did, whatever the code', () async {
+        for (final code in ['forbidden', 'id_taken', 'queue_full']) {
+          server.refuseItems[coachTablet.deviceId!] = code;
+          await expectLater(
+            phone.deliver(userId: 'dana', kind: 'sample', payload: code),
+            throwsA(isRefusal(code)),
+          );
+        }
+        // the other device got each of them
+        expect(server.queue.where((each) => each.recipientDeviceId == coachPhone.deviceId), hasLength(3));
+      });
+
+      test("a key the queue took for none of the other person's devices holds the message back", () async {
+        await phone.seal(thread, 'one');
+        server.refuseItems.addAll({coachPhone.deviceId!: 'queue_full', coachTablet.deviceId!: 'queue_full'});
+
+        await expectLater(phone.share(thread, userId: 'dana'), throwsA(isRefusal('queue_full')));
+
+        // nothing counts as shared with dana: the next share sends again
+        server.refuseItems.clear();
+        server.batches.clear();
+        await phone.share(thread, userId: 'dana');
+        expect(server.batches, [2]);
+      });
+    });
+
     test('the franking key proves the words against the commitment', () async {
       final coach = device('dana');
       final student = device('sam');
@@ -1755,6 +1888,48 @@ void main() {
 
       expect(((await tablet.open(thread, items)).single as Opened).text, 'from the phone');
       expect(errors, isEmpty);
+    });
+
+    test('a request no device could take is not tried with every read of the thread', () async {
+      var now = DateTime.utc(2026, 11, 15, 9);
+      final phone = device('dana');
+      await phone.start('dana');
+      final sealed = await phone.seal(thread, 'from the phone');
+      // not trusted, so none of the account's can be asked
+      final tablet = device('dana', now: () => now);
+      await tablet.start('dana');
+      final items = [item('m1', sealed, 'dana')];
+      int reads() => server.calls.where((each) => each.startsWith('devices')).length;
+
+      await tablet.ask(thread, items);
+      final first = reads();
+      await tablet.ask(thread, items);
+      await tablet.ask(thread, items);
+      expect(reads(), first, reason: 'tried a moment ago');
+
+      now = now.add(const Duration(minutes: 1));
+      await tablet.ask(thread, items);
+      expect(reads(), greaterThan(first));
+    });
+
+    test('one sender no device answers for does not stop a request to another who can', () async {
+      final phone = device('dana');
+      final student = device('sam');
+      await phone.start('dana');
+      await student.start('sam');
+      final own = await phone.seal(thread, 'from the phone');
+      final theirs = await student.seal(thread, 'from sam');
+      await student.share(thread, userId: 'dana');
+      final requests = answering(student);
+      // not trusted: none of the account's can be asked
+      final tablet = device('dana');
+      await tablet.start('dana');
+
+      await tablet.ask(thread, [item('m1', own, 'dana')]);
+      await tablet.ask(thread, [item('m1', own, 'dana'), item('m2', theirs, 'sam')]);
+      await student.receive();
+
+      expect(requests.map((each) => each.deviceId), [tablet.deviceId]);
     });
 
     test('a key asked for stays asked for across a relaunch', () async {
@@ -2907,6 +3082,12 @@ class _Server {
   /// The devices each claim named, in order: null for one that named none.
   final claims = <List<String>?>[];
 
+  /// How many items each request to the queue carried, in order.
+  final batches = <int>[];
+
+  /// Devices whose items the queue refuses, each with the code it says.
+  final refuseItems = <String, String>{};
+
   /// Every removal asked for, as signed.
   final signedRemovals = <({String deviceId, String removedBy, int signedAt, String signature})>[];
 
@@ -3048,6 +3229,7 @@ class _As implements RemoteKeyService {
     required String signingKey,
     required String fallbackKey,
     ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
   }) async {
     server.calls.add('publish $me');
     await _answer('publish');
@@ -3064,6 +3246,7 @@ class _As implements RemoteKeyService {
           signature: vouch?.signature,
           vouchedBy: vouch?.vouchedBy,
           createdAt: DateTime.now(),
+          kind: kind,
         );
     bool mine(CryptoDevice each) => each.userId == me;
     if (server.devices.values.where(mine).length >= server.places) {
@@ -3220,34 +3403,45 @@ class _As implements RemoteKeyService {
     ];
   }
 
+  /// As heart-api#497: one request, each item answered for itself.
   @override
-  Future<void> enqueueKeyItem({
-    required String id,
-    required String recipientDeviceId,
+  Future<List<EnqueuedItem>> enqueueKeyItems({
     required String senderDeviceId,
-    required String kind,
-    required String content,
+    required List<OutgoingItem> items,
   }) async {
-    server.calls.add('enqueue $me $kind');
+    server.calls.add('enqueue $me ${items.map((each) => each.kind).toSet().join(',')}');
+    server.batches.add(items.length);
     await _answer('enqueue');
     _mine(senderDeviceId);
-    final recipient = server.devices[recipientDeviceId];
-    if (recipient == null || !server._shares(me, recipient.userId)) {
-      throw refusedAs({'error': 'not found', 'code': 'not_found'});
+    if (items.isEmpty || items.length > 50 || items.any((each) => each.content.length > 1024)) {
+      throw refusedAs({'error': 'bad request', 'code': 'bad_request'});
     }
-    if (content.length > 1024) throw refusedAs({'error': 'bad request', 'code': 'bad_request'});
-    server.queue.add(
-      QueuedItem(
-        id: id,
-        recipientDeviceId: recipientDeviceId,
-        senderDeviceId: senderDeviceId,
-        // the account the server knows sent it, from the sending device's row
-        senderUserId: me,
-        kind: kind,
-        content: content,
-        createdAt: DateTime.now(),
-      ),
-    );
+    return [
+      for (final item in items)
+        switch (server.devices[item.recipientDeviceId]) {
+          _ when server.refuseItems.containsKey(item.recipientDeviceId) => EnqueuedItem(
+            item.id,
+            refused: server.refuseItems[item.recipientDeviceId],
+          ),
+          final CryptoDevice recipient when server._shares(me, recipient.userId) => () {
+            server.queue.add(
+              QueuedItem(
+                id: item.id,
+                recipientDeviceId: item.recipientDeviceId,
+                senderDeviceId: senderDeviceId,
+                // the account the server knows sent it, from the sending device's row
+                senderUserId: me,
+                kind: item.kind,
+                content: item.content,
+                createdAt: DateTime.now(),
+              ),
+            );
+            return EnqueuedItem(item.id);
+          }(),
+          // removed, or of someone out of reach
+          _ => EnqueuedItem(item.id, refused: EnqueuedItem.forbidden),
+        },
+    ];
   }
 
   @override

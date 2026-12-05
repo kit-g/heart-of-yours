@@ -32,7 +32,7 @@ itself: #138.
 ## Large screens
 iPads and Android tablets are supported, in both orientations, and every new
 surface is expected to account for them. Phones stay portrait-locked (see
-`_isPhone` in `main.dart`); tablets follow the device.
+`FormFactorWatch.isPhone` in `core/utils/form_factor.dart`); tablets follow the device.
 
 **Each page owns its own real estate.** Measure `LayoutBuilder` constraints,
 not `MediaQuery.sizeOf` — inside a two-pane layout the pane is a fraction of

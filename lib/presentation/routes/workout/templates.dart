@@ -829,7 +829,7 @@ class _FolderSection extends StatelessWidget {
               builder: (context, candidates, _) {
                 return DecoratedBox(
                   decoration: ShapeDecoration(
-                    shape: _shape,
+                    shape: templateCardShape,
                     color: switch (candidates.isEmpty) {
                       true => Colors.transparent,
                       false => colorScheme.primaryContainer.withValues(alpha: .5),
@@ -890,7 +890,7 @@ class _FolderSection extends StatelessWidget {
     // square at the bottom two for as long as the tile is open. The ambient
     // theme is the only way in to that ListTile.
     return ListTileTheme.merge(
-      shape: _shape,
+      shape: templateCardShape,
       // the folder is the whole leading widget now, so it sits where the
       // chevron used to rather than 40pt further in
       minLeadingWidth: 0,
@@ -920,8 +920,8 @@ class _FolderSection extends StatelessWidget {
         ),
         // the default shape is a Border, which paints dividers above and
         // below the open tile
-        shape: _shape,
-        collapsedShape: _shape,
+        shape: templateCardShape,
+        collapsedShape: templateCardShape,
         iconColor: colorScheme.outline,
         collapsedIconColor: colorScheme.outline,
         // a header, not a list row: 56pt of it above a grid of cards is a band
@@ -1025,7 +1025,7 @@ class _FolderSection extends StatelessWidget {
           ],
         ),
         children: [
-          _TemplateGridBox(templates: templates, card: card),
+          TemplateCardGrid(templates: templates, card: card),
         ],
       ),
     );
@@ -1063,7 +1063,7 @@ class _MoveOption extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      shape: _shape,
+      shape: templateCardShape,
       minTileHeight: 44,
       contentPadding: const EdgeInsets.symmetric(horizontal: 12),
       horizontalTitleGap: 12,
@@ -1173,7 +1173,7 @@ class _DragPreview extends StatelessWidget {
     return Material(
       color: colorScheme.secondaryContainer,
       // no shadow: a border keeps the drag proxy defined over content
-      shape: _shape.copyWith(side: BorderSide(color: colorScheme.outline)),
+      shape: templateCardShape.copyWith(side: BorderSide(color: colorScheme.outline)),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
         child: Row(
@@ -1239,10 +1239,10 @@ class _UnfileTarget extends StatelessWidget {
               return DecoratedBox(
                 decoration: ShapeDecoration(
                   shape: switch (offered) {
-                    true => _shape.copyWith(
+                    true => templateCardShape.copyWith(
                       side: BorderSide(color: colorScheme.outlineVariant),
                     ),
-                    false => _shape,
+                    false => templateCardShape,
                   },
                   color: switch (candidates.isEmpty) {
                     true => Colors.transparent,
@@ -1327,7 +1327,7 @@ class _FolderNameFormState extends State<_FolderNameForm> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
     final L(:cancel, :save, :folderName, :folderNameTaken) = L.of(context);
     // three things move the form — the text, the server's verdict on it, and
     // whether a save is in flight — and every one of them changes the same
@@ -1382,10 +1382,10 @@ class _FolderNameFormState extends State<_FolderNameForm> {
             PrimaryButton.wide(
               onPressed: enabled ? _submit : null,
               child: Center(
-                // no explicit color: the button paints its own content color
-                // on the accent fill, and the disabled dimming still wins
-                // because InkButton merges it closer to the text
-                child: Text(save, style: textTheme.bodyMedium),
+                // no style of its own: a theme's text style carries the
+                // page's ink, which the accent fill can't carry. The button
+                // gives its label its colour, and the disabled dimming too
+                child: Text(save),
               ),
             ),
           ],

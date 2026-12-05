@@ -224,13 +224,16 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     _replace(await _service.setConnectionShares(_idOf(coach), {for (final share in shares) share.name, ...kept}));
   }
 
-  /// Gives the client of [connectionId] the coach's own name for them (#753),
-  /// or with null takes it back: to the invitation's name, or else theirs.
-  /// Only the coach reads it. Throws what the service threw; answers the
-  /// connection as the server now names it, which [Roster.renamed] takes too.
+  /// Gives the other person of [connectionId] this account's own name for
+  /// them (#753), a coach's for a client or a student's for a coach, or with
+  /// null takes it back: to the invitation's name, or else what they go by.
+  /// Only the one who gave it reads it. Throws what the service threw;
+  /// answers the connection as the server now names it, which
+  /// [Roster.renamed] takes too for a client.
   ///
-  /// A name is the coach's for the person, so every connection with them as
-  /// a client takes it.
+  /// A name is this account's for the person, and the server keeps one for
+  /// each: every connection with them takes it, whichever side of it this
+  /// account is on.
   Future<Connection> name(String connectionId, String? name) async {
     final named = await _service.nameConnection(connectionId, name);
     final given = (at: ++_clock, connection: named);
@@ -240,17 +243,18 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     return named;
   }
 
-  /// Names the coach gave, by client, each with when on [_clock]: a read that
-  /// began before one would bring back the name it replaced.
+  /// Names given or taken back, by the other person, each with when on
+  /// [_clock]: a read that began before one would bring back the name it
+  /// replaced.
   final _names = <String, ({int at, Connection connection})>{};
 
   /// Counts names given and reads, to tell which came first.
   var _clock = 0;
 
-  /// [named]'s name on every connection with the same client.
+  /// [named]'s name on every connection with the same person.
   void _rename(Connection named) {
     for (final (index, each) in _connections.indexed.toList()) {
-      if (each.targetId != named.targetId || each.role != named.role) continue;
+      if (each.targetId != named.targetId) continue;
       _connections[index] = Connection(
         targetId: each.targetId,
         role: each.role,
@@ -263,6 +267,8 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
         name: named.name,
         avatar: each.avatar,
         namedByYou: named.namedByYou,
+        nameSetByYou: named.nameSetByYou,
+        fallbackName: named.fallbackName,
       );
     }
   }
@@ -297,6 +303,8 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
         name: connection.name,
         avatar: connection.avatar,
         namedByYou: connection.namedByYou,
+        nameSetByYou: connection.nameSetByYou,
+        fallbackName: connection.fallbackName,
       ),
     );
   }

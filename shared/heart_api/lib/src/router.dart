@@ -61,6 +61,9 @@ abstract final class Router {
   static const keyQueue = '$_keys/queue';
   static const keyQueueConfirmations = '$keyQueue/confirmations';
 
+  /// Several queue items in one request (heart-api#497).
+  static const keyQueueBatch = '$keyQueue/batch';
+
   /// A device by the UUID it chose for itself. Held to that shape before it
   /// reaches a path, as an invitation's token is: an id read off the server or
   /// a queue item must not send the account's requests anywhere else.
@@ -100,6 +103,9 @@ abstract final class Router {
   static String clientWorkouts(String studentId) => '$accounts/$studentId/workouts';
 
   static String clientSkips(String studentId) => '$accounts/$studentId/skips';
+
+  /// A client's workouts, programs and skips in one read (heart-api#499).
+  static String clientRecord(String studentId) => '$accounts/$studentId/record';
 
   static String clientPrograms(String studentId) => '$accounts/$studentId/programs';
 

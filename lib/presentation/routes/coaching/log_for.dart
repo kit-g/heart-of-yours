@@ -28,40 +28,16 @@ class _LogForButtonState extends State<_LogForButton> {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final ThemeData(:colorScheme) = Theme.of(context);
-    return Tooltip(
-      // what it is for, which the button's two words don't say
-      message: l.coachingLogWorkoutBody,
-      child: PrimaryButton.shrunk(
+    return ValueListenableBuilder<bool>(
+      valueListenable: _busy,
+      builder: (_, busy, _) => IconButton(
         key: AppKeys.coachingLogFor,
-        // the house 32pt look, and a full tap target
-        hitHeight: kMinInteractiveDimension,
-        backgroundColor: colorScheme.secondaryContainer,
+        tooltip: l.coachingLogWorkout,
         onPressed: _start,
-        child: Row(
-          mainAxisSize: .min,
-          spacing: 8,
-          children: [
-            ValueListenableBuilder<bool>(
-              valueListenable: _busy,
-              builder: (_, busy, _) => switch (busy) {
-                true => const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator.adaptive(strokeWidth: 2),
-                ),
-                false => Icon(Icons.edit_calendar_outlined, size: 18, color: colorScheme.onSecondaryContainer),
-              },
-            ),
-            Flexible(
-              child: Text(
-                l.coachingLogWorkout,
-                maxLines: 1,
-                overflow: .ellipsis,
-                style: TextStyle(color: colorScheme.onSecondaryContainer),
-              ),
-            ),
-          ],
-        ),
+        icon: switch (busy) {
+          true => const SizedBox.square(dimension: 20, child: CircularProgressIndicator.adaptive(strokeWidth: 2)),
+          false => const Icon(Icons.edit_calendar_outlined),
+        },
       ),
     );
   }

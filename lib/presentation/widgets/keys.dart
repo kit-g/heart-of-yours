@@ -15,6 +15,9 @@ abstract final class AppKeys {
   /// test tells it is looking at the compact frame.
   static const navigationRail = Key('AppFrame.navigationRail');
 
+  /// The button whose menu holds a header's actions that do not fit (#826).
+  static const headerMore = Key('Header.more');
+
   /// History's switch between its views, a view in its menu, and the calendar
   /// itself (#609, #739).
   static const historyViewSwitch = Key('History.view.switch');
@@ -238,10 +241,12 @@ abstract final class AppKeys {
   static const loginName = Key('Login.name');
   static const loginPassword = Key('Login.password');
 
-  /// Your devices (#555): the Settings row, each device's row and its
-  /// Compare codes button, and the comparison sheet's answers.
+  /// Your devices (#555): the Settings row, each device's row, the mark of
+  /// its approval and its Compare codes button, and the comparison sheet's
+  /// answers.
   static const yourDevices = Key('Settings.yourDevices');
   static Key deviceRow(String id) => Key('YourDevices.row.$id');
+  static Key deviceApproval(String id) => Key('YourDevices.approval.$id');
   static Key compareCodes(String id) => Key('YourDevices.compare.$id');
 
   /// Removing a device (#750): its menu, the menu's item, the dialog's
@@ -316,7 +321,6 @@ abstract final class AppKeys {
 
   /// One program's band on the Workout tab (#347), and its Start button.
   static Key programBand(String? programId) => Key('Programs.band.$programId');
-  static Key programBandStatus(String? programId) => Key('Programs.band.status.$programId');
   static Key programBandWeeks(String? programId) => Key('Programs.band.weeks.$programId');
   static Key programBandCount(String? programId) => Key('Programs.band.count.$programId');
   static Key partOfProgram(String? programId) => Key('Programs.partOf.$programId');
@@ -362,6 +366,7 @@ abstract final class AppKeys {
   static const programCalendarRow = Key('Programs.calendar.row');
   static const programCalendarAllDay = Key('Programs.calendar.allDay');
   static const programCalendarSave = Key('Programs.calendar.save');
+  static const programCalendarOpenSettings = Key('Programs.calendar.openSettings');
   static const programCalendarRemove = Key('Programs.calendar.remove');
   static Key programCalendarChoice(String id) => Key('Programs.calendar.choice.$id');
 
@@ -427,6 +432,7 @@ abstract final class AppKeys {
   /// found nothing (#529).
   static const pickerCreateExercise = Key('ExercisePicker.createExercise');
   static const settingsPickerGrouping = Key('Settings.pickerGrouping');
+  static const pickerGroupingButton = Key('ExercisePicker.grouping');
 
   /// The Coaching space (#566): the way in (on Profile's app bar, or at the
   /// foot of the rail), the way back out, its tabs, and the line that leads
@@ -484,8 +490,9 @@ abstract final class AppKeys {
   static Key coachingClientCopy(String programId) => Key('Coaching.clientCopy.$programId');
   static Key coachingCopyChanged(String programId) => Key('Coaching.copyChanged.$programId');
   static const coachingClientRename = Key('Coaching.clientRename');
-  static const coachingClientNameField = Key('Coaching.clientNameField');
-  static const coachingClientNameSave = Key('Coaching.clientNameSave');
+  static const personNameField = Key('PersonName.field');
+  static const personNameSave = Key('PersonName.save');
+  static const personNameRemove = Key('PersonName.remove');
   static Key coachingCopySession(String id) => Key('Coaching.copySession.$id');
   static Key coachingCopySessionMenu(String id) => Key('Coaching.copySessionMenu.$id');
   static const coachingCopyAddSession = Key('Coaching.copyAddSession');
@@ -508,6 +515,11 @@ abstract final class AppKeys {
   static const coachingNewProgram = Key('Coaching.newProgram');
   static const coachingNewProgramEmpty = Key('Coaching.newProgram.empty');
   static const coachingAddSession = Key('Coaching.addSession');
+
+  /// What Add a session offers, on a library program and on a client's copy:
+  /// a blank session, or one started from a template of the coach's own.
+  static const coachingSessionFromTemplate = Key('Coaching.session.fromTemplate');
+  static Key coachingSessionTemplate(String templateId) => Key('Coaching.session.template.$templateId');
   static const coachingSendProgram = Key('Coaching.sendProgram');
   static const coachingSendConfirm = Key('Coaching.sendProgram.confirm');
   static const coachingProgramMenu = Key('Coaching.programMenu');
@@ -537,6 +549,7 @@ abstract final class AppKeys {
   /// Your coach in Settings (#553): each coach, leaving one, and lifting a block.
   static Key yourCoach(String id) => Key('YourCoach.$id');
   static const yourCoachLeaveConfirm = Key('YourCoach.leaveConfirm');
+  static Key yourCoachRename(String id) => Key('YourCoach.rename.$id');
 
   static Key yourCoachUnblock(String userId) => Key('YourCoach.unblock.$userId');
   static const invitationRetry = Key('Invitation.retry');
@@ -595,6 +608,11 @@ abstract final class AppKeys {
   static const reportBlock = Key('Report.block');
   static const reportSend = Key('Report.send');
   static const profileMessages = Key('Profile.messages');
+  static const betaTag = Key('Beta.tag');
+  static const coachingBeta = Key('Coaching.beta');
+  static const betaMail = Key('Beta.mail');
+  static const betaFeedback = Key('Beta.feedback');
+  static const profileUnread = Key('Profile.unread');
 
   static Key reportReason(String reason) => Key('Report.reason.$reason');
 }

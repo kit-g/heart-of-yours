@@ -105,7 +105,7 @@ mixin _AccountRoutes on Requests implements AccountService, FeedbackService {
     };
 
     if (link != null && screenshot != null) {
-      uploadToBucket(link, ('file', screenshot, filename: null, contentType: null));
+      await uploadToBucket(link, ('file', screenshot, filename: null, contentType: null));
       return true;
     }
     return false;

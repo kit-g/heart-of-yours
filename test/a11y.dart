@@ -21,6 +21,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:heart/core/theme/state.dart';
 import 'package:heart/core/theme/tokens.dart';
+import 'package:heart/presentation/widgets/header_actions.dart';
 import 'package:heart/presentation/routes/settings/settings.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';
@@ -106,12 +107,14 @@ enum _Screen {
   historyFilterTemplates,
   historyFiltered,
   historyCompact,
+  historyActionsMenu,
   exercises,
   exercisesGrouped,
   settings,
   anonymousSettings,
   accountManagement,
   newExerciseDialog,
+  addExercisesPicker,
   moveHistoryDialog,
   eraseDataDialog,
   importData,
@@ -130,6 +133,8 @@ enum _Screen {
   coachingPrograms,
   coachingProgram,
   coachingSendDialog,
+  coachingSessionButtons,
+  coachingSessionTemplates,
   coachingMe,
   coachingInviteDialog,
   invitation,
@@ -140,6 +145,7 @@ enum _Screen {
   restTimers,
   pushSettings,
   yourDevices,
+  yourDevicesPhone,
   features,
   recaps,
   recapsPhone,
@@ -466,22 +472,22 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     (
       _Screen.libraryStartDays,
       guideline,
-      'Skip is a dialog TextButton (lib/presentation/routes/workout/program_library.dart:684) and Start a PrimaryButton.shrunk at the house 32pt (program_library.dart:691, lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
+      'Skip is a dialog TextButton (lib/presentation/routes/workout/program_library.dart:658) and Start a PrimaryButton.shrunk at the house 32pt (program_library.dart:666, lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
     ),
     (
       _Screen.libraryProgram,
       guideline,
-      'Start program is PrimaryButton.wide (lib/presentation/routes/workout/program_library.dart:770) at the house 32pt (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight), and a claim with several sources keeps a link each (program_library.dart:1142), a line of small text — visual-density change, out of scope',
+      'Start program is PrimaryButton.wide (lib/presentation/routes/workout/program_library.dart:745) at the house 32pt (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight), and a claim with several sources keeps a link each (program_library.dart:1115), a line of small text — visual-density change, out of scope',
     ),
     (
       _Screen.programs,
       guideline,
-      'the Workout tab\'s own header buttons (36pt, lib/presentation/routes/workout/templates.dart:101), the band\'s Not today (40pt TextButton, lib/presentation/routes/workout/programs.dart:424) and its Start (programs.dart:433) at the house 32pt, and a waiting coach program\'s Start (40pt FilledButton, lib/presentation/routes/workout/program_sent.dart) (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
+      'the Workout tab\'s own header buttons (36pt, lib/presentation/routes/workout/templates.dart:101), the band\'s Not today (40pt TextButton, lib/presentation/routes/workout/programs.dart:432) and its Start (programs.dart:441) at the house 32pt, and a waiting coach program\'s Start (40pt FilledButton, lib/presentation/routes/workout/program_sent.dart) (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
     ),
     (
       _Screen.programPage,
       guideline,
-      'the steers are PrimaryButton.shrunk (lib/presentation/routes/workout/program_page.dart:282, :288, :297, :308) at the house 32pt (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
+      'the steers are PrimaryButton.shrunk (lib/presentation/routes/workout/program_page.dart:411, :417, :426, :437) at the house 32pt (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
     ),
     (
       _Screen.newProgram,
@@ -751,6 +757,15 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.historyFiltered, _Guideline.androidTapTarget, null),
   (_Screen.historyFiltered, _Guideline.iosTapTarget, null),
 
+  // History's header on a narrow phone with the features that add an action
+  // on: the ones that do not fit, as lines of the menu at its end (#826,
+  // lib/presentation/widgets/header_actions.dart).
+  (_Screen.historyActionsMenu, _Guideline.labeledTapTarget, null),
+  (_Screen.historyActionsMenu, _Guideline.textContrastLight, null),
+  (_Screen.historyActionsMenu, _Guideline.textContrastDark, null),
+  (_Screen.historyActionsMenu, _Guideline.androidTapTarget, null),
+  (_Screen.historyActionsMenu, _Guideline.iosTapTarget, null),
+
   // History's compact cards (#611)
   (_Screen.historyCompact, _Guideline.labeledTapTarget, null),
   (_Screen.historyCompact, _Guideline.textContrastLight, null),
@@ -990,6 +1005,23 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.newExerciseDialog, _Guideline.androidTapTarget, null),
   (_Screen.newExerciseDialog, _Guideline.iosTapTarget, null),
 
+  // The picker a workout adds exercises from (the dialog opened in
+  // lib/presentation/widgets/workout/workout_detail.dart), with its header's
+  // Close, ⋯ and Add (#827).
+  (_Screen.addExercisesPicker, _Guideline.labeledTapTarget, null),
+  (_Screen.addExercisesPicker, _Guideline.textContrastLight, null),
+  (_Screen.addExercisesPicker, _Guideline.textContrastDark, null),
+  (
+    _Screen.addExercisesPicker,
+    _Guideline.androidTapTarget,
+    'the picker\'s Target and Category filter buttons are 36pt tall (lib/presentation/widgets/exercises/exercise_picker.dart:157, :211), as on the Exercises tab — visual-density change, out of scope; the header\'s own buttons are held to 48pt in picker_grouping_in_picker_test.dart',
+  ),
+  (
+    _Screen.addExercisesPicker,
+    _Guideline.iosTapTarget,
+    'the picker\'s Target and Category filter buttons are 36pt tall (lib/presentation/widgets/exercises/exercise_picker.dart:157, :211), as on the Exercises tab — visual-density change, out of scope; the header\'s own buttons are held to 48pt in picker_grouping_in_picker_test.dart',
+  ),
+
   // The history move's confirmation (lib/presentation/routes/exercises/move.dart),
   // over a library exercise's page, with the dry run's counts in.
   (_Screen.moveHistoryDialog, _Guideline.labeledTapTarget, null),
@@ -1137,6 +1169,19 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     'the Send PrimaryButton.wide is 32pt tall by design (lib/presentation/widgets/buttons.dart:98 primaryButtonMinHeight) — visual-density change, out of scope',
   ),
 
+  // Add a session's two buttons on a library program, and the coach's templates it
+  // leads to: a session started from one
+  (_Screen.coachingSessionButtons, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingSessionButtons, _Guideline.textContrastLight, null),
+  (_Screen.coachingSessionButtons, _Guideline.textContrastDark, null),
+  (_Screen.coachingSessionButtons, _Guideline.androidTapTarget, null),
+  (_Screen.coachingSessionButtons, _Guideline.iosTapTarget, null),
+  (_Screen.coachingSessionTemplates, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingSessionTemplates, _Guideline.textContrastLight, null),
+  (_Screen.coachingSessionTemplates, _Guideline.textContrastDark, null),
+  (_Screen.coachingSessionTemplates, _Guideline.androidTapTarget, null),
+  (_Screen.coachingSessionTemplates, _Guideline.iosTapTarget, null),
+
   (_Screen.coachingMe, _Guideline.labeledTapTarget, null),
   (_Screen.coachingMe, _Guideline.textContrastLight, null),
   (_Screen.coachingMe, _Guideline.textContrastDark, null),
@@ -1243,6 +1288,13 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.yourDevices, _Guideline.textContrastDark, null),
   (_Screen.yourDevices, _Guideline.androidTapTarget, null),
   (_Screen.yourDevices, _Guideline.iosTapTarget, null),
+  // the same page at a phone's width, where a row's button goes under its
+  // words: the rows above are held to the wide layout only
+  (_Screen.yourDevicesPhone, _Guideline.labeledTapTarget, null),
+  (_Screen.yourDevicesPhone, _Guideline.textContrastLight, null),
+  (_Screen.yourDevicesPhone, _Guideline.textContrastDark, null),
+  (_Screen.yourDevicesPhone, _Guideline.androidTapTarget, null),
+  (_Screen.yourDevicesPhone, _Guideline.iosTapTarget, null),
 
   // Features (lib/presentation/routes/settings/features.dart, #226): the
   // opt-in switches, the muscle map on so its options unfold under it.
@@ -1421,6 +1473,16 @@ void a11y({required int shard}) {
     // the session's token is on the client, so the remote leg opens for the
     // screens that read the account (see stubStartup)
     when(api.isAuthenticated).thenReturn(true);
+    // a client's record is the three reads in one (#784): it answers with
+    // whatever each of them is stubbed to
+    when(api.getClientRecord(any)).thenAnswer((invocation) async {
+      final studentId = invocation.positionalArguments.single as String;
+      return (
+        workouts: await api.getClientWorkouts(studentId),
+        programs: await api.getClientPrograms(studentId),
+        skips: await api.getClientSkips(studentId),
+      );
+    });
     // …so a signed-in launch registers the account, and the server keeps it as sent
     when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single as User);
 
@@ -1493,6 +1555,12 @@ void a11y({required int shard}) {
     tester.view.physicalSize = switch (screen) {
       // a screen whose layout is a phone's only on a phone's width (#687)
       _Screen.recapsPhone => const Size(390, 844),
+      // the narrowest phone, and not 390: there, in this sweep's fallback
+      // font, the page's logo stripe measures itself a hair (0.00006px) past
+      // its row
+      _Screen.yourDevicesPhone => const Size(360, 780),
+      // narrow enough that History's actions do not all fit (#826)
+      _Screen.historyActionsMenu => const Size(360, 780),
       _ => const Size(1200, 2400),
     };
     tester.view.devicePixelRatio = 1.0;
@@ -1560,12 +1628,19 @@ void a11y({required int shard}) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-rpe': 'on'});
     }
     // a coaching switch on, so the push client runs (#567, #554)
-    if (screen == _Screen.pushSettings || screen == _Screen.yourDevices) {
+    if (screen == _Screen.pushSettings || screen == _Screen.yourDevices || screen == _Screen.yourDevicesPhone) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-yourCoach': 'on'});
     }
     // default rest (#174) on, so the page's kinds are held to it as well
     if (screen == _Screen.restTimers) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-defaultRest': 'on'});
+    }
+    if (screen == _Screen.historyActionsMenu) {
+      SharedPreferences.setMockInitialValues({
+        ...pastOnboarding(),
+        'feature-pastWorkouts': 'on',
+        'feature-copyForAi': 'on',
+      });
     }
     if (screen == _Screen.pastWorkoutTimes || screen == _Screen.pastWorkoutEditor) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-pastWorkouts': 'on'});
@@ -1584,6 +1659,8 @@ void a11y({required int shard}) {
       _Screen.coachingPrograms: AppKeys.coachingProgramsStack,
       _Screen.coachingProgram: AppKeys.coachingProgramsStack,
       _Screen.coachingSendDialog: AppKeys.coachingProgramsStack,
+      _Screen.coachingSessionButtons: AppKeys.coachingProgramsStack,
+      _Screen.coachingSessionTemplates: AppKeys.coachingProgramsStack,
       _Screen.coachingMe: AppKeys.coachingMeStack,
       _Screen.coachingInviteDialog: AppKeys.coachingClientsStack,
     };
@@ -1662,6 +1739,9 @@ void a11y({required int shard}) {
               commitment: 'c',
               tag: 't',
               tagKey: 'k',
+              // about something, so the quote in its bubble is read too
+              subjectType: 'workout',
+              subjectId: 'w9',
               at: DateTime.utc(2026, 11, 7, 18),
               createdAt: DateTime.utc(2026, 11, 7, 18),
               cursor: 'c1',
@@ -2021,7 +2101,7 @@ void a11y({required int shard}) {
             _ => Future.error(const SocketException('offline')),
           },
         );
-      case _Screen.exercisesGrouped:
+      case _Screen.exercisesGrouped || _Screen.addExercisesPicker:
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [_bench, _squat]));
       case _Screen.moveHistoryDialog:
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [_bench, _squat]));
@@ -2072,7 +2152,7 @@ void a11y({required int shard}) {
             ],
           ),
         );
-      case _Screen.yourDevices:
+      case _Screen.yourDevices || _Screen.yourDevicesPhone:
         when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single);
         when(api.getConnections()).thenAnswer((_) async => []);
         when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
@@ -2084,6 +2164,7 @@ void a11y({required int shard}) {
             signingKey: anyNamed('signingKey'),
             fallbackKey: anyNamed('fallbackKey'),
             vouch: anyNamed('vouch'),
+            kind: anyNamed('kind'),
           ),
         ).thenAnswer(
           (invocation) async => published = CryptoDevice(
@@ -2306,7 +2387,10 @@ void a11y({required int shard}) {
       hasLocalNotifications: false,
       // notes are there only where keys can be kept
       keyVault: switch (screen) {
-        _Screen.coachingNotes || _Screen.coachingFormerClient || _Screen.yourDevices => MemoryKeyVault(),
+        _Screen.coachingNotes ||
+        _Screen.coachingFormerClient ||
+        _Screen.yourDevices ||
+        _Screen.yourDevicesPhone => MemoryKeyVault(),
         _ => null,
       },
       // the dashboard animates indefinitely — settle would hang on it
@@ -2710,6 +2794,16 @@ void a11y({required int shard}) {
         await tester.tapByKey(AppKeys.historyStack);
         await tester.pumpTimes();
         expect(find.byKey(AppKeys.compactWorkout(completed.id)), findsOneWidget);
+      case _Screen.historyActionsMenu:
+        final completed = Workout.fromJson(_unsynced().toMap());
+        when(db.getWorkoutHistory(any)).thenAnswer((_) async => [completed]);
+        when(api.getWorkouts(any, pageSize: anyNamed('pageSize'), since: anyNamed('since')))
+            .thenAnswer((_) async => [completed]);
+        await tester.tapByKey(AppKeys.historyStack);
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.headerMore);
+        await tester.pumpTimes();
+        expect(find.byType(PopupMenuItem<HeaderAction>), findsWidgets);
       case _Screen.historyFilterMenu || _Screen.historyFilterTemplates || _Screen.historyFiltered:
         // of a template, so there is a way to them
         final completed = Workout.fromJson({..._unsynced().toMap(), 'templateId': 't1'});
@@ -2843,7 +2937,7 @@ void a11y({required int shard}) {
         await tester.pumpTimes();
         expect(find.byType(PushSettingsPage), findsOneWidget);
         expect(find.text('Messages'), findsOneWidget);
-      case _Screen.yourDevices:
+      case _Screen.yourDevices || _Screen.yourDevicesPhone:
         GoRouter.of(tester.element(find.byType(Navigator).first)).go('/profile/settings/devices');
         await tester.pumpTimes();
         expect(find.byType(YourDevicesPage), findsOneWidget);
@@ -2871,6 +2965,15 @@ void a11y({required int shard}) {
         await tester.tap(find.text('Move history to…'));
         await tester.pumpTimes();
         await tester.tap(find.text(_squat.name).last);
+      case _Screen.addExercisesPicker:
+        await Exercises.of(tester.element(find.byType(MaterialApp))).init();
+        await tester.tapByKey(AppKeys.workoutStack);
+        await tester.pumpTimes();
+        await tester.tapByKey(WorkoutDetailKeys.startNewWorkout);
+        await tester.pumpTimes();
+        await tester.tapByKey(WorkoutDetailKeys.addExercises);
+        await tester.pumpTimes();
+        expect(find.byKey(WorkoutDetailKeys.libraryOptions), findsOneWidget);
       case _Screen.newExerciseDialog:
         await tester.tapByKey(AppKeys.exercisesStack);
         await tester.pumpTimes();
@@ -2929,6 +3032,8 @@ void a11y({required int shard}) {
           _Screen.coachingPrograms ||
           _Screen.coachingProgram ||
           _Screen.coachingSendDialog ||
+          _Screen.coachingSessionButtons ||
+          _Screen.coachingSessionTemplates ||
           _Screen.coachingMe ||
           _Screen.coachingInviteDialog:
         await tester.tapByKey(AppKeys.coachingButton);
@@ -2975,9 +3080,36 @@ void a11y({required int shard}) {
           await tester.tapByKey(AppKeys.coachingClientWorkout('w1'));
           await tester.pumpTimes();
         }
-        if (screen == _Screen.coachingProgram || screen == _Screen.coachingSendDialog) {
+        if (screen == _Screen.coachingProgram ||
+            screen == _Screen.coachingSendDialog ||
+            screen == _Screen.coachingSessionButtons ||
+            screen == _Screen.coachingSessionTemplates) {
           await tester.tapByKey(AppKeys.coachingLibraryProgram('p1'));
           await tester.pumpTimes();
+        }
+        if (screen == _Screen.coachingSessionButtons || screen == _Screen.coachingSessionTemplates) {
+          // the coach's own templates, which start-up reads after a catalog
+          // this harness never reads
+          // one of them named and not yet written: greyed, with nothing to copy
+          when(db.getTemplates(any)).thenAnswer(
+            (_) async => [
+              _session('t1', 0, 'Push'),
+              _session('t2', 1, 'Pull'),
+              Template.empty(id: 't3', order: 2)..name = 'Someday',
+            ],
+          );
+          await Templates.of(tester.element(find.byType(MaterialApp))).init();
+          await tester.pumpTimes();
+          await tester.ensureVisible(find.byKey(AppKeys.coachingSessionFromTemplate));
+          await tester.pumpTimes();
+          // the screen is only honest with both buttons on it, then the list
+          expect(find.byKey(AppKeys.coachingSessionFromTemplate), findsOneWidget);
+        }
+        if (screen == _Screen.coachingSessionTemplates) {
+          await tester.tapByKey(AppKeys.coachingSessionFromTemplate);
+          await tester.pumpTimes();
+          expect(find.byKey(AppKeys.coachingSessionTemplate('t1')), findsOneWidget);
+          expect(find.byKey(AppKeys.coachingSessionTemplate('t3')), findsOneWidget);
         }
         if (screen == _Screen.coachingSendDialog) {
           await tester.tapByKey(AppKeys.coachingSendProgram);
