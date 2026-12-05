@@ -51,6 +51,15 @@ class ConnectedApps with ChangeNotifier implements SignOutStateSentry {
   /// and landed under the next is the last account's, and stays out (#671).
   int _session = 0;
 
+  /// Counts the reads begun: an older one that lands after a newer one says
+  /// what the list was, not what it is.
+  int _reads = 0;
+
+  /// The grants disconnected here this session. A list the server was asked
+  /// for before a disconnect still names its app; a grant never comes back
+  /// under the id it had.
+  final _disconnected = <String>{};
+
   new({
     required this._service,
     RemoteAccess? remote,
@@ -70,6 +79,7 @@ class ConnectedApps with ChangeNotifier implements SignOutStateSentry {
   void onSignOut() {
     _session++;
     _apps.clear();
+    _disconnected.clear();
     _status = .idle;
     notifyListeners();
   }
@@ -79,17 +89,19 @@ class ConnectedApps with ChangeNotifier implements SignOutStateSentry {
   Future<void> load() async {
     if (!_remote.allowed) return;
     final session = _session;
+    final read = ++_reads;
     _status = .loading;
     notifyListeners();
     try {
       final apps = (await _service.listConnectedApps()).toList();
-      if (session != _session) return;
+      // a newer read is on its way, or in: the list and the status are its
+      if (session != _session || read != _reads) return;
       _apps
         ..clear()
-        ..addAll(apps);
+        ..addAll(apps.where((app) => !_disconnected.contains(app.id)));
       _status = .loaded;
     } catch (error, stacktrace) {
-      if (session != _session) return;
+      if (session != _session || read != _reads) return;
       onError?.call(error, stacktrace: stacktrace);
       _status = .failed;
     }
@@ -97,20 +109,24 @@ class ConnectedApps with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// Disconnects [app] and drops its row once the server has. One the server
-  /// no longer holds is gone either way, and the list is read again so
+  /// no longer holds is gone either way, and the list is then read again so
   /// whatever else changed lands too. Any other failure is thrown: the row
   /// stays, because the app still has its access.
   Future<void> disconnect(ConnectedApp app) async {
     final session = _session;
+    var gone = false;
     try {
       await _service.disconnectApp(app.id);
     } catch (error) {
       if (!_remote.isGone(error)) rethrow;
-      await load();
-      return;
+      gone = true;
     }
     if (session != _session) return;
-    _apps.remove(app);
+    // dropped here first, whatever the read below comes to: one that fails
+    // keeps the list it had, and the row would stand with nothing said
+    _disconnected.add(app.id);
+    _apps.removeWhere((each) => each.id == app.id);
     notifyListeners();
+    if (gone) await load();
   }
 }

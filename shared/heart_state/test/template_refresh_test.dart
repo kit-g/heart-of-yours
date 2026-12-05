@@ -23,8 +23,9 @@ void main() {
   late _Pending pending;
   late List<Object> errors;
 
-  Templates build({RemoteAccess? remote, bool keepsPending = true}) {
+  Templates build({RemoteAccess? remote, bool keepsPending = true, int? maxTemplates}) {
     return Templates(
+      maxTemplates: maxTemplates,
       service: mirror,
       remoteService: server,
       configService: _NoSamples(),
@@ -38,11 +39,11 @@ void main() {
   }
 
   /// A signed-in launch whose server holds [onServer].
-  Future<Templates> launched(List<Template> onServer, {bool keepsPending = true}) async {
+  Future<Templates> launched(List<Template> onServer, {bool keepsPending = true, int? maxTemplates}) async {
     server.rows
       ..clear()
       ..addAll({for (final each in onServer) each.id: each});
-    final templates = build(keepsPending: keepsPending)..userId = uid;
+    final templates = build(keepsPending: keepsPending, maxTemplates: maxTemplates)..userId = uid;
     await templates.init();
     return templates;
   }
@@ -198,9 +199,18 @@ void main() {
       expect(pending.bases['t1']?.name, 'Push');
     });
 
-    test('one the server refuses is not owed: asking again gets the same answer', () async {
+    test('one the server refuses is owed too: the next read would take the server\'s copy over it unseen', () async {
       final templates = await launched([_template('t1', 'Push')]);
       server.refusal = refusedAs({'code': 'invalid'});
+
+      await rename(templates, 't1', 'Push, heavier');
+
+      expect(pending.bases['t1']?.name, 'Push');
+    });
+
+    test('one the server no longer has is not owed: there is nothing there to change', () async {
+      final templates = await launched([_template('t1', 'Push')]);
+      server.refusal = refusedAs({'code': 'not_found'});
 
       await rename(templates, 't1', 'Push, heavier');
 
@@ -456,7 +466,9 @@ void main() {
       server.createDown = true;
 
       await templates.refresh();
-      expect(pending.bases, isEmpty);
+      // the original owes nothing more; the copy is owed, the server not having it
+      expect(pending.bases.keys, isNot(contains('t1')));
+      expect(pending.bases, hasLength(1));
       server.createDown = false;
       final relaunched = build()..userId = uid;
       await relaunched.init();
@@ -595,6 +607,263 @@ void main() {
     });
   });
 
+  // What a review of the first build found (#771).
+  group('found in review', () {
+    test('a refresh and a pull that overlap send what is owed once', () async {
+      final templates = await launched([_template('t1', 'Push')]);
+      server.down = true;
+      await rename(templates, 't1', 'Push, heavier');
+      server.down = false;
+      server.editAttempts = 0;
+
+      await Future.wait([
+        templates.refresh(),
+        templates.pull(['t1']),
+      ]);
+
+      expect(server.editAttempts, 1);
+      expect(templates.map((each) => each.name), ['Push, heavier']);
+      expect(pending.bases, isEmpty);
+    });
+
+    test('a kept copy whose create got no answer goes up with the next read', () async {
+      final templates = await launched([_template('t1', 'Push')]);
+      server.down = true;
+      await rename(templates, 't1', 'Push, heavier');
+      server.down = false;
+      server.rows['t1'] = _template('t1', 'Push, by the assistant');
+      server.createDown = true;
+      await templates.refresh();
+      expect(server.rows.values.map((each) => each.name), ['Push, by the assistant']);
+
+      server.createDown = false;
+      await templates.refresh();
+
+      expect(server.rows.values.map((each) => each.name), contains('Your changes: Push, heavier'));
+      expect(templates.where((each) => each.name == 'Your changes: Push, heavier'), hasLength(1));
+      expect(mirror.rows.values.where((each) => each.name == 'Your changes: Push, heavier'), hasLength(1));
+      expect(pending.bases, isEmpty);
+
+      final writes = server.writes;
+      await templates.refresh();
+      expect(server.writes, writes, reason: 'and is not created twice');
+    });
+
+    test('a kept copy the server refuses is not asked about again', () async {
+      final templates = await launched([_template('t1', 'Push')]);
+      server.down = true;
+      await rename(templates, 't1', 'Push, heavier');
+      server.down = false;
+      server.rows['t1'] = _template('t1', 'Push, by the assistant');
+      server.createRefusal = refusedAs({'code': 'limit_reached'});
+
+      await templates.refresh();
+
+      expect(pending.bases, isEmpty);
+    });
+
+    test('signing out while the kept copy is on its way leaves the next session empty', () async {
+      final templates = await launched([_template('t1', 'Push')]);
+      server.down = true;
+      await rename(templates, 't1', 'Push, heavier');
+      server.down = false;
+      server.rows['t1'] = _template('t1', 'Push, by the assistant');
+      final gate = Completer<void>();
+      server.createGate = gate.future;
+
+      final reading = templates.refresh();
+      await pumpEventQueue();
+      templates.onSignOut();
+      gate.complete();
+      await reading;
+
+      expect(templates, isEmpty);
+    });
+
+    test('the kept copy is kept over the allowance: nothing made on the device is dropped for it', () async {
+      final templates = await launched([_template('t1', 'Push')], maxTemplates: 1);
+      server.down = true;
+      await rename(templates, 't1', 'Push, heavier');
+      server.down = false;
+      server.rows['t1'] = _template('t1', 'Push, by the assistant');
+
+      await templates.refresh();
+
+      expect(templates, hasLength(2));
+      expect(templates.allowsNewTemplate, isFalse);
+    });
+
+    test('a change to an exercise\'s note alone is a change: it is sent, not taken for the server\'s', () async {
+      final templates = await launched([
+        _template('t1', 'Push', exercises: [wEx(ex('Bench press'))]),
+      ]);
+      server.down = true;
+      templates.editable = templates.lookup('t1')!..first.note = 'Elbows in';
+      await templates.saveEditable();
+      server.down = false;
+
+      await templates.refresh();
+
+      expect(server.rows['t1']?.first.note, 'Elbows in');
+      expect(templates.lookup('t1')?.first.note, 'Elbows in');
+      expect(pending.bases, isEmpty);
+    });
+
+    test('a note the other side wrote on an exercise is a replacement, not nothing', () async {
+      final bench = ex('Bench press');
+      final templates = await launched([
+        _template('t1', 'Push', exercises: [wEx(bench)]),
+      ]);
+      server.down = true;
+      await rename(templates, 't1', 'Push, heavier');
+      server.down = false;
+      server.rows['t1'] = _template('t1', 'Push', exercises: [wEx(bench)..note = 'From the coach']);
+
+      await templates.refresh();
+
+      expect(templates.lookup('t1')?.first.note, 'From the coach');
+      expect(templates.map((each) => each.name), contains('Your changes: Push, heavier'));
+    });
+
+    test('a change the server refused outright is not written over by the next read', () async {
+      final templates = await launched([_template('t1', 'Push')]);
+      server.refusal = refusedAs({'code': 'invalid'});
+      await rename(templates, 't1', 'Push, heavier');
+
+      await templates.refresh();
+
+      expect(templates.lookup('t1')?.name, 'Push');
+      expect(templates.map((each) => each.name), contains('Your changes: Push, heavier'));
+      expect(pending.bases, isEmpty);
+    });
+
+    test('a share of another slot follows that slot into the kept copy', () async {
+      final squat = ex('Squat');
+      final top = wEx(squat);
+      final backOff = wEx(squat);
+      backOff.first.target = SetTarget.fromJson({'share': .9, 'of': squat.id, 'ofSlot': top.id});
+      final templates = await launched([
+        _template('t1', 'Legs', exercises: [top, backOff]),
+      ]);
+      server.down = true;
+      await rename(templates, 't1', 'Legs, heavier');
+      server.down = false;
+      server.rows['t1'] = _template('t1', 'Legs, by the assistant');
+
+      await templates.refresh();
+
+      final kept = templates.where((each) => each.id != 't1').single;
+      expect(kept.last.first.target?.ofSlot, kept.first.id);
+      expect(kept.first.id, isNot(top.id));
+    });
+
+    test('a coach\'s change found while settling is asked about once, and nothing is sent twice', () async {
+      final shared = _Shared();
+      final templates = await launched([_template('t1', 'Day A', programId: 'p1')]);
+      templates.shared = shared;
+      server.down = true;
+      await rename(templates, 't1', 'Day A (mine)');
+      server.down = false;
+      // the coach changed something the copy read here does not show
+      server.refusal = refusedAs({'code': 'program_changed'}, status: 409);
+      server.editAttempts = 0;
+
+      await templates.refresh().timeout(const Duration(seconds: 5));
+
+      expect(server.editAttempts, 1);
+      expect(shared.lost.map((each) => each.name), ['Day A (mine)']);
+      expect(templates.lookup('t1')?.name, 'Day A');
+      expect(pending.bases, isEmpty);
+    });
+
+    test('a save made while the mirror is read again is not undone by that read', () async {
+      final templates = await launched([_template('t1', 'Push')]);
+      server.down = true;
+
+      templates.editable = templates.lookup('t1')!..name = 'Push, heavier';
+      final saving = templates.saveEditable();
+      final rereading = templates.reread();
+      await Future.wait([saving, rereading]);
+
+      expect(templates.lookup('t1')?.name, 'Push, heavier');
+      expect(mirror.rows['t1']?.name, 'Push, heavier');
+    });
+
+    test('renaming a folder leaves who assigned the templates in it', () async {
+      final folder = fldr(id: 'f1', name: 'Old');
+      folders.onServer.add(folder);
+      final templates = await launched([
+        _template('t1', 'Push', assignedBy: const {'id': 'coach-1', 'username': 'Muffin'}, folder: folder),
+      ]);
+
+      await templates.renameFolder(templates.folders.single, 'New');
+
+      expect(templates.lookup('t1')?.folder?.name, 'New');
+      expect(templates.lookup('t1')?.assignedBy?.name, 'Muffin');
+    });
+
+    test('coming back within the minute reads nothing again; asked for, it does', () async {
+      final at = DateTime(2026, 12, 5, 9);
+      final templates = await launched([_template('t1', 'Push')]);
+      await templates.refresh(now: at);
+      server.reads = 0;
+
+      await templates.refresh(freshFor: const Duration(minutes: 1), now: at.add(const Duration(seconds: 30)));
+      expect(server.reads, 0);
+
+      await templates.refresh(freshFor: const Duration(minutes: 1), now: at.add(const Duration(minutes: 2)));
+      expect(server.reads, 1);
+
+      await templates.refresh(now: at.add(const Duration(minutes: 2, seconds: 1)));
+      expect(server.reads, 2);
+    });
+
+    test('a read that finds nothing changed swaps no template, stores none and wakes nobody', () async {
+      folders.onServer.add(fldr(id: 'f1', name: 'Old'));
+      final templates = await launched([
+        _template('t1', 'Push', exercises: [wEx(ex('Bench press'))]),
+      ]);
+      final held = templates.lookup('t1');
+      final probe = ListenerProbe()..attach(templates);
+      final stored = mirror.stores;
+
+      await templates.refresh();
+
+      expect(identical(templates.lookup('t1'), held), isTrue);
+      expect(mirror.stores, stored);
+      expect(probe.notifications, 0);
+    });
+
+    test('a launch read that meets a refresh in flight still takes everything', () async {
+      final templates = await launched([_template('t1', 'Day A')]);
+      server.rows['t1'] = _template('t1', 'Day A', programId: 'p1');
+      final gate = Completer<void>();
+      server.gate = gate.future;
+
+      final refreshing = templates.refresh();
+      final launching = templates.init();
+      gate.complete();
+      await Future.wait([refreshing, launching]);
+
+      expect(templates.lookup('t1')?.programId, 'p1');
+    });
+
+    test('a folder made while a read was on its way is still there after it', () async {
+      final templates = await launched([]);
+      final gate = Completer<void>();
+      folders.gate = gate.future;
+
+      final reading = templates.refresh();
+      await pumpEventQueue();
+      await templates.createFolder('Made meanwhile');
+      gate.complete();
+      await reading;
+
+      expect(templates.folders.map((each) => each.name), ['Made meanwhile']);
+      expect(folders.mirrored.map((each) => each.name), ['Made meanwhile']);
+    });
+  });
+
   test('a duplicate carries what each exercise plans beyond its sets', () async {
     final templates = await launched([]);
     final planned = wEx(ex('Bench press'), sets: 2)..rest = 120;
@@ -615,12 +884,15 @@ Template _template(
   Map? assignedBy,
   String? programId,
   String? note,
+  TemplateFolder? folder,
+  List<WorkoutExercise> exercises = const [],
 }) {
   return Template.fromJson({
     'id': id,
     'name': name,
     'order': order,
-    'exercises': [],
+    'folder': ?folder?.toMap(),
+    'exercises': [for (final each in exercises) each.toMap()],
     'assignedBy': ?assignedBy,
     'programId': ?programId,
     'note': ?note,
@@ -648,6 +920,9 @@ class _Mirror implements TemplateService {
   final owed = <String, Template>{};
   var _minted = 0;
 
+  /// How many times templates were stored whole.
+  var stores = 0;
+
   @override
   Future<Iterable<Template>> getTemplates(String? userId) async {
     return switch (userId) {
@@ -670,6 +945,7 @@ class _Mirror implements TemplateService {
   @override
   Future<void> storeTemplates(Iterable<Template> templates, {String? userId}) async {
     if (userId == null) return;
+    stores++;
     for (final template in templates) {
       rows[template.id] = _copy(template);
     }
@@ -712,6 +988,9 @@ class _Server implements RemoteTemplateService, RemoteTemplateFilingService {
   ServerRefusal? refusal;
   ServerRefusal? createRefusal;
   Future<void>? gate;
+
+  /// Holds a create back after the request left.
+  Future<void>? createGate;
   var reads = 0;
   var writes = 0;
   var _minted = 0;
@@ -734,6 +1013,7 @@ class _Server implements RemoteTemplateService, RemoteTemplateFilingService {
     _reach();
     if (createDown) throw const SocketException('no route to host');
     if (createRefusal case final ServerRefusal refused) throw refused;
+    await createGate;
     writes++;
     final saved = Template.fromJson({...template.toMap(), 'id': 'server-${_minted++}'});
     rows[saved.id] = saved;
@@ -769,6 +1049,9 @@ class _Server implements RemoteTemplateService, RemoteTemplateFilingService {
 class _Folders {
   final onServer = <TemplateFolder>[];
   final mirrored = <TemplateFolder>[];
+
+  /// Holds the list's answer back, as it stood when asked.
+  Future<void>? gate;
 }
 
 class _LocalFolders implements LocalTemplateFolderService {
@@ -801,7 +1084,30 @@ class _RemoteFolders implements ApiTemplateFolderService {
   new(this._folders);
 
   @override
-  Future<Iterable<TemplateFolder>> getFolders({required String userId}) async => _folders.onServer.toList();
+  Future<Iterable<TemplateFolder>> getFolders({required String userId}) async {
+    final asked = _folders.onServer.toList();
+    await _folders.gate;
+    return asked;
+  }
+
+  @override
+  Future<TemplateFolder> createFolder({required String userId, required TemplateFolder folder}) async {
+    final created = TemplateFolder(id: 'f-${_folders.onServer.length}', name: folder.name, order: folder.order);
+    _folders.onServer.add(created);
+    return created;
+  }
+
+  @override
+  Future<TemplateFolder> updateFolder({
+    required String userId,
+    required String folderId,
+    required TemplateFolder folder,
+  }) async {
+    _folders.onServer
+      ..removeWhere((each) => each.id == folderId)
+      ..add(folder);
+    return folder;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

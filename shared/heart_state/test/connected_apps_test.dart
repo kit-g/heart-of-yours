@@ -111,6 +111,51 @@ void main() {
     expect(apps.all.map((each) => each.id), ['c']);
   });
 
+  test('one the server no longer holds is gone even when the list cannot be read again', () async {
+    service.held.addAll([app('a'), app('b')]);
+    await apps.load();
+    final gone = apps.all.first;
+    service.refusal = refusedAs({'code': 'not_found'});
+    service.listDown = true;
+
+    await apps.disconnect(gone);
+
+    expect(apps.all.map((each) => each.id), ['b']);
+  });
+
+  test('a list asked for before a disconnect does not bring the app back', () async {
+    service.held.add(app('a'));
+    await apps.load();
+    final gate = Completer<void>();
+    service.gate = gate.future;
+
+    final read = apps.load();
+    await apps.disconnect(apps.all.single);
+    gate.complete();
+    await read;
+
+    expect(apps.all, isEmpty);
+    expect(apps.status, ConnectedAppsStatus.loaded);
+  });
+
+  test('an older read that lands after a newer one is left out', () async {
+    service.held.add(app('a'));
+    final slow = Completer<void>();
+    service.gate = slow.future;
+    final older = apps.load();
+    service.gate = null;
+    service.held
+      ..clear()
+      ..add(app('b'));
+    await apps.load();
+
+    slow.complete();
+    await older;
+
+    expect(apps.all.map((each) => each.id), ['b']);
+    expect(apps.status, ConnectedAppsStatus.loaded);
+  });
+
   test('a read that lands after a sign-out is the last account\'s, and stays out', () async {
     service.held.add(app('a'));
     final gate = Completer<void>();
@@ -140,16 +185,22 @@ class _Service implements ConnectedAppService {
   final held = <ConnectedApp>[];
   final disconnected = <String>[];
   var down = false;
+
+  /// The list alone cannot be read.
+  var listDown = false;
   ServerRefusal? refusal;
   var reads = 0;
   Future<void>? gate;
 
+  /// Answers with the list as it stood when asked, however long the answer
+  /// takes.
   @override
   Future<Iterable<ConnectedApp>> listConnectedApps() async {
     reads++;
+    final asked = held.toList();
     await gate;
-    if (down) throw const SocketException('no route to host');
-    return held.toList();
+    if (down || listDown) throw const SocketException('no route to host');
+    return asked;
   }
 
   @override
