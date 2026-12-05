@@ -97,12 +97,19 @@ typedef WatchSetRow = ({
   double? weight,
   int? reps,
 
-  /// What a set that takes neither a weight nor a count holds, worded as the
-  /// phone words it (#825): "2.5 km · 12:00". Empty for one with nothing in
-  /// it yet, and null for a set that takes either, which the watch words from
-  /// [weight] and [reps].
+  /// What the set holds that the watch has no values for, worded as the
+  /// phone words it (#825): a set of time or distance whole, "2.5 km · 12:00",
+  /// and a load carried or held its distance or time, "30 m", which the watch
+  /// reads after the load it words itself (#838). Empty with nothing in it
+  /// yet, and null for a set that is all [weight] and [reps].
   String? measured,
   bool done,
+
+  /// Whether a tick from the watch would land (#839): the phone ticks no set
+  /// that lacks a value, and the watch can fill in only [weight] and [reps].
+  /// False for a run with no time or distance yet, which is the phone's to
+  /// fill in — or, where the exercise is timed, the stopwatch's.
+  bool tickable,
   String position,
 
   /// As [WatchSet.last] and [WatchSet.before].
@@ -177,6 +184,10 @@ typedef WatchControls = ({
   String pause,
   String resume,
   String paused,
+
+  /// Under a set the watch cannot tick ([WatchSetRow.tickable], #839): where
+  /// its time or distance is entered.
+  String enterOnPhone,
 });
 
 /// A pause the workout has closed (#134), for the watch's workout session to
@@ -265,6 +276,8 @@ final class WatchWorkout extends WatchState {
                   'reps': ?row.reps,
                   'measured': ?row.measured,
                   'done': row.done,
+                  // said only when it is no: a watch from before it ticks as it did
+                  if (!row.tickable) 'tickable': false,
                   'position': row.position,
                   ..._earlier(row.last, line: 'previous', values: 'last'),
                   ..._earlier(row.before, line: 'before', values: 'before'),
@@ -301,6 +314,7 @@ final class WatchWorkout extends WatchState {
         'pause': controls.pause,
         'resume': controls.resume,
         'paused': controls.paused,
+        'enterOnPhone': controls.enterOnPhone,
       },
       'state': 'workout',
       'workoutId': workoutId,

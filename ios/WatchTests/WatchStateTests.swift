@@ -39,6 +39,48 @@ final class WatchStateTests: XCTestCase {
         ))
     }
 
+    /// With [refused] rows the phone would not tick, and [timed] exercises.
+    private func refusing(_ refused: Set<String>, upNext: String, timed: Set<String> = [], done: Set<String> = []) -> WatchState.Workout {
+        var workout = shown(workout(done: done, upNext: upNext))
+        for e in workout.exercises.indices {
+            workout.exercises[e].timed = timed.contains(workout.exercises[e].id)
+            for r in workout.exercises[e].sets.indices {
+                workout.exercises[e].sets[r].tickable = !refused.contains(workout.exercises[e].sets[r].id)
+            }
+        }
+        return workout
+    }
+
+    func testOutOfReachASetThePhoneWouldRefuseIsSteppedPastInThePhonesOrder() {
+        // the next open set the watch can log: later in the exercise first
+        XCTAssertEqual(refusing(["b2"], upNext: "b2").pastUnloggable().set?.setId, "b3")
+        // then a later exercise, with what its row carries
+        let later = refusing(["b2", "b3"], upNext: "b2").pastUnloggable()
+        XCTAssertEqual(later.set?.setId, "r1")
+        XCTAssertEqual(later.exercise, "Row")
+        XCTAssertEqual(later.set?.position, "Set 1 of 2")
+        // then one skipped earlier
+        XCTAssertEqual(refusing(["r2"], upNext: "r2", done: ["r1"]).pastUnloggable().set?.setId, "b1")
+    }
+
+    func testASetTheWatchCanLogStaysUpNext() {
+        let tickable = refusing([], upNext: "b2")
+        XCTAssertEqual(tickable.pastUnloggable(), tickable)
+        // a stopwatch's time is the value: a timed set is the watch's to log
+        let timed = refusing(["b2"], upNext: "b2", timed: ["bench"])
+        XCTAssertEqual(timed.pastUnloggable(), timed)
+        // nothing left that it can: the page stays where it is
+        let none = refusing(["b1", "b2", "b3", "r1", "r2"], upNext: "b2")
+        XCTAssertEqual(none.pastUnloggable(), none)
+    }
+
+    func testATickStillMovesOnByThePhonesRuleRefusedOrNot() {
+        // the phone's answer is what stands, and it lands on the next open set
+        let after = shown(WatchState.workout(refusing(["b2"], upNext: "b1"))
+            .applying(.complete(workoutId: "w", setId: "b1", weight: 60, reps: 5, seconds: nil), at: now))
+        XCTAssertEqual(after.set?.setId, "b2")
+    }
+
     private func shown(_ state: WatchState) -> WatchState.Workout {
         guard case .workout(let workout) = state else {
             XCTFail("expected a workout, got \(state)")
