@@ -175,6 +175,53 @@ class PagesTest {
         compose.onNodeWithText(NOTHING_YET).assertIsDisplayed()
     }
 
+    /// A carry with no distance yet up next: a set the phone would not tick.
+    private fun refused() = fixture("workout_refused.json") as PhoneState.Workout
+
+    /// A set the phone would not tick (#839): no Done to be refused, no load
+    /// nothing could send, and where the set is entered.
+    @Test
+    fun aSetThePhoneWouldRefuseOffersNoDone() {
+        show(refused())
+        compose.onNode(page).performScrollToNode(hasText("Enter this set on your phone"))
+        compose.onNodeWithText("Enter this set on your phone").assertIsDisplayed()
+        compose.onNodeWithText("Farmer's Walk").assertExists()
+        assertTrue(compose.onAllNodesWithText("Done").fetchSemanticsNodes().isEmpty())
+        assertTrue("a load with no way to send it", compose.onAllNodesWithText("40").fetchSemanticsNodes().isEmpty())
+    }
+
+    /// Out of reach nothing can be entered on the phone, and a page with no
+    /// Done would hold the sets after it: the watch carries on at one it can log.
+    @Test
+    fun outOfReachTheWatchStepsPastASetItCannotLog() {
+        show(refused(), reachable = false)
+        compose.onNode(page).performScrollToNode(hasText("Done"))
+        compose.onNodeWithText("Bench Press (Barbell)").assertExists()
+        assertTrue(compose.onAllNodesWithText("Enter this set on your phone").fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Done").performClick()
+        assertEquals("b3", (sent.single() as Command.Complete).setId)
+    }
+
+    /// The same set opened from the list: its editor has nothing to send either.
+    @Test
+    fun theEditorOfASetThePhoneWouldRefuseSaysWhereItIsEntered() {
+        val workout = resting().copy(rest = null)
+        compose.setContent {
+            HeartTheme {
+                AppScaffold {
+                    WorkoutList(workout, reachable = true, unsynced = emptySet(), send = { sent += it })
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.onNode(page).performScrollToNode(hasText(NOTHING_YET))
+        compose.onNodeWithText(NOTHING_YET).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Enter this set on your phone").assertIsDisplayed()
+        assertTrue(compose.onAllNodesWithText("Done").fetchSemanticsNodes().isEmpty())
+        assertTrue(sent.isEmpty())
+    }
+
     /// Wrist down nothing scrolls, so what the page leads with has to be on it
     /// whole: resting, with a name over two lines, the set's values were cut by
     /// the foot of a small round screen, under the pager's dots (#502).

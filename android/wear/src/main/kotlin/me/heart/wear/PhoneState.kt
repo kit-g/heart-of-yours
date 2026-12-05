@@ -102,10 +102,17 @@ sealed interface PhoneState {
                 val last: Earlier?,
                 val next: String,
                 val before: Earlier? = null,
-                /// A set of time or distance, as the phone words it (#825):
-                /// "2.5 km · 12:00", empty with nothing in it yet. Null for a
-                /// set of weight or reps, and from a phone that predates it.
+                /// What the set holds that the watch has no values for, as the
+                /// phone words it (#825): a set of time or distance whole,
+                /// "2.5 km · 12:00", and a load carried or held its distance
+                /// or time, "30 m" (#838). Empty with nothing in it yet. Null
+                /// for a set of weight and reps, and from a phone that
+                /// predates it.
                 val measured: String? = null,
+                /// Whether the phone would take a tick from here (#839): it
+                /// ticks no set that lacks a time or a distance, which the
+                /// watch cannot enter. True from a phone that does not say.
+                val tickable: Boolean = true,
             )
         }
 
@@ -140,6 +147,9 @@ sealed interface PhoneState {
             /// The stopwatch's labels (#484); empty from a phone that predates it.
             val start: String = "",
             val cancel: String = "",
+            /// Under a set the watch cannot tick (#839); empty from a phone
+            /// that predates it.
+            val enterOnPhone: String = "",
         )
     }
 
@@ -236,6 +246,7 @@ sealed interface PhoneState {
                         next = row.string("next") ?: "",
                         before = row.earlier(line = "before", values = "before"),
                         measured = row.string("measured"),
+                        tickable = row.optBoolean("tickable", true),
                     )
                 },
             )
@@ -271,6 +282,7 @@ sealed interface PhoneState {
                 paused = text("paused") ?: "",
                 start = text("start") ?: "",
                 cancel = text("cancel") ?: "",
+                enterOnPhone = text("enterOnPhone") ?: "",
             )
         }
     }

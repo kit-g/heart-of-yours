@@ -911,7 +911,7 @@ class RemovalRefused implements Exception {
 const _claimLimit = 10;
 
 /// [ids] in order, in batches of at most [size].
-Iterable<List<String>> _batches(List<String> ids, int size) {
+Iterable<List<T>> _batches<T>(List<T> ids, int size) {
   return Iterable.generate((ids.length / size).ceil(), (index) => ids.skip(index * size).take(size).toList());
 }
 

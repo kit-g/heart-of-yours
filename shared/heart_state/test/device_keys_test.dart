@@ -2075,6 +2075,119 @@ void main() {
       expect((await tablet.openNotes([stored('n1', content)])).single, isA<ReadNote>());
     });
 
+    test('a device the queue refuses for keeps no key from the others, and none is sent twice (#794)', () async {
+      var now = DateTime.utc(2026, 12, 5, 9);
+      final phone = device('dana', now: () => now);
+      final tablet = device('dana');
+      final laptop = device('dana');
+      for (final each in [phone, tablet, laptop]) {
+        await each.start('dana');
+      }
+      // the phone and each of the others trust each other
+      await approve(phone, laptop);
+      await compare(phone, tablet);
+      // two keys on the phone: its own, and one the laptop made and handed it
+      final first = await phone.sealNote('n1', connectionId: client, text: 'one');
+      final second = await laptop.sealNote('n2', connectionId: client, text: 'two');
+      await laptop.shareNoteKeys();
+      await phone.receive();
+      server.queue.clear();
+
+      // the laptop's queue from the phone is full: the phone's own key is the
+      // first to go, and is refused for it
+      server.refuseItems[laptop.deviceId!] = 'queue_full';
+      await expectLater(phone.shareNoteKeys(), throwsA(isRefusal('queue_full')));
+
+      // both keys went to the tablet, which had neither
+      final sent = server.queue.where((each) => each.senderDeviceId == phone.deviceId).toList();
+      expect(sent.map((each) => each.recipientDeviceId), [tablet.deviceId, tablet.deviceId]);
+      await tablet.receive();
+      final opened = await tablet.openNotes([stored('n1', first), stored('n2', second)]);
+      expect(opened.map((each) => (each as ReadNote).text), ['one', 'two']);
+
+      // a moment later the laptop is left alone: nothing is sealed for a queue
+      // that just refused, and the tablet is sent nothing it holds
+      final requests = server.batches.length;
+      await phone.shareNoteKeys();
+      expect(server.batches, hasLength(requests));
+
+      // tried again once the pause is over: still refused, said again, and
+      // still nothing for the tablet
+      now = now.add(const Duration(minutes: 10));
+      await expectLater(phone.shareNoteKeys(), throwsA(isRefusal('queue_full')));
+      expect(server.queue.where((each) => each.recipientDeviceId == tablet.deviceId), isEmpty);
+
+      // room again: the laptop gets what it lacked, once
+      server.refuseItems.clear();
+      now = now.add(const Duration(minutes: 10));
+      await phone.shareNoteKeys();
+      expect(
+        server.queue.where((each) => each.senderDeviceId == phone.deviceId).map((each) => each.recipientDeviceId),
+        [laptop.deviceId],
+      );
+      await laptop.receive();
+      expect((await laptop.openNotes([stored('n1', first)])).single, isA<ReadNote>());
+    });
+
+    test('a key that fails to seal costs the ones sealed before it nothing (#794)', () async {
+      final kept = _Vault();
+      final phone = device('dana', vault: kept);
+      final tablet = device('dana');
+      final laptop = device('dana');
+      for (final each in [phone, tablet, laptop]) {
+        await each.start('dana');
+      }
+      await approve(phone, laptop);
+      await compare(phone, tablet);
+      // the phone's own key reaches both; the laptop makes one of its own
+      // before reading that, and hands it to the phone
+      await phone.sealNote('n1', connectionId: client, text: 'one');
+      await phone.shareNoteKeys();
+      await laptop.sealNote('n2', connectionId: client, text: 'two');
+      await laptop.shareNoteKeys();
+      await phone.receive();
+      // a desktop joins, holding neither
+      final desktop = device('dana');
+      await desktop.start('dana');
+      await approve(phone, desktop);
+      server.queue.clear();
+
+      // the phone's session with the tablet is gone, as after a message that
+      // would not open. The first key needs a claim for the desktop, which
+      // answers; the second one more, for the tablet, which fails
+      kept.entries.removeWhere((name, _) => name.endsWith('session.${tablet.deviceId}'));
+      server.passes['claim'] = 1;
+      server.refuseNext['claim'] = const ServerFailed();
+      await expectLater(phone.shareNoteKeys(), throwsA(isA<ServerFailed>()));
+
+      // the first key was sealed for the desktop before that, and went
+      List<String> sent() => [
+        for (final each in server.queue)
+          if (each.senderDeviceId == phone.deviceId && each.kind == DeviceKeys.noteKeyKind) each.recipientDeviceId,
+      ];
+      expect(sent(), [desktop.deviceId]);
+
+      // and is known to have: the next share sends only the second key, to
+      // the two that lack it
+      server.queue.clear();
+      await phone.shareNoteKeys();
+      expect(sent(), unorderedEquals([tablet.deviceId, desktop.deviceId]));
+    });
+
+    test('two shares at once send each key once (#794)', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      await compare(phone, tablet);
+      await phone.sealNote('n1', connectionId: client, text: 'one');
+      server.queue.clear();
+
+      await Future.wait([phone.shareNoteKeys(), phone.shareNoteKeys()]);
+
+      expect(server.queue.where((each) => each.kind == DeviceKeys.noteKeyKind), hasLength(1));
+    });
+
     test('each device seals under the key it made, and one that made none under the newest it received', () async {
       final phone = device('dana');
       final tablet = device('dana');
