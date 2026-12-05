@@ -26,6 +26,11 @@ class ExerciseItem extends StatelessWidget {
   /// they are square.
   final bool rounded;
 
+  /// What the row ends with in place of the tick or the last set: the one
+  /// thing to do with it where the list is not a choice of exercise, as the
+  /// way out of an archive.
+  final Widget? trailing;
+
   bool get enabled => refusal == null;
 
   const new({
@@ -38,6 +43,7 @@ class ExerciseItem extends StatelessWidget {
     this.rounded = false,
     this.refusal,
     this.onExerciseSelected,
+    this.trailing,
   });
 
   /// The corners of a row, and of a group's heading, that stands clear of
@@ -123,31 +129,34 @@ class ExerciseItem extends StatelessWidget {
                     ),
                   ),
                 ),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 200),
-                  child: switch (selected) {
-                    true => const Align(
-                      alignment: .centerRight,
-                      child: Icon(Icons.check_circle_rounded),
-                    ),
-                    false => Selector<PreviousExercises, Map<String, dynamic>?>(
-                      selector: (_, provider) => provider.last(exercise.id),
-                      builder: (_, metric, _) {
-                        return switch (metric) {
-                          Map<String, dynamic> m => Align(
-                            alignment: .centerRight,
-                            child: PreviousSet(
-                              previousValue: m,
-                              prefs: preferences,
-                              exercise: exercise,
+                switch (trailing) {
+                  final Widget trailing => trailing,
+                  null => AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 200),
+                    child: switch (selected) {
+                      true => const Align(
+                        alignment: .centerRight,
+                        child: Icon(Icons.check_circle_rounded),
+                      ),
+                      false => Selector<PreviousExercises, Map<String, dynamic>?>(
+                        selector: (_, provider) => provider.last(exercise.id),
+                        builder: (_, metric, _) {
+                          return switch (metric) {
+                            Map<String, dynamic> m => Align(
+                              alignment: .centerRight,
+                              child: PreviousSet(
+                                previousValue: m,
+                                prefs: preferences,
+                                exercise: exercise,
+                              ),
                             ),
-                          ),
-                          null => const SizedBox.shrink(),
-                        };
-                      },
-                    ),
-                  },
-                ),
+                            null => const SizedBox.shrink(),
+                          };
+                        },
+                      ),
+                    },
+                  ),
+                },
               ],
             ),
           ),
