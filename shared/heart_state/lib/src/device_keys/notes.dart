@@ -192,7 +192,8 @@ extension _Notes on DeviceKeys {
 
     if (fresh && record.keys.keys.every(covered)) return;
 
-    final devices = (await devicesOf(run.userId)).devices;
+    final listed = await devicesOf(run.userId);
+    final devices = listed.devices;
     // only the devices this one trusts: one the server merely lists could be
     // anyone's, and gets the keys once a code is compared with it
     final trusted = {
@@ -209,24 +210,51 @@ extension _Notes on DeviceKeys {
       }
       return latest;
     });
-    for (final MapEntry(key: keyId, value: key) in record.keys.entries) {
-      final missing = trusted.where((id) => id != run.device?.id && !(record.shared[keyId]?.contains(id) ?? false));
-      if (missing.isEmpty) continue;
-      final targets = missing.toSet();
-      final reached = await deliver(
-        userId: run.userId,
-        kind: DeviceKeys.noteKeyKind,
-        payload: jsonEncode({'i': keyId, 'k': key}),
-        to: (device) => targets.contains(device.id),
+    // every key some trusted device lacks, sealed and sent in one request:
+    // a device the queue refuses for is one item's answer, and neither the
+    // other devices' items nor the keys after the first wait on it (#794)
+    final held = record;
+    final (:sent, :answers) = await _serial(run, () async {
+      final device = await _local(run);
+      final items = <OutgoingItem>[];
+      // the key each item carries
+      final carried = <String>[];
+      for (final MapEntry(key: keyId, value: key) in held.keys.entries) {
+        final missing = trusted.where((id) => id != device.id && !(held.shared[keyId]?.contains(id) ?? false)).toSet();
+        if (missing.isEmpty) continue;
+        _checkSends(run, device);
+        final sealed = await _sealTo(
+          run,
+          device,
+          listed,
+          kind: DeviceKeys.noteKeyKind,
+          payload: jsonEncode({'i': keyId, 'k': key}),
+          to: (each) => missing.contains(each.id),
+        );
+        items.addAll(sealed);
+        carried.addAll(sealed.map((_) => keyId));
+      }
+      final answers = await _enqueue(run, device, items);
+      return (
+        sent: [
+          for (final (index, answer) in answers.indexed)
+            if (answer.queued) (keyId: carried[index], to: items[index].recipientDeviceId),
+        ],
+        answers: answers,
       );
-      if (reached.isEmpty) continue;
-      record = await _notesSerial(run, () async {
+    });
+    // what the queue took is shared, device by device, whatever it refused
+    if (sent.isNotEmpty) {
+      await _notesSerial(run, () async {
         final latest = await _NoteKeys.read(run);
-        (latest.shared[keyId] ??= {}).addAll(reached);
+        for (final (:keyId, :to) in sent) {
+          (latest.shared[keyId] ??= {}).add(to);
+        }
         await latest.save(run);
-        return latest;
       });
+      _changed(run);
     }
+    if (DeviceKeys._refusalIn(answers) case final ServerRefusal refusal) throw refusal;
     run.sharedAt[_sharedAt] = _now();
   }
 

@@ -2075,6 +2075,50 @@ void main() {
       expect((await tablet.openNotes([stored('n1', content)])).single, isA<ReadNote>());
     });
 
+    test('a device the queue refuses for keeps no key from the others, and none is sent twice (#794)', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      final laptop = device('dana');
+      for (final each in [phone, tablet, laptop]) {
+        await each.start('dana');
+      }
+      // the phone and each of the others trust each other
+      await approve(phone, laptop);
+      await compare(phone, tablet);
+      // two keys on the phone: its own, and one the laptop made and handed it
+      final first = await phone.sealNote('n1', connectionId: client, text: 'one');
+      final second = await laptop.sealNote('n2', connectionId: client, text: 'two');
+      await laptop.shareNoteKeys();
+      await phone.receive();
+      await tablet.receive();
+      server.queue.clear();
+
+      // the laptop's queue from the phone is full: the phone's own key is the
+      // first to go, and is refused for it
+      server.refuseItems[laptop.deviceId!] = 'queue_full';
+      await expectLater(phone.shareNoteKeys(), throwsA(isRefusal('queue_full')));
+
+      final sent = server.queue.where((each) => each.senderDeviceId == phone.deviceId).toList();
+      expect(sent.map((each) => each.recipientDeviceId), everyElement(tablet.deviceId));
+      await tablet.receive();
+      final opened = await tablet.openNotes([stored('n1', first), stored('n2', second)]);
+      expect(opened.map((each) => (each as ReadNote).text), ['one', 'two']);
+
+      // still refused: reported again, and the tablet is sent nothing it holds
+      await expectLater(phone.shareNoteKeys(), throwsA(isRefusal('queue_full')));
+      expect(server.queue.where((each) => each.recipientDeviceId == tablet.deviceId), isEmpty);
+
+      // room again: the laptop gets what it lacked, once
+      server.refuseItems.clear();
+      await phone.shareNoteKeys();
+      expect(
+        server.queue.where((each) => each.senderDeviceId == phone.deviceId).map((each) => each.recipientDeviceId),
+        [laptop.deviceId],
+      );
+      await laptop.receive();
+      expect((await laptop.openNotes([stored('n1', first)])).single, isA<ReadNote>());
+    });
+
     test('each device seals under the key it made, and one that made none under the newest it received', () async {
       final phone = device('dana');
       final tablet = device('dana');
