@@ -147,14 +147,17 @@ test: $(TEST_TARGETS) test-app test-scripts test-sealbox
 
 # CI only. The sqlite3 package's build hook downloads its binary from a GitHub
 # release on the first test of a checkout, and a lost download fails the whole
-# job with no test run (#823). This fetches it ahead of the suite, by running
-# the smallest database test until the hook has had its binary; the hook keeps
-# it under .dart_tool/hooks_runner/shared, which the workflow caches by the
-# package's version, so most runs download nothing at all.
+# job with no test run (#823). This fetches it ahead of the suite: a test that
+# imports nothing of ours is run until the hook has its binary, which it keeps
+# under .dart_tool/hooks_runner/shared and the workflow caches by the
+# package's version. An attempt that stalls is ended, and one that fails with
+# the binary already there is the suite's to report, not this target's.
 warm-sqlite:
-	for attempt in 1 2 3 4; do \
-	  flutter test shared/heart_db/test/content_test.dart && exit 0; \
-	  echo "sqlite3's binary did not arrive (attempt $$attempt)"; sleep $$((attempt * 15)); \
+	@for attempt in 1 2 3 4; do \
+	  timeout 300 flutter test shared/heart_db/test/sqlite_binary_test.dart && exit 0; \
+	  find .dart_tool/hooks_runner/shared/sqlite3/build/download-* -type f ! -name '*.tmp' 2>/dev/null | grep -q . && exit 0; \
+	  echo "sqlite3's binary did not arrive (attempt $$attempt)"; \
+	  [ $$attempt -lt 4 ] && sleep $$((attempt * 15)); \
 	done; exit 1
 
 # With REPORTS_DIR set (CI), each suite also writes a dart-test JSON report

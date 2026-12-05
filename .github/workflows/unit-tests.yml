@@ -83,24 +83,10 @@ jobs:
       - name: Dependencies
         run: make deps
 
-      # The sqlite3 build hook downloads its binary on a checkout's first test,
-      # and a lost download fails the job before a test runs (#823). The binary
-      # is kept by the package's version, so a bump fetches the new one by
-      # itself, and fetched with retries when the cache has none.
-      - name: Read sqlite3 version
-        id: sqlite
-        run: echo "version=$(awk '/^  sqlite3:/{found=1} found && /version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the sqlite3 binary
-        id: sqlite-binary
-        uses: actions/cache@v6
-        with:
-          path: .dart_tool/hooks_runner/shared/sqlite3/build/download-*
-          key: sqlite3-${{ runner.os }}-${{ runner.arch }}-${{ steps.sqlite.outputs.version }}
-
-      - name: Fetch the sqlite3 binary
-        if: steps.sqlite-binary.outputs.cache-hit != 'true'
-        run: make warm-sqlite
+      # sealbox builds no sqlite3: Rust, and `dart test` from inside the package
+      - name: The sqlite3 binary
+        if: matrix.package != 'sealbox'
+        uses: ./.github/actions/sqlite-binary
 
       - name: "Run tests"
         run: make test-${{ matrix.package }} REPORTS_DIR="$GITHUB_WORKSPACE/test-reports"
@@ -145,24 +131,8 @@ jobs:
       - name: Dependencies
         run: make deps
 
-      # The sqlite3 build hook downloads its binary on a checkout's first test,
-      # and a lost download fails the job before a test runs (#823). The binary
-      # is kept by the package's version, so a bump fetches the new one by
-      # itself, and fetched with retries when the cache has none.
-      - name: Read sqlite3 version
-        id: sqlite
-        run: echo "version=$(awk '/^  sqlite3:/{found=1} found && /version:/{gsub(/"/,"",$2); print $2; exit}' pubspec.lock)" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the sqlite3 binary
-        id: sqlite-binary
-        uses: actions/cache@v6
-        with:
-          path: .dart_tool/hooks_runner/shared/sqlite3/build/download-*
-          key: sqlite3-${{ runner.os }}-${{ runner.arch }}-${{ steps.sqlite.outputs.version }}
-
-      - name: Fetch the sqlite3 binary
-        if: steps.sqlite-binary.outputs.cache-hit != 'true'
-        run: make warm-sqlite
+      - name: The sqlite3 binary
+        uses: ./.github/actions/sqlite-binary
 
       - name: Run app tests
         run: make test-app SHARD=${{ matrix.shard }}/${{ strategy.job-total }} REPORTS_DIR="$GITHUB_WORKSPACE/test-reports"
