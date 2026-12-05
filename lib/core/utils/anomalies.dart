@@ -21,6 +21,12 @@ class LocalAnomalies implements LocalAnomalyService {
   Future<void> storeAnomalies(Iterable<Anomaly> anomalies, String userId) => _db.storeAnomalies(anomalies, userId);
 
   @override
+  Future<DateTime?> anomaliesReadAt(String userId) => _db.anomaliesReadAt(userId);
+
+  @override
+  Future<void> storeAnomaliesReadAt(String userId, DateTime at) => _db.storeAnomaliesReadAt(userId, at);
+
+  @override
   Future<void> storeAnomaly(Anomaly anomaly, String userId) => _db.storeAnomaly(anomaly, userId);
 
   @override

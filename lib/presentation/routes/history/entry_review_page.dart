@@ -86,7 +86,8 @@ class _EntryReviewPageState extends State<EntryReviewPage> {
   @override
   void initState() {
     super.initState();
-    Anomalies.of(context).pull();
+    // the person looking at the list: read more readily than on its own
+    Anomalies.of(context).pull(every: Anomalies.looking);
   }
 
   @override

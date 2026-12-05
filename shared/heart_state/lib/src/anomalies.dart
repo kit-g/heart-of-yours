@@ -20,6 +20,13 @@ abstract interface class LocalAnomalyService {
   /// still answers the anomaly it was taken on.
   Future<void> storeAnomalies(Iterable<Anomaly> anomalies, String userId);
 
+  /// When the server's list was last read whole for [userId], null before a
+  /// first read. Kept across launches, and gone with the account's rows.
+  Future<DateTime?> anomaliesReadAt(String userId);
+
+  /// Keeps [at] as that time.
+  Future<void> storeAnomaliesReadAt(String userId, DateTime at);
+
   /// One anomaly as the server answered it.
   Future<void> storeAnomaly(Anomaly anomaly, String userId);
 
@@ -40,23 +47,35 @@ class Anomalies with ChangeNotifier, Iterable<Anomaly> implements SignOutStateSe
   final AnomalyService _remoteService;
   final RemoteAccess _remote;
   final void Function(dynamic error, {dynamic stacktrace})? onError;
+  final DateTime Function() _now;
 
   /// The page size of a read: the server's largest.
   static const _page = 100;
+
+  /// How long a read of the server's list holds on its own: a launch, a
+  /// sign-in or a return to the app inside it reads nothing. The sweep that
+  /// flags entries runs nightly, and a flag seen days late costs nobody.
+  static const relaxed = Duration(days: 7);
+
+  /// How long it holds for someone looking at the list itself.
+  static const looking = Duration(days: 1);
 
   var _anomalies = const <Anomaly>[];
 
   String? userId;
 
-  /// A pull in flight, which a second caller joins rather than repeats.
-  Future<void>? _pulling;
+  /// A pull in flight and how old a read it lets stand, which a second caller
+  /// content with a read that old joins rather than repeats.
+  ({Future<void> done, Duration every})? _pulling;
 
   new({
     required this._service,
     required this._remoteService,
     this.onError,
     RemoteAccess? remote,
-  }) : _remote = remote ?? RemoteAccess();
+    DateTime Function()? now,
+  }) : _remote = remote ?? RemoteAccess(),
+       _now = now ?? DateTime.timestamp;
 
   static Anomalies of(BuildContext context) => Provider.of<Anomalies>(context, listen: false);
 
@@ -130,20 +149,35 @@ class Anomalies with ChangeNotifier, Iterable<Anomaly> implements SignOutStateSe
     }
   }
 
-  /// Pushes the decisions owed, then reads the server's whole list. Flags
-  /// arrive late — the sweep runs nightly — so this is asked again whenever
-  /// the list is looked at. Quiet with the remote leg closed: an anonymous
-  /// session has nothing on a server to be flagged.
-  Future<void> pull() {
-    return _pulling ??= _pull().whenComplete(() => _pulling = null);
+  /// Pushes the decisions owed, then reads the server's whole list if the last
+  /// read that succeeded is [every] old or older (#820): a week on its own,
+  /// [looking] where the list itself is on screen. A read that failed is no
+  /// read, and the next call tries again. Quiet with the remote leg closed:
+  /// an anonymous session has nothing on a server to be flagged.
+  Future<void> pull({Duration every = relaxed}) {
+    final running = _pulling;
+    // one already in flight that reads at least as readily answers this too
+    if (running != null && running.every <= every) return running.done;
+    late final Future<void> done;
+    done = (running?.done ?? Future<void>.value()).then((_) => _pull(every)).whenComplete(() {
+      if (identical(_pulling?.done, done)) _pulling = null;
+    });
+    _pulling = (done: done, every: every);
+    return done;
   }
 
-  Future<void> _pull() async {
+  Future<void> _pull(Duration every) async {
     final userId = this.userId;
     if (userId == null || !_remote.allowed) return;
     try {
-      for (final owed in await _service.unsyncedAnomalies(userId)) {
-        await _push(owed, userId);
+      final owed = await _service.unsyncedAnomalies(userId);
+      for (final each in owed) {
+        await _push(each, userId);
+      }
+      if (!await _due(userId, every)) {
+        // what the server answered the decisions with, with no read to bring it
+        if (owed.isNotEmpty && userId == this.userId) _take(await _service.getAnomalies(userId));
+        return;
       }
       final read = <Anomaly>[];
       String? cursor;
@@ -155,10 +189,21 @@ class Anomalies with ChangeNotifier, Iterable<Anomaly> implements SignOutStateSe
       // the session changed hands while the list was on its way
       if (userId != this.userId) return;
       await _service.storeAnomalies(read, userId);
+      await _service.storeAnomaliesReadAt(userId, _now());
       _take(await _service.getAnomalies(userId));
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
     }
+  }
+
+  /// Whether [userId]'s list is to be read: never read here, read [every] ago
+  /// or longer, or read at a time this clock has yet to reach.
+  Future<bool> _due(String userId, Duration every) async {
+    final now = _now();
+    return switch (await _service.anomaliesReadAt(userId)) {
+      final DateTime at => at.isAfter(now) || now.difference(at) >= every,
+      null => true,
+    };
   }
 
   /// What the user made of [anomaly]: it stands ([AnomalyStatus.valid]), or it

@@ -10,6 +10,15 @@ class _Mirror implements LocalAnomalyService {
   final rows = <String, Anomaly>{};
   final unsynced = <String>{};
 
+  /// When the list was last read whole, by account: what outlives a launch.
+  final readAt = <String, DateTime>{};
+
+  @override
+  Future<DateTime?> anomaliesReadAt(String userId) async => readAt[userId];
+
+  @override
+  Future<void> storeAnomaliesReadAt(String userId, DateTime at) async => readAt[userId] = at;
+
   @override
   Future<List<Anomaly>> getAnomalies(String userId) async {
     return rows.values.toList()..sort((a, b) => b.detectedAt.compareTo(a.detectedAt));
@@ -60,13 +69,32 @@ void main() {
   late MockAnomalyService remote;
   late RemoteAccess access;
   late Anomalies anomalies;
+  late DateTime clock;
+
+  Anomalies build() {
+    return Anomalies(service: mirror, remoteService: remote, remote: access, now: () => clock)..userId = 'muffin';
+  }
 
   setUp(() {
     mirror = _Mirror();
     remote = MockAnomalyService();
     access = RemoteAccess();
-    anomalies = Anomalies(service: mirror, remoteService: remote, remote: access)..userId = 'muffin';
+    clock = DateTime.utc(2026, 12, 1, 9);
+    anomalies = build();
   });
+
+  /// How many times the server's list was asked for since [clearInteractions].
+  int reads() {
+    return verify(
+      remote.getAnomalies(userId: anyNamed('userId'), cursor: anyNamed('cursor'), limit: anyNamed('limit')),
+    ).callCount;
+  }
+
+  void neverRead() {
+    verifyNever(
+      remote.getAnomalies(userId: anyNamed('userId'), cursor: anyNamed('cursor'), limit: anyNamed('limit')),
+    );
+  }
 
   void serve(List<List<Anomaly>> pages) {
     for (final (index, page) in pages.indexed) {
@@ -162,5 +190,151 @@ void main() {
 
     expect(anomalies, isEmpty);
     expect(anomalies.ofSet('s1'), isNull);
+  });
+
+  group('the server\'s list is read at most once a week on its own (#820)', () {
+    setUp(() {
+      serve([
+        [_anomaly('a1')],
+      ]);
+    });
+
+    test('however often the app comes back within the week, it is read once', () async {
+      await anomalies.init();
+      expect(reads(), 1);
+
+      for (final later in [const Duration(minutes: 1), const Duration(days: 3), const Duration(days: 6, hours: 23)]) {
+        clock = DateTime.utc(2026, 12, 1, 9).add(later);
+        await anomalies.pull();
+        await anomalies.init();
+      }
+
+      neverRead();
+      expect(anomalies.single.id, 'a1', reason: 'what the device holds still shows');
+    });
+
+    test('the time is kept across a launch', () async {
+      await anomalies.init();
+      clearInteractions(remote);
+
+      clock = clock.add(const Duration(days: 2));
+      anomalies = build();
+      await anomalies.init();
+
+      neverRead();
+      expect(anomalies.single.id, 'a1');
+    });
+
+    test('once the week has passed it is read again, with what the sweep found since', () async {
+      await anomalies.init();
+      clearInteractions(remote);
+      serve([
+        [_anomaly('a2', setId: 's2', day: 5), _anomaly('a1')],
+      ]);
+
+      clock = clock.add(const Duration(days: 7));
+      await anomalies.pull();
+
+      expect(reads(), 1);
+      expect(anomalies.map((each) => each.id), ['a2', 'a1']);
+    });
+
+    test('a read that failed is no read: the next return tries again', () async {
+      when(
+        remote.getAnomalies(userId: anyNamed('userId'), cursor: anyNamed('cursor'), limit: anyNamed('limit')),
+      ).thenThrow(StateError('offline'));
+      final errors = <Object>[];
+      anomalies = Anomalies(
+        service: mirror,
+        remoteService: remote,
+        remote: access,
+        now: () => clock,
+        onError: (error, {stacktrace}) => errors.add(error as Object),
+      )..userId = 'muffin';
+
+      await anomalies.pull();
+      expect(errors, hasLength(1));
+      expect(mirror.readAt, isEmpty);
+
+      serve([
+        [_anomaly('a1')],
+      ]);
+      clock = clock.add(const Duration(minutes: 1));
+      await anomalies.pull();
+
+      expect(anomalies.single.id, 'a1');
+      expect(mirror.readAt['muffin'], clock);
+    });
+
+    test('another account on the device is read for itself', () async {
+      await anomalies.init();
+      clearInteractions(remote);
+      when(
+        remote.getAnomalies(userId: 'biscuit', cursor: null, limit: anyNamed('limit')),
+      ).thenAnswer((_) async => const Page(items: [], hasMore: false));
+
+      anomalies
+        ..onSignOut()
+        ..userId = 'biscuit';
+      await anomalies.init();
+
+      expect(reads(), 1);
+    });
+
+    test('a decision owed from an offline spell goes up within the week, with no read', () async {
+      await anomalies.init();
+      access.account = false;
+      await anomalies.resolve(anomalies.single, .invalid);
+      access.account = true;
+      clearInteractions(remote);
+      when(
+        remote.resolveAnomaly(userId: 'muffin', anomalyId: 'a1', status: AnomalyStatus.invalid),
+      ).thenAnswer((_) async => _anomaly('a1', status: 'invalid'));
+
+      clock = clock.add(const Duration(hours: 1));
+      await anomalies.pull();
+
+      verify(remote.resolveAnomaly(userId: 'muffin', anomalyId: 'a1', status: AnomalyStatus.invalid)).called(1);
+      neverRead();
+      expect(mirror.unsynced, isEmpty);
+      expect(anomalies.discardedSets, {'s1'});
+    });
+
+    test('someone looking at the list reads it after a day, not before', () async {
+      await anomalies.init();
+      clearInteractions(remote);
+
+      clock = clock.add(const Duration(hours: 23));
+      await anomalies.pull(every: Anomalies.looking);
+      neverRead();
+
+      clock = clock.add(const Duration(hours: 1));
+      await anomalies.pull(every: Anomalies.looking);
+      expect(reads(), 1);
+    });
+
+    test('a look while a return is under way still gets its read, and two returns at once make one', () async {
+      await anomalies.init();
+      clearInteractions(remote);
+      clock = clock.add(const Duration(days: 2));
+
+      await Future.wait([anomalies.pull(), anomalies.pull(), anomalies.pull(every: Anomalies.looking)]);
+      expect(reads(), 1);
+
+      clearInteractions(remote);
+      clock = clock.add(const Duration(days: 7));
+      await Future.wait([anomalies.pull(), anomalies.pull()]);
+      expect(reads(), 1);
+    });
+
+    test('a clock set back does not hold the read off for good', () async {
+      await anomalies.init();
+      clearInteractions(remote);
+
+      clock = clock.subtract(const Duration(days: 30));
+      await anomalies.pull();
+
+      expect(reads(), 1);
+    });
   });
 }
