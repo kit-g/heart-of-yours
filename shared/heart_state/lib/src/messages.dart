@@ -926,8 +926,10 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     }
     if (userId != _userId) return;
     await _show(threadId);
-    // what went out places itself, and moves its thread up the inbox
-    await Future.wait([pull(threadId), load()]);
+    // what went out places itself. Its thread already moved up the inbox, by
+    // the time [send] wrote on the device; the server's own view of the thread
+    // comes with the next inbox read (#817)
+    await pull(threadId);
   }
 
   /// Marks [threadId] read to the newest this device holds.

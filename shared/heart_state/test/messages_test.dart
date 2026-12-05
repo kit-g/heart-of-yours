@@ -636,23 +636,26 @@ void main() {
   });
 
   group('requests (#778)', () {
-    test('pinned: opening reads the items once, and each send posts, then reads them and the inbox once', () async {
-      server.items = [_item('a', sender: coach, cursor: 'c1')];
-      await messages.load();
-      server.calls.clear();
+    test(
+      'pinned: opening reads the items once, and each send posts, then reads them once and no inbox (#817)',
+      () async {
+        server.items = [_item('a', sender: coach, cursor: 'c1')];
+        await messages.load();
+        server.calls.clear();
 
-      await messages.open(threadId);
-      expect(server.calls, ['items t1 newest', 'read t1 c1']);
+        await messages.open(threadId);
+        expect(server.calls, ['items t1 newest', 'read t1 c1']);
 
-      server.calls.clear();
-      await messages.send(threadId, 'one');
-      expect(server.calls, ['post t1 mine-0', 'items t1 since c1', 'threads']);
+        server.calls.clear();
+        await messages.send(threadId, 'one');
+        expect(server.calls, ['post t1 mine-0', 'items t1 since c1']);
 
-      server.items = [...server.items, _mine('mine-0', 'one', cursor: 'c2')];
-      server.calls.clear();
-      await messages.send(threadId, 'two');
-      expect(server.calls, ['post t1 mine-1', 'items t1 since c1', 'threads']);
-    });
+        server.items = [...server.items, _mine('mine-0', 'one', cursor: 'c2')];
+        server.calls.clear();
+        await messages.send(threadId, 'two');
+        expect(server.calls, ['post t1 mine-1', 'items t1 since c1']);
+      },
+    );
 
     test('pinned: opened again after a restart, one read says what arrived and whether older wait', () async {
       server.items = [
@@ -763,13 +766,35 @@ void main() {
       expect(MessageSubject.of('exercise_set', 's1'), const MessageSubject(.exerciseSet, 's1'));
     });
 
-    test('what went out reads the inbox again, so the thread moves up it', () async {
+    test('what went out moves its thread up the inbox at once, with no read of the inbox (#817)', () async {
+      server.threads = [
+        ...server.threads,
+        Thread(id: 't2', connectionId: 'c2', otherId: 'biscuit', lastAt: DateTime.utc(2026, 11, 12, 8)),
+      ];
       await messages.load();
+      expect(messages.threads.map((each) => each.id), ['t2', threadId]);
       server.calls.clear();
 
       await messages.send(threadId, 'top of the list');
 
-      expect(server.calls.where((each) => each == 'threads'), hasLength(1));
+      expect(messages.threads.map((each) => each.id), [threadId, 't2']);
+      expect(server.calls, isNot(contains('threads')));
+    });
+
+    test('several written offline go together, and are placed by one read at the end (#817)', () async {
+      await messages.load();
+      access.account = false;
+      for (final text in ['one', 'two', 'three']) {
+        await messages.send(threadId, text);
+      }
+      access.account = true;
+      server.calls.clear();
+
+      await messages.flush(threadId);
+
+      expect(server.calls.where((each) => each.startsWith('post')), hasLength(3));
+      expect(server.calls.where((each) => each.startsWith('items')), hasLength(1));
+      expect(server.calls, isNot(contains('threads')));
     });
 
     test('written offline, it waits on the device, sealed, and goes later as the same message', () async {
@@ -839,6 +864,8 @@ void main() {
       expect(thread.closed, isTrue);
       expect(thread.messages.single.delivery, MessageDelivery.closed);
       expect(errors, isEmpty);
+      // said by the refusal itself: no read of the inbox was needed (#817)
+      expect(server.calls.skip(1), isNot(contains('threads')));
     });
 
     testWidgets('too many at once waits as long as the server says, then goes', (tester) async {
