@@ -122,6 +122,30 @@ void main() {
         expect(sent(), containsPair('name', 'Landmine Press'));
       });
 
+      test('an edit says how the weight counts, and reads it back (#624)', () async {
+        final sided = custom.copyWith(implementCount: 2, oneSided: true);
+        respond(
+          client: client,
+          method: 'PUT',
+          path: path,
+          statusCode: 200,
+          body: {...custom.toMap(), 'implements': 2, 'oneSided': true},
+        );
+
+        final answered = await api.editExercise(sided);
+
+        expect(sent(), allOf(containsPair('implements', 2), containsPair('oneSided', true)));
+        expect((answered.implementCount, answered.oneSided), (2, true));
+      });
+
+      test('an exercise that says neither is sent as one implement, both sides at once', () async {
+        respond(client: client, method: 'PUT', path: path, statusCode: 200, body: custom.toMap());
+
+        await api.editExercise(custom);
+
+        expect(sent(), allOf(containsPair('implements', 1), containsPair('oneSided', false)));
+      });
+
       test('no pattern is sent as null, so the server clears its own', () async {
         final bare = Exercise.fromJson({...custom.toMap()..remove('movement')});
         respond(client: client, method: 'PUT', path: path, statusCode: 200, body: bare.toMap());

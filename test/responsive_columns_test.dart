@@ -17,6 +17,32 @@ void main() {
       expect(columnsFor(2560, maxExtent: card), 8); // wide desktop browser
     });
 
+    // #787: rounding up alone splits a page a little wider than a card into
+    // two halves of one
+    test('stops adding columns where a cell would be narrower than minExtent', () {
+      const card = 512.0;
+      const least = 320.0;
+
+      expect(columnsFor(390, maxExtent: card, minExtent: least), 1); // phone
+      expect(columnsFor(430, maxExtent: card, minExtent: least), 1); // the widest phone
+      expect(columnsFor(477, maxExtent: card, minExtent: least), 1); // two-pane master pane
+      expect(columnsFor(520, maxExtent: card, minExtent: least), 1); // a hair past one card
+      expect(columnsFor(640, maxExtent: card, minExtent: least), 2);
+      expect(columnsFor(834, maxExtent: card, minExtent: least), 2); // iPad portrait
+      expect(columnsFor(1114, maxExtent: card, minExtent: least), 3); // iPad landscape, less its rail
+      expect(columnsFor(100, maxExtent: card, minExtent: least), 1); // never none
+    });
+
+    test('with a minExtent, a cell is within both wherever both can be met', () {
+      for (var width = 100.0; width <= 3000; width += 7) {
+        final columns = columnsFor(width, maxExtent: 512, minExtent: 320);
+        final cell = width / columns;
+        if (columns > 1) expect(cell, greaterThanOrEqualTo(320), reason: '$width in $columns');
+        // one column of a page too narrow for two is as wide as the page
+        if (width >= 640) expect(cell, lessThanOrEqualTo(512), reason: '$width in $columns');
+      }
+    });
+
     test('never lets a column exceed maxExtent', () {
       for (var width = 100.0; width <= 3000; width += 7) {
         final columns = columnsFor(width, maxExtent: 360);

@@ -62,6 +62,19 @@
       "highlight": false
     },
     {
+      "id": "whole-load",
+      "category": "train",
+      "title": "Volume that counts the whole load",
+      "pitch": "Log the dumbbell in your hand and one side's reps. Volume counts both dumbbells and both sides, and records keep the weight you logged. Did one side only? Mark the set, and it counts once.",
+      "since": null,
+      "tier": "free",
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "highlight": false
+    },
+    {
       "id": "pause-workout",
       "category": "train",
       "title": "Pause a workout",

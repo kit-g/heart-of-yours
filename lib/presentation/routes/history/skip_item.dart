@@ -28,6 +28,21 @@ List<Object> _historyRows(Map<String, List<Workout>> byMonth, Iterable<TrainingS
   ];
 }
 
+/// [rows] as the lines of a page [columns] wide (#787): a month's heading has
+/// a line to itself, and its cards share lines, [columns] to each, in the
+/// order they came. Newest first still reads across, then down; a month's
+/// last line is as short as what is left of it.
+List<Object> _historyLines(List<Object> rows, int columns) {
+  return rows.fold(
+    <Object>[],
+    (lines, row) => switch ((row, lines.lastOrNull)) {
+      (String _, _) => lines..add(row),
+      (_, final List<Object> line) when line.length < columns => lines..last = [...line, row],
+      _ => lines..add(<Object>[row]),
+    },
+  );
+}
+
 /// A day set aside with "Not today" (#312): the session, its program and the
 /// day, quieter than a workout's card. Tapped, it opens on a page of its own
 /// (#391), with the way on to the program.

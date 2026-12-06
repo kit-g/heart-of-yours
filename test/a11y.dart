@@ -85,6 +85,7 @@ enum _Screen {
   setTargetDialog,
   templateMuscles,
   rpePicker,
+  setSidesMenu,
   setStopwatch,
   platesOffer,
   plateCalculator,
@@ -640,6 +641,22 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     _Screen.rpePicker,
     _Guideline.iosTapTarget,
     'the workout behind the popup keeps its 32pt rows (lib/presentation/widgets/workout/set_item.dart), and the help buttons are compact (set_type.dart, rpe.dart) — visual-density change, out of scope; the ratings are 44 tall, Apple\'s floor',
+  ),
+  // The set-number popup on an exercise done one side at a time, the first
+  // set marked left only, with the sides choice under the types (#624,
+  // lib/presentation/widgets/workout/sides.dart).
+  (_Screen.setSidesMenu, _Guideline.labeledTapTarget, null),
+  (_Screen.setSidesMenu, _Guideline.textContrastLight, null),
+  (_Screen.setSidesMenu, _Guideline.textContrastDark, null),
+  (
+    _Screen.setSidesMenu,
+    _Guideline.androidTapTarget,
+    'the workout behind the popup keeps its 32pt rows (lib/presentation/widgets/workout/set_item.dart), the menu\'s help buttons are compact (set_type.dart), and the sides are the app\'s segmented control, 28pt tall (lib/presentation/widgets/setting_picker.dart) — visual-density change, out of scope',
+  ),
+  (
+    _Screen.setSidesMenu,
+    _Guideline.iosTapTarget,
+    'the workout behind the popup keeps its 32pt rows (lib/presentation/widgets/workout/set_item.dart), the menu\'s help buttons are compact (set_type.dart), and the sides are the app\'s segmented control, 28pt tall (lib/presentation/widgets/setting_picker.dart) — visual-density change, out of scope',
   ),
   (
     _Screen.setTypeMenu,
@@ -1630,6 +1647,7 @@ void a11y({required int shard}) {
             reps: 5,
             duration: null,
             distance: null,
+            multiplier: 1,
             drop: false,
             continuesEffort: false,
           ),
@@ -1638,6 +1656,9 @@ void a11y({required int shard}) {
     }
     if (screen == _Screen.rpePicker) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-rpe': 'on'});
+    }
+    if (screen == _Screen.setSidesMenu) {
+      SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-setSides': 'on'});
     }
     // a coaching switch on, so the push client runs (#567, #554)
     if (screen == _Screen.pushSettings || screen == _Screen.yourDevices || screen == _Screen.yourDevicesPhone) {
@@ -2662,6 +2683,20 @@ void a11y({required int shard}) {
         await tester.tapByKey(WorkoutDetailKeys.setTypeFor(_bench.id, 1));
         await tester.pumpTimes();
         await tester.tap(find.byTooltip('About RPE'));
+      case _Screen.setSidesMenu:
+        final row = Exercise(name: 'Muffin Row', category: .dumbbell, target: .back, oneSided: true);
+        final workout = Workout(name: 'Sided')..add(row);
+        workout.first.first.sides = .left;
+        await Workouts.of(tester.element(find.byType(MaterialApp))).startWorkout(source: .template, template: workout);
+        await tester.tapByKey(AppKeys.workoutStack);
+        await tester.pumpTimes();
+        if (find.byType(WorkoutDetail).evaluate().isEmpty) {
+          await tester.tapByKey(WorkoutDetailKeys.startNewWorkout);
+        }
+        await tester.pumpTimes();
+        await tester.tapByKey(WorkoutDetailKeys.setTypeFor(row.id, 1));
+        await tester.pumpTimes();
+        expect(find.byKey(WorkoutDetailKeys.setSidesOption(.left)), findsOneWidget);
       case _Screen.workout:
         await tester.tapByKey(AppKeys.workoutStack);
       case _Screen.programs ||

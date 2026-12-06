@@ -279,6 +279,7 @@ mixin _Stats on _LocalDatabase implements StatsService {
         int? reps,
         double? duration,
         double? distance,
+        int multiplier,
         bool drop,
         bool continuesEffort,
       })
@@ -320,6 +321,7 @@ mixin _Stats on _LocalDatabase implements StatsService {
               reps: (row['reps'] as num?)?.toInt(),
               duration: (row['duration'] as num?)?.toDouble(),
               distance: (row['distance'] as num?)?.toDouble(),
+              multiplier: (row['multiplier'] as num?)?.toInt() ?? 1,
               drop: row['set_type'] == SetType.drop.value,
               continuesEffort: row['continues_effort'] == 1,
             );

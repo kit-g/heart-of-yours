@@ -185,6 +185,10 @@ const _schema = [
   addTemplateAssignedBy,
   addTemplateSource,
   addTemplateSyncEnabled,
+  // v39
+  addExerciseImplements,
+  addExerciseOneSided,
+  addSetSides,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

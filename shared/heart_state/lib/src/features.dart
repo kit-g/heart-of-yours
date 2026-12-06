@@ -167,7 +167,16 @@ enum Feature {
   /// when an invitation is accepted, under this key, so the key is the
   /// server's too. Off pauses the connection: the coach stops seeing new
   /// workouts, and only the student resumes it.
-  yourCoach('yourCoach');
+  yourCoach('yourCoach'),
+
+  /// A set of an exercise done one side at a time, marked as done on the left
+  /// or the right alone (#624): its volume then counts that side once. What
+  /// was lifted, never why. Offered as a row in the set's number popup on such
+  /// an exercise, for the session it is first seen in; picking it is the ask.
+  /// A set's sides are stored, synced, counted and marked by the set's number
+  /// whatever the answer (`docs/opt-in.md`, the stated exception: the app's
+  /// totals must agree with the server's); off, the row that picks them goes.
+  setSides('setSides');
 
   final String value;
 

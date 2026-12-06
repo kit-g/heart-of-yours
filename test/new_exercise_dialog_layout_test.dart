@@ -2,6 +2,7 @@
 // role under it, on a narrow phone, in every language and up to the largest
 // text size, measured with the app's own fonts (#853, #861).
 import 'dart:async';
+import 'dart:math';
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/rendering.dart';
@@ -245,6 +246,50 @@ void main() {
     for (final scale in [1.0, 2.0, 3.1]) {
       testWidgets('under $locale at 320dp and ${scale}x text the edit title is whole too', (tester) async {
         await header(tester, locale: locale, width: 320, scale: scale, edit: true);
+
+        // …and, on an exercise whose weight counts, the two switches that
+        // say how (#624): inside the card, every word of them whole
+        final reported = <FlutterErrorDetails>[];
+        final onError = FlutterError.onError;
+        FlutterError.onError = reported.add;
+        addTearDown(() => FlutterError.onError = onError);
+        final card = tester.getRect(
+          find.ancestor(of: find.byKey(AppKeys.newExerciseName), matching: find.byType(Card)).first,
+        );
+        final rects = <Rect>[];
+        final lines = <RenderParagraph>[];
+        for (final key in const [AppKeys.newExerciseWeightInEachHand, AppKeys.newExerciseOneSided]) {
+          await tester.ensureVisible(find.byKey(key));
+          await tester.pumpTimes();
+          rects.add(tester.getRect(find.byKey(key)));
+          lines.addAll(
+            tester.renderObjectList<RenderParagraph>(
+              find.descendant(of: find.byKey(key), matching: find.byType(RichText)),
+            ),
+          );
+        }
+        FlutterError.onError = onError;
+        expect(reported.map((details) => details.exceptionAsString()), isEmpty);
+        expect(lines, hasLength(4));
+        for (final rect in rects) {
+          expect(rect.left, greaterThanOrEqualTo(card.left), reason: 'a switch leaves the card');
+          expect(rect.right, lessThanOrEqualTo(card.right), reason: 'a switch leaves the card');
+        }
+        for (final line in lines) {
+          // whole, unless the word is wider than the card has to give: then
+          // the line has all of it, the switch under the words
+          final room = rects.first.width;
+          expect(
+            line.getMinIntrinsicWidth(double.infinity),
+            lessThanOrEqualTo(max(line.size.width, room) + .5),
+            reason: 'a word of "${line.text.toPlainText()}" is broken',
+          );
+          if (line.getMinIntrinsicWidth(double.infinity) > line.size.width + .5) {
+            expect(line.size.width, greaterThanOrEqualTo(room - .5), reason: 'broken with room to spare');
+          }
+          expect(line.didExceedMaxLines, isFalse);
+        }
+        expect(tester.takeException(), isNull);
       });
 
       testWidgets('under $locale at 320dp and ${scale}x text, in ember\'s wider face', (tester) async {

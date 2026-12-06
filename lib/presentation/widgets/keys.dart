@@ -414,7 +414,12 @@ abstract final class AppKeys {
   /// The new-exercise dialog's movement pattern (#343), and each of its menu's
   /// choices.
   static const newExercisePattern = Key('NewExercise.pattern');
+
   static Key newExercisePatternOption(String? pattern) => Key('NewExercise.pattern.${pattern ?? 'none'}');
+
+  /// The own-exercise dialog's two switches for how the weight counts (#624).
+  static const newExerciseWeightInEachHand = Key('NewExercise.weightInEachHand');
+  static const newExerciseOneSided = Key('NewExercise.oneSided');
 
   /// The new-exercise dialog's name field.
   static const newExerciseName = Key('NewExercise.name');

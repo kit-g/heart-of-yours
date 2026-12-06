@@ -117,6 +117,19 @@ class WorkoutDetailKeys {
   /// The button that takes a set's rating away, in its open popup (#234).
   static const clearRpe = Key('WorkoutDetail.clearRpe');
 
+  /// The set-number popup's choice of [sides], on a one-sided exercise (#624).
+  static Key setSidesOption(SetSides sides) => Key('WorkoutDetail.setSides.${sides.value}');
+
+  /// The popup's row that stands for one-side sets before the feature is on,
+  /// and the offer it opens with its two answers.
+  static const setSidesOffer = Key('WorkoutDetail.setSidesOffer');
+  static const setSidesAsk = Key('WorkoutDetail.setSidesAsk');
+  static const setSidesAccept = Key('WorkoutDetail.setSidesAccept');
+  static const setSidesDecline = Key('WorkoutDetail.setSidesDecline');
+
+  /// The small letter by a set's number saying it did one side only.
+  static Key setSideMark(String setId) => Key('WorkoutDetail.setSideMark.$setId');
+
   /// The set-number popup's row that opens the set's target (#173).
   static const setTarget = Key('WorkoutDetail.setTarget');
 

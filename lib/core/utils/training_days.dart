@@ -44,9 +44,7 @@ Map<DateTime, TrainingDay> trainingDays(
   return days;
 }
 
-double _volume(ExerciseSet set) {
-  return switch (set.category) {
-    .barbell || .dumbbell || .machine || .weightedBodyWeight || .assistedBodyWeight => set.total ?? 0,
-    .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => 0,
-  };
-}
+/// The whole load (#624): the logged weight, for the implements it is one of
+/// and the sides it was lifted on. The model's rule, which the totals in SQL
+/// and the server's follow too: weight that helps (assisted work) is none.
+double _volume(ExerciseSet set) => set.volume ?? 0;

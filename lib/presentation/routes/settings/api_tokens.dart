@@ -404,6 +404,7 @@ String _scopeCopy(String scope, L l) {
     'read' => l.connectedAppScopeRead,
     'read:coaching' => l.connectedAppScopeReadCoaching,
     'write:templates' => l.connectedAppScopeWriteTemplates,
+    'write:workouts' => l.connectedAppScopeWriteWorkouts,
     _ => l.connectedAppScopeOther,
   };
 }

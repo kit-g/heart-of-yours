@@ -296,6 +296,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
                       onRemoveSet: _notifier.removeSet,
                       onSetType: _notifier.setSetType,
                       onSetRpe: _notifier.setRpe,
+                      onSetSides: _notifier.setSides,
                       onRemoveExercise: _notifier.removeExercise,
                       onGroup: _notifier.group,
                       onLeaveGroup: _notifier.leaveGroup,
@@ -599,6 +600,11 @@ class _WorkoutNotifier with ChangeNotifier {
 
   void setRpe(ExerciseSet set, double? rpe) {
     set.rpe = rpe;
+    notifyListeners();
+  }
+
+  void setSides(ExerciseSet set, SetSides sides) {
+    set.sides = sides;
     notifyListeners();
   }
 

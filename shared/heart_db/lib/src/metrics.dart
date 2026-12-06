@@ -1,3 +1,5 @@
+import 'sql.dart' show setMultiplier;
+
 // Every chart reads working sets only: warm-ups are left out the way the
 // records are (heart-api#83), and `IS NOT` keeps the sets stored before types
 // existed, whose column is null. `/*discarded:sets*/` is where a set the user
@@ -208,14 +210,18 @@ LIMIT ?
 ''';
 
 // total tonnage lifted:
-// sum of (weight * reps) for the entire workout
-const getTotalVolumeHistory = '''
+// sum of (weight * reps) for the entire workout, each set counted for the
+// implements it moved and the sides it did (#624): the whole load, where the
+// weight is one dumbbell or one side
+final getTotalVolumeHistory =
+    '''
 SELECT
-    sum(coalesce(sets.weight, 0) * coalesce(sets.reps, 0)) AS "value",
+    sum(coalesce(sets.weight, 0) * coalesce(sets.reps, 0) * ${setMultiplier(sets: 'sets', exercises: 'e')}) AS "value",
     workouts.start AS "when"
 FROM sets
 INNER JOIN workout_exercises we ON sets.exercise_id = we.id
 INNER JOIN workouts ON we.workout_id = workouts.id
+LEFT JOIN exercises e ON e.id = we.exercise_id
 WHERE workouts.user_id = ?
   AND we.exercise_id = ?
   AND sets.completed = 1

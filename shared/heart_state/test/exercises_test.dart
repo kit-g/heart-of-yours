@@ -1384,6 +1384,39 @@ void main() {
       expect(pending.marked['u1'], isEmpty);
     });
 
+    test('a sync that changes how an own exercise counts tells who holds a copy (#624)', () async {
+      final told = <Set<String>>[];
+      sut =
+          Exercises(
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              renameService: renames,
+              pendingService: pending,
+            )
+            ..userId = 'u1'
+            ..onOwnRenamed = told.add;
+      await sut.makeExercise(own);
+      sut.isInitialized = true;
+
+      // as it is held: nobody to tell
+      when(remote.getOwnExercises()).thenAnswer((_) async => [own]);
+      await sut.catchUpOwn(now: DateTime(2026, 12, 5, 10));
+      expect(told, isEmpty);
+
+      // another device said it takes a weight in each hand
+      when(remote.getOwnExercises()).thenAnswer((_) async => [own.copyWith(implementCount: 2)]);
+      await sut.catchUpOwn(now: DateTime(2026, 12, 5, 11));
+      expect(told.single, {own.id});
+
+      when(remote.getOwnExercises()).thenAnswer((_) async => [own.copyWith(implementCount: 2, oneSided: true)]);
+      await sut.catchUpOwn(now: DateTime(2026, 12, 5, 12));
+      expect(told.last, {own.id});
+    });
+
     test('a resend tells who holds a copy, and reports what fails on the device itself (#616)', () async {
       final reported = <Object>[];
       final told = <Set<String>>[];

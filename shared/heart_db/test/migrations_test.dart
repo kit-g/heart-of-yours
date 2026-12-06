@@ -139,7 +139,7 @@ void main() {
           await LocalDatabase.init();
           final db = await raw();
 
-          expect(await userVersion(db), 38);
+          expect(await userVersion(db), 39);
           expect(
             await tables(db),
             {
@@ -381,6 +381,28 @@ void main() {
       );
 
       test(
+        'v39 gives an exercise how its weight counts and a set its sides, and drops the catalog stamp (#624)',
+        () async {
+          await LocalDatabase.init(version: 38);
+          var db = await raw();
+          await db.insert('exercises', {'id': 'ex-1', 'name': 'Push Up', 'category': 'Reps Only', 'target': 'Chest'});
+          await db.insert('syncs', {'table_name': 'exercises', 'locale': 'en', 'version': 'run-1', 'etag': 'W/"a"'});
+          await db.close();
+
+          final local = await LocalDatabase.init(version: 39);
+
+          // the library's marks arrive with its next read, not its next edit
+          expect(await local.getCatalogStamp(), isNull);
+          db = await raw();
+          final row = (await db.query('exercises')).single;
+          // what every exercise before this means: one implement, both sides at once
+          expect((row['name'], row['implements'], row['one_sided']), ('Push Up', 1, 0));
+          expect(await columns(db, 'sets'), containsPair('sides', 'TEXT'));
+          await db.close();
+        },
+      );
+
+      test(
         'v18 drops the catalog stamp so the next launch fetches the aliases, and keeps the rows',
         () async {
           await LocalDatabase.init(version: 16);
@@ -527,7 +549,7 @@ void main() {
           await LocalDatabase.init();
           db = await raw();
 
-          expect(await userVersion(db), 38);
+          expect(await userVersion(db), 39);
           // the v11 cache is kept, and says nothing the CDN could be shown —
           // the first launch on v12 downloads the library once
           final [sync] = await db.query('syncs');
@@ -753,7 +775,7 @@ void main() {
 
       await LocalDatabase.init();
       db = await raw();
-      expect(await userVersion(db), 38);
+      expect(await userVersion(db), 39);
       expect(
         await columns(db, 'program_actions'),
         allOf(containsPair('exercise_id', 'TEXT'), containsPair('slot', 'TEXT'), containsPair('stage', 'INTEGER')),
@@ -772,7 +794,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 38);
+    expect(await userVersion(db), 39);
     expect(
       await columns(db, 'anomalies'),
       allOf(containsPair('set_id', 'TEXT'), containsPair('status', 'TEXT'), containsPair('synced', 'INTEGER')),
@@ -791,7 +813,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 38);
+    expect(await userVersion(db), 39);
     expect(
       await columns(db, 'thread_items'),
       allOf(containsPair('content', 'TEXT'), containsPair('position', 'INTEGER'), containsPair('pending', 'INTEGER')),
@@ -810,7 +832,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 38);
+    expect(await userVersion(db), 39);
     expect(
       await columns(db, 'coach_notes'),
       allOf(containsPair('content', 'TEXT'), containsPair('pending', 'INTEGER'), containsPair('deleted', 'INTEGER')),
@@ -827,7 +849,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 38);
+    expect(await userVersion(db), 39);
     expect(
       await columns(db, 'workouts'),
       allOf(containsPair('logged_by', 'TEXT'), containsPair('logged_by_name', 'TEXT')),
@@ -844,7 +866,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 38);
+    expect(await userVersion(db), 39);
     expect(await columns(db, 'exercises'), containsPair('learned', 'INT'));
     expect((await db.query('exercises')).single['learned'], 0);
     await db.close();
@@ -859,7 +881,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 38);
+    expect(await userVersion(db), 39);
     expect(
       await columns(db, 'templates'),
       allOf(
@@ -885,7 +907,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 38);
+    expect(await userVersion(db), 39);
     expect(await columns(db, 'workout_exercises'), containsPair('note', 'TEXT'));
     expect(await columns(db, 'exercise_details'), containsPair('note', 'TEXT'));
     expect(await db.query('upsync'), [confirmation]);
@@ -939,7 +961,7 @@ void main() {
           await LocalDatabase.init();
           db = await raw();
 
-          expect(await userVersion(db), 38);
+          expect(await userVersion(db), 39);
           expect(await db.query('exercises'), hasLength(1));
           // a second dedupe/backfill pass would have rewritten sort_order to id
           final [chart] = await db.query('charts');
@@ -968,7 +990,7 @@ void main() {
     final local = await LocalDatabase.init();
     db = await raw();
 
-    expect(await userVersion(db), 38);
+    expect(await userVersion(db), 39);
     expect(await columns(db, 'exercises'), contains('pending_edit'));
     final [row] = await db.query('exercises');
     expect(row['name'], 'Landmine press');

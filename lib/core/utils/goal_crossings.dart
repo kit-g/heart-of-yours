@@ -181,7 +181,8 @@ num? _sessionValue(ChartPreferenceType metric, List<ExerciseSet> sets) {
     case .totalReps:
       return sum((set) => set.reps);
     case .totalVolume:
-      return sum((set) => weight(set) * (set.reps ?? 0));
+      // the whole load, as the query counts it (#624)
+      return sum((set) => weight(set) * (set.reps ?? 0) * set.multiplier);
     case .averageWorkingWeight:
       final counted = undropped.where((set) => (set.reps ?? 0) > 0);
       if (counted.isEmpty) return null;

@@ -35,6 +35,7 @@ extension FeatureCopy on Feature {
       .pastWorkouts => l.pastWorkouts,
       .coachPeople => l.coachPeople,
       .yourCoach => l.yourCoach,
+      .setSides => l.setSidesFeature,
     };
   }
 
@@ -68,6 +69,7 @@ extension FeatureCopy on Feature {
       .pastWorkouts => l.pastWorkoutsSubtitle,
       .coachPeople => l.coachPeopleSubtitle,
       .yourCoach => l.yourCoachSubtitle,
+      .setSides => l.setSidesSubtitle,
     };
   }
 
@@ -96,6 +98,7 @@ extension FeatureCopy on Feature {
       .pastWorkouts => Icons.more_time_rounded,
       .coachPeople => Icons.groups_rounded,
       .yourCoach => Icons.sports_rounded,
+      .setSides => Icons.flip_rounded,
     };
   }
 
@@ -120,7 +123,8 @@ extension FeatureCopy on Feature {
       .exercisesTab ||
       .pastWorkouts ||
       .coachPeople ||
-      .yourCoach => const [],
+      .yourCoach ||
+      .setSides => const [],
       // what syncs and what doesn't: the line health data never crosses
       .notToday => [l.notTodayNote],
       // the rounding, which no control says

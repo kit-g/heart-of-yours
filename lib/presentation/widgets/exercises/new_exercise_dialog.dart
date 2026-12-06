@@ -70,7 +70,8 @@ const _patternMenuWidth = 280.0;
 /// Templates (and a program's sessions, which are templates) and workouts,
 /// the one in progress among them, each hold the copy of an exercise they
 /// were built with. After an edit to what they show of it (its name above
-/// all, #616; its category and target too) they read the mirror again, which
+/// all, #616; its category and target too; how its weight counts toward
+/// volume, #624) they read the mirror again, which
 /// takes those from the exercise's row: History, the Live Activity and the
 /// watches follow from those.
 Future<Exercise?> showEditExerciseDialog(BuildContext context, Exercise exercise) async {
@@ -78,7 +79,12 @@ Future<Exercise?> showEditExerciseDialog(BuildContext context, Exercise exercise
   final (templates, workouts) = (Templates.of(context), Workouts.of(context));
   final saved = await showNewExerciseDialog(context, editable: exercise);
   if (saved case final Exercise edited
-      when edited.name != before.name || edited.category != before.category || edited.target != before.target) {
+      when edited.name != before.name ||
+          edited.category != before.category ||
+          edited.target != before.target ||
+          // how its weight counts, which every volume reads off the copy (#624)
+          edited.implementCount != before.implementCount ||
+          edited.oneSided != before.oneSided) {
     unawaited(templates.reread());
     unawaited(workouts.reread(edited.id, active: true));
   }
@@ -117,6 +123,10 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
   // (#343)
   final pattern = ValueNotifier<String?>(editable?.movement.groups.firstOrNull);
   final patternKey = GlobalKey();
+  // how its weight counts toward volume (#624): a weight in each hand, and
+  // one side at a time
+  final paired = ValueNotifier((editable?.implementCount ?? 1) > 1);
+  final oneSided = ValueNotifier(editable?.oneSided ?? false);
   // tagged on the body atlas, so the muscle map counts its sets (#176)
   final initialRoles = rolesOf(editable?.muscles ?? MuscleTagging.empty());
   final roles = ValueNotifier(initialRoles);
@@ -228,6 +238,8 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                           target,
                                           category,
                                           pattern,
+                                          paired,
+                                          oneSided,
                                           roles,
                                           nameController,
                                           instructionsController,
@@ -244,6 +256,22 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                           final retagged = !sameRoles(r, initialRoles);
                                           final typed = n.text.trim();
                                           final written = _written(instructionsController.text);
+                                          // a category that counts no volume has neither
+                                          // switch, so it carries neither answer; a count
+                                          // the switch cannot say (three, from elsewhere)
+                                          // stays until the switch is flipped
+                                          final counted = _countsVolume(c);
+                                          final implementCount = switch ((
+                                            counted,
+                                            paired.value,
+                                            editable?.implementCount,
+                                          )) {
+                                            (false, _, _) => 1,
+                                            (true, true, final int held) when held > 1 => held,
+                                            (true, true, _) => 2,
+                                            (true, false, _) => 1,
+                                          };
+                                          final sided = counted && oneSided.value;
                                           final enough = switch (editable) {
                                             Exercise e =>
                                               t != null &&
@@ -254,6 +282,8 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                                       e.target != t ||
                                                       e.category != c ||
                                                       e.movement.groups.firstOrNull != p ||
+                                                      e.implementCount != implementCount ||
+                                                      e.oneSided != sided ||
                                                       (written != _written(e.instructions) &&
                                                           !_removesFromAccount(context, e, written)) ||
                                                       retagged),
@@ -286,6 +316,8 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                                         movement: movement,
                                                         tags: taggingOf(r),
                                                         instructions: written,
+                                                        implementCount: implementCount,
+                                                        oneSided: sided,
                                                       );
                                                       await Exercises.of(context).makeExercise(exercise);
                                                       saved = exercise;
@@ -303,6 +335,8 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                                         movement: movement,
                                                         // untouched, the tagging stays exactly as it was
                                                         tags: retagged ? taggingOf(r) : null,
+                                                        implementCount: implementCount,
+                                                        oneSided: sided,
                                                       );
                                                       await Exercises.of(context).editExercise(edited);
                                                       saved = edited;
@@ -498,6 +532,35 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                 },
                               ),
                             ),
+                            // how the weight counts toward volume (#624): the
+                            // user's to say of their own, and only where a
+                            // weight is lifted for reps
+                            if (renamable)
+                              ListenableBuilder(
+                                listenable: Listenable.merge([category, paired, oneSided]),
+                                builder: (context, _) {
+                                  final l = L.of(context);
+                                  if (!_countsVolume(category.value)) return const SizedBox.shrink();
+                                  return Column(
+                                    children: [
+                                      _CountSwitch(
+                                        key: AppKeys.newExerciseWeightInEachHand,
+                                        title: l.exerciseWeightInEachHand,
+                                        hint: l.exerciseWeightInEachHandHint,
+                                        value: paired.value,
+                                        onChanged: (on) => paired.value = on,
+                                      ),
+                                      _CountSwitch(
+                                        key: AppKeys.newExerciseOneSided,
+                                        title: l.exerciseOneSideAtATime,
+                                        hint: l.exerciseOneSideAtATimeHint,
+                                        value: oneSided.value,
+                                        onChanged: (on) => oneSided.value = on,
+                                      ),
+                                    ],
+                                  );
+                                },
+                              ),
                             ValueListenableBuilder<String?>(
                               valueListenable: pattern,
                               builder: (context, selected, _) {
@@ -554,6 +617,81 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
       );
     },
   );
+}
+
+/// One of the two switches for how an own exercise's weight counts (#624):
+/// its words with the switch beside them, as any Settings row. Where a word
+/// of them has no room beside the switch (the largest text on a narrow
+/// phone, in a language of long words), the switch goes under the words,
+/// which then have the whole card to wrap in.
+class _CountSwitch extends StatelessWidget {
+  final String title;
+  final String hint;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const new({
+    super.key,
+    required this.title,
+    required this.hint,
+    required this.value,
+    required this.onChanged,
+  });
+
+  // the adaptive switch at its widest (Material's 52 + its 8 of touch slop)
+  // and the tile's own gap before it
+  static const _switchRoom = 60.0 + 16.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final beside = constraints.maxWidth - _switchRoom;
+        final fits = [
+          (title, textTheme.titleMedium),
+          (hint, textTheme.bodyMedium),
+        ].every((line) => line.$1.split(' ').every((word) => lineWidth(context, word, style: line.$2) <= beside));
+        return switch (fits) {
+          true => SwitchListTile.adaptive(
+            contentPadding: .zero,
+            title: Text(title, style: textTheme.titleMedium),
+            subtitle: Text(hint),
+            value: value,
+            onChanged: onChanged,
+          ),
+          false => MergeSemantics(
+            child: InkWell(
+              onTap: () => onChanged(!value),
+              child: Padding(
+                padding: const .symmetric(vertical: 8),
+                child: Column(
+                  crossAxisAlignment: .stretch,
+                  children: [
+                    Text(title, style: textTheme.titleMedium),
+                    Text(hint, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Switch.adaptive(value: value, onChanged: onChanged),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        };
+      },
+    );
+  }
+}
+
+/// Whether a set of [category] has volume, weight times reps: where how the
+/// weight counts is worth asking. As `ExerciseSet.volume` has it.
+bool _countsVolume(Category? category) {
+  return switch (category) {
+    .barbell || .dumbbell || .machine || .weightedBodyWeight => true,
+    .assistedBodyWeight || .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration || null => false,
+  };
 }
 
 String _patternLabel(String? pattern, L l) {

@@ -1040,12 +1040,16 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       for (final exercise in held) {
         final sets = [
           for (final set in exercise)
-            ExerciseSet(to, setType: set.setType, target: set.target)..setMeasurements(
+            switch (ExerciseSet(to, setType: set.setType, target: set.target)..setMeasurements(
               weight: set.weight,
               reps: set.reps,
               duration: set.duration,
               distance: set.distance,
-            ),
+            )) {
+              // a side planned is kept where the new exercise has sides
+              final moved when to.oneSided && set.sides != .both => moved..sides = set.sides,
+              final moved => moved,
+            },
         ];
         final replacement = WorkoutExercise(starter: sets.first)
           ..rest = exercise.rest
