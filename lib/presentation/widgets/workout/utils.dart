@@ -695,6 +695,15 @@ Future<void> pauseActiveWorkout(BuildContext context, {DateTime? at}) async {
   return workouts.pause(at: at);
 }
 
+/// Adds a drop to [set]'s effort in the active workout (#614). A rest running
+/// stops: a drop goes on with the effort just rested from, so that rest is
+/// over, and the effort's own rest starts when its last drop is ticked.
+Future<void> _addActiveDrop(BuildContext context, WorkoutExercise exercise, ExerciseSet set) {
+  final alarms = Alarms.of(context);
+  if (alarms.activeExerciseTimer != null) alarms.stopActiveExerciseTimer();
+  return Workouts.of(context).addDrop(exercise, set);
+}
+
 Future<void> showDeleteImageDialog(
   BuildContext context,
   Workout workout,

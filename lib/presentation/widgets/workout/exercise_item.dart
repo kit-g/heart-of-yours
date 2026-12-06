@@ -107,8 +107,6 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
           true => PreviousExercises.watch(context),
           false => PreviousExercises.of(context),
         };
-        // a set and the drops hanging off it (#614)
-        final efforts = exercise.efforts;
         return ValueListenableBuilder<WorkoutExercise?>(
           valueListenable: dragState,
           builder: (_, draggedExercise, _) {
@@ -311,7 +309,7 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
                             index: set.$1 + 1,
                             number: exercise.take(set.$1).where((each) => each.setType == .normal).length + 1,
                             set: set.$2,
-                            effort: efforts.firstWhere((effort) => effort.contains(set.$2)),
+                            effort: exercise.effortOf(set.$2),
                             onAddDrop: onAddDrop,
                             onSetType: onSetType,
                             onSetRpe: onSetRpe,
@@ -454,10 +452,7 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
   /// hang off whatever set came before it.
   void _removeSet(WorkoutExercise exercise, ExerciseSet set) {
     final effort = exercise.effortOf(set);
-    final gone = switch (effort.first == set) {
-      true => effort.reversed.toList(),
-      false => [set],
-    };
+    final gone = effort.first == set ? effort.reversed.toList() : [set];
     for (final each in gone) {
       onRemoveSet(exercise, each);
     }

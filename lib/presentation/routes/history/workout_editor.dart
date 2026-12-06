@@ -592,8 +592,7 @@ class _WorkoutNotifier with ChangeNotifier {
 
   void addDrop(WorkoutExercise exercise, ExerciseSet set) {
     _forExercise(exercise, (each) {
-      final (:drop, after: _) = addDropTo(each, set);
-      if (logging) drop.isCompleted = true;
+      if (addDropTo(each, set) case (:final drop, after: _) when logging) drop.isCompleted = true;
     });
   }
 

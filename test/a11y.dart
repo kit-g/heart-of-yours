@@ -513,12 +513,12 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (
     _Screen.programWorkout,
     _Guideline.androidTapTarget,
-    'the set-row weight/reps buttons and the set number share the 32pt row height (lib/presentation/widgets/workout/set_item.dart:364, set_type.dart:96) — visual-density change, out of scope',
+    'the set-row weight/reps buttons and the set number share the 32pt row height (lib/presentation/widgets/workout/set_item.dart:345, set_type.dart:106, _fixedButtonHeight in utils.dart:13) — visual-density change, out of scope',
   ),
   (
     _Screen.programWorkout,
     _Guideline.iosTapTarget,
-    'the set-row weight/reps buttons and the set number share the 32pt row height (lib/presentation/widgets/workout/set_item.dart:364, set_type.dart:96) — visual-density change, out of scope',
+    'the set-row weight/reps buttons and the set number share the 32pt row height (lib/presentation/widgets/workout/set_item.dart:345, set_type.dart:106, _fixedButtonHeight in utils.dart:13) — visual-density change, out of scope',
   ),
   // After a replace in a program's workout (#354): whether it reaches the
   // program (lib/presentation/widgets/workout/utils.dart, askReplaceInProgram).

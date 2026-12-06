@@ -1273,7 +1273,7 @@ class _ActiveWorkoutSheetState extends State<ActiveWorkoutSheet> {
                             onAddSet: workouts.addSet,
                             onNoteChanged: workouts.setNote,
                             onRemoveSet: workouts.removeSet,
-                            onAddDrop: workouts.addDrop,
+                            onAddDrop: (exercise, set) => _addActiveDrop(context, exercise, set),
                             onSetType: workouts.setSetType,
                             onSetRpe: workouts.setRpe,
                             onSetSides: workouts.setSides,

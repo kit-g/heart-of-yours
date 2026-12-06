@@ -131,23 +131,23 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
         },
       ),
     );
-    final face = switch (widget.drop) {
-      .none => numbered,
-      final place => Stack(
+    // through the rows' own padding, so the rail runs unbroken from the
+    // set's number to the middle of its last drop
+    final rail = switch (widget.drop) {
+      .none => null,
+      .lead => (top: _fixedButtonHeight, bottom: -_dropRailReach),
+      .middle => (top: -_dropRailReach, bottom: -_dropRailReach),
+      .last => (top: -_dropRailReach, bottom: _fixedButtonHeight / 2),
+    };
+    final face = switch (rail) {
+      null => numbered,
+      (:final top, :final bottom) => Stack(
         clipBehavior: .none,
         alignment: .center,
         children: [
           Positioned(
-            // through the rows' own padding, so the rail runs unbroken from
-            // the set's number to the middle of its last drop
-            top: switch (place) {
-              .lead => _fixedButtonHeight,
-              _ => -_dropRailReach,
-            },
-            bottom: switch (place) {
-              .last => _fixedButtonHeight / 2,
-              _ => -_dropRailReach,
-            },
+            top: top,
+            bottom: bottom,
             child: IgnorePointer(
               child: Container(
                 key: WorkoutDetailKeys.dropRail(widget.set.id),
