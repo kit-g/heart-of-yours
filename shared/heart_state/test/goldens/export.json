@@ -169,7 +169,9 @@
       "name": "Muffin, \"special\" pull-up",
       "target": "Other",
       "own": 1,
-      "archived": 0
+      "archived": 0,
+      "implements": 1,
+      "oneSided": 0
     }
   ],
   "goals": [

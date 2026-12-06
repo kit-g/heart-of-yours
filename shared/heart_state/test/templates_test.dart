@@ -320,6 +320,24 @@ void main() {
         expect(probe.notifications, 2);
       });
 
+      test('setSides plans a set for one side, and the save sends it (#624)', () async {
+        when(
+          local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+        ).thenAnswer((_) async => Template.empty(id: 'e1', order: 1));
+        await templates.add(ex('Push Up'));
+        final set = templates.editable!.first.first;
+        probe.notifications = 0;
+
+        templates.setSides(set, .right);
+        expect(set.sides, SetSides.right);
+        expect(probe.notifications, 1);
+        expect(
+          templates.editable!.first.toMap(),
+          containsPair('sets', [containsPair('sides', 'right')]),
+          reason: 'what the save sends',
+        );
+      });
+
       test('setSetType retypes a set and notifies (#151)', () async {
         when(
           local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),

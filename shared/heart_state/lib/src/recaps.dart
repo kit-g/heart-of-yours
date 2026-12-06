@@ -74,6 +74,9 @@ typedef RecapSet = ({
   int? reps,
   double? duration,
   double? distance,
+  // how many times volume counts the logged weight: the implements, times
+  // the sides done on a one-sided exercise (#624)
+  int multiplier,
   // a drop holds no record, and one that continues an effort is not a set
   // of its own: one drop set is one set (#614)
   bool drop,
@@ -325,6 +328,7 @@ RecordSet _recordSet(RecapSet set) {
     distance: set.distance,
     workoutId: set.workoutId,
     at: set.start.toUtc().toIso8601String(),
+    multiplier: set.multiplier,
   );
 }
 

@@ -1170,6 +1170,16 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     return _localService.storeMeasurements(set);
   }
 
+  /// Says which sides [set] did, on an exercise done one side at a time
+  /// (#624): both, or the left or the right alone, which its volume then
+  /// counts once. What was lifted, never why. Like a type, not a measurement
+  /// edit ([markEdited]).
+  Future<void> setSides(ExerciseSet set, SetSides sides) {
+    set.sides = sides;
+    notifyListeners();
+    return _localService.storeMeasurements(set);
+  }
+
   /// Rates [set] (#234): 1–10 in half steps, or null to clear it. Like a type,
   /// a rating is not a measurement edit ([markEdited]).
   Future<void> setRpe(ExerciseSet set, double? rpe) {
