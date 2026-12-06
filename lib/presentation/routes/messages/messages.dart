@@ -22,6 +22,7 @@ import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/message_text.dart';
+import 'package:heart/presentation/widgets/recovery_key.dart';
 import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
@@ -378,7 +379,10 @@ class _ThreadViewState extends State<ThreadView> {
       // the answer to what was just written comes by push: the OS's own
       // ask, on a device that never sent or took the invitation (a second
       // phone, a reinstall) and so was never asked
-      if (mounted) unawaited(askForPushes(context));
+      if (mounted) await askForPushes(context);
+      // and once, on a device that has sent something worth keeping, the
+      // recovery key (#764): after the push ask, never over it
+      if (mounted) unawaited(offerRecoveryKey(context));
     } catch (_) {
       // nothing was kept: the words go back where they were written
       if (_text.text.isEmpty) _text.text = text;

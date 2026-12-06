@@ -2234,6 +2234,7 @@ void a11y({required int shard}) {
         when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single);
         when(api.getConnections()).thenAnswer((_) async => []);
         when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
+        when(api.getKeyBackup()).thenAnswer((_) async => null);
         _stubKeys(api, {
           'u1': CryptoDevice(
             id: '01a1e000-0000-7000-8000-00000000ab12',
@@ -3009,6 +3010,8 @@ void a11y({required int shard}) {
         await tester.pumpTimes();
         expect(find.byType(YourDevicesPage), findsOneWidget);
         expect(find.byKey(AppKeys.compareCodes('01a1e000-0000-7000-8000-00000000ab12')), findsOneWidget);
+        // the recovery key's row, with its one action (#764)
+        expect(find.byKey(AppKeys.recoveryAction), findsOneWidget);
       case _Screen.features:
         await tester.tap(find.byIcon(Icons.settings_rounded));
         await tester.pumpTimes();

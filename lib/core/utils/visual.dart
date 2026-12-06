@@ -197,9 +197,12 @@ Future<T?> showBrandedDialog<T>(
   EdgeInsetsGeometry padding = const .only(left: 16, right: 16, bottom: 12),
   EdgeInsets actionsPadding = const .fromLTRB(16, 0, 16, 16),
   bool scrollable = false,
+  bool dismissible = true,
 }) {
   return showDialog<T>(
     context: context,
+    // one that must be answered also stays through a back gesture
+    barrierDismissible: dismissible,
     builder: (context) {
       // read inside the builder, so a theme change under an open dialog — a
       // system dark-mode flip, a preset switch — repaints the title with it
@@ -212,7 +215,7 @@ Future<T?> showBrandedDialog<T>(
       final size = titleStyle?.fontSize ?? 16;
       final grown = (MediaQuery.textScalerOf(context).scale(size) / size).clamp(1.0, 2.0);
       final narrowed = 1 - (grown - 1) * 2 / 3;
-      return AlertDialog(
+      final dialog = AlertDialog(
         shape: const RoundedRectangleBorder(borderRadius: .all(.circular(8))),
         contentPadding: padding,
         // one margin for the title, the body and the buttons: the dialog's
@@ -244,6 +247,10 @@ Future<T?> showBrandedDialog<T>(
         // scrolls under the title rather than overflowing it
         scrollable: scrollable,
       );
+      return switch (dismissible) {
+        true => dialog,
+        false => PopScope(canPop: false, child: dialog),
+      };
     },
   );
 }

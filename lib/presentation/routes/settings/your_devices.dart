@@ -61,6 +61,8 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
     _expecting?.cancel();
     _stopExpecting?.call();
     _failed.dispose();
+    _recoveryUnread.dispose();
+    _recovering.dispose();
     _removing.dispose();
     _startingOver.dispose();
     super.dispose();
@@ -74,12 +76,176 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
     final keys = DeviceKeys.of(context);
     // one already asked for shows at once
     unawaited(keys.refresh());
+    unawaited(_readRecovery());
     try {
       await keys.devicesOf(userId);
     } catch (_) {
       // offline, or keys not running yet: the page offers to read again
       if (mounted) _failed.value = true;
     }
+  }
+
+  /// Whether the account keeps a recovery key couldn't be read (#764).
+  final _recoveryUnread = ValueNotifier(false);
+
+  /// A step of the recovery key's is on its way: its row offers nothing.
+  final _recovering = ValueNotifier(false);
+
+  Future<void> _readRecovery() async {
+    _recoveryUnread.value = false;
+    try {
+      await DeviceKeys.of(context).readRecovery();
+    } on RecoveryRefused {
+      if (mounted) _recoveryUnread.value = true;
+    }
+  }
+
+  /// Runs [step], one at a time.
+  Future<void> _recover(Future<void> Function() step) async {
+    if (_recovering.value) return;
+    _recovering.value = true;
+    try {
+      await step();
+    } finally {
+      if (mounted) _recovering.value = false;
+    }
+  }
+
+  Future<void> _enterRecoveryKey() {
+    return _recover(() async {
+      final l = L.of(context);
+      final opened = await showRecoveryKeyEntry(context, onError: widget.onError);
+      if (opened && mounted) snack(context, l.recoveryKeyRestored);
+    });
+  }
+
+  Future<void> _replaceRecoveryKey() {
+    return _recover(() async {
+      final l = L.of(context);
+      final sure = await confirmDestructive(
+        context,
+        title: l.recoveryKeyReplaceTitle,
+        body: l.recoveryKeyReplaceBody,
+        confirm: l.recoveryKeyReplace,
+        cancel: l.cancel,
+        key: AppKeys.recoveryConfirm,
+      );
+      if (sure && mounted) await makeRecoveryKey(context, replace: true, onError: widget.onError);
+    });
+  }
+
+  Future<void> _turnOffRecovery() {
+    return _recover(() async {
+      final l = L.of(context);
+      final keys = DeviceKeys.of(context);
+      final sure = await confirmDestructive(
+        context,
+        title: l.recoveryKeyTurnOffTitle,
+        body: l.recoveryKeyTurnOffBody,
+        confirm: l.recoveryKeyTurnOff,
+        cancel: l.cancel,
+        key: AppKeys.recoveryConfirm,
+      );
+      if (!sure) return;
+      try {
+        await keys.turnOffRecovery();
+      } on RecoveryRefused catch (refused) {
+        if (mounted) snack(context, recoveryFailureWords(l, refused.reason));
+      }
+    });
+  }
+
+  Future<void> _recoveryMenu(BuildContext anchor) async {
+    final l = L.of(context);
+    final picked = await showMenu<_RecoveryAction>(
+      context: anchor,
+      position: menuUnder(anchor),
+      items: [
+        PopupMenuItem(key: AppKeys.recoveryReplace, value: .replace, child: Text(l.recoveryKeyReplace)),
+        PopupMenuItem(key: AppKeys.recoveryTurnOff, value: .turnOff, child: Text(l.recoveryKeyTurnOff)),
+      ],
+    );
+    if (!mounted) return;
+    await switch (picked) {
+      .replace => _replaceRecoveryKey(),
+      .turnOff => _turnOffRecovery(),
+      null => Future<void>.value(),
+    };
+  }
+
+  /// The recovery key (#764), under the devices: how it stands, the one
+  /// thing to do about it, and the rest in a menu. Nothing until it is
+  /// known, and only while this device can ask the server.
+  List<Widget> _recoveryRow(BuildContext context, L l, DeviceKeys keys) {
+    if (keys.status != .published) return const [];
+    return [
+      ListenableBuilder(
+        listenable: Listenable.merge([_recoveryUnread, _recovering]),
+        builder: (context, _) {
+          final busy = _recovering.value;
+          final status = keys.recovery;
+          final (String? words, _RowAction? action) = switch (status) {
+            .unknown when _recoveryUnread.value => (
+              l.recoveryKeyUnread,
+              (key: AppKeys.recoveryAction, label: l.retry, onPressed: _readRecovery),
+            ),
+            .unknown => (null, null),
+            .off => (
+              l.recoveryKeyOff,
+              (
+                key: AppKeys.recoveryAction,
+                label: l.recoveryKeySetUp,
+                onPressed: () => _recover(() => makeRecoveryKey(context, replace: false, onError: widget.onError)),
+              ),
+            ),
+            .on => (l.recoveryKeyOn, null),
+            .exposed => (
+              l.recoveryKeyExposed,
+              (key: AppKeys.recoveryAction, label: l.recoveryKeyReplace, onPressed: _replaceRecoveryKey),
+            ),
+            .elsewhere => (
+              l.recoveryKeyElsewhere,
+              (key: AppKeys.recoveryAction, label: l.recoveryKeyEnter, onPressed: _enterRecoveryKey),
+            ),
+          };
+          if (words == null) return const SizedBox.shrink();
+          final hasMenu = switch (status) {
+            .on || .exposed || .elsewhere => !busy,
+            .off || .unknown => false,
+          };
+          return Column(
+            crossAxisAlignment: .stretch,
+            children: [
+              const Padding(padding: .only(top: 16), child: Divider(height: 1)),
+              _DeviceRow(
+                key: AppKeys.recoveryRow,
+                leading: const Icon(Icons.key_rounded),
+                name: l.recoveryKey,
+                detail: Text(words),
+                action: switch (busy) {
+                  true => null,
+                  false => action,
+                },
+                menu: switch (hasMenu) {
+                  true => Builder(
+                    builder: (anchor) => IconButton(
+                      key: AppKeys.recoveryMenu,
+                      tooltip: l.recoveryKeyOptions,
+                      icon: Icon(switch (Theme.of(context).platform) {
+                        .iOS || .macOS => Icons.more_horiz_rounded,
+                        _ => Icons.more_vert_rounded,
+                      }),
+                      onPressed: () => _recoveryMenu(anchor),
+                    ),
+                  ),
+                  false => null,
+                },
+              ),
+            ],
+          );
+        },
+      ),
+    ];
   }
 
   /// A comparison this page is starting, until its sheet closes: a second
@@ -243,6 +409,7 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
                   ..._rows(context, l, keys, peer),
                   ..._waiting(context, l, keys),
                   ..._removedLately(context, l, keys),
+                  ..._recoveryRow(context, l, keys),
                 ],
                 null => [
                   ValueListenableBuilder(
@@ -742,6 +909,9 @@ class _RemovedHere extends StatelessWidget {
 
 /// What a device's menu offers.
 enum _DeviceAction { remove }
+
+/// What the recovery key's menu offers (#764).
+enum _RecoveryAction { replace, turnOff }
 
 /// Said at the top while the account has no place for this device (#750):
 /// what to do, here or on another device.
