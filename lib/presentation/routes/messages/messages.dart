@@ -414,31 +414,44 @@ class _Conversation extends StatelessWidget {
       _ => null,
     };
     // what the account wrote on a device that is gone, with none of its own
-    // left to hold the keys, never opens: not shown, and nothing said (#756)
-    final gone =
-        _lockedReason(context, connectionId: connectionId, thread: thread, closed: closed, mine: true, theirs: false) ==
-        .gone;
-    final kept = switch (gone) {
+    // left to hold the keys, never opens: not shown, and nothing said (#756).
+    // Decided on every locked message of the account's, looked for or not,
+    // and none is drawn before it is: a bubble that came and went would move
+    // the list each time the conversation opens
+    final ownReason = _lockedReason(
+      context,
+      connectionId: connectionId,
+      thread: thread,
+      closed: closed,
+      mine: true,
+      theirs: false,
+      lookedFor: false,
+    );
+    final held = ownReason == null || ownReason == .gone;
+    final kept = switch (held) {
       true => [...thread.messages.where((each) => !(each.mine && each.opened is Locked))],
       false => thread.messages,
     };
     // newest at the bottom, where the eye and the box are
     final shown = kept.reversed.toList();
-    final newestLocked = thread.locked.where((each) => !(gone && each.mine)).lastOrNull?.id;
+    final newestLocked = thread.locked.where((each) => !(held && each.mine)).lastOrNull?.id;
+    // nothing at all, on this device or the server: with messages held back
+    // the list stays, and its way to the older ones
+    final empty = thread.messages.isEmpty && !thread.hasOlder;
     final places = const MessageRuns().of([
       for (final each in kept) (at: each.at, mine: each.mine),
     ]);
     return Column(
       children: [
         Expanded(
-          child: switch ((shown, thread.status)) {
-            ([], .idle || .loading) => const Center(child: CircularProgressIndicator.adaptive()),
-            ([], .failed) => _Note(
+          child: switch ((empty, shown, thread.status)) {
+            (_, [], .idle || .loading) => const Center(child: CircularProgressIndicator.adaptive()),
+            (true, _, .failed) => _Note(
               icon: Icons.cloud_off_rounded,
               title: l.messagesFailed,
               action: QuietButton(onPressed: () => messages.refresh(threadId), child: Text(l.retry)),
             ),
-            ([], _) => switch (cleared) {
+            (true, _, _) => switch (cleared) {
               final String cleared => _Note(icon: Icons.delete_sweep_outlined, title: cleared),
               null => _Note(icon: Icons.lock_outline_rounded, title: l.messagesEmpty, body: l.messagesEmptyBody),
             },
@@ -502,7 +515,8 @@ class _Conversation extends StatelessWidget {
 }
 
 /// What opens [thread]'s locked messages, [mine] and [theirs] saying whose
-/// are asked about, as this device and the account's others stand.
+/// are asked about, as this device and the account's others stand: those
+/// whose keys were [lookedFor], or every one locked.
 LockedReason? _lockedReason(
   BuildContext context, {
   required String connectionId,
@@ -510,17 +524,28 @@ LockedReason? _lockedReason(
   required bool closed,
   required bool mine,
   required bool theirs,
+  bool lookedFor = true,
 }) {
   final messages = Messages.watch(context);
   final keys = Provider.of<DeviceKeys?>(context);
   final connection = _connectionOf(context, connectionId, listen: true);
   final inbox = messages.lookup(thread.threadId);
+  final locked = switch (lookedFor) {
+    true => thread.locked,
+    false => thread.messages.where((each) => each.opened is Locked),
+  };
   return lockedReason(
     supported: keys?.supported ?? false,
     full: keys?.status == .waiting || keys?.status == .full,
     removed: keys?.status == .removed,
-    mine: mine && thread.locked.any((each) => each.mine),
-    theirs: theirs && thread.locked.any((each) => !each.mine),
+    mine: mine && locked.any((each) => each.mine),
+    theirs: theirs && locked.any((each) => !each.mine),
+    awaited: locked.any(
+      (each) => switch (each.opened) {
+        Locked(:final awaited) => !each.mine && awaited,
+        _ => false,
+      },
+    ),
     // a student's device holds their coach's fingerprint: it is the coach's
     // devices that are checked
     checked: connection?.role == .coach,

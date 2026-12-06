@@ -231,12 +231,13 @@ void main() {
     Future<void> open(
       WidgetTester tester, {
       List<String> from = const ['muffin'],
+      String words = 'locked',
       Size size = const Size(400, 800),
       double textScale = 1,
       EdgeInsets insets = .zero,
     }) async {
       server.items = [
-        for (final (index, sender) in from.indexed) _item('i$index', 'locked', sender: sender, cursor: 'c$index'),
+        for (final (index, sender) in from.indexed) _item('i$index', words, sender: sender, cursor: 'c$index'),
       ];
       await pump(
         tester,
@@ -308,6 +309,53 @@ void main() {
 
       expect(_message('Locked message'), findsOneWidget);
       expectSaid('Some messages will open when Muffin next opens Heart.');
+    });
+
+    testWidgets("one's own that will never open aren't drawn for a moment while keys are looked for (#756)", (
+      tester,
+    ) async {
+      cipher.holdReceive = Completer();
+      await open(tester, from: ['whiskers', 'muffin', 'whiskers']);
+      // before anything was looked for: only the other person's
+      expect(_message('Locked message'), findsOneWidget);
+
+      cipher.holdReceive!.complete();
+      await tester.pumpAndSettle();
+      expect(_message('Locked message'), findsOneWidget);
+    });
+
+    testWidgets("one's own wait, undrawn, until the account's devices are known (#756)", (tester) async {
+      keys
+        ..read = false
+        ..fails = true
+        ..others = {'tablet': .pinned};
+      await open(tester, from: ['whiskers', 'muffin']);
+      expect(_message('Locked message'), findsOneWidget);
+
+      keys.fails = false;
+      await keys.devicesOf('whiskers');
+      await tester.pumpAndSettle();
+      // another device holds them: shown, with what opens them
+      expect(_message('Locked message'), findsNWidgets(2));
+    });
+
+    testWidgets('a page of nothing but messages left out still leads to the earlier ones, and says nothing of an '
+        'empty conversation (#756)', (tester) async {
+      server.more = 'c0';
+      await open(tester, from: ['whiskers', 'whiskers']);
+
+      expect(_message('Locked message'), findsNothing);
+      expect(find.text('No messages yet'), findsNothing);
+      expect(find.text('Earlier messages'), findsOneWidget);
+    });
+
+    testWidgets("over, a key no device of the account's can pass on is said to be gone, whoever else is there "
+        '(#756)', (tester) async {
+      connections.status = .severed;
+      await coaching.load();
+      keys.others = {'tablet': .pinned};
+      await open(tester, words: 'unpassable');
+      expectSaid("Some messages can't be opened any more.");
     });
 
     testWidgets("of one's own wait for the other device once it let this one in", (tester) async {
@@ -1110,8 +1158,11 @@ class _Server implements RemoteThreadService {
     int? limit,
   }) async {
     if (since != null) return (items: <ThreadItem>[], cursor: null);
-    return (items: items.reversed.toList(), cursor: null);
+    return (items: items.reversed.toList(), cursor: more);
   }
+
+  /// The cursor a page ends with: set, older messages wait behind it.
+  String? more;
 
   @override
   Future<void> markThreadRead(String threadId, String cursor) async => calls.add('read $threadId $cursor');
@@ -1220,6 +1271,8 @@ class _Cipher implements ThreadCipher {
       for (final each in items)
         switch (each.content) {
           'sealed:locked' => const Locked(),
+          // its maker is a device no list holds: nobody passes it on (#756)
+          'sealed:unpassable' => const Locked(awaited: false),
           final String content => Opened(text: content.substring('sealed:'.length), frankingKey: 'f'),
         },
     ];
