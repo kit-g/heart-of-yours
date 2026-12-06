@@ -183,6 +183,9 @@ ticket doesn't say:
   invitation arrives (#553), and shows in Settings › Features only once asked.
   It is also the first answer the server writes: accepting an invitation turns
   `extra.features.yourCoach` on, so the key is the server's as much as the app's.
+  The coaches themselves, what each one sees and who is blocked are on
+  Settings › People (#819), which is there whatever the switch says once an
+  invitation has asked: leaving a coach never needs the feature on.
 
 - Pushes (#567) have **no switch of their own**: they are opt-in through the
   features that push, today the two coaching ones. With both off there is no
@@ -265,7 +268,10 @@ second phone never asks a question the first one already heard.
 
 Some features have parts the user can leave out — the muscle map's figures,
 breakdown and heatmap. They are `FeatureOption`s, and they live under the
-feature's switch in Settings › Features, unfolded only while it is on.
+feature's switch in Settings › Features, unfolded only while it is on. Since
+#819 that is one row under the switch, naming the parts kept, which opens them
+as checkboxes: a feature with five parts no longer pushes the next switch off
+the page.
 
 - **No second ask.** Turning a feature on is the yes, and it turns on in full:
   every option selected. Turning it on again later selects them all again; it

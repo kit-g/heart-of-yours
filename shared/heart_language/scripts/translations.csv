@@ -1981,3 +1981,14 @@ planEdit,"Title of the editor on a planned workout, and the card's edit button (
 planName,Name field of the editor writing a planned workout (#871),Workout name,Workout name,Название тренировки,Nombre del entrenamiento,Nom de la séance
 planMove,A planned workout's card: move it to another day (#871),Move to another day,Move to another day,Перенести на другой день,Mover a otro día,Déplacer à un autre jour
 planRemove,A planned workout's card: take the plan away (#871),Remove plan,Remove plan,Удалить план,Quitar plan,Retirer le plan
+featuresGroupWorkout,Heading of the Features section for features used during a workout,During a workout,During a workout,Во время тренировки,Durante el entrenamiento,Pendant la séance
+featuresGroupWorkoutShort,Short chip label that jumps to the 'During a workout' section of Features,Workout,Workout,Тренировка,Entreno,Séance
+featuresGroupProfile,Heading of the Features section for features on the profile and in History,On your profile,On your profile,В профиле,En tu perfil,Sur votre profil
+featuresGroupProfileShort,Short chip label that jumps to the 'On your profile' section of Features,Profile,Profile,Профиль,Perfil,Profil
+featuresGroupNavigation,"Heading of the Features section for tabs, programs, templates and shortcuts",Tabs and shortcuts,Tabs and shortcuts,Вкладки и ярлыки,Pestañas y atajos,Onglets et raccourcis
+featuresGroupNavigationShort,Short chip label that jumps to the 'Tabs and shortcuts' section of Features,Tabs,Tabs,Вкладки,Pestañas,Onglets
+featuresGroupPeople,Heading of the Features section for features that involve other people (coaching),With other people,With other people,С другими людьми,Con otras personas,Avec d’autres personnes
+people,Title of the Settings page that lists the user's coaches and blocked people; also its row in Settings and a short chip label in Features,People,People,Люди,Personas,Personnes
+peopleCoaches,Heading over the list of the user's coaches on the People page,Your coaches,Your coaches,Ваши тренеры,Tus entrenadores,Vos coachs
+peopleEmpty,Shown on the People page when the user has no coach and has blocked nobody,"No coaches, and nobody blocked.","No coaches, and nobody blocked.",Нет тренеров и никого в чёрном списке.,Sin entrenadores ni personas bloqueadas.,"Aucun coach, et personne de bloqué."
+featuresOnCount,"Under a section name in Features on a tablet: how many of the section's features are switched on",{on} of {total} on,{on} of {total} on,Включено {on} из {total},{on} de {total} activadas,{on} sur {total} activées

@@ -1,9 +1,9 @@
 part of 'settings.dart';
 
-/// Under Your coach's switch (#553): each coach, what they see beyond the
-/// workouts logged since accepting, and leaving them. Shown whatever the switch
-/// says, so a student can leave a coach without turning coaching back on; the
-/// switch itself is the pause.
+/// On People (#553, #819): each coach, what they see beyond the workouts
+/// logged since accepting, and leaving them. Shown whatever Your coach's
+/// switch says, so a student can leave a coach without turning coaching back
+/// on; the switch itself is the pause.
 class _YourCoaches extends StatefulWidget {
   const new();
 
@@ -76,7 +76,7 @@ class _CoachCard extends StatelessWidget {
       null => false,
     };
 
-    // the feature switches' own look, a few rows up the same page
+    // the feature switches' own look
     Widget share(ConnectionShare which, String title, {String? hint}) => SwitchListTile.adaptive(
       key: AppKeys.yourCoachShare(coach.connectionId ?? coach.targetId, which.name),
       contentPadding: .zero,
@@ -98,71 +98,111 @@ class _CoachCard extends StatelessWidget {
       },
     );
 
+    final id = coach.connectionId;
     return Padding(
-      key: AppKeys.yourCoach(coach.connectionId ?? coach.targetId),
-      padding: const .only(top: 8, bottom: 16),
-      child: Column(
-        crossAxisAlignment: .stretch,
-        children: [
-          Row(
-            spacing: 8,
+      padding: const .only(bottom: 12),
+      // a person, so a card: what is inside it is theirs and nobody else's
+      child: DecoratedBox(
+        key: AppKeys.yourCoach(id ?? coach.targetId),
+        decoration: BoxDecoration(
+          border: .all(color: colorScheme.outlineVariant),
+          borderRadius: const .all(.circular(12)),
+        ),
+        child: Padding(
+          padding: const .fromLTRB(16, 4, 4, 8),
+          child: Column(
+            crossAxisAlignment: .stretch,
             children: [
-              Expanded(child: Text(title, style: textTheme.titleMedium)),
-              // this person's own name for them (#753): the server keeps it
-              // by the connection, which one from before coaching had ids
-              // doesn't have
-              if (coach.connectionId case final String id)
-                IconButton(
-                  key: AppKeys.yourCoachRename(id),
-                  tooltip: l.coachingClientRename,
-                  icon: const Icon(Icons.edit_outlined),
-                  onPressed: () => renamePerson(
-                    context,
-                    connectionId: id,
-                    // an invitation's name reads as one they gave too
-                    given: switch (coach) {
-                      Connection(namedByYou: true, :final name?) => name,
-                      _ => null,
-                    },
-                    removable: coach.nameSetByYou,
-                    // one name for the person: theirs as a client too, where
-                    // this account coaches them
-                    onNamed: Roster.of(context).renamed,
+              Row(
+                children: [
+                  Expanded(child: Text(title, style: textTheme.titleMedium)),
+                  // their one conversation (#556): only while Your coach
+                  // runs, since off sends nothing anywhere
+                  if ((id, Preferences.watch(context).isOn(.yourCoach)) case (final String id, true))
+                    IconButton(
+                      key: AppKeys.yourCoachMessage(id),
+                      tooltip: messageCoach(context, coach),
+                      icon: const Icon(Icons.forum_outlined),
+                      color: colorScheme.primary,
+                      onPressed: () => HeartRouter.of(context).openThread(id),
+                    ),
+                  Builder(
+                    builder: (context) => IconButton(
+                      key: AppKeys.yourCoachMenu(id ?? coach.targetId),
+                      tooltip: l.moreOptions,
+                      icon: Icon(switch (Theme.of(context).platform) {
+                        .iOS || .macOS => Icons.more_horiz_rounded,
+                        .android || .fuchsia || .linux || .windows => Icons.more_vert_rounded,
+                      }),
+                      onPressed: () => _menu(context),
+                    ),
                   ),
+                ],
+              ),
+              Padding(
+                padding: const .only(right: 12),
+                child: Column(
+                  crossAxisAlignment: .stretch,
+                  children: [
+                    if (paused)
+                      Text(
+                        l.yourCoachPaused,
+                        style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                      ),
+                    share(.history, l.invitationShareHistory),
+                    share(.goals, l.invitationShareGoals),
+                    // the coach's software, not the coach (#583): never on by
+                    // itself, so it is offered here and not among an
+                    // invitation's shares
+                    share(.assistant, l.yourCoachShareAssistant, hint: l.yourCoachShareAssistantHint),
+                  ],
                 ),
+              ),
             ],
           ),
-          if (paused)
-            Text(l.yourCoachPaused, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
-          share(.history, l.invitationShareHistory),
-          share(.goals, l.invitationShareGoals),
-          // the coach's software, not the coach (#583): never on by itself,
-          // so it is offered here and not among an invitation's shares
-          share(.assistant, l.yourCoachShareAssistant, hint: l.yourCoachShareAssistantHint),
-          // their one conversation (#556): only while Your coach runs, since
-          // off sends nothing anywhere
-          if ((coach.connectionId, Preferences.watch(context).isOn(.yourCoach)) case (final String id, true))
-            Align(
-              alignment: .centerLeft,
-              child: QuietButton(
-                plain: true,
-                key: AppKeys.yourCoachMessage(id),
-                onPressed: () => HeartRouter.of(context).openThread(id),
-                icon: Icons.forum_outlined,
-                child: Text(messageCoach(context, coach)),
-              ),
-            ),
-          Align(
-            alignment: .centerLeft,
-            child: QuietButton(
-              plain: true,
-              danger: true,
-              onPressed: () => _leave(context, knownCoachName(context, coach)),
-              child: Text(l.yourCoachLeave),
-            ),
-          ),
-        ],
+        ),
       ),
+    );
+  }
+
+  /// What is done to the coach and not shared with them: the house menu, off
+  /// the card's own button.
+  Future<void> _menu(BuildContext context) {
+    final l = L.of(context);
+    final ColorScheme(:error) = Theme.of(context).colorScheme;
+    final name = knownCoachName(context, coach);
+    final (:position, :constraints) = menuEndingUnder(context, width: 200);
+    return showMenu<void>(
+      context: context,
+      position: position,
+      constraints: constraints,
+      items: [
+        // this person's own name for them (#753): the server keeps it by the
+        // connection, which one from before coaching had ids doesn't have
+        if (coach.connectionId case final String id)
+          PopupMenuItem<void>(
+            key: AppKeys.yourCoachRename(id),
+            onTap: () => renamePerson(
+              context,
+              connectionId: id,
+              // an invitation's name reads as one they gave too
+              given: switch (coach) {
+                Connection(namedByYou: true, :final name?) => name,
+                _ => null,
+              },
+              removable: coach.nameSetByYou,
+              // one name for the person: theirs as a client too, where this
+              // account coaches them
+              onNamed: Roster.of(context).renamed,
+            ),
+            child: Text(l.coachingClientRename),
+          ),
+        PopupMenuItem<void>(
+          key: AppKeys.yourCoachLeave(coach.connectionId ?? coach.targetId),
+          onTap: () => _leave(context, name),
+          child: Text(l.yourCoachLeave, style: TextStyle(color: error)),
+        ),
+      ],
     );
   }
 

@@ -281,19 +281,26 @@ void main() {
     expect(preferencesOf(tester).pendingInvitation, isNull);
   });
 
-  group('Settings › Features › Your coach', () {
-    Future<void> openFeatures(WidgetTester tester) async {
+  group('Settings › People', () {
+    Future<void> openPeople(WidgetTester tester) async {
       await tester.tap(find.byIcon(Icons.settings_rounded));
       await tester.pumpTimes();
-      await tester.ensureVisible(find.byKey(AppKeys.features));
-      await tester.tapByKey(AppKeys.features);
+      await tester.ensureVisible(find.byKey(AppKeys.people));
+      await tester.tapByKey(AppKeys.people);
       await tester.pumpTimes();
+    }
+
+    /// Rename and Leave sit in the card's menu (#819).
+    Future<void> fromMenu(WidgetTester tester, Key item) async {
+      await tester.tapByKey(AppKeys.yourCoachMenu('c1'));
+      await tester.pumpTimes();
+      await tester.tapByKey(item);
     }
 
     testWidgets("a coach's name is their profile's now, over the one their invitation showed", (tester) async {
       when(api.getConnections()).thenAnswer((_) async => [coach(name: 'Alex Rivera')]);
       await pump(tester, prefs: {'feature-yourCoach': 'on', 'coachName-c1': 'Alex'});
-      await openFeatures(tester);
+      await openPeople(tester);
 
       await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
       expect(
@@ -326,7 +333,7 @@ void main() {
         return sharing(invocation.positionalArguments.last as Set<String>);
       });
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
-      await openFeatures(tester);
+      await openPeople(tester);
       final assistant = find.byKey(AppKeys.yourCoachShare('c1', 'assistant'));
       await tester.scrollUntilVisible(assistant, 200);
 
@@ -377,7 +384,7 @@ void main() {
         return sharing(shares);
       });
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
-      await openFeatures(tester);
+      await openPeople(tester);
       final assistant = find.byKey(AppKeys.yourCoachShare('c1', 'assistant'));
       final goals = find.byKey(AppKeys.yourCoachShare('c1', 'goals'));
       await tester.scrollUntilVisible(assistant, 200);
@@ -404,7 +411,7 @@ void main() {
     testWidgets('back in the app with the page up, what each coach is shown is read again (#583)', (tester) async {
       when(api.getConnections()).thenAnswer((_) async => []);
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
-      await openFeatures(tester);
+      await openPeople(tester);
       clearInteractions(api);
 
       for (final AppLifecycleState state in [.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
@@ -438,12 +445,12 @@ void main() {
         return named(invocation.positionalArguments.last as String?);
       });
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
-      await openFeatures(tester);
+      await openPeople(tester);
       final card = find.byKey(AppKeys.yourCoach('c1'));
       await tester.scrollUntilVisible(card, 200);
       expect(find.descendant(of: card, matching: find.text('Whiskers')), findsOneWidget);
 
-      await tester.tapByKey(AppKeys.yourCoachRename('c1'));
+      await fromMenu(tester, AppKeys.yourCoachRename('c1'));
       await tester.pumpTimes();
       expect(find.text('Only you see this name.'), findsOneWidget);
       expect(find.byKey(AppKeys.personNameRemove), findsNothing, reason: 'Whiskers is the name they go by');
@@ -455,9 +462,9 @@ void main() {
       verify(api.nameConnection('c1', 'Coach W')).called(1);
       expect(find.byKey(AppKeys.personNameField), findsNothing, reason: 'the dialog closed');
       expect(find.descendant(of: card, matching: find.text('Coach W')), findsOneWidget);
-      expect(find.text('Message Coach W'), findsOneWidget, reason: 'wherever the card names them');
+      expect(find.byTooltip('Message Coach W'), findsOneWidget, reason: 'wherever the card names them');
 
-      await tester.tapByKey(AppKeys.yourCoachRename('c1'));
+      await fromMenu(tester, AppKeys.yourCoachRename('c1'));
       await tester.pumpTimes();
       expect(tester.widget<TextField>(find.byKey(AppKeys.personNameField)).controller?.text, 'Coach W');
       await tester.tapByKey(AppKeys.personNameRemove);
@@ -472,10 +479,10 @@ void main() {
       when(api.getConnections()).thenAnswer((_) async => [coach(name: 'Whiskers')]);
       when(api.nameConnection('c1', any)).thenThrow(Exception('unavailable'));
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
-      await openFeatures(tester);
+      await openPeople(tester);
       await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
 
-      await tester.tapByKey(AppKeys.yourCoachRename('c1'));
+      await fromMenu(tester, AppKeys.yourCoachRename('c1'));
       await tester.pumpTimes();
       await tester.enterText(find.byKey(AppKeys.personNameField), 'Coach W');
       await tester.pump();
@@ -500,7 +507,7 @@ void main() {
         (_) async => [nameless('a', DateTime.utc(2026, 11, 1, 12)), nameless('b', DateTime.utc(2026, 11, 8, 12))],
       );
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
-      await openFeatures(tester);
+      await openPeople(tester);
       await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('b')), 200);
 
       expect(
@@ -518,12 +525,12 @@ void main() {
       when(api.endConnection('c1')).thenAnswer((_) async {});
       final recorded = RecordedAnalytics();
       await pump(tester, prefs: {'feature-yourCoach': 'on', 'coachName-c1': 'Alex'}, analytics: recorded);
-      await openFeatures(tester);
+      await openPeople(tester);
 
       await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
       expect(find.descendant(of: find.byKey(AppKeys.yourCoach('c1')), matching: find.text('Alex')), findsOneWidget);
 
-      await tester.tap(find.text('Leave'));
+      await fromMenu(tester, AppKeys.yourCoachLeave('c1'));
       await tester.pumpTimes();
       expect(find.text('Leave Alex?'), findsOneWidget);
       await tester.tapByKey(AppKeys.yourCoachLeaveConfirm);
@@ -588,10 +595,10 @@ void main() {
       when(api.getConnections()).thenAnswer((_) async => [coach(status: .paused)]);
       when(api.endConnection('c1')).thenAnswer((_) async {});
       await pump(tester, prefs: {'feature-yourCoach': 'off', 'coachName-c1': 'Alex'});
-      await openFeatures(tester);
+      await openPeople(tester);
 
       await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
-      await tester.tap(find.text('Leave'));
+      await fromMenu(tester, AppKeys.yourCoachLeave('c1'));
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.yourCoachLeaveConfirm);
       await tester.pumpTimes();
@@ -610,7 +617,7 @@ void main() {
       );
       when(api.liftBlock('alex')).thenAnswer((_) async {});
       await pump(tester, prefs: {'feature-yourCoach': 'off'});
-      await openFeatures(tester);
+      await openPeople(tester);
 
       await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoachUnblock('alex')), 200);
       await tester.tapByKey(AppKeys.yourCoachUnblock('alex'));
@@ -620,9 +627,11 @@ void main() {
       expect(find.byKey(AppKeys.yourCoachUnblock('alex')), findsNothing);
     });
 
-    testWidgets('never invited: no blocks are asked of the server', (tester) async {
+    testWidgets('never invited: no People row, and no blocks are asked of the server', (tester) async {
       await pump(tester);
-      await openFeatures(tester);
+      await tester.tap(find.byIcon(Icons.settings_rounded));
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.people), findsNothing);
       verifyNever(api.getBlocks(cursor: anyNamed('cursor')));
     });
   });
