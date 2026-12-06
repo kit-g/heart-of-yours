@@ -1756,6 +1756,362 @@ void main() {
       return requests;
     }
 
+    group('passing keys on (#756)', () {
+      late _Vault phoneVault;
+      late DeviceKeys coach;
+      late DeviceKeys old;
+      late DeviceKeys phone;
+      late SealedMessage mine;
+      late SealedMessage theirs;
+      late List<ThreadCiphertext> items;
+
+      /// Sam wrote from a device since removed; a second of sam's holds the
+      /// keys, sam's and the coach's, and the coach is never there again.
+      setUp(() async {
+        phoneVault = _Vault();
+        coach = device('dana');
+        old = device('sam');
+        phone = device('sam', vault: phoneVault);
+        for (final (keys, user) in [(coach, 'dana'), (old, 'sam'), (phone, 'sam')]) {
+          await keys.start(user);
+        }
+        await compare(old, phone);
+        mine = await old.seal(thread, 'written on the old phone');
+        await old.share(thread, userId: 'dana');
+        theirs = await coach.seal(thread, 'the coach answers');
+        await coach.share(thread, userId: 'sam');
+        await phone.receive();
+        items = [item('m1', mine, 'sam'), item('m2', theirs, 'dana')];
+        expect(await phone.open(thread, items), everyElement(isA<Opened>()));
+        final gone = old.deviceId!;
+        old.stop();
+        server.remove(gone, by: phone.deviceId);
+        await phone.devicesOf('sam');
+        server.queue.clear();
+        errors.clear();
+      });
+
+      /// A new device of sam's, let in by [by] when given.
+      Future<DeviceKeys> added({DeviceKeys? by, _Vault? vault}) async {
+        final tablet = device('sam', vault: vault);
+        await tablet.start('sam');
+        if (by != null) await compare(by, tablet);
+        return tablet;
+      }
+
+      /// What [vault] holds of [session], as its device reads the thread.
+      Map held(_Vault vault, String session) {
+        return (jsonDecode(vault.entries['keys.sam.thread.$thread.in']!) as Map)[session] as Map;
+      }
+
+      /// A key made by nobody of the conversation's, as a device passing it
+      /// on would send it, and a message sealed under it.
+      ({String exported, String sessionId, SealedMessage sealed}) forged(String text) {
+        final box = Sealbox(base64.encode(List.filled(32, 7)));
+        final made = box.newThread();
+        final franked = Sealbox.frank(text);
+        final sealed = box.sealToThread(made.outbound, franked.inner);
+        return (
+          exported: box.exportThread(box.joinThread(made.sessionKey).inbound),
+          sessionId: made.sessionId,
+          sealed: (content: 'm1.${made.sessionId}.${sealed.ciphertext}', commitment: franked.commitment),
+        );
+      }
+
+      test(
+        'a device let in reads what a gone device wrote, and what the coach did, from one that holds them',
+        () async {
+          final requests = answering(phone);
+          final tablet = await added(by: phone);
+          expect(await tablet.open(thread, items), everyElement(isA<Locked>()));
+
+          await tablet.ask(thread, items);
+          await phone.receive();
+          // each in a queue item of its own, within the 1 KB one may carry
+          final passed = server.queue.where((each) => each.kind == DeviceKeys.threadKeyForwardKind).toList();
+          expect(passed, hasLength(2));
+          // with room for ids as long as the real ones, and a session's first
+          // message, which is longer: these are three letters and a later one
+          expect(passed.map((each) => each.content.length), everyElement(lessThan(1024 - 250)));
+          await tablet.receive();
+
+          // one asking for what the account wrote, one for what the coach did
+          expect(requests.map((each) => each.sessions), [
+            {sessionOf(mine)},
+            {sessionOf(theirs)},
+          ]);
+          final opened = await tablet.open(thread, items);
+          expect(opened.map((each) => (each as Opened).text), ['written on the old phone', 'the coach answers']);
+          expect(errors, isEmpty);
+        },
+      );
+
+      test('a key passed on is passed on again, its proof with it', () async {
+        answering(phone);
+        final tabletVault = _Vault();
+        final tablet = await added(by: phone, vault: tabletVault);
+        await tablet.ask(thread, items);
+        await phone.receive();
+        await tablet.receive();
+        expect(held(tabletVault, sessionOf(mine))['maker'], held(phoneVault, sessionOf(mine))['maker']);
+        // the phone goes too: the tablet is all that holds them
+        final gone = phone.deviceId!;
+        phone.stop();
+        server.remove(gone, by: tablet.deviceId);
+        answering(tablet);
+
+        final watch = await added(by: tablet);
+        await watch.ask(thread, items);
+        await tablet.receive();
+        await watch.receive();
+
+        expect(await watch.open(thread, items), everyElement(isA<Opened>()));
+        expect(errors, isEmpty);
+      });
+
+      test('a message of anyone else under a key passed on is refused: the key says whose it is', () async {
+        answering(phone);
+        final tablet = await added(by: phone);
+        await tablet.ask(thread, items);
+        await phone.receive();
+        await tablet.receive();
+
+        // the server says the coach sent what sam's key sealed, and the reverse
+        final swapped = await tablet.open(thread, [item('m1', mine, 'dana'), item('m2', theirs, 'sam')]);
+
+        expect(swapped, everyElement(isA<Refused>()));
+      });
+
+      test('a device not let in is passed nothing', () async {
+        final requests = answering(phone);
+        final tablet = await added();
+
+        await tablet.ask(thread, items);
+        await phone.receive();
+        await tablet.receive();
+
+        // its request reaches no device it trusts, and one sent all the same
+        // is answered with nothing
+        await tablet.deliver(
+          userId: 'sam',
+          kind: DeviceKeys.threadKeyRequestKind,
+          payload: jsonEncode({
+            't': thread,
+            's': [sessionOf(mine), sessionOf(theirs)],
+          }),
+        );
+        await phone.receive();
+        await pumpEventQueue();
+        await tablet.receive();
+
+        expect(requests, hasLength(1));
+        expect(server.queue.where((each) => each.kind == DeviceKeys.threadKeyForwardKind), isEmpty);
+        expect(await tablet.open(thread, items), everyElement(isA<Locked>()));
+      });
+
+      test("the other person's device is passed nothing it wasn't sent by the device that made it", () async {
+        final requests = answering(phone);
+        final second = device('dana');
+        await second.start('dana');
+
+        await second.deliver(
+          userId: 'sam',
+          kind: DeviceKeys.threadKeyRequestKind,
+          payload: jsonEncode({
+            't': thread,
+            's': [sessionOf(mine), sessionOf(theirs)],
+          }),
+        );
+        await phone.receive();
+        await pumpEventQueue();
+
+        expect(requests, isEmpty);
+        expect(server.queue.where((each) => each.kind != DeviceKeys.threadKeyRequestKind), isEmpty);
+      });
+
+      test('a key held without its proof stays where it is', () async {
+        answering(phone);
+        // as taken by a build from before proofs
+        final record = jsonDecode(phoneVault.entries['keys.sam.thread.$thread.in']!) as Map;
+        (record[sessionOf(theirs)] as Map).remove('maker');
+        phoneVault.entries['keys.sam.thread.$thread.in'] = jsonEncode(record);
+        final tablet = await added(by: phone);
+
+        await tablet.ask(thread, items);
+        await phone.receive();
+        await tablet.receive();
+
+        final opened = await tablet.open(thread, items);
+        expect(opened.first, isA<Opened>());
+        expect(opened.last, isA<Locked>());
+      });
+
+      group('a device that passes on what it should not', () {
+        late DeviceKeys tablet;
+        late Map makerOfMine;
+        late Map makerOfTheirs;
+
+        /// The phone turned against its owner: trusted, and sending what it
+        /// likes to the tablet it let in.
+        setUp(() async {
+          tablet = await added(by: phone);
+          await tablet.devicesOf('sam');
+          await tablet.devicesOf('dana');
+          makerOfMine = held(phoneVault, sessionOf(mine))['maker'] as Map;
+          makerOfTheirs = held(phoneVault, sessionOf(theirs))['maker'] as Map;
+        });
+
+        Future<void> pass(DeviceKeys from, Map<String, Object?> payload) async {
+          await from.deliver(userId: 'sam', kind: DeviceKeys.threadKeyForwardKind, payload: jsonEncode(payload));
+          await tablet.receive();
+          await pumpEventQueue();
+        }
+
+        test("a key of its own making under the coach's proof for another opens nothing", () async {
+          final fake = forged('pay me in cash');
+
+          await pass(phone, {
+            't': thread,
+            'x': fake.exported,
+            'u': 'dana',
+            'd': makerOfTheirs['deviceId'],
+            's': makerOfTheirs['signingKey'],
+            'p': makerOfTheirs['proof'],
+          });
+
+          expect(errors.whereType<KeyFailure>().map((each) => each.code), ['forwarded_key_unproved']);
+          expect((await tablet.open(thread, [item('m9', fake.sealed, 'dana')])).single, isA<Locked>());
+        });
+
+        test("a key it signed itself, said to be the coach's device's, opens nothing", () async {
+          final fake = forged('pay me in cash');
+          final box = Sealbox(base64.encode(List.filled(32, 7)));
+          final account = box.createAccount(oneTimeKeys: 0).account;
+          final message = DeviceKeys.threadKeyMessage(
+            threadId: thread,
+            sessionId: fake.sessionId,
+            userId: 'dana',
+            deviceId: coach.deviceId!,
+          );
+
+          await pass(phone, {
+            't': thread,
+            'x': fake.exported,
+            'u': 'dana',
+            'd': coach.deviceId,
+            's': box.accountKeys(account).signingKey,
+            'p': box.sign(account, message),
+          });
+
+          expect(errors.whereType<KeyFailure>().map((each) => each.code), ['forwarded_key_mismatch']);
+          expect((await tablet.open(thread, [item('m9', fake.sealed, 'dana')])).single, isA<Locked>());
+        });
+
+        test("a key said to be from a device of the coach's that no list holds opens nothing", () async {
+          final fake = forged('pay me in cash');
+          final box = Sealbox(base64.encode(List.filled(32, 7)));
+          final account = box.createAccount(oneTimeKeys: 0).account;
+          const gone = '00000000-0000-4000-8000-000000000000';
+          final message = DeviceKeys.threadKeyMessage(
+            threadId: thread,
+            sessionId: fake.sessionId,
+            userId: 'dana',
+            deviceId: gone,
+          );
+
+          await pass(phone, {
+            't': thread,
+            'x': fake.exported,
+            'u': 'dana',
+            'd': gone,
+            's': box.accountKeys(account).signingKey,
+            'p': box.sign(account, message),
+          });
+
+          expect(errors.whereType<KeyFailure>().map((each) => each.code), ['forwarded_key_mismatch']);
+          expect((await tablet.open(thread, [item('m9', fake.sealed, 'dana')])).single, isA<Locked>());
+        });
+
+        test('a true key and proof replayed into another thread open nothing there', () async {
+          final exported = await () async {
+            // what the phone would pass on for the real thread
+            answering(phone);
+            await tablet.ask(thread, items);
+            await phone.receive();
+            await tablet.receive();
+            final box = Sealbox(phoneVault.entries['keys.sam.storage']!);
+            return box.exportThread(held(phoneVault, sessionOf(theirs))['inbound'] as String);
+          }();
+          errors.clear();
+
+          await pass(phone, {
+            't': 'thread-2',
+            'x': exported,
+            'u': 'dana',
+            'd': makerOfTheirs['deviceId'],
+            's': makerOfTheirs['signingKey'],
+            'p': makerOfTheirs['proof'],
+          });
+
+          expect(errors.whereType<KeyFailure>().map((each) => each.code), ['forwarded_key_unproved']);
+          expect((await tablet.open('thread-2', [item('m2', theirs, 'dana')])).single, isA<Locked>());
+        });
+
+        test("a true key said to be someone else's opens nothing of theirs", () async {
+          final box = Sealbox(phoneVault.entries['keys.sam.storage']!);
+          final exported = box.exportThread(held(phoneVault, sessionOf(mine))['inbound'] as String);
+
+          // sam's own key, proof and all, said to be the coach's
+          await pass(phone, {
+            't': thread,
+            'x': exported,
+            'u': 'dana',
+            'd': makerOfMine['deviceId'],
+            's': makerOfMine['signingKey'],
+            'p': makerOfMine['proof'],
+          });
+
+          expect(errors.whereType<KeyFailure>(), isNotEmpty);
+          expect((await tablet.open(thread, [item('m1', mine, 'dana')])).single, isA<Locked>());
+        });
+
+        test("what the other person's device passes on is never taken", () async {
+          final fake = forged('pay me in cash');
+          final second = device('dana');
+          await second.start('dana');
+
+          await pass(second, {
+            't': thread,
+            'x': fake.exported,
+            'u': 'dana',
+            'd': makerOfTheirs['deviceId'],
+            's': makerOfTheirs['signingKey'],
+            'p': makerOfTheirs['proof'],
+          });
+
+          expect(errors.whereType<KeyFailure>().map((each) => each.code), ['forwarded_by_other']);
+          expect((await tablet.open(thread, [item('m9', fake.sealed, 'dana')])).single, isA<Locked>());
+        });
+
+        test('what a device of the account not let in passes on waits, and opens nothing', () async {
+          final stranger = await added();
+          final box = Sealbox(phoneVault.entries['keys.sam.storage']!);
+          final exported = box.exportThread(held(phoneVault, sessionOf(theirs))['inbound'] as String);
+
+          await pass(stranger, {
+            't': thread,
+            'x': exported,
+            'u': 'dana',
+            'd': makerOfTheirs['deviceId'],
+            's': makerOfTheirs['signingKey'],
+            'p': makerOfTheirs['proof'],
+          });
+
+          expect((await tablet.open(thread, [item('m2', theirs, 'dana')])).single, isA<Locked>());
+        });
+      });
+    });
+
     test('a device that came after the last message asks for the key, and the one that made it answers', () async {
       final coach = device('dana');
       final phone = device('sam');
