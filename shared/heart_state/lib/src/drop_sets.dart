@@ -47,16 +47,18 @@ extension DropEffortRows on Iterable<ExerciseSet> {
   /// is an effort of its own, and so is a drop with nothing to hang off (the
   /// first set, or one straight after a warm-up).
   List<List<ExerciseSet>> get efforts {
-    final efforts = <List<ExerciseSet>>[];
-    for (final set in this) {
-      switch (efforts.lastOrNull) {
-        case final List<ExerciseSet> open when set.setType == .drop && open.first.setType != .warmup:
-          open.add(set);
-        case _:
-          efforts.add([set]);
-      }
-    }
-    return efforts;
+    return fold(<List<ExerciseSet>>[], (efforts, set) {
+      return switch (efforts.lastOrNull) {
+        final List<ExerciseSet> open when set.setType == .drop && open.first.setType != .warmup => [
+          ...efforts.take(efforts.length - 1),
+          [...open, set],
+        ],
+        _ => [
+          ...efforts,
+          [set],
+        ],
+      };
+    });
   }
 
   /// How many drops hang off a set: what a plan says beside its set count
@@ -69,20 +71,32 @@ extension DropEffortRows on Iterable<ExerciseSet> {
   }
 }
 
+/// The smallest step between two starts that still orders them.
+const _tick = Duration(microseconds: 1);
+
 /// When a drop added to an effort starts, so the server, which orders sets
 /// by their start, keeps it straight after [last], the effort's last set, and
 /// before [next], the set after the effort.
-DateTime dropStart(ExerciseSet last, ExerciseSet? next) {
-  final gap = switch (next) {
-    final ExerciseSet next when next.start.isAfter(last.start) => next.start.difference(last.start) ~/ 2,
-    _ => const Duration(milliseconds: 1),
+///
+/// With no set after it, the drop starts [now]: it is done after the sets
+/// before it, and its work time is its own. With no room before [next] (sets
+/// read back from the device start microseconds apart, or in the same one),
+/// it starts a tick after [last], and [addDropTo] moves the sets behind it.
+DateTime dropStart(ExerciseSet last, ExerciseSet? next, {DateTime? now}) {
+  final floor = last.start.add(_tick);
+  return switch (next) {
+    null => switch (now ?? DateTime.timestamp()) {
+      final now when now.isAfter(floor) => now,
+      _ => floor,
+    },
+    final next when next.start.difference(last.start) > _tick => last.start.add(next.start.difference(last.start) ~/ 2),
+    _ => floor,
   };
-  return last.start.add(gap > Duration.zero ? gap : const Duration(microseconds: 1));
 }
 
 /// The drop "Add drop" adds after [effort]: its last set again, to retype.
-ExerciseSet nextDrop(List<ExerciseSet> effort, ExerciseSet? next) {
-  return effort.last.copy(start: dropStart(effort.last, next))
+ExerciseSet nextDrop(List<ExerciseSet> effort, ExerciseSet? next, {DateTime? now}) {
+  return effort.last.copy(start: dropStart(effort.last, next, now: now))
     ..setType = .drop
     // what the set before aimed for is not what its drop does
     ..target = null;
@@ -90,13 +104,28 @@ ExerciseSet nextDrop(List<ExerciseSet> effort, ExerciseSet? next) {
 
 /// Puts a new drop at the end of [set]'s effort in [exercise]: the drop, and
 /// the sets that follow it, taken out and put back behind it. A store that
-/// reads sets in the order they were written rewrites those too.
-({ExerciseSet drop, List<ExerciseSet> after}) addDropTo(WorkoutExercise exercise, ExerciseSet set) {
+/// reads sets in the order they were written rewrites those too, and so does
+/// the server's order: a set behind that starts no later than the one before
+/// it starts again, a tick later, as itself. Null, and no change, when [set]
+/// is not one of [exercise]'s.
+({ExerciseSet drop, List<ExerciseSet> after})? addDropTo(
+  WorkoutExercise exercise,
+  ExerciseSet set, {
+  DateTime? now,
+}) {
+  if (!exercise.contains(set)) return null;
   final sets = exercise.toList();
   final effort = sets.effortOf(set);
   final after = sets.skip(sets.indexOf(effort.last) + 1).toList();
-  final drop = nextDrop(effort, after.firstOrNull);
+  final drop = nextDrop(effort, after.firstOrNull, now: now);
+  final behind = after.fold(<ExerciseSet>[], (placed, each) {
+    final floor = (placed.lastOrNull ?? drop).start;
+    return [
+      ...placed,
+      each.start.isAfter(floor) ? each : each.copy(sameId: true, start: floor.add(_tick)),
+    ];
+  });
   after.forEach(exercise.remove);
-  [drop, ...after].forEach(exercise.add);
-  return (drop: drop, after: after);
+  [drop, ...behind].forEach(exercise.add);
+  return (drop: drop, after: behind);
 }

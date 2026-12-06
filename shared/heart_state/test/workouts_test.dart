@@ -506,6 +506,22 @@ void main() {
         await change();
         expect(order, ['stored', 'heard'], reason: name);
       }
+
+      // several writes, the sets behind written again: all of them before
+      // the one notification
+      final again = sut.activeWorkout!.last;
+      await sut.addSet(again);
+      await sut.addSet(again);
+      for (final (name, change) in <(String, Future<void> Function())>[
+        ('addDrop', () => sut.addDrop(again, again.first)),
+        ('addWarmups', () => sut.addWarmups(again, [(weight: 40.0, reps: 5)])),
+      ]) {
+        order.clear();
+        await change();
+        expect(order.where((each) => each == 'heard'), hasLength(1), reason: name);
+        expect(order.last, 'heard', reason: name);
+        expect(order.length, greaterThan(2), reason: name);
+      }
     });
 
     // "Next" is counted from the set last ticked: gone from the workout, it

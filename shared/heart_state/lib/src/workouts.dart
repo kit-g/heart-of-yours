@@ -1058,14 +1058,21 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// with that one's load to retype, and unticked.
   Future<void> addDrop(WorkoutExercise exercise, ExerciseSet set) async {
     final workout = activeWorkout;
-    if (workout == null || !workout.contains(exercise) || !exercise.contains(set)) return;
-    final (:drop, :after) = addDropTo(exercise, set);
-    notifyListeners();
-    await _localService.addSet(exercise, drop);
-    for (final each in after) {
-      await _localService.removeSet(each);
-      await _localService.addSet(exercise, each);
+    if (workout == null || !workout.contains(exercise)) return;
+    if (addDropTo(exercise, set) case (:final drop, :final after)) {
+      // the store hears before the listeners do: they read it back (#842)
+      await _heard(_rewrite(exercise, [drop], after));
     }
+  }
+
+  /// Writes [added] to [exercise], then each of [after] again behind them:
+  /// the device reads an exercise's sets back in the order they were written.
+  Future<void> _rewrite(WorkoutExercise exercise, List<ExerciseSet> added, List<ExerciseSet> after) async {
+    final writes = [
+      for (final set in added) _localService.addSet(exercise, set),
+      for (final set in after) ...[_localService.removeSet(set), _localService.addSet(exercise, set)],
+    ];
+    await Future.wait(writes);
   }
 
   /// Puts [sets] before every other set of [exercise] as warm-ups (#158): the
@@ -1094,15 +1101,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     ];
     after.forEach(exercise.remove);
     [...warmups, ...after].forEach(exercise.add);
-    notifyListeners();
-
-    for (final set in warmups) {
-      await _localService.addSet(exercise, set);
-    }
-    for (final set in after) {
-      await _localService.removeSet(set);
-      await _localService.addSet(exercise, set);
-    }
+    await _heard(_rewrite(exercise, warmups, after));
   }
 
   Future<void>? removeSet(WorkoutExercise exercise, ExerciseSet set) {

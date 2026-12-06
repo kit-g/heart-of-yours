@@ -80,7 +80,7 @@ void main() {
       exercise.add(plain);
       final lead = exercise.first;
 
-      final (:drop, :after) = addDropTo(exercise, lead);
+      final (:drop, :after) = addDropTo(exercise, lead)!;
 
       expect(exercise.toList(), [same(lead), same(drop), same(plain)]);
       expect(after, [same(plain)]);
@@ -89,6 +89,54 @@ void main() {
         (SetType.drop, 100.0, 8, false, null),
       );
       expect(exercise.toList()..sort(), exercise.toList());
+    });
+
+    test('a drop after the last set starts now, never before the set it follows', () {
+      final at = DateTime.utc(2026, 12, 6, 10);
+      final last = ExerciseSet(bench, start: at);
+      final now = at.add(const Duration(minutes: 2));
+      expect(dropStart(last, null, now: now), now);
+      // a clock behind the set still starts the drop after it
+      expect(
+        dropStart(last, null, now: at.subtract(const Duration(seconds: 1))),
+        at.add(const Duration(microseconds: 1)),
+      );
+    });
+
+    // a workout read back from the device: its sets start where they were
+    // parsed, microseconds apart or in the same one
+    test('with no room before the next set, the sets behind move back and keep their order', () {
+      final at = DateTime.utc(2026, 12, 6, 10);
+      final exercise = WorkoutExercise(
+        starter: ExerciseSet(bench, weight: 100, reps: 8, start: at)..isCompleted = true,
+      );
+      final second = ExerciseSet(bench, weight: 100, reps: 8, start: at.add(const Duration(microseconds: 1)))
+        ..isCompleted = true;
+      final third = ExerciseSet(bench, weight: 100, reps: 8, start: at.add(const Duration(microseconds: 1)));
+      exercise
+        ..add(second)
+        ..add(third);
+      final lead = exercise.first;
+
+      final (:drop, :after) = addDropTo(exercise, lead, now: at.add(const Duration(minutes: 5)))!;
+
+      final sets = exercise.toList();
+      expect(sets, [lead, drop, second, third]);
+      expect(after, [second, third]);
+      expect(sets.map((set) => set.start).toList(), (sets.toList()..sort()).map((set) => set.start).toList());
+      for (final (index, set) in sets.indexed.skip(1)) {
+        expect(set.start.isAfter(sets[index - 1].start), isTrue, reason: '$index');
+      }
+      // moved, still themselves
+      expect((sets[2].id, sets[2].isCompleted, sets[2].weight), (second.id, true, 100.0));
+      expect(sets.effortOf(drop), [lead, drop]);
+    });
+
+    test('a set that is not the exercise\'s changes nothing', () {
+      final exercise = WorkoutExercise(starter: ExerciseSet(bench, weight: 100, reps: 8));
+      final before = exercise.toList();
+      expect(addDropTo(exercise, ExerciseSet(bench, weight: 50, reps: 5)), isNull);
+      expect(exercise.toList(), before);
     });
   });
 }
