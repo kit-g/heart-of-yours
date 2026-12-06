@@ -12,8 +12,8 @@ import 'package:heart_state/heart_state.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Who the person has blocked, with the way to lift each: under Your coach in
-/// Settings for someone coached, and on Me in the Coaching space for a coach,
+/// Who the person has blocked, with the way to lift each: on People in
+/// Settings (#819) for someone coached, and on Me in the Coaching space for a coach,
 /// who may never have been asked about a coach of their own (#818). Nothing
 /// at all while nobody is blocked.
 class BlockedPeople extends StatefulWidget {

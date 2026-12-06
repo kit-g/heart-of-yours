@@ -5,6 +5,7 @@
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/presentation/routes/settings/settings.dart';
 import 'package:heart_state/heart_state.dart';
@@ -147,7 +148,9 @@ void main() {
     final target = find.byKey(ValueKey('feature-${last.value}'));
     expect(target, findsOneWidget);
     final rect = tester.getRect(target);
-    final page = tester.getRect(find.descendant(of: find.byType(FeaturesPage), matching: find.byType(Scrollable)));
+    final page = tester.getRect(
+      find.ancestor(of: find.byKey(AppKeys.featuresList), matching: find.byType(Scrollable)).first,
+    );
     expect(rect.top, greaterThanOrEqualTo(page.top));
     expect(rect.bottom, lessThanOrEqualTo(page.bottom));
   });

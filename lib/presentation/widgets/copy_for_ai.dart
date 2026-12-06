@@ -5,6 +5,7 @@ import 'package:heart/core/utils/shown_programs.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/feature_offer.dart';
+import 'package:heart/presentation/widgets/info_plaque.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/setting_picker.dart';
 import 'package:heart_language/heart_language.dart';
@@ -324,19 +325,7 @@ class _CopySheetState extends State<_CopySheet> {
                 );
               },
             ),
-            Row(
-              spacing: 8,
-              crossAxisAlignment: .start,
-              children: [
-                Icon(Icons.lock_outline_rounded, size: 16, color: colorScheme.onSurfaceVariant),
-                Expanded(
-                  child: Text(
-                    l.copyForAiNote,
-                    style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
-                  ),
-                ),
-              ],
-            ),
+            InfoPlaque(icon: Icons.lock_outline_rounded, words: l.copyForAiNote),
             ValueListenableBuilder<String?>(
               valueListenable: _text,
               builder: (context, text, _) {

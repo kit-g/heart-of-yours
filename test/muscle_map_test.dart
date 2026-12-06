@@ -104,6 +104,9 @@ void main() {
     await tester.ensureVisible(row);
     await tester.tap(row);
     await tester.pumpTimes();
+    // its section: a jump on a phone, the pane's pick on a tablet (#819)
+    await tester.tapByKey(AppKeys.featuresJump('profile'));
+    await tester.pumpTimes(5);
   }
 
   void expectNothingOfTheFeature() {
@@ -407,12 +410,17 @@ void main() {
 
       await tester.tap(toggle);
       await tester.pumpTimes(2);
-      expect(option, findsOneWidget);
+      expect(option, findsNothing, reason: 'a level down: one row under the switch, whatever their number (#819)');
+      final parts = byKey(const ValueKey('feature-muscleMap-options'));
+      await tester.ensureVisible(parts);
       bool? expanded() => tester
           .widget<Semantics>(find.ancestor(of: toggle, matching: find.byType(Semantics)).first)
           .properties
           .expanded;
       expect(expanded(), isTrue, reason: 'a switch that unfolds says it is expanded');
+      await tester.tap(parts);
+      await tester.pumpTimes(2);
+      expect(option, findsOneWidget);
 
       for (final value in ['figures', 'breakdown', 'workout', 'template']) {
         await tester.tap(byKey(ValueKey('feature-muscleMap-$value')));
@@ -421,9 +429,10 @@ void main() {
       expect(preferences.isOn(Feature.muscleMap), isTrue, reason: 'one part is still kept');
 
       await tester.tap(option);
-      await tester.pumpTimes(2);
+      // past the dialog's way out
+      await tester.pumpTimes();
       expect(preferences.isOn(Feature.muscleMap), isFalse);
-      expect(option, findsNothing);
+      expect(option, findsNothing, reason: 'off, it has no parts to show');
 
       await tester.tap(toggle);
       await tester.pumpTimes(2);
