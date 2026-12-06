@@ -371,6 +371,14 @@ class _TokenRow extends StatelessWidget {
       if (token.purpose case final purpose?) purpose.label(l),
       l.apiTokenEndsWith(token.hint),
     ].join(' · ');
+    // everything it may do past reading its owner's training, said for
+    // whoever holds one, coaching now or not (#654; docs/opt-in.md). A set:
+    // two scopes without words of their own read as one. On a line of its
+    // own, so it never wraps mid-phrase on a phone.
+    final reach = {
+      for (final scope in token.scopes)
+        if (scope != _read) _tokenScopeCopy(scope, l),
+    }.join(' · ');
 
     return ListTile(
       key: AppKeys.apiTokenRow(token.id),
@@ -380,7 +388,7 @@ class _TokenRow extends StatelessWidget {
       leading: Icon(onRevoke == null ? Icons.key_off_rounded : Icons.key_rounded),
       title: Text(token.name),
       subtitle: Text(
-        '$what\n${l.apiTokenCreatedOn(date(token.createdAt))} · $status\n$used',
+        [what, if (reach.isNotEmpty) reach, '${l.apiTokenCreatedOn(date(token.createdAt))} · $status', used].join('\n'),
         style: textTheme.bodySmall,
       ),
       isThreeLine: true,
@@ -397,12 +405,27 @@ class _TokenRow extends StatelessWidget {
   }
 }
 
+/// The scope every token and app holds: its owner's own training.
+const _read = 'read';
+
+/// The scope a token or an app holds to read a coach's clients.
+const _readCoaching = 'read:coaching';
+
+/// What a personal token may do past [_read], in a row's words: the coaching
+/// scope as the form names it, anything else as a connected app's row would.
+String _tokenScopeCopy(String scope, L l) {
+  return switch (scope) {
+    _readCoaching => l.apiTokenReadsClientsMark,
+    _ => _scopeCopy(scope, l),
+  };
+}
+
 /// What [scope] lets an app do, in words. One this build has no words for
 /// still shows, as other access: a permission is never left off the row.
 String _scopeCopy(String scope, L l) {
   return switch (scope) {
-    'read' => l.connectedAppScopeRead,
-    'read:coaching' => l.connectedAppScopeReadCoaching,
+    _read => l.connectedAppScopeRead,
+    _readCoaching => l.connectedAppScopeReadCoaching,
     'write:templates' => l.connectedAppScopeWriteTemplates,
     'write:workouts' => l.connectedAppScopeWriteWorkouts,
     _ => l.connectedAppScopeOther,
@@ -524,6 +547,10 @@ class _NewApiTokenPageState extends State<NewApiTokenPage>
   final _expiry = ValueNotifier<ApiTokenExpiry>(.year);
   final _purpose = ValueNotifier<ApiTokenPurpose?>(null);
   final _minted = ValueNotifier<MintedApiToken?>(null);
+
+  /// Whether the token also reads the coach's clients (#654). Off until
+  /// asked for, and never offered to someone who doesn't coach.
+  final _readsClients = ValueNotifier(false);
   final _purposeKey = GlobalKey();
 
   @override
@@ -533,6 +560,7 @@ class _NewApiTokenPageState extends State<NewApiTokenPage>
     _expiry.dispose();
     _purpose.dispose();
     _minted.dispose();
+    _readsClients.dispose();
     super.dispose();
   }
 
@@ -655,6 +683,25 @@ class _NewApiTokenPageState extends State<NewApiTokenPage>
           padding: const .symmetric(horizontal: 16),
           child: Text(apiTokenPurposeHelp, style: textTheme.bodySmall),
         ),
+        // only for someone who coaches, by the rule the Coaching space runs
+        // on: anyone else's token would read nothing more (#654)
+        if (coachingSpaceRuns(Preferences.watch(context), Auth.watch(context)))
+          ValueListenableBuilder<bool>(
+            valueListenable: _readsClients,
+            builder: (_, readsClients, _) {
+              return AccentSwitchTile(
+                key: AppKeys.apiTokenReadsClients,
+                contentPadding: const .symmetric(horizontal: 16),
+                title: Text(l.apiTokenReadsClients),
+                subtitle: Text(l.apiTokenReadsClientsHelp),
+                value: readsClients,
+                onChanged: (on) {
+                  buzz();
+                  _readsClients.value = on;
+                },
+              );
+            },
+          ),
         const SizedBox(height: 24),
         Padding(
           padding: const .symmetric(horizontal: 16),
@@ -721,12 +768,15 @@ class _NewApiTokenPageState extends State<NewApiTokenPage>
     final tokens = ApiTokens.of(context);
     final expiry = _expiry.value;
     final purpose = _purpose.value;
+    // read where the switch is: Coach people turned off, or the right to
+    // coach lost, under an open form takes the choice with it
+    final readsClients = _readsClients.value && coachingSpaceRuns(Preferences.of(context), Auth.of(context));
     var atCapacity = false;
 
     startLoading();
     try {
-      final minted = await tokens.create(name: name, expiry: expiry, purpose: purpose);
-      analytics.apiTokenCreated(purpose: purpose, expiry: expiry);
+      final minted = await tokens.create(name: name, expiry: expiry, purpose: purpose, readsClients: readsClients);
+      analytics.apiTokenCreated(purpose: purpose, expiry: expiry, readsClients: readsClients);
       _minted.value = minted;
     } on ApiTokenRejected catch (e) {
       atCapacity = e.isAtCapacity;

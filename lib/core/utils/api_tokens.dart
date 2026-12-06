@@ -19,8 +19,9 @@ class RemoteApiTokens implements ApiTokenService {
     required String name,
     required ApiTokenExpiry expiry,
     ApiTokenPurpose? purpose,
+    bool readsClients = false,
   }) {
-    return _api.createApiToken(name: name, expiry: expiry, purpose: purpose);
+    return _api.createApiToken(name: name, expiry: expiry, purpose: purpose, readsClients: readsClients);
   }
 
   @override

@@ -30,6 +30,7 @@ class _Server implements ApiTokenService {
     required String name,
     required ApiTokenExpiry expiry,
     ApiTokenPurpose? purpose,
+    bool readsClients = false,
   }) async {
     if (refuseCreate case final refusal?) throw refusal;
     minted++;
@@ -232,6 +233,7 @@ class _BrokenServer implements ApiTokenService {
     required String name,
     required ApiTokenExpiry expiry,
     ApiTokenPurpose? purpose,
+    bool readsClients = false,
   }) async => throw StateError('offline');
 
   @override

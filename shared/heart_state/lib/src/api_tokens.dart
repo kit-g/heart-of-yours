@@ -23,6 +23,7 @@ abstract interface class ApiTokenService {
     required String name,
     required ApiTokenExpiry expiry,
     ApiTokenPurpose? purpose,
+    bool readsClients,
   });
 
   /// Revokes a token; the server keeps it, as history.
@@ -161,9 +162,15 @@ class ApiTokens with ChangeNotifier implements SignOutStateSentry {
     required String name,
     required ApiTokenExpiry expiry,
     ApiTokenPurpose? purpose,
+    bool readsClients = false,
   }) async {
     try {
-      final minted = await _service.createApiToken(name: name, expiry: expiry, purpose: purpose);
+      final minted = await _service.createApiToken(
+        name: name,
+        expiry: expiry,
+        purpose: purpose,
+        readsClients: readsClients,
+      );
       _tokens.insert(0, minted.token);
       notifyListeners();
       return minted;

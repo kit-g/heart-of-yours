@@ -126,15 +126,25 @@ mixin _AccountRoutes on Requests implements AccountService, FeedbackService {
   }
 
   /// Mints a token: `201` with the secret, the one time it exists in
-  /// plaintext. The cap is the [ServerRefusal] `token_limit`.
+  /// plaintext. The cap is the [ServerRefusal] `token_limit`. With
+  /// [readsClients] it also reads the clients who share with their coach's
+  /// assistant, as the coach sees them.
   Future<MintedApiToken> createApiToken({
     required String name,
     required ApiTokenExpiry expiry,
     ApiTokenPurpose? purpose,
+    bool readsClients = false,
   }) async {
     final (json, _) = await post(
       Router.accountTokens,
-      body: {'name': name, 'expiry': expiry.name, 'purpose': ?purpose?.name},
+      body: {
+        'name': name,
+        'expiry': expiry.name,
+        'purpose': ?purpose?.name,
+        // only a coach who asked for it: left out, the server makes the
+        // `read` token it always has (#654)
+        if (readsClients) 'scopes': const ['read', 'read:coaching'],
+      },
     );
     return MintedApiToken.fromJson(json);
   }
