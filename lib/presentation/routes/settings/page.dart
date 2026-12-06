@@ -16,6 +16,7 @@ class SettingsPage extends StatelessWidget with HasHaptic {
   /// The account's devices and letting one in (#555), where device keys run.
   final VoidCallback onYourDevices;
   final VoidCallback onFeatures;
+  final VoidCallback onPeople;
   final VoidCallback onDeveloperApi;
 
   /// Where the app goes once an anonymous session's data is erased.
@@ -31,6 +32,7 @@ class SettingsPage extends StatelessWidget with HasHaptic {
     required this.onPushSettings,
     required this.onYourDevices,
     required this.onFeatures,
+    required this.onPeople,
     required this.onDeveloperApi,
     required this.onErased,
   });
@@ -48,6 +50,7 @@ class SettingsPage extends StatelessWidget with HasHaptic {
       :metric,
       :restTimers,
       :features,
+      :people,
       :settings,
       :units,
       :weightUnit,
@@ -341,6 +344,16 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                       title: Text(features),
                       onTap: onFeatures,
                     ),
+                    // the account's coaches and whoever it blocked (#819):
+                    // only once an invitation has asked about a coach, since
+                    // before one coaching is a feature never built here
+                    if (Preferences.watch(context).featureAnswer(.yourCoach) != .unasked)
+                      ListTile(
+                        key: AppKeys.people,
+                        leading: const Icon(Icons.group_outlined),
+                        title: Text(people),
+                        onTap: onPeople,
+                      ),
                     _NotificationsRow(onPushSettings: onPushSettings),
                     // absent until there is a timer to list, or default rest
                     // (#174) to adjust: an entry that can only open onto an
