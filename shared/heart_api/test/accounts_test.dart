@@ -366,6 +366,25 @@ void main() {
       expect(jsonDecode(sent as String), {'name': 'My sheet', 'expiry': 'year', 'purpose': 'spreadsheet'});
     });
 
+    test("createApiToken asks for the clients' scope only when told to (#654)", () async {
+      respond(client: client, method: 'POST', path: Router.accountTokens, statusCode: 201, body: minted);
+
+      await api.createApiToken(name: 'Desk', expiry: .year, readsClients: true);
+
+      final sent = verify(
+        client.post(
+          Uri.https('api.example.com', Router.accountTokens),
+          headers: anyNamed('headers'),
+          body: captureAnyNamed('body'),
+        ),
+      ).captured.single;
+      expect(jsonDecode(sent as String), {
+        'name': 'Desk',
+        'expiry': 'year',
+        'scopes': ['read', 'read:coaching'],
+      });
+    });
+
     test('createApiToken leaves out a purpose that was not chosen', () async {
       respond(client: client, method: 'POST', path: Router.accountTokens, statusCode: 201, body: minted);
 
