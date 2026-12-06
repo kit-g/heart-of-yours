@@ -166,11 +166,14 @@ const _messageKind = 'message';
 const _reactionKind = 'reaction';
 const _messageSubject = 'message';
 
-/// The reactions one message has: the word each person left last, if any.
+/// The reactions one message has: the word each person left last, if any,
+/// and whether this person's is still to reach the server.
 /// One per person per message is this device's to keep (the server can't read
 /// a sealed word), so the latest of each person's stands. The vocabulary is
 /// open: a word this build has never heard of is a reaction all the same.
-typedef MessageReactions = ({String? mine, String? theirs});
+typedef MessageReactions = ({String? mine, String? theirs, bool waiting});
+
+const _noReactions = (mine: null, theirs: null, waiting: false);
 
 /// One message as the app shows it.
 class Message {
@@ -190,7 +193,7 @@ class Message {
     required this.opened,
     required this.mine,
     required this.delivery,
-    this.reactions = (mine: null, theirs: null),
+    this.reactions = _noReactions,
   });
 
   String get id => item.id;
@@ -747,15 +750,15 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       // a key may wait in the queue with no push to say so: what it opens
       // shows once it is taken. One not there either is asked for, from the
       // device that made it, which may not write again for a while
+      // a reaction locked is asked for as a message is: it may be all a new
+      // session of theirs has said
       final locked = [
-        for (final each in thread(threadId).messages)
-          if (each.opened is Locked)
-            (
-              id: each.item.id,
-              senderId: each.item.senderId,
-              content: each.item.content,
-              commitment: each.item.commitment,
-            ),
+        for (final item in [
+          for (final each in thread(threadId).messages)
+            if (each.opened is Locked) each.item,
+          ...?_lockedReactions[threadId],
+        ])
+          (id: item.id, senderId: item.senderId, content: item.content, commitment: item.commitment),
       ];
       if (locked.isNotEmpty) {
         // once in a while for the same locked messages, not with every read
@@ -961,14 +964,17 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
         if (each.pending) each,
     ];
     if (waiting.isEmpty) return;
-    // when the server took the last of them, by its own clock
+    // when the server took the last message of them, by its own clock
     DateTime? taken;
+    // what is on its way, for a refusal to name
+    ThreadItem? sending;
     try {
       // the key first: a message nobody can open is no message
       if (thread.otherId case final String otherId) {
         await _cipher.share(threadId, userId: otherId, fingerprint: fingerprintFor?.call(thread));
       }
       for (final (:item, position: _, pending: _) in waiting) {
+        sending = item;
         final sent = await _service.postThreadItem(
           threadId,
           id: item.id,
@@ -980,7 +986,8 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
           subjectId: item.subjectId,
         );
         if (userId != _userId) return;
-        taken = sent.createdAt;
+        // a reaction moves nothing in the inbox by this device's doing
+        if (sent.kind == _messageKind) taken = sent.createdAt;
         await _writes(threadId, () async {
           final held = (await _local.getThreadItems(userId, threadId)).where((each) => each.item.id == item.id);
           // a read placed it while it travelled: that place and cursor stand
@@ -1003,6 +1010,12 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
             refusal.retryAfter ?? const Duration(minutes: 1),
             () => unawaited(flush(threadId)),
           );
+        // a reaction the server won't take is dropped, never left at the
+        // head of the queue for every message after it to wait behind
+        case _ when sending?.kind == _reactionKind:
+          await _local.deleteThreadItems(userId, [sending!.id]);
+          onError?.call(refusal, stacktrace: stacktrace);
+          if (userId == _userId) unawaited(flush(threadId));
         default:
           onError?.call(refusal, stacktrace: stacktrace);
       }
@@ -1091,12 +1104,16 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       case _:
         _following.remove(threadId);
         _views.remove(threadId);
+        _lockedReactions.remove(threadId);
     }
   }
 
   Future<void> _keyArrived(String threadId) async {
     final view = _views[threadId];
-    if (view == null || !view.messages.any((each) => each.opened is Locked)) return;
+    if (view == null) return;
+    final locked =
+        view.messages.any((each) => each.opened is Locked) || (_lockedReactions[threadId]?.isNotEmpty ?? false);
+    if (!locked) return;
     await _show(threadId);
   }
 
@@ -1165,29 +1182,36 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       ]);
       if (userId != _userId) return;
       final closed = thread(threadId).closed;
-      // in stored order, so each person's latest word for a message stands;
-      // one that didn't open says nothing either way
-      final reactions = <String, MessageReactions>{};
-      for (final (index, (:item, position: _, :pending)) in stored.indexed) {
-        if (item.kind != _reactionKind) continue;
-        if (cleared != null && !pending && !item.createdAt.isAfter(cleared)) continue;
-        if ((item.subjectId, opened[index]) case (final String messageId, Opened(:final text))) {
-          final word = switch (text) {
-            '' => null,
-            _ => text,
-          };
-          final (:mine, :theirs) = reactions[messageId] ?? (mine: null, theirs: null);
+      // what came before a deletion is gone for both
+      bool kept(({ThreadItem item, int? position, bool pending}) each) =>
+          cleared == null || each.pending || each.item.createdAt.isAfter(cleared);
+      // a reaction shows on its message, never as one: in stored order, so
+      // each person's latest word for a message stands. One that didn't open
+      // says nothing either way, and is asked for with the locked messages
+      final shownReactions = [
+        for (final (index, each) in stored.indexed)
+          if (each.item.kind == _reactionKind && kept(each)) (each: each, opened: opened[index]),
+      ];
+      _lockedReactions[threadId] = [
+        for (final (:each, :opened) in shownReactions)
+          if (opened is Locked) each.item,
+      ];
+      final reactions = shownReactions.fold(<String, MessageReactions>{}, (reactions, reaction) {
+        final (each: (:item, position: _, :pending), :opened) = reaction;
+        if ((item.subjectId, opened) case (final String messageId, Opened(:final text))) {
+          final word = text.isEmpty ? null : text;
+          final (:mine, :theirs, :waiting) = reactions[messageId] ?? _noReactions;
           reactions[messageId] = switch (item.senderId == userId) {
-            true => (mine: word, theirs: theirs),
-            false => (mine: mine, theirs: word),
+            true => (mine: word, theirs: theirs, waiting: pending),
+            false => (mine: mine, theirs: word, waiting: waiting),
           };
         }
-      }
+        return reactions;
+      });
       final messages = [
-        for (final (index, (:item, position: _, :pending)) in stored.indexed)
-          // what came before a deletion is gone for both; a reaction shows
-          // on its message, never as one
-          if (item.kind != _reactionKind && (cleared == null || pending || item.createdAt.isAfter(cleared)))
+        for (final (index, each && (:item, position: _, :pending)) in stored.indexed)
+          // only messages: a kind this build doesn't know shows nowhere
+          if (item.kind == _messageKind && kept(each))
             Message(
               item: item,
               opened: opened[index],
@@ -1197,7 +1221,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
                 (true, true) => .closed,
                 (true, false) => .waiting,
               },
-              reactions: reactions[item.id] ?? (mine: null, theirs: null),
+              reactions: reactions[item.id] ?? _noReactions,
             ),
       ];
       _view(threadId, messages: messages, status: status);
@@ -1205,6 +1229,10 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       onError?.call(error, stacktrace: stacktrace);
     }
   }
+
+  /// The reactions in each thread this device could not open yet: asked for
+  /// with the locked messages, and opened when a key comes.
+  final _lockedReactions = <String, List<ThreadItem>>{};
 
   /// When the queue was last read for a thread with something locked, and
   /// for which messages.
@@ -1266,6 +1294,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     _retries.clear();
     _threads.clear();
     _views.clear();
+    _lockedReactions.clear();
     _following.clear();
     _before.clear();
     _stale.clear();

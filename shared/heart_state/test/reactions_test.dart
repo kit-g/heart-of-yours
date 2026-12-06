@@ -89,7 +89,7 @@ void main() {
     server.hold!.complete();
     await left;
 
-    expect(server.calls, ['put w1 cheer 2026-12-06T09:00:00.000Z']);
+    expect(server.calls.first, 'put w1 cheer 2026-12-06T09:00:00.000Z');
   });
 
   test('taking one back takes off whatever word this person left', () async {
@@ -133,8 +133,61 @@ void main() {
     server.hold!.complete();
     await (first, second).wait;
 
-    expect(server.calls, hasLength(1));
+    expect(server.calls.where((call) => call.startsWith('put')), hasLength(1));
     expect(reactions.on('w1')!.mine, 'cheer');
+  });
+
+  test('a read sent before a change and answered after it does not undo it', () async {
+    server.held['w1'] = _read(counts: {'cheer': 2});
+    await reactions.load('w1');
+    server.holdReads = Completer();
+    final read = reactions.load('w1', again: true);
+
+    await reactions.toggle('w1');
+    server.holdReads!.complete();
+    await read;
+
+    final cheer = reactions.on('w1')!;
+    expect((cheer.mine, cheer.total), ('cheer', 3));
+  });
+
+  test('a cheer left before the first read is read again, so other people\'s show', () async {
+    server.held['w1'] = _read(counts: {'cheer': 3});
+
+    await reactions.toggle('w1');
+    await pumpEventQueue();
+
+    final cheer = reactions.on('w1')!;
+    expect((cheer.mine, cheer.total, cheer.fromOthers), ('cheer', 4, 3));
+    expect(server.calls, ['put w1 cheer 2026-12-06T09:00:00.000Z', 'get w1']);
+  });
+
+  test('a push asking again while a read is under way gets one more read after it', () async {
+    server.holdReads = Completer();
+    final first = reactions.load('w1');
+    final again = reactions.load('w1', again: true);
+    server.held['w1'] = _read(counts: {'cheer': 1});
+    server.holdReads!.complete();
+    await (first, again).wait;
+
+    expect(server.calls, ['get w1', 'get w1']);
+    expect(reactions.on('w1')!.total, 1);
+  });
+
+  test('a workout the server does not have has no reactions, and is not a failure', () async {
+    server.fails = const ServerRefusal(
+      status: 404,
+      code: 'not_found',
+      method: 'GET',
+      route: '/v1/reactions/{type}/{id}',
+    );
+
+    await reactions.load('w1');
+
+    expect(errors, isEmpty);
+    expect(reactions.on('w1')!.total, 0);
+    await reactions.load('w1');
+    expect(server.calls, ['get w1']);
   });
 
   test('a sign-out forgets what was read, and drops a read still on its way', () async {
@@ -179,6 +232,9 @@ class _Server implements RemoteReactionService {
   /// Holds each call until completed.
   Completer<void>? hold;
 
+  /// Holds each read until completed.
+  Completer<void>? holdReads;
+
   Future<void> _answer() async {
     await hold?.future;
     if (fails case final Object failure) throw failure;
@@ -187,8 +243,10 @@ class _Server implements RemoteReactionService {
   @override
   Future<Reactions> getReactions(ReactionTarget targetType, String targetId, {int? limit}) async {
     calls.add('get $targetId');
+    final seen = held[targetId] ?? const Reactions(reactions: [], counts: {});
+    await holdReads?.future;
     await _answer();
-    return held[targetId] ?? const Reactions(reactions: [], counts: {});
+    return seen;
   }
 
   @override
@@ -200,6 +258,11 @@ class _Server implements RemoteReactionService {
   }) async {
     calls.add('put $targetId $kind ${at?.toIso8601String()}');
     await _answer();
+    final was = held[targetId] ?? const Reactions(reactions: [], counts: {});
+    final counts = {...was.counts};
+    if (was.mine case final String word) counts.update(word, (count) => count - 1);
+    counts.update(kind, (count) => count + 1, ifAbsent: () => 1);
+    held[targetId] = Reactions(reactions: was.reactions, counts: counts, mine: kind);
     return Reaction(
       id: 'r',
       authorId: 'muffin',
@@ -214,5 +277,8 @@ class _Server implements RemoteReactionService {
   Future<void> removeReaction(ReactionTarget targetType, String targetId) async {
     calls.add('delete $targetId');
     await _answer();
+    if (held[targetId] case Reactions(:final reactions, :final counts, mine: final String word)) {
+      held[targetId] = Reactions(reactions: reactions, counts: {...counts}..update(word, (count) => count - 1));
+    }
   }
 }

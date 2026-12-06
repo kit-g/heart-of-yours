@@ -80,11 +80,19 @@ class WorkoutReactions with ChangeNotifier implements SignOutStateSentry {
   /// How long a read stands before a workout shown again is read again.
   static const _fresh = Duration(minutes: 5);
 
-  final _read = <String, ({WorkoutCheer cheer, DateTime at})>{};
+  final _read = <String, ({WorkoutCheer cheer, DateTime? at})>{};
   final _reading = <String, Future<void>>{};
 
-  /// Changes under way, by workout: a read that lands meanwhile is dropped.
+  /// A fresh read asked for while one was under way, by workout: it starts
+  /// once that one lands.
+  final _queued = <String, Future<void>>{};
+
+  /// Changes under way, by workout.
   final _changing = <String>{};
+
+  /// How many changes each workout has had: a read started before the latest
+  /// one saw the workout as it was, and is dropped.
+  final _changes = <String, int>{};
 
   /// Counts sign-outs: what was asked before one is not kept after it.
   int _session = 0;
@@ -93,14 +101,30 @@ class WorkoutReactions with ChangeNotifier implements SignOutStateSentry {
   WorkoutCheer? on(String workoutId) => _read[workoutId]?.cheer;
 
   /// Reads [workoutId]'s reactions, unless a read of them is recent or under
-  /// way. [again] reads whatever was read before: a push said something came.
-  /// A failure is reported and leaves what was read.
+  /// way. [again] reads whatever was read before, and starts one more read
+  /// after any under way, which may have left before what a push told of. A
+  /// failure is reported and leaves what was read.
   Future<void> load(String workoutId, {bool again = false}) {
     if (!_remote.allowed) return Future.value();
-    if (_reading[workoutId] case final Future<void> reading) return reading;
-    if (!again) {
-      if (_read[workoutId] case (cheer: _, :final at) when _within(at)) return Future.value();
+    if (_reading[workoutId] case final Future<void> reading) {
+      if (!again) return reading;
+      final session = _session;
+      return _queued[workoutId] ??= reading.then((_) {
+        if (session != _session) return null;
+        _queued.remove(workoutId);
+        return _start(workoutId);
+      });
     }
+    if (!again && _isFresh(workoutId)) return Future.value();
+    return _start(workoutId);
+  }
+
+  bool _isFresh(String workoutId) => switch (_read[workoutId]) {
+    (cheer: _, at: final DateTime at) => _within(at),
+    _ => false,
+  };
+
+  Future<void> _start(String workoutId) {
     late final Future<void> reading;
     reading = _load(workoutId).whenComplete(() {
       if (identical(_reading[workoutId], reading)) _reading.remove(workoutId);
@@ -110,21 +134,34 @@ class WorkoutReactions with ChangeNotifier implements SignOutStateSentry {
 
   Future<void> _load(String workoutId) async {
     final session = _session;
+    final changes = _changes[workoutId] ?? 0;
+    final WorkoutCheer read;
+    try {
+      read = await _fetch(workoutId);
+    } catch (error, stacktrace) {
+      if (session == _session) onError?.call(error, stacktrace: stacktrace);
+      return;
+    }
+    // a change started since this read left is newer than what it saw
+    if (session != _session) return;
+    if (_changing.contains(workoutId) || (_changes[workoutId] ?? 0) != changes) return;
+    _keep(workoutId, read);
+  }
+
+  /// [workoutId]'s reactions. A workout the server doesn't have, or this
+  /// person can't see (one not uploaded yet, say), has none: a 404 is no
+  /// failure.
+  Future<WorkoutCheer> _fetch(String workoutId) async {
     try {
       final read = await _service.getReactions(.workout, workoutId);
-      // a change made meanwhile is newer than what this read saw
-      if (session != _session || _changing.contains(workoutId)) return;
-      _keep(
-        workoutId,
-        WorkoutCheer(
-          counts: read.counts,
-          mine: read.mine,
-          names: [for (final each in read.reactions) ?each.authorName],
-        ),
+      return WorkoutCheer(
+        counts: read.counts,
+        mine: read.mine,
+        names: [for (final each in read.reactions) ?each.authorName],
       );
-    } catch (error, stacktrace) {
-      if (session != _session) return;
-      onError?.call(error, stacktrace: stacktrace);
+    } catch (error) {
+      if (_remote.isGone(error)) return const WorkoutCheer();
+      rethrow;
     }
   }
 
@@ -132,19 +169,18 @@ class WorkoutReactions with ChangeNotifier implements SignOutStateSentry {
   /// whatever its word. Shown at once, and put back if the server refuses,
   /// with what it threw rethrown for the caller to say so. A second call
   /// while one is under way does nothing.
+  ///
+  /// A change made on a guess (before a first read, or while one was under
+  /// way and is now dropped) is kept as unread, and read again once it lands.
   Future<void> toggle(String workoutId) async {
     if (!_remote.allowed) throw StateError('offline');
     if (!_changing.add(workoutId)) return;
+    _changes.update(workoutId, (count) => count + 1, ifAbsent: () => 1);
     final session = _session;
+    final known = _read[workoutId]?.at != null && !_reading.containsKey(workoutId);
     final was = on(workoutId) ?? const WorkoutCheer();
     final leaving = was.mine == null;
-    _keep(
-      workoutId,
-      _changed(was, switch (leaving) {
-        true => cheer,
-        false => null,
-      }),
-    );
+    _keep(workoutId, _changed(was, leaving ? cheer : null), fresh: known);
     try {
       switch (leaving) {
         case true:
@@ -154,10 +190,11 @@ class WorkoutReactions with ChangeNotifier implements SignOutStateSentry {
           await _service.removeReaction(.workout, workoutId);
       }
     } catch (_) {
-      if (session == _session) _keep(workoutId, was);
+      if (session == _session) _keep(workoutId, was, fresh: known);
       rethrow;
     } finally {
       _changing.remove(workoutId);
+      if (!known && session == _session) unawaited(load(workoutId, again: true));
     }
   }
 
@@ -176,8 +213,10 @@ class WorkoutReactions with ChangeNotifier implements SignOutStateSentry {
     return WorkoutCheer(counts: counts, mine: mine, names: was.names);
   }
 
-  void _keep(String workoutId, WorkoutCheer cheer) {
-    _read[workoutId] = (cheer: cheer, at: _now());
+  /// Keeps [cheer] for [workoutId]: as read now, or, when not [fresh], as a
+  /// guess the next [load] reads past.
+  void _keep(String workoutId, WorkoutCheer cheer, {bool fresh = true}) {
+    _read[workoutId] = (cheer: cheer, at: fresh ? _now() : null);
     notifyListeners();
   }
 
@@ -193,7 +232,9 @@ class WorkoutReactions with ChangeNotifier implements SignOutStateSentry {
     _session++;
     _read.clear();
     _reading.clear();
+    _queued.clear();
     _changing.clear();
+    _changes.clear();
     notifyListeners();
   }
 }
