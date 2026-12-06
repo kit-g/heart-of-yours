@@ -22,11 +22,13 @@ ApiToken _token(
   DateTime? expiresAt,
   DateTime? revokedAt,
   DateTime? lastUsedAt,
+  List<String> scopes = const ['read'],
 }) {
   return ApiToken(
     id: id,
     name: name ?? id,
     purpose: purpose,
+    scopes: scopes,
     hint: 'ab$id',
     createdAt: DateTime.utc(2026, 10, 5),
     expiresAt: expiresAt,
@@ -51,7 +53,12 @@ void main() {
     stubStartup(db, api);
   });
 
-  Future<void> pumpToTokens(WidgetTester tester, {Size size = const Size(1200, 2400)}) async {
+  Future<void> pumpToTokens(
+    WidgetTester tester, {
+    Size size = const Size(1200, 2400),
+    Map<String, Object> prefs = const {},
+  }) async {
+    if (prefs.isNotEmpty) SharedPreferences.setMockInitialValues({...pastOnboarding(), ...prefs});
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -105,6 +112,25 @@ void main() {
       expect(find.byKey(AppKeys.newApiToken), findsOneWidget);
     });
 
+    testWidgets('a token that reads clients says so on its row, and no other does (#654)', (tester) async {
+      when(api.listApiTokens()).thenAnswer(
+        (_) async => [
+          _token('desk', name: 'Desk', scopes: const ['read', 'read:coaching']),
+          _token('sheet', name: 'My sheet'),
+        ],
+      );
+      await pumpToTokens(tester);
+
+      expect(
+        find.descendant(
+          of: find.byKey(AppKeys.apiTokenRow('desk')),
+          matching: find.textContaining('Reads your clients'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Reads your clients'), findsOneWidget);
+    });
+
     testWidgets('says so when nothing was ever minted', (tester) async {
       when(api.listApiTokens()).thenAnswer((_) async => <ApiToken>[]);
       await pumpToTokens(tester);
@@ -145,7 +171,12 @@ void main() {
     setUp(() {
       when(api.listApiTokens()).thenAnswer((_) async => <ApiToken>[]);
       when(
-        api.createApiToken(name: anyNamed('name'), expiry: anyNamed('expiry'), purpose: anyNamed('purpose')),
+        api.createApiToken(
+          name: anyNamed('name'),
+          expiry: anyNamed('expiry'),
+          purpose: anyNamed('purpose'),
+          readsClients: anyNamed('readsClients'),
+        ),
       ).thenAnswer((invocation) async {
         return MintedApiToken(
           token: _token(
@@ -156,6 +187,57 @@ void main() {
           secret: _secret,
         );
       });
+    });
+
+    testWidgets("someone who doesn't coach is offered no clients, and their token asks for none (#654)", (
+      tester,
+    ) async {
+      await pumpToTokens(tester);
+      await tester.tapByKey(AppKeys.newApiToken);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.apiTokenReadsClients), findsNothing);
+      await tester.enterText(find.byKey(AppKeys.apiTokenName), 'My sheet');
+      await tester.tapByKey(AppKeys.createApiToken);
+      await tester.pumpTimes();
+      verify(api.createApiToken(name: 'My sheet', expiry: ApiTokenExpiry.year, purpose: null)).called(1);
+    });
+
+    for (final size in const [Size(412, 915), Size(1200, 2400)]) {
+      testWidgets('a coach chooses that a token reads their clients; left alone, it does not (#654), at $size', (
+        tester,
+      ) async {
+        await pumpToTokens(tester, size: size, prefs: {'feature-coachPeople': 'on'});
+        await tester.tapByKey(AppKeys.newApiToken);
+        await tester.pumpTimes();
+
+        final choice = find.byKey(AppKeys.apiTokenReadsClients);
+        expect(tester.widget<SwitchListTile>(choice).value, isFalse, reason: 'off until asked for');
+        expect(find.textContaining('only what you see of them'), findsOneWidget);
+        await tester.ensureVisible(choice);
+        await tester.tap(choice);
+        await tester.pumpTimes();
+        await tester.enterText(find.byKey(AppKeys.apiTokenName), 'Desk');
+        await tester.ensureVisible(find.byKey(AppKeys.createApiToken));
+        await tester.tapByKey(AppKeys.createApiToken);
+        await tester.pumpTimes();
+
+        verify(
+          api.createApiToken(name: 'Desk', expiry: ApiTokenExpiry.year, purpose: null, readsClients: true),
+        ).called(1);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('a coach who leaves the choice alone gets a plain token (#654)', (tester) async {
+      await pumpToTokens(tester, prefs: {'feature-coachPeople': 'on'});
+      await tester.tapByKey(AppKeys.newApiToken);
+      await tester.pumpTimes();
+      await tester.enterText(find.byKey(AppKeys.apiTokenName), 'Desk');
+      await tester.tapByKey(AppKeys.createApiToken);
+      await tester.pumpTimes();
+
+      verify(api.createApiToken(name: 'Desk', expiry: ApiTokenExpiry.year, purpose: null)).called(1);
     });
 
     testWidgets('shows the secret once, copies it, and lists the token on the way back', (tester) async {
