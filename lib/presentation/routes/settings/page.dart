@@ -161,9 +161,9 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                       title: historyDensity,
                       read: (preferences) => preferences.historyDensity,
                       write: (preferences, density) => preferences.setHistoryDensity(density),
-                      children: {
-                        .full: Text(historyDensityFull),
-                        .compact: Text(historyDensityCompact),
+                      labels: {
+                        .full: historyDensityFull,
+                        .compact: historyDensityCompact,
                       },
                     ),
                     const _PickerGroupingPicker(),
@@ -197,9 +197,9 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                                   Preferences.of(context).setWeightUnit(unit);
                                 }
                               },
-                              children: {
-                                .imperial: Text(imperial),
-                                .metric: Text(metric),
+                              labels: {
+                                .imperial: imperial,
+                                .metric: metric,
                               },
                             ),
                           };
@@ -225,9 +225,9 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                                   Preferences.of(context).setDistanceUnit(unit);
                                 }
                               },
-                              children: {
-                                .imperial: Text(imperial),
-                                .metric: Text(metric),
+                              labels: {
+                                .imperial: imperial,
+                                .metric: metric,
                               },
                             ),
                           };
@@ -255,8 +255,13 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                                   Preferences.of(context).setFirstWeekday(day);
                                 }
                               },
-                              children: {
-                                for (final day in _weekStarts(value)) day: _Weekday(day),
+                              // its short name on the segment, the whole
+                              // name read out
+                              labels: {
+                                for (final day in _weekStarts(value)) day: _weekday(context, day, DateFormat.E),
+                              },
+                              spoken: {
+                                for (final day in _weekStarts(value)) day: _weekday(context, day, DateFormat.EEEE),
                               },
                             ),
                           };
@@ -703,19 +708,10 @@ List<int> _weekStarts(int current) {
     ..sort((a, b) => (a - DateTime.saturday + 7) % 7 - (b - DateTime.saturday + 7) % 7);
 }
 
-/// A weekday as a segment: its short name on screen, the whole name read out.
-class const _Weekday(final int weekday) extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    final locale = L.of(context).localeName;
-    // any week will do: 1 January 2024 was a Monday, so its day is the weekday
-    final day = DateTime(2024, 1, weekday);
-    return Semantics(
-      label: DateFormat.EEEE(locale).format(day),
-      excludeSemantics: true,
-      child: Text(DateFormat.E(locale).format(day)),
-    );
-  }
+/// A weekday's name in the app's language, as [format] writes it.
+String _weekday(BuildContext context, int weekday, DateFormat Function(String? locale) format) {
+  // any week will do: 1 January 2024 was a Monday, so its day is the weekday
+  return format(L.of(context).localeName).format(DateTime(2024, 1, weekday));
 }
 
 /// One screen choice as a settings row (#609, #611): the stored choice in a
@@ -724,14 +720,14 @@ class _ScreenChoiceRow<T extends Object> extends StatelessWidget with HasHaptic 
   final String title;
   final T Function(Preferences) read;
   final void Function(Preferences, T) write;
-  final Map<T, Widget> children;
+  final Map<T, String> labels;
 
   const new({
     super.key,
     required this.title,
     required this.read,
     required this.write,
-    required this.children,
+    required this.labels,
   });
 
   @override
@@ -753,7 +749,7 @@ class _ScreenChoiceRow<T extends Object> extends StatelessWidget with HasHaptic 
                 buzz();
                 if (picked != null) write(Preferences.of(context), picked);
               },
-              children: children,
+              labels: labels,
             ),
           };
         },

@@ -29,6 +29,14 @@ class HeadingRow extends StatelessWidget {
   /// Between one action and the next.
   final double actionSpacing;
 
+  /// Whether the heading wraps beside the actions before they go under it.
+  ///
+  /// A section heading is a line: it shares one with its actions whole, or
+  /// not at all. A label beside its control is a sentence: it wraps in what
+  /// the control leaves, and the control goes under only once that is too
+  /// narrow for the label's longest word.
+  final bool headingWraps;
+
   const new({
     super.key,
     required this.heading,
@@ -36,6 +44,7 @@ class HeadingRow extends StatelessWidget {
     this.spacing = 12,
     this.runSpacing = 6,
     this.actionSpacing = 0,
+    this.headingWraps = false,
   });
 
   @override
@@ -53,6 +62,7 @@ class HeadingRow extends StatelessWidget {
       },
       spacing: spacing,
       runSpacing: runSpacing,
+      headingWraps: headingWraps,
     );
   }
 }
@@ -62,12 +72,14 @@ class _HeadingRowLayout extends SlottedMultiChildRenderObjectWidget<_Slot, Rende
   final Widget? actions;
   final double spacing;
   final double runSpacing;
+  final bool headingWraps;
 
   const new({
     required this.heading,
     required this.actions,
     required this.spacing,
     required this.runSpacing,
+    required this.headingWraps,
   });
 
   @override
@@ -86,6 +98,7 @@ class _HeadingRowLayout extends SlottedMultiChildRenderObjectWidget<_Slot, Rende
     return _RenderHeadingRow(
       spacing: spacing,
       runSpacing: runSpacing,
+      headingWraps: headingWraps,
       textDirection: Directionality.of(context),
     );
   }
@@ -95,6 +108,7 @@ class _HeadingRowLayout extends SlottedMultiChildRenderObjectWidget<_Slot, Rende
     renderObject
       ..spacing = spacing
       ..runSpacing = runSpacing
+      ..headingWraps = headingWraps
       ..textDirection = Directionality.of(context);
   }
 }
@@ -107,13 +121,21 @@ typedef _Arrangement = ({Size size, Size heading, Size actions, bool oneLine});
 class _RenderHeadingRow extends RenderBox with SlottedContainerRenderObjectMixin<_Slot, RenderBox> {
   double _spacing;
   double _runSpacing;
+  bool _headingWraps;
   TextDirection _textDirection;
 
   new({
     required this._spacing,
     required this._runSpacing,
+    required this._headingWraps,
     required this._textDirection,
   });
+
+  set headingWraps(bool value) {
+    if (value == _headingWraps) return;
+    _headingWraps = value;
+    markNeedsLayout();
+  }
 
   set spacing(double value) {
     if (value == _spacing) return;
@@ -151,9 +173,14 @@ class _RenderHeadingRow extends RenderBox with SlottedContainerRenderObjectMixin
       RenderBox box => layoutChild(box, BoxConstraints(maxWidth: width)),
       null => Size.zero,
     };
-    // the heading's one-line width against what the actions leave it
+    // the heading's one-line width against what the actions leave it; or,
+    // for a heading that wraps, its longest word's
     final beside = width - actionsSize.width - _gap;
-    final oneLine = actions == null || (heading?.getMaxIntrinsicWidth(.infinity) ?? 0) <= beside;
+    final needs = switch (_headingWraps) {
+      true => heading?.getMinIntrinsicWidth(.infinity),
+      false => heading?.getMaxIntrinsicWidth(.infinity),
+    };
+    final oneLine = actions == null || (needs ?? 0) <= beside;
     final headingSize = switch (heading) {
       RenderBox box => layoutChild(box, BoxConstraints(maxWidth: oneLine ? beside : width)),
       null => Size.zero,

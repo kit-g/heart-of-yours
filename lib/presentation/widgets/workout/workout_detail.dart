@@ -562,7 +562,10 @@ class _WorkoutDetailState extends State<WorkoutDetail> with HasHaptic<WorkoutDet
               child: ExercisePicker(
                 appBar: SliverPersistentHeader(
                   pinned: true,
-                  delegate: FixedHeightHeaderDelegate(
+                  // grows with the count and Add beside it (#769)
+                  delegate: FixedHeightHeaderDelegate.following(
+                    context,
+                    text: textTheme.labelLarge,
                     backgroundColor: color,
                     child: Row(
                       children: [
@@ -1299,8 +1302,16 @@ class _ActiveWorkoutSheetState extends State<ActiveWorkoutSheet> {
                             },
                             appBar: SliverPersistentHeader(
                               pinned: true,
-                              delegate: FixedHeightHeaderDelegate(
+                              // grows with the clock and the name (#769)
+                              delegate: FixedHeightHeaderDelegate.following(
+                                context,
                                 height: 40,
+                                text: textTheme.titleSmall,
+                                // less than a header's usual share: the
+                                // clock, the name and Finish are one line,
+                                // and at twice their size a 320pt phone had
+                                // no room left for the name
+                                maxTextScale: 1.5,
                                 backgroundColor: scaffoldBackgroundColor,
                                 borderRadius: const BorderRadius.only(
                                   topRight: Radius.circular(12),

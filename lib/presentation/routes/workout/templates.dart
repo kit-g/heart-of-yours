@@ -1,5 +1,9 @@
 part of 'workout.dart';
 
+/// As far as the page title follows the reader's text size: what its bar,
+/// collapsed, has the height for.
+const _titleScale = 1.5;
+
 /// Allows to start a new workout
 /// or choose from a set of workout templates or create new ones
 class _TemplatesLayout extends StatefulWidget {
@@ -72,7 +76,14 @@ class _TemplatesLayoutState extends State<_TemplatesLayout> {
           expandedHeight: 80.0,
           flexibleSpace: FlexibleSpaceBar(
             centerTitle: true,
-            title: Text(yourWorkouts),
+            // A bar is a fixed frame, and the title in it is already drawn
+            // half as large again: at the largest text sizes it was cut top
+            // and bottom and ran off both sides (#769). It follows the reader
+            // as far as the bar has room, and gives way before it is cut.
+            title: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: _titleScale,
+              child: FittedBox(fit: .scaleDown, child: Text(yourWorkouts, maxLines: 1)),
+            ),
           ),
         ),
         NewWorkoutHeader(
@@ -96,43 +107,52 @@ class _TemplatesLayoutState extends State<_TemplatesLayout> {
             padding: const .all(8),
             // the actions go under the heading when they don't fit beside it:
             // a longer language at a large text size on a phone (#701)
-            child: HeadingRow(
-              heading: Text(
-                copy,
-                style: textTheme.headlineSmall,
-              ),
-              actions: [
-                // folders are the server's — it mints their ids — so there
-                // are none to make without an account
-                if (!isAnonymous)
-                  IconButton(
-                    tooltip: newFolder,
-                    // a square tight box rather than `visualDensity`, same as
-                    // the movement filter: Material clamps the density's
-                    // horizontal adjustment at zero, so it trimmed the height
-                    // alone and the splash came out an ellipse
-                    constraints: const .tightFor(width: 36, height: 36),
-                    padding: .zero,
-                    icon: const Icon(Icons.create_new_folder_outlined),
-                    onPressed: () {
-                      _createFolder(context);
-                    },
+            child: LayoutBuilder(
+              builder: (context, constraints) => HeadingRow(
+                heading: Text(
+                  copy,
+                  style: textTheme.headlineSmall,
+                  // shrinks before it breaks a word (#769)
+                  textScaler: WholeWords.scalerFor(
+                    context,
+                    copy,
+                    style: textTheme.headlineSmall,
+                    width: constraints.maxWidth,
                   ),
-                if (templates.allowsNewTemplate)
-                  PrimaryButton.shrunk(
-                    backgroundColor: colorScheme.secondaryContainer,
-                    onPressed: () {
-                      widget.goToTemplateEditor(newTemplate: true);
-                    },
-                    child: Row(
-                      mainAxisSize: .min,
-                      children: [
-                        const Icon(Icons.add_rounded, size: 18),
-                        Flexible(child: Text(template)),
-                      ],
+                ),
+                actions: [
+                  // folders are the server's — it mints their ids — so there
+                  // are none to make without an account
+                  if (!isAnonymous)
+                    IconButton(
+                      tooltip: newFolder,
+                      // a square tight box rather than `visualDensity`, same as
+                      // the movement filter: Material clamps the density's
+                      // horizontal adjustment at zero, so it trimmed the height
+                      // alone and the splash came out an ellipse
+                      constraints: const .tightFor(width: 36, height: 36),
+                      padding: .zero,
+                      icon: const Icon(Icons.create_new_folder_outlined),
+                      onPressed: () {
+                        _createFolder(context);
+                      },
                     ),
-                  ),
-              ],
+                  if (templates.allowsNewTemplate)
+                    PrimaryButton.shrunk(
+                      backgroundColor: colorScheme.secondaryContainer,
+                      onPressed: () {
+                        widget.goToTemplateEditor(newTemplate: true);
+                      },
+                      child: Row(
+                        mainAxisSize: .min,
+                        children: [
+                          const Icon(Icons.add_rounded, size: 18),
+                          Flexible(child: Text(template)),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),
@@ -209,7 +229,7 @@ class _TemplatesLayoutState extends State<_TemplatesLayout> {
         SliverToBoxAdapter(
           child: Padding(
             padding: const .all(8),
-            child: Text(
+            child: WholeWords(
               L.of(context).exampleTemplates,
               style: Theme.of(context).textTheme.headlineSmall,
             ),
