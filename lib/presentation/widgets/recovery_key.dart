@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 import 'package:heart/core/utils/visual.dart';
+import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/feature_offer.dart';
 import 'package:heart/presentation/widgets/keys.dart';
@@ -22,10 +23,35 @@ String recoveryFailureWords(L l, RecoveryFailure reason) {
   };
 }
 
-/// Shows [recoveryKey], just made, the one time it is ever shown: nothing
-/// holds it after this but the account's devices, which never show it again.
-/// Closed only by saying it was saved: a tap beside the dialog, or back,
-/// would lose a key the person hasn't written down yet.
+/// The dialog showing a key that hasn't been said to be saved, while one is
+/// up, by the keys it shows the key of: asked for again meanwhile, it is the
+/// same one.
+final _showingUnsaved = Expando<Future<void>>();
+
+/// Shows the recovery key this device made, until the person says they saved
+/// it (#764): right after it is made, and again at the next launch if the app
+/// went away first. Over whatever is on screen, from [root], so the page that
+/// asked for the key going away costs nothing. Nothing when there is none.
+Future<void> showUnsavedRecoveryKey(BuildContext root, DeviceKeys keys) {
+  return _showingUnsaved[keys] ??= _showUnsaved(root, keys);
+}
+
+Future<void> _showUnsaved(BuildContext root, DeviceKeys keys) async {
+  try {
+    final recoveryKey = await keys.unsavedRecoveryKey();
+    if (recoveryKey == null || !root.mounted) return;
+    await showNewRecoveryKey(root, recoveryKey);
+    // said: from here nothing shows it again
+    await keys.recoveryKeySaved();
+  } finally {
+    _showingUnsaved[keys] = null;
+  }
+}
+
+/// Shows [recoveryKey], made on this device: nothing holds it but the
+/// account's devices, which stop showing it once the person says they saved
+/// it. Closed only by saying so: a tap beside the dialog, or back, would
+/// lose a key the person hasn't written down yet.
 Future<void> showNewRecoveryKey(BuildContext context, String recoveryKey) {
   final l = L.of(context);
   return showBrandedDialog<void>(
@@ -197,60 +223,60 @@ class _EntryState extends State<_Entry> {
       listenable: Listenable.merge([_failure, _busy]),
       builder: (context, _) {
         final busy = _busy.value;
-        return Column(
-          crossAxisAlignment: .stretch,
-          mainAxisSize: .min,
-          spacing: 8,
-          children: [
-            TextField(
-              key: AppKeys.recoveryKeyField,
-              controller: _typed,
-              enabled: !busy,
-              autofocus: true,
-              minLines: 2,
-              maxLines: 4,
-              // a secret: nothing learns it, corrects it or suggests it
-              autocorrect: false,
-              enableSuggestions: false,
-              enableIMEPersonalizedLearning: false,
-              keyboardType: .visiblePassword,
-              textCapitalization: .characters,
-              textInputAction: .done,
-              style: const TextStyle(fontFamily: 'monospace', letterSpacing: 1.5),
-              decoration: InputDecoration(
-                labelText: l.recoveryKey,
-                errorText: switch (_failure.value) {
-                  final RecoveryFailure reason => recoveryFailureWords(l, reason),
-                  null => null,
-                },
-                errorMaxLines: 3,
+        // not while the backup is being opened: neither a tap beside the
+        // dialog nor back leaves a restore running with nowhere to say how
+        // it went
+        return PopScope(
+          canPop: !busy,
+          child: Column(
+            crossAxisAlignment: .stretch,
+            mainAxisSize: .min,
+            spacing: 8,
+            children: [
+              TextField(
+                key: AppKeys.recoveryKeyField,
+                controller: _typed,
+                enabled: !busy,
+                autofocus: true,
+                minLines: 2,
+                maxLines: 4,
+                // a secret: nothing learns it, corrects it or suggests it
+                autocorrect: false,
+                enableSuggestions: false,
+                enableIMEPersonalizedLearning: false,
+                keyboardType: .visiblePassword,
+                textCapitalization: .characters,
+                textInputAction: .done,
+                style: const TextStyle(fontFamily: 'monospace', letterSpacing: 1.5),
+                decoration: InputDecoration(
+                  labelText: l.recoveryKey,
+                  errorText: switch (_failure.value) {
+                    final RecoveryFailure reason => recoveryFailureWords(l, reason),
+                    null => null,
+                  },
+                  errorMaxLines: 3,
+                ),
+                onSubmitted: (_) => _restore(),
               ),
-              onSubmitted: (_) => _restore(),
-            ),
-            OverflowBar(
-              alignment: .end,
-              overflowAlignment: .end,
-              spacing: 8,
-              children: [
-                QuietButton(
-                  plain: true,
-                  onPressed: switch (busy) {
-                    true => null,
-                    false => () => Navigator.of(context, rootNavigator: true).pop(false),
-                  },
-                  child: Text(l.cancel),
-                ),
-                QuietButton(
-                  key: AppKeys.recoveryKeyRestore,
-                  onPressed: switch (busy) {
-                    true => null,
-                    false => _restore,
-                  },
-                  child: Text(l.recoveryKeyRestore),
-                ),
-              ],
-            ),
-          ],
+              OverflowBar(
+                alignment: .end,
+                overflowAlignment: .end,
+                spacing: 8,
+                children: [
+                  QuietButton(
+                    plain: true,
+                    onPressed: busy ? null : () => Navigator.of(context, rootNavigator: true).pop(false),
+                    child: Text(l.cancel),
+                  ),
+                  QuietButton(
+                    key: AppKeys.recoveryKeyRestore,
+                    onPressed: busy ? null : _restore,
+                    child: Text(l.recoveryKeyRestore),
+                  ),
+                ],
+              ),
+            ],
+          ),
         );
       },
     );
@@ -268,26 +294,33 @@ Future<bool> makeRecoveryKey(
   final l = L.of(context);
   final keys = DeviceKeys.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
-  final String made;
+  // taken now: the page that asked may be gone by the time the key is made,
+  // and the key is shown all the same
+  final root = HeartRouter.maybeOf(context)?.rootContext ?? Navigator.of(context, rootNavigator: true).context;
   try {
-    made = await switch (replace) {
-      true => keys.replaceRecoveryKey(),
-      false => keys.setUpRecovery(),
-    };
+    await (replace ? keys.replaceRecoveryKey() : keys.setUpRecovery());
   } on RecoveryRefused catch (refused) {
     messenger?.snack(recoveryFailureWords(l, refused.reason));
     // it stands otherwise than this device thought: read again
-    unawaited(keys.readRecovery().then<void>((_) {}, onError: (_) {}));
+    unawaited(_readAgain(keys));
     return false;
   } catch (error, stacktrace) {
     onError?.call(error, stacktrace: stacktrace);
     messenger?.snack(l.recoveryKeyFailed);
     return false;
   }
-  // shown even if the page that asked is gone: the key exists now, and this
-  // is the only time it can be seen
-  if (context.mounted) await showNewRecoveryKey(context, made);
+  // the device keeps it to show until the person says they saved it: if
+  // nothing can show it now, the next launch does
+  if (root.mounted) await showUnsavedRecoveryKey(root, keys);
   return true;
+}
+
+Future<void> _readAgain(DeviceKeys keys) async {
+  try {
+    await keys.readRecovery();
+  } on RecoveryRefused {
+    // not known: read again when Your devices opens
+  }
 }
 
 /// The one offer of a recovery key (#764), once coaching messages are in
@@ -302,19 +335,28 @@ Future<void> offerRecoveryKey(
   final preferences = Preferences.of(context);
   final keys = Provider.of<DeviceKeys?>(context, listen: false);
   if (keys == null || preferences.recoveryKeyOffered || keys.status != .published) return;
-  final RecoveryStatus status;
-  try {
-    status = await keys.readRecovery();
-  } on RecoveryRefused {
-    // not known: asked after a later message
-    return;
+  // from what this device already knows: the account's backup is read for
+  // this once at most, never with every message
+  var status = keys.recovery;
+  if (status == .unknown) {
+    try {
+      status = await keys.readRecovery();
+    } on RecoveryRefused {
+      // not known: asked after a later message
+      return;
+    }
   }
-  final asks = switch (status) {
-    .off || .elsewhere => true,
-    // it has one, or nothing to say yet
-    .on || .exposed || .unknown => false,
-  };
-  if (!asks || !context.mounted || preferences.recoveryKeyOffered) return;
+  switch (status) {
+    case .off || .elsewhere:
+      break;
+    // it holds a key: there is nothing left to offer, now or later
+    case .on || .exposed || .newer:
+      preferences.markRecoveryKeyOffered();
+      return;
+    case .unknown:
+      return;
+  }
+  if (!context.mounted || preferences.recoveryKeyOffered) return;
   final l = L.of(context);
   final messenger = ScaffoldMessenger.maybeOf(context);
   final yes = await showModalBottomSheet<bool>(
@@ -336,7 +378,7 @@ Future<void> offerRecoveryKey(
               body: l.recoveryOfferBody,
               accept: switch (status) {
                 .elsewhere => l.recoveryKeyEnter,
-                .off || .on || .exposed || .unknown => l.recoveryKeySetUp,
+                .off || .on || .exposed || .newer || .unknown => l.recoveryKeySetUp,
               },
               onAnswer: (yes) => Navigator.of(context).pop(yes),
               // showing it is what spends it
@@ -355,7 +397,7 @@ Future<void> offerRecoveryKey(
   switch (status) {
     case .elsewhere:
       if (await showRecoveryKeyEntry(context, onError: onError)) messenger?.snack(l.recoveryKeyRestored);
-    case .off || .on || .exposed || .unknown:
+    case .off || .on || .exposed || .newer || .unknown:
       await makeRecoveryKey(context, replace: false, onError: onError);
   }
 }

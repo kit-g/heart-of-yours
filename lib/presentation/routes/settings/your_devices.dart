@@ -207,11 +207,13 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
               l.recoveryKeyElsewhere,
               (key: AppKeys.recoveryAction, label: l.recoveryKeyEnter, onPressed: _enterRecoveryKey),
             ),
+            // nothing to do about it here but update the app
+            .newer => (l.recoveryKeyNewer, null),
           };
           if (words == null) return const SizedBox.shrink();
           final hasMenu = switch (status) {
             .on || .exposed || .elsewhere => !busy,
-            .off || .unknown => false,
+            .off || .unknown || .newer => false,
           };
           return Column(
             crossAxisAlignment: .stretch,
@@ -222,10 +224,7 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
                 leading: const Icon(Icons.key_rounded),
                 name: l.recoveryKey,
                 detail: Text(words),
-                action: switch (busy) {
-                  true => null,
-                  false => action,
-                },
+                action: busy ? null : action,
                 menu: switch (hasMenu) {
                   true => Builder(
                     builder: (anchor) => IconButton(

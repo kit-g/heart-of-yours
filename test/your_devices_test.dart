@@ -1906,6 +1906,8 @@ void main() {
       await tester.pumpTimes();
     }
 
+    String backupContext() => ['heart-of.me/key-backup/v1', 'muffin', stored!.revision].join('\n');
+
     String shown(WidgetTester tester) {
       return tester.getSemantics(find.byKey(AppKeys.recoveryKeyShown)).value.replaceAll(' ', '');
     }
@@ -1975,6 +1977,84 @@ void main() {
       // as people type it: lower case, spaces for hyphens
       await tester.enterText(find.byKey(AppKeys.recoveryKeyField), key.toLowerCase().replaceAll('-', ' '));
       await tester.tapByKey(AppKeys.recoveryKeyRestore);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.recoveryKeyField), findsNothing);
+      expect(find.text(l(tester).recoveryKeyOn), findsOneWidget);
+    });
+
+    testWidgets('the key is shown though the page that asked for it is gone by the time it is made', (tester) async {
+      await open(tester);
+      // the server takes its time over the first backup
+      final answer = Completer<void>();
+      when(
+        api.saveKeyBackup(
+          content: anyNamed('content'),
+          revision: anyNamed('revision'),
+          replaces: anyNamed('replaces'),
+        ),
+      ).thenAnswer((invocation) async {
+        await answer.future;
+        stored = KeyBackup(
+          content: invocation.namedArguments[#content] as String,
+          revision: invocation.namedArguments[#revision] as String,
+          updatedAt: DateTime.utc(2026, 12, 5),
+        );
+        return KeyBackup(revision: stored!.revision, updatedAt: stored!.updatedAt);
+      });
+      await tester.tapByKey(AppKeys.recoveryAction);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.recoveryKeyShown), findsNothing);
+
+      // back, out of Your devices, while it is on its way
+      await tester.binding.handlePopRoute();
+      await tester.pumpTimes();
+      expect(find.byType(YourDevicesPage), findsNothing);
+      answer.complete();
+      await tester.pumpTimes();
+
+      final keys = DeviceKeys.of(root(tester));
+      final key = shown(tester);
+      expect(Sealbox.openBackup(recoveryKey: key, context: backupContext(), sealed: stored!.content!), isNotEmpty);
+      expect(keys.recoveryUnsaved, isTrue, reason: 'kept to show until it is said to be saved');
+      await tester.tapByKey(AppKeys.recoveryKeySaved);
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.recoveryKeyShown), findsNothing);
+      expect(keys.recoveryUnsaved, isFalse);
+    });
+
+    testWidgets('while the typed key is being tried, neither a tap beside the dialog nor back closes it', (
+      tester,
+    ) async {
+      final key = Sealbox.newRecoveryKey();
+      backedUpElsewhere(key);
+      await open(tester);
+      await tester.tapByKey(AppKeys.recoveryAction);
+      await tester.pumpTimes();
+
+      // idle, it closes like any dialog
+      await tester.binding.handlePopRoute();
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.recoveryKeyField), findsNothing);
+      await tester.tapByKey(AppKeys.recoveryAction);
+      await tester.pumpTimes();
+
+      final answer = Completer<void>();
+      final backup = stored;
+      when(api.getKeyBackup()).thenAnswer((_) async {
+        await answer.future;
+        return backup;
+      });
+      await tester.enterText(find.byKey(AppKeys.recoveryKeyField), key);
+      await tester.tapByKey(AppKeys.recoveryKeyRestore);
+      await tester.pumpTimes();
+
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpTimes();
+      await tester.binding.handlePopRoute();
+      await tester.pumpTimes();
+      expect(find.byKey(AppKeys.recoveryKeyField), findsOneWidget);
+
+      answer.complete();
       await tester.pumpTimes();
       expect(find.byKey(AppKeys.recoveryKeyField), findsNothing);
       expect(find.text(l(tester).recoveryKeyOn), findsOneWidget);
@@ -2108,6 +2188,47 @@ void main() {
       await tester.tapByKey(AppKeys.recoveryOfferAccept);
       await tester.pumpTimes();
       expect(find.byKey(AppKeys.recoveryKeyField), findsOneWidget);
+    });
+
+    testWidgets('a device that holds the key is offered nothing, and the backup is not read for it again', (
+      tester,
+    ) async {
+      await open(tester);
+      await tester.tapByKey(AppKeys.recoveryAction);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.recoveryKeySaved);
+      await tester.pumpTimes();
+      final context = root(tester);
+      expect(Preferences.of(context).recoveryKeyOffered, isFalse);
+      clearInteractions(api);
+
+      // a message sent, and another
+      for (final _ in Iterable<int>.generate(3)) {
+        unawaited(offerRecoveryKey(context));
+        await tester.pumpTimes();
+      }
+
+      expect(find.byKey(AppKeys.recoveryOffer), findsNothing);
+      verifyNever(api.getKeyBackup());
+      expect(Preferences.of(context).recoveryKeyOffered, isTrue, reason: 'there is nothing left to offer');
+    });
+
+    testWidgets('where the account has none, the server is asked once, however many messages go', (tester) async {
+      await pump(tester);
+      final context = root(tester);
+      await tester.pumpTimes();
+      clearInteractions(api);
+
+      unawaited(offerRecoveryKey(context));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.recoveryOfferDecline);
+      await tester.pumpTimes();
+      for (final _ in Iterable<int>.generate(3)) {
+        unawaited(offerRecoveryKey(context));
+        await tester.pumpTimes();
+      }
+
+      verify(api.getKeyBackup()).called(1);
     });
 
     testWidgets('nothing is offered where the account has one on this device, or the server can not say', (

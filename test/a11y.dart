@@ -24,6 +24,7 @@ import 'package:heart/core/theme/tokens.dart';
 import 'package:heart/presentation/widgets/header_actions.dart';
 import 'package:heart/presentation/routes/settings/settings.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/recovery_key.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';
 import 'package:heart_api/heart_api.dart';
 import 'package:heart_models/heart_models.dart';
@@ -149,6 +150,9 @@ enum _Screen {
   pushSettings,
   yourDevices,
   yourDevicesPhone,
+  recoveryKeyNew,
+  recoveryKeyEntry,
+  recoveryKeyOffer,
   features,
   recaps,
   recapsPhone,
@@ -1330,6 +1334,34 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.yourDevicesPhone, _Guideline.textContrastDark, null),
   (_Screen.yourDevicesPhone, _Guideline.androidTapTarget, null),
   (_Screen.yourDevicesPhone, _Guideline.iosTapTarget, null),
+  // The recovery key's dialogs (lib/presentation/widgets/recovery_key.dart,
+  // #764). A new key, shown over Your devices: the key itself, its copy
+  // button and the one way out
+  (_Screen.recoveryKeyNew, _Guideline.labeledTapTarget, null),
+  (_Screen.recoveryKeyNew, _Guideline.textContrastLight, null),
+  (_Screen.recoveryKeyNew, _Guideline.textContrastDark, null),
+  (_Screen.recoveryKeyNew, _Guideline.androidTapTarget, null),
+  (_Screen.recoveryKeyNew, _Guideline.iosTapTarget, null),
+  // where it is typed, on a device of an account that has one
+  (_Screen.recoveryKeyEntry, _Guideline.labeledTapTarget, null),
+  (_Screen.recoveryKeyEntry, _Guideline.textContrastLight, null),
+  (_Screen.recoveryKeyEntry, _Guideline.textContrastDark, null),
+  (_Screen.recoveryKeyEntry, _Guideline.androidTapTarget, null),
+  (_Screen.recoveryKeyEntry, _Guideline.iosTapTarget, null),
+  // and the one offer of it, after a first message
+  (_Screen.recoveryKeyOffer, _Guideline.labeledTapTarget, null),
+  (_Screen.recoveryKeyOffer, _Guideline.textContrastLight, null),
+  (_Screen.recoveryKeyOffer, _Guideline.textContrastDark, null),
+  (
+    _Screen.recoveryKeyOffer,
+    _Guideline.androidTapTarget,
+    'the offer\'s two buttons at the house 32pt (lib/presentation/widgets/feature_offer.dart:85 and :89; lib/presentation/widgets/buttons.dart:109 primaryButtonMinHeight), as in every FeatureOffer, are below 48x48 — visual-density change, out of scope',
+  ),
+  (
+    _Screen.recoveryKeyOffer,
+    _Guideline.iosTapTarget,
+    'the offer\'s two buttons at the house 32pt (lib/presentation/widgets/feature_offer.dart:85 and :89; lib/presentation/widgets/buttons.dart:109 primaryButtonMinHeight), as in every FeatureOffer, are below 44x44 — visual-density change, out of scope',
+  ),
 
   // Features (lib/presentation/routes/settings/features.dart, #226): the
   // opt-in switches, the muscle map on so its options unfold under it.
@@ -1669,7 +1701,14 @@ void a11y({required int shard}) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-setSides': 'on'});
     }
     // a coaching switch on, so the push client runs (#567, #554)
-    if (screen == _Screen.pushSettings || screen == _Screen.yourDevices || screen == _Screen.yourDevicesPhone) {
+    if (const {
+      _Screen.pushSettings,
+      _Screen.yourDevices,
+      _Screen.yourDevicesPhone,
+      _Screen.recoveryKeyNew,
+      _Screen.recoveryKeyEntry,
+      _Screen.recoveryKeyOffer,
+    }.contains(screen)) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-yourCoach': 'on'});
     }
     // default rest (#174) on, so the page's kinds are held to it as well
@@ -2230,11 +2269,37 @@ void a11y({required int shard}) {
             ],
           ),
         );
-      case _Screen.yourDevices || _Screen.yourDevicesPhone:
+      case _Screen.yourDevices ||
+          _Screen.yourDevicesPhone ||
+          _Screen.recoveryKeyNew ||
+          _Screen.recoveryKeyEntry ||
+          _Screen.recoveryKeyOffer:
         when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single);
         when(api.getConnections()).thenAnswer((_) async => []);
         when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
-        when(api.getKeyBackup()).thenAnswer((_) async => null);
+        when(api.getKeyBackup()).thenAnswer(
+          (_) async => switch (screen) {
+            // another device of the account's set one up: here it is typed
+            _Screen.recoveryKeyEntry => KeyBackup(
+              content: 'sealed',
+              revision: '01a22500-b597-7a5d-826c-110b1d373503',
+              updatedAt: DateTime.utc(2026, 12, 1),
+            ),
+            _ => null,
+          },
+        );
+        when(
+          api.saveKeyBackup(
+            content: anyNamed('content'),
+            revision: anyNamed('revision'),
+            replaces: anyNamed('replaces'),
+          ),
+        ).thenAnswer(
+          (invocation) async => KeyBackup(
+            revision: invocation.namedArguments[#revision] as String,
+            updatedAt: DateTime.utc(2026, 12, 5),
+          ),
+        );
         _stubKeys(api, {
           'u1': CryptoDevice(
             id: '01a1e000-0000-7000-8000-00000000ab12',
@@ -2444,7 +2509,10 @@ void a11y({required int shard}) {
         _Screen.coachingFormerClient ||
         _Screen.coachingThreadDevices ||
         _Screen.yourDevices ||
-        _Screen.yourDevicesPhone => MemoryKeyVault(),
+        _Screen.yourDevicesPhone ||
+        _Screen.recoveryKeyNew ||
+        _Screen.recoveryKeyEntry ||
+        _Screen.recoveryKeyOffer => MemoryKeyVault(),
         _ => null,
       },
       // the dashboard animates indefinitely — settle would hang on it
@@ -3012,6 +3080,25 @@ void a11y({required int shard}) {
         expect(find.byKey(AppKeys.compareCodes('01a1e000-0000-7000-8000-00000000ab12')), findsOneWidget);
         // the recovery key's row, with its one action (#764)
         expect(find.byKey(AppKeys.recoveryAction), findsOneWidget);
+      case _Screen.recoveryKeyNew:
+        GoRouter.of(tester.element(find.byType(Navigator).first)).go('/profile/settings/devices');
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.recoveryAction);
+        await tester.pumpTimes();
+        expect(find.byKey(AppKeys.recoveryKeyShown), findsOneWidget);
+        expect(find.byKey(AppKeys.recoveryKeyCopy), findsOneWidget);
+        expect(find.byKey(AppKeys.recoveryKeySaved), findsOneWidget);
+      case _Screen.recoveryKeyEntry:
+        GoRouter.of(tester.element(find.byType(Navigator).first)).go('/profile/settings/devices');
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.recoveryAction);
+        await tester.pumpTimes();
+        expect(find.byKey(AppKeys.recoveryKeyField), findsOneWidget);
+        expect(find.byKey(AppKeys.recoveryKeyRestore), findsOneWidget);
+      case _Screen.recoveryKeyOffer:
+        unawaited(offerRecoveryKey(tester.element(find.byType(Navigator).first)));
+        await tester.pumpTimes();
+        expect(find.byKey(AppKeys.recoveryOffer), findsOneWidget);
       case _Screen.features:
         await tester.tap(find.byIcon(Icons.settings_rounded));
         await tester.pumpTimes();
