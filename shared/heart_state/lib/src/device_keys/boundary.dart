@@ -51,6 +51,19 @@ abstract interface class RemoteKeyService {
   Future<List<QueuedItem>> getKeyQueue(String deviceId);
 
   Future<void> confirmKeyItems(String deviceId, List<String> ids);
+
+  /// The account's key backup (#764), or null when it keeps none. What the
+  /// server holds is text it can't open.
+  Future<KeyBackup?> getKeyBackup();
+
+  /// Stores [content] as [revision] in the place of [replaces], or as the
+  /// first. Refused (`backup_changed`, with the `revision` that stands;
+  /// `no_backup`; `backup_too_large`) as a [ServerRefusal].
+  Future<KeyBackup> saveKeyBackup({required String content, required String revision, String? replaces});
+
+  /// Turns the backup off. `backup_changed` when [revision] isn't the one
+  /// that stands.
+  Future<void> deleteKeyBackup(String revision);
 }
 
 /// Where a device keeps its keys: on this device only, out of every backup

@@ -22,6 +22,7 @@ void main() {
     DateTime Function()? now,
     bool Function()? sharesNoteKeys,
     DeviceKind? Function()? kind,
+    int? mostBackup,
   }) {
     final keys = DeviceKeys(
       service: server.as(userId),
@@ -31,6 +32,7 @@ void main() {
       now: now,
       sharesNoteKeys: sharesNoteKeys,
       kind: kind,
+      mostBackup: mostBackup ?? KeyBackup.maxLength,
     );
     // what it left running reads no more
     addTearDown(keys.dispose);
@@ -4378,6 +4380,607 @@ void main() {
       expect(errors, isEmpty);
     });
   });
+
+  group('a recovery key (#764)', () {
+    const thread = 'thread-1';
+    const client = 'connection-sam';
+
+    ThreadCiphertext item(String id, SealedMessage sealed, String senderId) {
+      return (id: id, senderId: senderId, content: sealed.content, commitment: sealed.commitment);
+    }
+
+    CoachNote stored(String id, String content) {
+      return CoachNote(id: id, connectionId: client, content: content, updatedAt: DateTime.utc(2026, 12, 5));
+    }
+
+    Matcher refuses(RecoveryFailure reason) {
+      return throwsA(isA<RecoveryRefused>().having((refused) => refused.reason, 'reason', reason));
+    }
+
+    /// Until nothing more is written to the backup.
+    Future<void> settled() async {
+      var seen = -1;
+      while (seen != server.calls.length) {
+        seen = server.calls.length;
+        for (final _ in Iterable<int>.generate(20)) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+    }
+
+    Iterable<String> failures() => errors.whereType<KeyFailure>().map((each) => each.code);
+
+    String contextOf(String userId, String revision) => ['heart-of.me/key-backup/v1', userId, revision].join('\n');
+
+    /// The coach and one device of the client's, a message each way.
+    Future<({DeviceKeys coach, DeviceKeys phone, SealedMessage fromSam, SealedMessage fromDana})> talked() async {
+      final coach = device('dana');
+      final phone = device('sam');
+      await coach.start('dana');
+      await phone.start('sam');
+      final fromSam = await phone.seal(thread, 'my knee hurts');
+      await phone.share(thread, userId: 'dana');
+      final fromDana = await coach.seal(thread, 'rest it this week');
+      await coach.share(thread, userId: 'sam');
+      await coach.receive();
+      await phone.receive();
+      return (coach: coach, phone: phone, fromSam: fromSam, fromDana: fromDana);
+    }
+
+    /// A device of [userId]'s that never met another, as after every phone
+    /// was lost: it has looked at the other person's devices, as opening the
+    /// conversation does.
+    Future<DeviceKeys> fresh(String userId, {String other = 'dana'}) async {
+      final keys = device(userId);
+      await keys.start(userId);
+      await keys.devicesOf(other);
+      return keys;
+    }
+
+    test('a new device with the key reads what was said, both ways, with no other device present', () async {
+      final (:coach, :phone, :fromSam, :fromDana) = await talked();
+      final items = [item('m1', fromSam, 'sam'), item('m2', fromDana, 'dana')];
+
+      final key = await phone.setUpRecovery();
+      await settled();
+
+      expect(key, matches(RegExp(r'^([0-9A-HJKMNP-TV-Z]{5}-){10}[0-9A-HJKMNP-TV-Z]{5}$')));
+      expect(phone.recovery, RecoveryStatus.on);
+      // the server holds text it can't read, and was never sent the key
+      final backup = server.backups['sam']!;
+      expect(backup.content, isNot(contains('knee')));
+      expect(backup.content, isNot(contains(thread)));
+      expect(server.queue.map((each) => each.content), everyElement(isNot(contains(key))));
+
+      // the only device is lost, and removed from nowhere: its phone is new
+      phone.stop();
+      final replacement = await fresh('sam');
+      expect(await replacement.open(thread, items), everyElement(isA<Locked>()));
+      expect(replacement.recovery, RecoveryStatus.unknown);
+      expect(await replacement.readRecovery(), RecoveryStatus.elsewhere);
+
+      await replacement.restoreFromRecovery(key.toLowerCase().replaceAll('-', ' '));
+
+      final opened = await replacement.open(thread, items);
+      expect(opened.map((each) => (each as Opened).text), ['my knee hurts', 'rest it this week']);
+      expect(replacement.recovery, RecoveryStatus.on);
+      expect(errors, isEmpty);
+      // nothing in a failure, or anywhere it is reported, names the key
+      expect(errors.map((each) => '$each'), everyElement(isNot(contains(key))));
+      coach.stop();
+    });
+
+    test("a coach's notes come back with the key too, and the next one is sealed under a new key", () async {
+      final phone = device('dana');
+      await phone.start('dana');
+      final content = await phone.sealNote('n1', connectionId: client, text: 'left knee, no deep squats');
+      final key = await phone.setUpRecovery();
+      await settled();
+      phone.stop();
+
+      final replacement = device('dana');
+      await replacement.start('dana');
+      expect((await replacement.openNotes([stored('n1', content)])).single, isA<LockedNote>());
+      await replacement.restoreFromRecovery(key);
+
+      expect(((await replacement.openNotes([stored('n1', content)])).single as ReadNote).text, contains('knee'));
+      // the lost phone held the old key
+      final next = await replacement.sealNote('n2', connectionId: client, text: 'better');
+      expect(next.split('.')[1], isNot(content.split('.')[1]));
+      expect(errors, isEmpty);
+    });
+
+    test('a mistyped key is said before the server is asked anything', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      final key = await phone.setUpRecovery();
+      final replacement = await fresh('sam');
+      server.calls.clear();
+      final typo = key.replaceRange(0, 1, key.startsWith('7') ? '8' : '7');
+
+      expect(DeviceKeys.isRecoveryKey(key), isTrue);
+      expect(DeviceKeys.isRecoveryKey(typo), isFalse);
+      await expectLater(replacement.restoreFromRecovery(typo), refuses(.mistyped));
+      await expectLater(replacement.restoreFromRecovery(key.substring(0, 40)), refuses(.mistyped));
+
+      expect(server.calls.where((each) => each.startsWith('backup')), isEmpty);
+    });
+
+    group('against a server that lies', () {
+      late DeviceKeys phone;
+      late DeviceKeys replacement;
+      late String key;
+      late List<ThreadCiphertext> items;
+
+      setUp(() async {
+        final talk = await talked();
+        phone = talk.phone;
+        items = [item('m1', talk.fromSam, 'sam'), item('m2', talk.fromDana, 'dana')];
+        key = await phone.setUpRecovery();
+        await settled();
+        replacement = await fresh('sam');
+      });
+
+      void swap(String content, {String? revision}) {
+        final standing = server.backups['sam']!;
+        server.backups['sam'] = KeyBackup(
+          content: content,
+          revision: revision ?? standing.revision,
+          updatedAt: standing.updatedAt,
+        );
+      }
+
+      Future<void> nothingOpens() async {
+        expect(await replacement.open(thread, items), everyElement(isA<Locked>()));
+        expect(replacement.recovery, isNot(RecoveryStatus.on));
+      }
+
+      test('another key, a real one, opens nothing', () async {
+        await expectLater(replacement.restoreFromRecovery(Sealbox.newRecoveryKey()), refuses(.wrongKey));
+        await nothingOpens();
+      });
+
+      test('a backup altered anywhere opens nothing', () async {
+        final content = server.backups['sam']!.content!;
+        final bytes = base64.decode(content);
+        for (final index in [1, 30, bytes.length - 1]) {
+          swap(base64.encode([...bytes]..[index] ^= 1));
+          await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        }
+        await nothingOpens();
+      });
+
+      test('a backup cut short opens nothing', () async {
+        final bytes = base64.decode(server.backups['sam']!.content!);
+        for (final length in [0, 1, 20, bytes.length - 1]) {
+          swap(base64.encode(bytes.sublist(0, length)));
+          await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        }
+        swap('not base64 at all');
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        await nothingOpens();
+      });
+
+      test("another account's backup in its place opens nothing, even sealed under the same key", () async {
+        final standing = server.backups['sam']!;
+        final plain = Sealbox.openBackup(
+          recoveryKey: key,
+          context: contextOf('sam', standing.revision),
+          sealed: standing.content!,
+        );
+        // as though dana kept the same keys under the same recovery key
+        swap(Sealbox.sealBackup(recoveryKey: key, context: contextOf('dana', standing.revision), plaintext: plain));
+
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        await nothingOpens();
+      });
+
+      test('an older backup under the name of the one that stands opens nothing', () async {
+        final first = server.backups['sam']!;
+        // a later one, with a key the first lacks
+        final later = await phone.seal('thread-2', 'two');
+        await settled();
+        expect(server.backups['sam']!.revision, isNot(first.revision));
+
+        swap(first.content!);
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        await nothingOpens();
+        expect(await replacement.open('thread-2', [item('m3', later, 'sam')]), everyElement(isA<Locked>()));
+      });
+
+      test('an older backup handed back whole is seen for one by a device that wrote a later, and put right', () async {
+        final first = server.backups['sam']!;
+        final later = await phone.seal('thread-2', 'two');
+        await settled();
+        final standing = server.backups['sam']!;
+
+        // the server goes back to the first, name and all
+        server.backups['sam'] = first;
+        await phone.seal('thread-3', 'three');
+        await settled();
+
+        expect(failures(), ['backup_rolled_back']);
+        final repaired = server.backups['sam']!;
+        expect(repaired.revision, isNot(anyOf(first.revision, standing.revision)));
+        // nothing was lost to it: what the later one held is back
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open('thread-2', [item('m3', later, 'sam')])).single, isA<Opened>());
+      });
+
+      test('a backup from a later version is said to be one, and left as it is', () async {
+        final standing = server.backups['sam']!;
+        final bytes = base64.decode(standing.content!);
+        swap(base64.encode([9, ...bytes.skip(1)]));
+        final future = server.backups['sam']!;
+
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.newer));
+        await nothingOpens();
+
+        // the device that holds the key doesn't write over what it can't read
+        await phone.seal('thread-2', 'two');
+        await settled();
+        expect(server.backups['sam'], same(future));
+        expect(failures(), ['backup_version']);
+      });
+
+      test("a key the backup says the other person made, without their device's proof, is not taken", () async {
+        final standing = server.backups['sam']!;
+        final plain = jsonDecode(
+          Sealbox.openBackup(
+            recoveryKey: key,
+            context: contextOf('sam', standing.revision),
+            sealed: standing.content!,
+          ),
+        ) as Map<String, dynamic>;
+        // whoever holds the recovery key says sam's key was dana's
+        final dana = server.devices.values.firstWhere((each) => each.userId == 'dana');
+        final makers = plain['m'] as List;
+        final mine = makers.indexWhere((each) => (each as List).first == 'sam');
+        makers[mine] = ['dana', dana.id, dana.signingKey];
+        final revision = '01a22500-b599-7f3b-a72b-3ccb1f8dd298';
+        swap(
+          Sealbox.sealBackup(recoveryKey: key, context: contextOf('sam', revision), plaintext: jsonEncode(plain)),
+          revision: revision,
+        );
+
+        await replacement.restoreFromRecovery(key);
+
+        expect(failures(), contains('forwarded_key_unproved'));
+        final opened = await replacement.open(thread, [
+          // sam's own words, passed off as dana's
+          (id: 'm1', senderId: 'dana', content: items.first.content, commitment: items.first.commitment),
+          items.last,
+        ]);
+        expect(opened.first, isNot(isA<Opened>()));
+        expect((opened.last as Opened).text, 'rest it this week');
+      });
+    });
+
+    test("a key of the other person's whose device no list holds any more is not believed", () async {
+      final (:coach, :phone, fromSam: _, :fromDana) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      // the coach replaced their phone since
+      server.remove(coach.deviceId!);
+      final coachNow = device('dana');
+      await coachNow.start('dana');
+
+      final replacement = await fresh('sam');
+      await replacement.restoreFromRecovery(key);
+
+      expect((await replacement.open(thread, [item('m2', fromDana, 'dana')])).single, isNot(isA<Opened>()));
+      expect(errors, isEmpty);
+    });
+
+    test('what a backup holds waits for the other person to be looked at, and is taken then', () async {
+      final (coach: _, :phone, fromSam: _, :fromDana) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      final replacement = device('sam');
+      await replacement.start('sam');
+
+      await replacement.restoreFromRecovery(key);
+      expect((await replacement.open(thread, [item('m2', fromDana, 'dana')])).single, isA<Locked>());
+
+      // the conversation opens: their devices are read and checked
+      await replacement.devicesOf('dana');
+      await settled();
+
+      expect(
+        ((await replacement.open(thread, [item('m2', fromDana, 'dana')])).single as Opened).text,
+        contains('rest'),
+      );
+      expect(errors, isEmpty);
+    });
+
+    test('the backup takes each new key, and sending never waits for it', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      final first = server.backups['sam']!.revision;
+
+      // the server takes its time over the backup
+      final hold = server.holds['backup get'] = Completer<void>();
+      final later = await phone.seal('thread-2', 'sent at once');
+      expect(server.backups['sam']!.revision, first);
+      server.holds.remove('backup get');
+      hold.complete();
+      await settled();
+
+      expect(server.backups['sam']!.revision, isNot(first));
+      final replacement = await fresh('sam');
+      await replacement.restoreFromRecovery(key);
+      expect((await replacement.open('thread-2', [item('m3', later, 'sam')])).single, isA<Opened>());
+      expect(errors, isEmpty);
+    });
+
+    test('a write that fails is tried again with the next key, and costs sending nothing', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      server.refuseNext['backup put'] = TimeoutException('no network');
+
+      final second = await phone.seal('thread-2', 'two');
+      await settled();
+      expect(errors.whereType<TimeoutException>(), hasLength(1));
+      final third = await phone.seal('thread-3', 'three');
+      await settled();
+
+      final replacement = await fresh('sam');
+      await replacement.restoreFromRecovery(key);
+      for (final (id, sealed) in [('thread-2', second), ('thread-3', third)]) {
+        expect((await replacement.open(id, [item('m', sealed, 'sam')])).single, isA<Opened>());
+      }
+    });
+
+    test('nothing is written while the keys are the ones already backed up', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      await phone.setUpRecovery();
+      await settled();
+      server.calls.clear();
+
+      await phone.refresh();
+      await phone.seal(thread, 'under the same key');
+      await settled();
+
+      expect(server.calls.where((each) => each.startsWith('backup')), isEmpty);
+    });
+
+    group('with a second device', () {
+      late DeviceKeys phone;
+      late DeviceKeys tablet;
+
+      setUp(() async {
+        phone = device('sam');
+        tablet = device('sam');
+        await phone.start('sam');
+        await tablet.start('sam');
+      });
+
+      /// Every queue read, and what each read sets off.
+      Future<void> exchange() async {
+        for (final _ in Iterable<int>.generate(3)) {
+          await phone.receive();
+          await tablet.receive();
+          await settled();
+        }
+      }
+
+      test('the key reaches only a device this one trusts, in its pairwise session', () async {
+        final key = await phone.setUpRecovery();
+        await phone.devicesOf('sam');
+        await phone.refresh();
+        await settled();
+        // listed, and approved by nobody
+        expect(server.queue.where((each) => each.kind == DeviceKeys.backupKeyKind), isEmpty);
+
+        await approve(phone, tablet);
+        await phone.devicesChanged('sam');
+        await settled();
+
+        final sent = server.queue.where((each) => each.kind == DeviceKeys.backupKeyKind);
+        expect(sent.map((each) => each.recipientDeviceId), [tablet.deviceId]);
+        expect(sent.single.content, isNot(contains(key)));
+        await exchange();
+        expect(tablet.recovery, RecoveryStatus.on);
+        expect(errors, isEmpty);
+      });
+
+      test('a key from a device this one does not trust waits, and is taken once it does', () async {
+        // the phone let the tablet in; the tablet has only the server's word for the phone
+        await phone.vouchFor(server.devices[tablet.deviceId]!);
+        await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await settled();
+        expect(server.queue.where((each) => each.kind == DeviceKeys.backupKeyKind), hasLength(1));
+
+        await tablet.receive();
+        await settled();
+        expect(tablet.recovery, isNot(RecoveryStatus.on));
+        expect(await tablet.readRecovery(), RecoveryStatus.elsewhere);
+
+        await tablet.vouchFor(server.devices[phone.deviceId]!);
+        await tablet.devicesChanged('sam');
+        await settled();
+        expect(tablet.recovery, RecoveryStatus.on);
+      });
+
+      test('both devices keep one backup: what either adds is there, whoever writes last', () async {
+        await approve(phone, tablet);
+        final key = await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await tablet.devicesChanged('sam');
+        await exchange();
+
+        final one = await phone.seal('thread-2', 'from the phone');
+        // the tablet writes between the phone's read and its write
+        server.refuseNext['backup put'] = refusedAs({'error': 'conflict', 'code': 'backup_changed'}, status: 409);
+        final two = await tablet.seal('thread-3', 'from the tablet');
+        await exchange();
+
+        phone.stop();
+        tablet.stop();
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open('thread-2', [item('m', one, 'sam')])).single, isA<Opened>());
+        expect((await replacement.open('thread-3', [item('m', two, 'sam')])).single, isA<Opened>());
+        expect(errors, isEmpty);
+      });
+
+      test('replaced: the old key opens nothing, the new one does, and the other device has it', () async {
+        await approve(phone, tablet);
+        final old = await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+        final sealed = await phone.seal(thread, 'one');
+        await exchange();
+
+        final key = await phone.replaceRecoveryKey();
+        await exchange();
+
+        expect(key, isNot(old));
+        // the tablet writes under the new one
+        final later = await tablet.seal('thread-2', 'two');
+        await exchange();
+        final replacement = await fresh('sam');
+        await expectLater(replacement.restoreFromRecovery(old), refuses(.wrongKey));
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open(thread, [item('m', sealed, 'sam')])).single, isA<Opened>());
+        expect((await replacement.open('thread-2', [item('m', later, 'sam')])).single, isA<Opened>());
+        expect(errors, isEmpty);
+      });
+
+      test('turned off: the server keeps nothing, and the other device forgets the key', () async {
+        await approve(phone, tablet);
+        await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+        expect(tablet.recovery, RecoveryStatus.on);
+
+        await phone.turnOffRecovery();
+        await exchange();
+
+        expect(server.backups, isEmpty);
+        expect(phone.recovery, RecoveryStatus.off);
+        expect(tablet.recovery, RecoveryStatus.off);
+        // nothing brings it back
+        await tablet.seal('thread-2', 'two');
+        await phone.seal('thread-3', 'three');
+        await exchange();
+        expect(server.backups, isEmpty);
+        expect(await tablet.readRecovery(), RecoveryStatus.off);
+        expect(errors, isEmpty);
+      });
+
+      test('a backup that vanished without a device saying so is written again', () async {
+        final key = await phone.setUpRecovery();
+        await settled();
+        server.backups.clear();
+
+        final sealed = await phone.seal('thread-2', 'two');
+        await settled();
+
+        expect(failures(), ['backup_missing']);
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open('thread-2', [item('m', sealed, 'sam')])).single, isA<Opened>());
+      });
+
+      test('a device that goes took the key with it: nothing more goes in until the key is replaced', () async {
+        await approve(phone, tablet);
+        final old = await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+        server.age(phone.deviceId!, const Duration(days: 2));
+
+        await phone.remove(tablet.deviceId!);
+        final sealed = await phone.seal('thread-2', 'after it went');
+        await settled();
+        final standing = server.backups['sam']!.revision;
+
+        expect(phone.recovery, RecoveryStatus.exposed);
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(old);
+        expect((await replacement.open('thread-2', [item('m', sealed, 'sam')])).single, isA<Locked>());
+
+        final key = await phone.replaceRecoveryKey();
+        await settled();
+        expect(phone.recovery, RecoveryStatus.on);
+        expect(server.backups['sam']!.revision, isNot(standing));
+        final again = await fresh('sam');
+        await again.restoreFromRecovery(key);
+        expect((await again.open('thread-2', [item('m', sealed, 'sam')])).single, isA<Opened>());
+      });
+
+      test('a removed device forgets the key with everything else', () async {
+        final vault = _Vault();
+        final lost = device('sam', vault: vault);
+        await lost.start('sam');
+        await lost.setUpRecovery();
+        expect(vault.entries.keys, contains('keys.sam.backup'));
+
+        server.remove(lost.deviceId!);
+        await lost.devicesOf('sam').catchError((Object _) => const Peer(userId: 'sam', devices: [], check: .noDevices));
+        await lost.refresh();
+
+        expect(lost.status, DeviceKeysStatus.removed);
+        expect(vault.entries.keys.where((each) => each.contains('backup')), isEmpty);
+        expect(lost.recovery, RecoveryStatus.unknown);
+      });
+    });
+
+    test('a second set-up is refused while a backup stands under a key this device lacks', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      await phone.setUpRecovery();
+      final replacement = await fresh('sam');
+      final standing = server.backups['sam'];
+
+      await expectLater(replacement.setUpRecovery(), refuses(.exists));
+      expect(server.backups['sam'], same(standing));
+
+      // on purpose, it is replaced with what this device holds
+      await replacement.replaceRecoveryKey();
+      expect(server.backups['sam'], isNot(same(standing)));
+      expect(replacement.recovery, RecoveryStatus.on);
+    });
+
+    test('past what the server stores, the keys backed up longest ago are left out, and it is said', () async {
+      var day = DateTime.utc(2026, 12, 1);
+      final phone = device('sam', now: () => day, mostBackup: 4000);
+      await phone.start('sam');
+      final key = await phone.setUpRecovery();
+      final sealed = <String, SealedMessage>{};
+      for (final index in Iterable<int>.generate(12)) {
+        day = day.add(const Duration(days: 1));
+        sealed['thread-$index'] = await phone.seal('thread-$index', 'message $index');
+        await settled();
+      }
+
+      expect(failures(), contains('backup_full'));
+      expect(server.backupHistory.map((each) => each.content!.length), everyElement(lessThanOrEqualTo(4000)));
+      final replacement = await fresh('sam');
+      await replacement.restoreFromRecovery(key);
+      final opened = [
+        for (final MapEntry(key: id, value: message) in sealed.entries)
+          (await replacement.open(id, [item('m', message, 'sam')])).single,
+      ];
+      // the newest are there, the oldest are not
+      expect(opened.last, isA<Opened>());
+      expect(opened.first, isA<Locked>());
+    });
+
+    test('without a recovery key nothing is asked of the server, and a new device starts empty as before', () async {
+      final (coach: _, :phone, :fromSam, fromDana: _) = await talked();
+      await phone.refresh();
+      await settled();
+
+      expect(server.calls.where((each) => each.startsWith('backup')), isEmpty);
+      expect(phone.recovery, RecoveryStatus.unknown);
+      expect(await phone.readRecovery(), RecoveryStatus.off);
+      final replacement = await fresh('sam');
+      await expectLater(replacement.restoreFromRecovery(Sealbox.newRecoveryKey()), refuses(.noBackup));
+      expect((await replacement.open(thread, [item('m1', fromSam, 'sam')])).single, isA<Locked>());
+    });
+  });
 }
 
 /// [item], as the server would read it with [senderUserId] for the sending
@@ -4440,6 +5043,13 @@ class _Server {
 
   /// Every removal asked for, as signed.
   final signedRemovals = <({String deviceId, String removedBy, int signedAt, String signature})>[];
+
+  /// Each account's key backup, as heart-api#485 keeps it.
+  final backups = <String, KeyBackup>{};
+
+  /// Every backup ever stored, oldest first: what a server that kept them
+  /// could hand back.
+  final backupHistory = <KeyBackup>[];
 
   /// What the next call of a name throws, once: a refusal, or no network.
   final refuseNext = <String, Object>{};
@@ -4809,5 +5419,51 @@ class _As implements RemoteKeyService {
     _mine(deviceId);
     server.queue.removeWhere((each) => each.recipientDeviceId == deviceId && ids.contains(each.id));
     await _answer('confirmed');
+  }
+
+  @override
+  Future<KeyBackup?> getKeyBackup() async {
+    server.calls.add('backup get $me');
+    await _answer('backup get');
+    return server.backups[me];
+  }
+
+  /// As heart-api#485: the write lands only if things stand as it says.
+  @override
+  Future<KeyBackup> saveKeyBackup({required String content, required String revision, String? replaces}) async {
+    server.calls.add('backup put $me');
+    await _answer('backup put');
+    if (content.runes.length > KeyBackup.maxLength) {
+      throw refusedAs({'error': 'bad request', 'code': 'backup_too_large'});
+    }
+    final standing = server.backups[me];
+    final stored = switch ((replaces, standing)) {
+      (_, final KeyBackup same) when same.revision == revision && same.content == content => same,
+      (null, null) => null,
+      (final String replaced, final KeyBackup held) when held.revision == replaced => null,
+      (_, final KeyBackup held) => throw refusedAs({
+        'error': 'conflict',
+        'code': 'backup_changed',
+        'revision': held.revision,
+      }, status: 409),
+      (_, null) => throw refusedAs({'error': 'conflict', 'code': 'no_backup'}, status: 409),
+    };
+    if (stored != null) return KeyBackup(revision: stored.revision, updatedAt: stored.updatedAt);
+    final written = KeyBackup(content: content, revision: revision, updatedAt: DateTime.now());
+    server.backups[me] = written;
+    server.backupHistory.add(written);
+    return KeyBackup(revision: revision, updatedAt: written.updatedAt);
+  }
+
+  @override
+  Future<void> deleteKeyBackup(String revision) async {
+    server.calls.add('backup delete $me');
+    await _answer('backup delete');
+    final standing = server.backups[me];
+    if (standing == null) return;
+    if (standing.revision != revision) {
+      throw refusedAs({'error': 'conflict', 'code': 'backup_changed', 'revision': standing.revision}, status: 409);
+    }
+    server.backups.remove(me);
   }
 }

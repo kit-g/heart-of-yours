@@ -55,6 +55,10 @@ class _Run {
   /// where it would otherwise take every device listed for theirs.
   final fingerprints = <String, String>{};
 
+  /// When a list last read named no such device, by whose it would be and
+  /// its id: a maker of thread keys that is gone.
+  final makerless = <(String, String), DateTime>{};
+
   /// When someone's list last couldn't be read for a proof, by whose it is.
   final unlistedAt = <String, DateTime>{};
 
@@ -72,6 +76,15 @@ class _Run {
   /// The note keys' turn: their record is read and written one step at a
   /// time, apart from the steps that wait on the network.
   Future<void> notesTail = Future.value();
+
+  /// Where the recovery key stands, once read (#764).
+  RecoveryStatus? recovery;
+
+  /// The backup's turn, apart from every other step.
+  Future<void> backupTail = Future.value();
+
+  /// A sync of the backup waits its turn.
+  bool backupQueued = false;
 
   /// The server no longer has this device (#750): what it held is forgotten,
   /// and nothing more is read, written or sent until it starts over as a new
@@ -120,12 +133,15 @@ class _Run {
     unreachedAt.clear();
     listed.clear();
     unlistedAt.clear();
+    makerless.clear();
     fingerprints.clear();
     ownTrustedAt = null;
     refusedAt.clear();
     owing.clear();
     arrived = false;
     received = false;
+    recovery = null;
+    _readers = null;
     status = .removed;
   }
 
@@ -145,7 +161,65 @@ class _Run {
   /// One of the account's own devices went: a note key that came from
   /// another device may be held by more than this one knows of, so the next
   /// note seals under one made here.
-  Future<void> ownDeviceWent() => write('notes.rekey', '1');
+  ///
+  /// It took the recovery key with it too, if this device holds one: nothing
+  /// more goes into the backup until that key is replaced (#764).
+  Future<void> ownDeviceWent() async {
+    await write('notes.rekey', '1');
+    await write('backup.exposed', '1');
+  }
+
+  /// The next note seals under a key made here, whoever went or didn't.
+  Future<void> notesRekeyNext() => write('notes.rekey', '1');
+
+  /// Whether a device of the account's went since the recovery key was made.
+  Future<bool> backupExposed() async => await read('backup.exposed') != null;
+
+  /// The recovery key is a new one, or gone: no device that went held it.
+  Future<void> backupReplaced() => forget('backup.exposed');
+
+  /// The devices still to hear that the backup was turned off.
+  Future<Set<String>> backupOffFor() async {
+    return switch (_decode(await read('backup.off'))) {
+      {'ids': final List ids} => {for (final each in ids) '$each'},
+      _ => {},
+    };
+  }
+
+  Future<void> saveBackupOffFor(Set<String> ids) async {
+    if (ids.isEmpty) return forget('backup.off');
+    await write('backup.off', jsonEncode({'ids': ids.toList()}));
+  }
+
+  Set<String>? _readers;
+
+  /// The threads this device holds a key to read: what a backup goes
+  /// through. Kept as a list of its own, since asking the vault for every
+  /// name reads everything in it; an install from before the list was kept
+  /// does that once.
+  Future<Set<String>> readers() async {
+    if (_readers case final Set<String> known) return known;
+    final kept = switch (_decode(await read('readers'))) {
+      {'ids': final List ids} => {for (final each in ids) '$each'},
+      _ => null,
+    };
+    if (kept != null) return _readers = kept;
+    final prefix = _key('thread.');
+    const suffix = '.in';
+    final found = {
+      for (final name in await vault.names())
+        if (name.startsWith(prefix) && name.endsWith(suffix))
+          name.substring(prefix.length, name.length - suffix.length),
+    };
+    await write('readers', jsonEncode({'ids': found.toList()}));
+    return _readers = found;
+  }
+
+  Future<void> addReader(String threadId) async {
+    final known = await readers();
+    if (!known.add(threadId)) return;
+    await write('readers', jsonEncode({'ids': known.toList()}));
+  }
 
   Future<bool> notesRekey() async => await read('notes.rekey') != null;
 
