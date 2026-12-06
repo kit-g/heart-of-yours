@@ -580,7 +580,8 @@ class _AssistantMark extends StatelessWidget {
     return Tooltip(
       message: L.of(context).coachingClientSharesAssistant,
       child: Icon(
-        Icons.smart_toy_outlined,
+        // the app's one glyph for an AI assistant, as on Copy for AI
+        Icons.auto_awesome_outlined,
         key: AppKeys.coachingClientAssistant(client.connectionId),
         size: 16,
         color: colorScheme.onSurfaceVariant,

@@ -11,15 +11,32 @@ class _YourCoaches extends StatefulWidget {
   State<_YourCoaches> createState() => _YourCoachesState();
 }
 
-class _YourCoachesState extends State<_YourCoaches> {
+class _YourCoachesState extends State<_YourCoaches> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     // read here too: with the switch off nothing else reads them, and leaving
     // a coach mustn't need coaching turned back on
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && Coaching.of(context).status == .idle) Coaching.of(context).load();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back in the app with this page up: what each coach is shown may have
+  /// been changed on another device meanwhile, and a switch drawn from the
+  /// old list would send the old list back with its next change (#583).
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != .resumed) return;
+    final coaching = Coaching.of(context);
+    if (coaching.status != .loading) coaching.load();
   }
 
   @override
@@ -52,7 +69,15 @@ class _CoachCard extends StatelessWidget {
           known,
     };
 
-    Widget share(ConnectionShare which, String title, {String? hint}) => SwitchListTile(
+    // one change at a time: each switch is drawn from the server's answer,
+    // so while one is on its way the card's switches wait for it
+    final sending = switch (coach.connectionId) {
+      final String id => Coaching.watch(context).sharing(id),
+      null => false,
+    };
+
+    // the feature switches' own look, a few rows up the same page
+    Widget share(ConnectionShare which, String title, {String? hint}) => SwitchListTile.adaptive(
       key: AppKeys.yourCoachShare(coach.connectionId ?? coach.targetId, which.name),
       contentPadding: .zero,
       title: Text(title),
@@ -61,13 +86,16 @@ class _CoachCard extends StatelessWidget {
         null => null,
       },
       value: shares.contains(which),
-      onChanged: (on) => _try(
-        context,
-        () => Coaching.of(context).setShares(coach, switch (on) {
-          true => {...shares, which},
-          false => {...shares}..remove(which),
-        }),
-      ),
+      activeTrackColor: colorScheme.tertiaryContainer,
+      activeThumbColor: colorScheme.onTertiaryContainer,
+      inactiveTrackColor: colorScheme.outlineVariant,
+      onChanged: switch (sending) {
+        true => null,
+        false => (on) {
+          HapticFeedback.selectionClick();
+          _try(context, () => Coaching.of(context).setShare(coach, which, on: on));
+        },
+      },
     );
 
     return Padding(
