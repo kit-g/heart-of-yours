@@ -220,6 +220,10 @@ class HeartApp extends StatelessWidget {
             // the workout is on the server (#566)
             localPlans: LocalWorkoutPlans(db),
             remotePlans: RemoteWorkoutPlans(api),
+            // edits and deletes the server has not heard of (#801)
+            owed: LocalOwedWorkouts(db),
+            // an unsent edit is told from an unsent finish by the server's word
+            replay: api.replayWorkout,
             remoteService: api,
             remote: RemoteAccess.of(context),
             analytics: analytics,
@@ -812,10 +816,19 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     // a coach's edits to their copies, whose push may never have come (#558);
     // a coach's programs run under Your coach alone (#593)
     final preferences = Preferences.of(context);
+    // workouts logged elsewhere meanwhile: by a coach (#560), another device,
+    // or an assistant they connected (#801). Throttled where it is read
+    final workouts = Workouts.of(context);
+    final refreshed = workouts.refreshHistory();
+    _catchUp(
+      PreviousExercises.of(context),
+      Stats.of(context),
+      after: refreshed,
+      onError: reportToSentry,
+    );
     if (_growsLogged(preferences)) {
       final templates = Templates.of(context);
       final programs = Programs.of(context);
-      final workouts = Workouts.of(context);
       final coached = programs.pullCoached().then(templates.pull);
       // a session the coach logged for them while they were away (#560): once
       // the copies and the sessions it names are read, over moves read afresh
@@ -824,7 +837,7 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
         templates,
         programs,
         shown: preferences.programShown,
-        read: (coached, workouts.refreshHistory()).wait,
+        read: (coached, refreshed).wait,
         reread: true,
       );
     }
@@ -1512,6 +1525,25 @@ Future<void> _growLogged(
     // each reports its own failure; what was read still counts
   }
   await programs.growLogged(workouts.history, sessionOf: templates.lookup, shown: shown, reread: reread);
+}
+
+/// Back in the app, once the newest page is read again: what reads the mirror
+/// is read again when the page changed anything (#801). Previous, the weekly
+/// numbers, and through them the goals that count workouts.
+Future<void> _catchUp(
+  PreviousExercises previous,
+  Stats stats, {
+  required Future<bool> after,
+  void Function(dynamic error, {dynamic stacktrace})? onError,
+}) async {
+  try {
+    // a page that only confirmed what is held moves nothing they read
+    if (!await after) return;
+    previous.init();
+    stats.init();
+  } catch (error, stacktrace) {
+    onError?.call(error, stacktrace: stacktrace);
+  }
 }
 
 /// The replay is done and the remote leg is open: pull what the account holds
