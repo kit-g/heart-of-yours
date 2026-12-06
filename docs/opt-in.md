@@ -85,6 +85,22 @@ asks, and no new side can be set; what is already stored is counted and said.
 This is the only feature whose data core reads. A new one needs the same kind
 of reason, written here.
 
+### The stated exception: what a live credential may read (#654, #448)
+
+Settings › Developer API names everything a personal token or a connected app
+may do, whatever the coaching switches say. A token made while Coach people
+was on keeps "Reads your clients" on its row once it is off, and a connected
+app keeps "Read your clients' training" the same way.
+
+The reason is objective: the credential outlives the switch. Turning Coach
+people off revokes nothing on the server, so the token still reads the
+clients who share. Hiding the words would leave a working key on the page
+with less said about it than it can do, and the row is the only place its
+reach is shown and the only place it is revoked. Everything that *offers*
+the reach stays behind the switch: the form's "Also read my clients" is there
+only while the Coaching space runs (Coach people on, for an account that may
+coach).
+
 ## Core vs opt-in
 
 Core is the app as of **1.9.0**, the baseline: everything that version

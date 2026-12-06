@@ -368,6 +368,7 @@ const _setType = 'set_type';
 const _feature = 'feature';
 const _purpose = 'purpose';
 const _expiry = 'expiry';
+const _readsClients = 'reads_clients';
 const _fromCustom = 'from_custom';
 const _toCustom = 'to_custom';
 const _workoutExercises = 'workout_exercises';
@@ -763,10 +764,12 @@ class Analytics {
   void apiTokenCreated({
     required ApiTokenPurpose? purpose,
     required ApiTokenExpiry expiry,
+    bool readsClients = false,
   }) {
     _log(_apiTokenCreated, {
       _purpose: purpose?.name ?? 'unset',
       _expiry: expiry.name,
+      _readsClients: _flag(readsClients),
     });
   }
 

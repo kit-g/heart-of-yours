@@ -56,10 +56,20 @@ void main() {
 
     test('a minted token reports its purpose and expiry, and a purpose left blank is named (#271)', () {
       sut.apiTokenCreated(purpose: .aiAssistant, expiry: .never);
-      expect(parametersOf('api_token_created'), {'purpose': 'aiAssistant', 'expiry': 'never'});
+      expect(parametersOf('api_token_created'), {
+        'purpose': 'aiAssistant',
+        'expiry': 'never',
+        'reads_clients': 'false',
+      });
 
       sut.apiTokenCreated(purpose: null, expiry: .year);
-      expect(parametersOf('api_token_created'), {'purpose': 'unset', 'expiry': 'year'});
+      expect(parametersOf('api_token_created'), {'purpose': 'unset', 'expiry': 'year', 'reads_clients': 'false'});
+    });
+
+    test('a minted token says whether a coach asked for it to read their clients (#654)', () {
+      sut.apiTokenCreated(purpose: .aiAssistant, expiry: .year, readsClients: true);
+
+      expect(parametersOf('api_token_created'), {'purpose': 'aiAssistant', 'expiry': 'year', 'reads_clients': 'true'});
     });
 
     test('a replaced exercise says how far it reaches and whether it was suggested, never which (#354)', () {
