@@ -165,7 +165,10 @@ class FixedHeightHeaderDelegate extends SliverPersistentHeaderDelegate {
 
   @override
   bool shouldRebuild(covariant FixedHeightHeaderDelegate oldDelegate) {
-    return height != oldDelegate.height || backgroundColor != oldDelegate.backgroundColor || child != oldDelegate.child;
+    return height != oldDelegate.height ||
+        backgroundColor != oldDelegate.backgroundColor ||
+        maxTextScale != oldDelegate.maxTextScale ||
+        child != oldDelegate.child;
   }
 }
 

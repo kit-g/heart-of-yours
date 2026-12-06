@@ -8,6 +8,10 @@ class _ThemeModePicker extends StatelessWidget with HasHaptic {
   static const _padding = 8.0;
   static const _radius = 4.0;
 
+  /// As small as a label is drawn in its third before the three stack:
+  /// four fifths of its size.
+  static const _givesWay = .8;
+
   @override
   Widget build(BuildContext context) {
     final L(:toDarkMode, :toLightMode, :toSystemMode) = L.of(context);
@@ -21,21 +25,23 @@ class _ThemeModePicker extends StatelessWidget with HasHaptic {
           width: double.infinity,
           child: LayoutBuilder(
             builder: (context, box) {
-              // Three across while each label reads whole in its third. At
-              // the largest text sizes none does, and an ellipsis left
-              // «Системная» as "С…" (#769): then one under another, each
-              // with the whole width, shrinking only for a word wider than
-              // that.
+              // Three across while each label fits its third, giving way
+              // a little before the row is given up: ru «Системная» is a
+              // few points wider than a third of a 360dp phone at the
+              // ordinary size, and three rows for that is too much. At the
+              // largest sizes none fits, and an ellipsis left it as "С…"
+              // (#769): then one under another, each with the whole width,
+              // shrinking only for a word wider than that.
               final third = (box.maxWidth - _radius) / 3;
               final whole = box.maxWidth - _radius;
               final room = third - _iconWidth - 2 * _padding;
-              final across = labels.every((label) => lineWidth(context, label, style: style) <= room);
+              final across = labels.every((label) => lineWidth(context, label, style: style) * _givesWay <= room);
               final wide = whole - _iconWidth - 2 * _padding;
               return ToggleButtons(
                 direction: across ? .horizontal : .vertical,
                 constraints: switch (across) {
                   true => .expand(width: third),
-                  false => BoxConstraints(minWidth: whole, maxWidth: whole, minHeight: 48),
+                  false => .new(minWidth: whole, maxWidth: whole, minHeight: 48),
                 },
                 isSelected: isSelected,
                 onPressed: (index) => _onPressed(context, index, appTheme),
@@ -48,11 +54,12 @@ class _ThemeModePicker extends StatelessWidget with HasHaptic {
                           Icon(segments[index]),
                           const SizedBox(width: 4),
                           Flexible(
+                            // no style of their own: the buttons set it,
+                            // and with it the tint of the one chosen
                             child: switch (across) {
-                              true => Text(label, style: style, maxLines: 1, overflow: .ellipsis),
+                              true => FittedBox(fit: .scaleDown, child: Text(label, maxLines: 1)),
                               false => Text(
                                 label,
-                                style: style,
                                 textScaler: WholeWords.scalerFor(context, label, style: style, width: wide),
                               ),
                             },

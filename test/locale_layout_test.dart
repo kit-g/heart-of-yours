@@ -18,6 +18,7 @@ import 'dart:math';
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:fl_chart/fl_chart.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -26,6 +27,8 @@ import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/widgets/heading_row.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/logo.dart';
+import 'package:heart/presentation/widgets/menu.dart' show MenuValue;
+import 'package:heart/presentation/widgets/setting_picker.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
@@ -577,11 +580,9 @@ void main() {
     }
   }
 
-  // At ordinary text nothing moved: the header is the 40pt it always was.
-
   // What was left at the largest text sizes when #704 and #762 were fixed
   // (#769), found in Russian and held here in every language: each of these
-  // reads in full, or scrolls.
+  // reads in full.
   for (final locale in L.supportedLocales) {
     for (final phone in const [Size(320, 568), Size(360, 800)]) {
       final where = 'at 3.1x text under $locale on a ${phone.width.round()}dp phone';
@@ -601,10 +602,15 @@ void main() {
         addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
         SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-programs': 'on'});
         _stubHeadingFixtures(db, api);
-        await pumpTo(tester, screen, locale, phone: phone);
-        await tester.pumpTimes();
-        await then();
-        FlutterError.onError = onError;
+        // put back whatever happens: an expectation that fails in [then]
+        // with the handler still ours is reported as the handler's fault
+        try {
+          await pumpTo(tester, screen, locale, phone: phone);
+          await tester.pumpTimes();
+          await then();
+        } finally {
+          FlutterError.onError = onError;
+        }
         return reported;
       }
 
@@ -668,8 +674,18 @@ void main() {
           expect(rect.left, greaterThanOrEqualTo(chart.left - .5), reason: '"${paragraph.text.toPlainText()}"');
           // still answers the text size, as far as the frame lets it
           expect(paragraph.textScaler.scale(10), greaterThan(10));
+          // and is drawn whole in its box: a date did not lose its last digit
+          expect(
+            paragraph.getMaxIntrinsicWidth(double.infinity),
+            lessThanOrEqualTo(paragraph.size.width + .5),
+            reason: '"${paragraph.text.toPlainText()}" is clipped',
+          );
           if (rect.center.dy > chart.bottom - 40) dates.add(rect);
         }
+        // the counts over the bars are the chart's to paint, at the text size
+        // it is handed: capped with the axis, not the reader's 3.1x
+        final handed = MediaQuery.textScalerOf(tester.element(find.byType(BarChart)));
+        expect(handed.scale(10), inInclusiveRange(10.5, 15));
         // the dates under the bars do not run into each other
         dates.sort((a, b) => a.left.compareTo(b.left));
         for (final (index, date) in dates.indexed.skip(1)) {
@@ -677,43 +693,74 @@ void main() {
         }
       });
 
-      testWidgets('$where, Settings rows keep their segments on the screen', (tester) async {
-        final reported = await largest(tester, _Screen.settings, () async {
-          final l = L.of(tester.element(find.byType(Navigator).first));
-          // Appearance: each choice reads whole, where it read "С…"
-          for (final label in [l.toSystemMode, l.toLightMode, l.toDarkMode]) {
-            final text = find.descendant(of: find.byType(ToggleButtons).first, matching: find.text(label));
-            expectWhole(tester.renderObject<RenderParagraph>(text), '"$label"');
-            expect(tester.getRect(text).right, lessThanOrEqualTo(phone.width));
-          }
+      // on the control each platform draws: Apple's makes every segment as
+      // wide as the widest, and takes a sideways drag for itself
+      for (final platform in const [TargetPlatform.android, TargetPlatform.iOS]) {
+        testWidgets('$where, Settings rows keep their choices on the screen ($platform)', (tester) async {
+          debugDefaultTargetPlatformOverride = platform;
+          try {
+            final reported = await largest(tester, _Screen.settings, () async {
+              final l = L.of(tester.element(find.byType(Navigator).first));
+              // Appearance: each choice reads whole, where it read "С…"
+              for (final label in [l.toSystemMode, l.toLightMode, l.toDarkMode]) {
+                final text = find.descendant(of: find.byType(ToggleButtons).first, matching: find.text(label));
+                expectWhole(tester.renderObject<RenderParagraph>(text), '"$label"');
+                expect(tester.getRect(text).right, lessThanOrEqualTo(phone.width));
+              }
 
-          // every row of the page laid out, top to bottom
-          final position = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
-          var pickers = 0;
-          while (true) {
-            for (final element in find.byType(HeadingRow).evaluate()) {
-              final row = element.widget as HeadingRow;
-              if (!row.headingWraps) continue;
-              pickers++;
-              final title = tester.getRect(find.byWidget(row.heading));
-              final segments = tester.getRect(find.byWidget(row.actions.single));
-              expectWhole(tester.renderObject<RenderParagraph>(find.byWidget(row.heading)), 'a row title');
-              expect(segments.right, lessThanOrEqualTo(phone.width), reason: 'the segments run off the screen');
-              expect(segments.left, greaterThanOrEqualTo(0));
-              expect(
-                segments.left >= title.right || segments.top >= title.bottom,
-                isTrue,
-                reason: 'the segments overlap their title',
-              );
-            }
-            if (position.pixels >= position.maxScrollExtent) break;
-            position.jumpTo(min(position.pixels + phone.height / 2, position.maxScrollExtent));
-            await tester.pumpTimes(2);
+              // every row of the page laid out, top to bottom
+              final position = tester.state<ScrollableState>(find.byType(Scrollable).first).position;
+              var pickers = 0;
+              while (true) {
+                for (final element
+                    in find.byWidgetPredicate((widget) => widget is FixedLengthSettingPicker).evaluate()) {
+                  pickers++;
+                  final row = find.byWidget(element.widget);
+                  final picker = element.widget as FixedLengthSettingPicker;
+                  final heading = find.descendant(of: row, matching: find.text(picker.title));
+                  final title = tester.getRect(heading);
+                  expectWhole(tester.renderObject<RenderParagraph>(heading), 'a row title');
+                  // segments that fit, or the value and a menu: never a strip
+                  // to scroll (docs/style.md)
+                  expect(find.descendant(of: row, matching: find.byType(SingleChildScrollView)), findsNothing);
+                  final segments = find.descendant(
+                    of: row,
+                    matching: find.byWidgetPredicate((widget) => widget is SettingSwitcher),
+                  );
+                  final choice = switch (segments.evaluate().isEmpty) {
+                    true => find.descendant(of: row, matching: find.byType(MenuValue)),
+                    false => segments,
+                  };
+                  final drawn = tester.getRect(choice);
+                  expect(drawn.right, lessThanOrEqualTo(phone.width), reason: '"${picker.title}" runs off the screen');
+                  expect(drawn.left, greaterThanOrEqualTo(0));
+                  expect(
+                    drawn.left >= title.right || drawn.top >= title.bottom,
+                    isTrue,
+                    reason: 'the choices of "${picker.title}" overlap their title',
+                  );
+                  // each segment's own words, whole and uncut top and bottom
+                  final words = find.descendant(of: segments, matching: find.byType(RichText));
+                  for (final word in words.evaluate()) {
+                    final paragraph = word.renderObject! as RenderParagraph;
+                    expectWhole(paragraph, 'a segment of "${picker.title}"');
+                    final inside = paragraph.localToGlobal(Offset.zero) & paragraph.size;
+                    expect(inside.top, greaterThanOrEqualTo(drawn.top - .5));
+                    expect(inside.bottom, lessThanOrEqualTo(drawn.bottom + .5));
+                  }
+                }
+                if (position.pixels >= position.maxScrollExtent) break;
+                position.jumpTo(min(position.pixels + phone.height / 2, position.maxScrollExtent));
+                await tester.pumpTimes(2);
+              }
+              expect(pickers, greaterThan(0));
+            });
+            expect(reported, isEmpty);
+          } finally {
+            debugDefaultTargetPlatformOverride = null;
           }
-          expect(pickers, greaterThan(0));
         });
-        expect(reported, isEmpty);
-      });
+      }
 
       testWidgets('$where, the Workout tab breaks no heading and keeps its title in the bar', (tester) async {
         late L l;
@@ -745,24 +792,38 @@ void main() {
       });
 
       testWidgets('$where, the exercise list keeps its pinned headers around their text', (tester) async {
-        final reported = await largest(tester, _Screen.exercises, () async {});
-        expect(reported, isEmpty);
-
         final headers = find.byWidgetPredicate(
           (widget) => widget is SliverPersistentHeader && widget.delegate is FixedHeightHeaderDelegate,
         );
-        expect(headers, findsWidgets);
+        List<double> heights() => [
+          for (final element in headers.evaluate()) (element.widget as SliverPersistentHeader).delegate.maxExtent,
+        ];
+
+        final reported = await largest(tester, _Screen.exercises, () async {
+          // a filter applied, so the header of its chip is there too
+          Exercises.of(tester.element(find.byType(MaterialApp))).addFilter(Target.chest);
+          await tester.pumpTimes();
+        });
+        expect(reported, isEmpty);
+
+        // the search field, the filter buttons and the chips
+        expect(headers, findsNWidgets(3));
         for (final element in headers.evaluate()) {
-          final delegate = (element.widget as SliverPersistentHeader).delegate;
-          expect(delegate.maxExtent, greaterThan(40), reason: 'a header that did not grow');
           expectTextInside(tester, find.byWidget(element.widget), 'a pinned header');
         }
+        final grown = heights();
         // all of them together leave the list most of the phone
-        final taken = headers.evaluate().fold(
-          0.0,
-          (sum, element) => sum + (element.widget as SliverPersistentHeader).delegate.maxExtent,
-        );
-        expect(taken, lessThanOrEqualTo(phone.height / 2));
+        expect(grown.fold(0.0, (sum, height) => sum + height), lessThanOrEqualTo(phone.height / 2));
+
+        // each against its own height at ordinary text, not a floor one of
+        // them clears without growing
+        tester.platformDispatcher.textScaleFactorTestValue = 1;
+        await tester.pumpTimes();
+        final plain = heights();
+        expect(plain, hasLength(grown.length));
+        for (final (index, height) in grown.indexed) {
+          expect(height, greaterThan(plain[index]), reason: 'header $index did not grow');
+        }
       });
 
       testWidgets('$where, the workout sheet keeps its pinned header around the clock', (tester) async {
@@ -782,10 +843,41 @@ void main() {
     }
   }
 
+  // At ordinary text nothing moved: the header is the 40pt it always was.
   testWidgets('at 1x the Start header is 40pt', (tester) async {
     await pumpTo(tester, _Screen.workout, const Locale('en'));
     await tester.pumpTimes();
     expect(tester.getSize(_startHeader).height, 40);
     expect(tester.getSize(find.byKey(WorkoutDetailKeys.startNewWorkout)).height, 32);
   });
+
+  // Three rows are for the largest text. At the ordinary size the longest
+  // label, ru «Системная», is a few points wider than a third of these
+  // phones, and gives way in its third instead (#769).
+  for (final width in const [360.0, 393.0]) {
+    testWidgets('at 1x in Russian on a ${width.round()}dp phone Appearance is one row, the one chosen tinted', (
+      tester,
+    ) async {
+      await pumpTo(tester, _Screen.settings, const Locale('ru'), phone: Size(width, 800));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(Navigator).first));
+      final appearance = find.byType(ToggleButtons).first;
+      expect(tester.widget<ToggleButtons>(appearance).direction, Axis.horizontal);
+
+      RenderParagraph drawn(String label) {
+        return tester.renderObject<RenderParagraph>(find.descendant(of: appearance, matching: find.text(label)));
+      }
+
+      for (final label in [l.toSystemMode, l.toLightMode, l.toDarkMode]) {
+        expect(drawn(label).didExceedMaxLines, isFalse, reason: '"$label" is cut short');
+        // whole on its one line, whatever it gave way to fit
+        expect(drawn(label).size.width, greaterThanOrEqualTo(drawn(label).getMaxIntrinsicWidth(double.infinity) - .5));
+      }
+      // the system's mode is the one in force: its word is tinted as its
+      // icon is, and the others are not
+      final chosen = drawn(l.toSystemMode).text.style?.color;
+      expect(chosen, isNot(drawn(l.toLightMode).text.style?.color));
+      expect(drawn(l.toLightMode).text.style?.color, drawn(l.toDarkMode).text.style?.color);
+    });
+  }
 }

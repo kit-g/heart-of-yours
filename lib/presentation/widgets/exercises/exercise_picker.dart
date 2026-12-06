@@ -464,11 +464,9 @@ class _FilterLabel extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final painter = TextPainter(
-          text: TextSpan(text: label, style: style),
-          maxLines: 1,
-          textDirection: Directionality.of(context),
-        )..layout();
+        // as it is drawn, at the reader's text size: measured at its plain
+        // size, the mirror was kept and the label shrunk to make room for it
+        final width = lineWidth(context, label, style: style);
         final room = constraints.maxWidth - _icon;
 
         return Row(
@@ -484,7 +482,7 @@ class _FilterLabel extends StatelessWidget {
                 ),
               ),
             ),
-            if (painter.width <= room - _icon) const SizedBox(width: _icon),
+            if (width <= room - _icon) const SizedBox(width: _icon),
           ],
         );
       },

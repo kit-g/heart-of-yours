@@ -1,11 +1,11 @@
 part of 'workout.dart';
 
-/// Allows to start a new workout
-/// or choose from a set of workout templates or create new ones
 /// As far as the page title follows the reader's text size: what its bar,
 /// collapsed, has the height for.
 const _titleScale = 1.5;
 
+/// Allows to start a new workout
+/// or choose from a set of workout templates or create new ones
 class _TemplatesLayout extends StatefulWidget {
   final void Function({bool? newTemplate}) goToTemplateEditor;
   final VoidCallback onNewWorkout;

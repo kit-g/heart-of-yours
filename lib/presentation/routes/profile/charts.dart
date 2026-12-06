@@ -31,6 +31,36 @@ const _axisTextScale = 1.5;
 /// rail width or padding does not flip the count.
 const _maxChartCardWidth = 440.0;
 
+/// How tall the weekly chart's title is in a tile [width] wide, at [scaler]
+/// (the reader's text size by default): [_tileHeaderHeight], or its two
+/// lines when they are taller.
+double _chartHeaderHeight(BuildContext context, double width, [TextScaler? scaler]) {
+  final title = TextPainter(
+    text: TextSpan(text: L.of(context).workoutsPerWeek, style: Theme.of(context).textTheme.titleLarge),
+    textDirection: Directionality.of(context),
+    textScaler: scaler ?? MediaQuery.textScalerOf(context),
+    maxLines: 2,
+  )..layout(maxWidth: width);
+  final height = title.height;
+  title.dispose();
+  return max(_tileHeaderHeight, height);
+}
+
+/// How tall the weekly chart's tile is at [width], and the least the goals
+/// card beside it is: one number for both, so the two stay level.
+///
+/// 5:4 is right on a phone and absurd on a tablet: this is a full-bleed
+/// sliver, so at 1850pt wide the ratio alone asked for a 1480pt-tall chart,
+/// pushing the rest of the profile off screen. Past the cap, extra width
+/// makes the chart wider, not taller. What the title takes beyond its share
+/// at the largest text sizes is added to the tile, not taken from the chart:
+/// two lines of it at three times their size left the bars 30pt to stand in
+/// (#769).
+double _chartTileHeight(BuildContext context, double width) {
+  final grown = _chartHeaderHeight(context, width) - _chartHeaderHeight(context, width, .noScaling);
+  return min(width * 4 / 5, _maxChartHeight) + grown;
+}
+
 class WorkoutsAggregationChart extends StatefulWidget {
   final WorkoutAggregation workouts;
   final double? opacity;
@@ -62,28 +92,8 @@ class _WorkoutsAggregationChartState extends State<WorkoutsAggregationChart> wit
     final L(:workoutsPerWeek) = L.of(context);
     return LayoutBuilder(
       builder: (context, constraints) {
-        // What the title takes beyond its share at the largest text sizes is
-        // added to the tile, not taken from the chart: two lines of it at
-        // three times their size left the bars 30pt to stand in (#769).
-        double header(TextScaler scaler) {
-          final title = TextPainter(
-            text: TextSpan(text: workoutsPerWeek, style: textTheme.titleLarge),
-            textDirection: Directionality.of(context),
-            textScaler: scaler,
-            maxLines: 2,
-          )..layout(maxWidth: constraints.maxWidth);
-          final height = title.height;
-          title.dispose();
-          return max(_tileHeaderHeight, height);
-        }
-
-        final grown = header(MediaQuery.textScalerOf(context)) - header(.noScaling);
         return SizedBox(
-          // 5:4 is right on a phone and absurd on a tablet: this is a
-          // full-bleed sliver, so at 1850pt wide the ratio alone asked for a
-          // 1480pt-tall chart, pushing the rest of the profile off screen.
-          // Past the cap, extra width makes the chart wider, not taller.
-          height: min(constraints.maxWidth * 4 / 5, _maxChartHeight) + grown,
+          height: _chartTileHeight(context, constraints.maxWidth),
           child: Padding(
             // vertical only: the row this sits in owns the horizontal inset, so
             // the gutter between tiles can match the chart grid's below
@@ -125,71 +135,80 @@ class _WorkoutsAggregationChartState extends State<WorkoutsAggregationChart> wit
                             // Measured, not assumed: how many date labels fit is a
                             // question about the width this chart was handed, and on a
                             // tablet that is a pane rather than the window.
-                            return LayoutBuilder(
-                              builder: (context, constraints) {
-                                final labels = MediaQuery.textScalerOf(context).clamp(maxScaleFactor: _axisTextScale);
-                                final grown = labels.scale(_axisFontSize) / _axisFontSize;
-                                final stride = _labelStride(constraints.maxWidth, grown);
-                                final axis = _yAxis(widget.workouts.max);
-                                return BarChart(
-                                  duration: animDuration,
-                                  BarChartData(
-                                    maxY: axis.max,
-                                    minY: 0,
-                                    barTouchData: BarTouchData(
-                                      touchTooltipData: BarTouchTooltipData(
-                                        getTooltipColor: (_) => Colors.transparent,
-                                        tooltipHorizontalAlignment: FLHorizontalAlignment.center,
-                                        tooltipMargin: 0,
-                                        getTooltipItem: _tooltip,
+                            // The cap is on everything the chart draws: the
+                            // counts over the bars are painted by the chart
+                            // with the ambient text size, and at the reader's
+                            // largest they ran into each other and up over
+                            // the title (#769).
+                            return MediaQuery.withClampedTextScaling(
+                              maxScaleFactor: _axisTextScale,
+                              child: LayoutBuilder(
+                                builder: (context, constraints) {
+                                  final labels = MediaQuery.textScalerOf(context);
+                                  final grown = labels.scale(_axisFontSize) / _axisFontSize;
+                                  final stride = _labelStride(constraints.maxWidth, grown);
+                                  final axis = _yAxis(widget.workouts.max);
+                                  return BarChart(
+                                    duration: animDuration,
+                                    BarChartData(
+                                      maxY: axis.max,
+                                      minY: 0,
+                                      barTouchData: BarTouchData(
+                                        touchTooltipData: BarTouchTooltipData(
+                                          getTooltipColor: (_) => Colors.transparent,
+                                          tooltipHorizontalAlignment: FLHorizontalAlignment.center,
+                                          tooltipMargin: 0,
+                                          getTooltipItem: _tooltip,
+                                        ),
+                                        touchCallback: _onTouch,
                                       ),
-                                      touchCallback: _onTouch,
-                                    ),
-                                    titlesData: FlTitlesData(
-                                      show: true,
-                                      rightTitles: const AxisTitles(
-                                        sideTitles: SideTitles(showTitles: false),
-                                      ),
-                                      topTitles: const AxisTitles(
-                                        sideTitles: SideTitles(showTitles: false),
-                                      ),
-                                      bottomTitles: AxisTitles(
-                                        sideTitles: SideTitles(
-                                          showTitles: true,
-                                          getTitlesWidget: (value, meta) => _xTitles(value, meta, stride, labels),
-                                          reservedSize: 32 * grown,
+                                      titlesData: FlTitlesData(
+                                        show: true,
+                                        rightTitles: const AxisTitles(
+                                          sideTitles: SideTitles(showTitles: false),
+                                        ),
+                                        topTitles: const AxisTitles(
+                                          sideTitles: SideTitles(showTitles: false),
+                                        ),
+                                        bottomTitles: AxisTitles(
+                                          sideTitles: SideTitles(
+                                            showTitles: true,
+                                            getTitlesWidget: (value, meta) =>
+                                                _xTitles(value, meta, stride, labels, grown),
+                                            reservedSize: 32 * grown,
+                                          ),
+                                        ),
+                                        leftTitles: AxisTitles(
+                                          sideTitles: SideTitles(
+                                            showTitles: true,
+                                            interval: axis.interval,
+                                            // room for the widest number the axis
+                                            // will draw, so three figures are not
+                                            // clipped into the plot
+                                            reservedSize: 20 + 8.0 * grown * '${axis.max.toInt()}'.length,
+                                            minIncluded: false,
+                                            maxIncluded: true,
+                                            getTitlesWidget: (value, meta) => _yTitles(value, meta, labels),
+                                          ),
                                         ),
                                       ),
-                                      leftTitles: AxisTitles(
-                                        sideTitles: SideTitles(
-                                          showTitles: true,
-                                          interval: axis.interval,
-                                          // room for the widest number the axis
-                                          // will draw, so three figures are not
-                                          // clipped into the plot
-                                          reservedSize: 20 + 8.0 * grown * '${axis.max.toInt()}'.length,
-                                          minIncluded: false,
-                                          maxIncluded: true,
-                                          getTitlesWidget: (value, meta) => _yTitles(value, meta, labels),
-                                        ),
+                                      borderData: FlBorderData(show: false),
+                                      barGroups: widget.workouts.indexed.map(
+                                        (record) {
+                                          final (index, summary) = record;
+                                          return _bar(index, summary);
+                                        },
+                                      ).toList(),
+                                      gridData: FlGridData(
+                                        show: true,
+                                        drawHorizontalLine: true,
+                                        drawVerticalLine: false,
+                                        horizontalInterval: axis.interval,
                                       ),
                                     ),
-                                    borderData: FlBorderData(show: false),
-                                    barGroups: widget.workouts.indexed.map(
-                                      (record) {
-                                        final (index, summary) = record;
-                                        return _bar(index, summary);
-                                      },
-                                    ).toList(),
-                                    gridData: FlGridData(
-                                      show: true,
-                                      drawHorizontalLine: true,
-                                      drawVerticalLine: false,
-                                      horizontalInterval: axis.interval,
-                                    ),
-                                  ),
-                                );
-                              },
+                                  );
+                                },
+                              ),
                             );
                           },
                         ),
@@ -277,7 +296,7 @@ class _WorkoutsAggregationChartState extends State<WorkoutsAggregationChart> wit
   /// The size the axis labels are drawn at before the reader's text size.
   static const _axisFontSize = 12.0;
 
-  Widget _xTitles(double value, TitleMeta meta, int stride, TextScaler labels) {
+  Widget _xTitles(double value, TitleMeta meta, int stride, TextScaler labels, double grown) {
     final index = value.toInt();
     final weeks = widget.workouts.toList();
 
@@ -291,7 +310,10 @@ class _WorkoutsAggregationChartState extends State<WorkoutsAggregationChart> wit
       meta: meta,
       space: 12,
       child: SizedBox(
-        width: labels.scale(_xLabelWidth),
+        // by what the label's own size grew: the system's curve leaves a
+        // length this large nearly alone (Android 14), and the date lost
+        // its last digit
+        width: _xLabelWidth * grown,
         child: Center(
           child: Text(
             L.of(context).dayAndMonth(summary.startDate),

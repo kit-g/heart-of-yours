@@ -51,9 +51,12 @@ class _ProfileArea extends StatelessWidget {
                 Expanded(child: chart),
                 Expanded(
                   child: LayoutBuilder(
+                    // the chart's own height and title height, grown as they
+                    // grow with the text, so the panels under the two
+                    // titles start on one line
                     builder: (_, constraints) => ConstrainedBox(
-                      constraints: BoxConstraints(minHeight: min(constraints.maxWidth * 4 / 5, _maxChartHeight)),
-                      child: const GoalsCard(headerHeight: _tileHeaderHeight),
+                      constraints: BoxConstraints(minHeight: _chartTileHeight(context, constraints.maxWidth)),
+                      child: GoalsCard(headerHeight: _chartHeaderHeight(context, constraints.maxWidth)),
                     ),
                   ),
                 ),
