@@ -61,10 +61,6 @@ void main() {
             await tester.pumpTimes();
             await tester.tap(find.text(l.newExercise));
             await tester.pumpTimes();
-            // the page and the menu closing under the dialog have large-text
-            // trouble of their own, which is not this test's to judge: the
-            // header is measured below instead
-            tester.takeException();
 
             final header = tester.renderObject<RenderFlex>(
               find.ancestor(of: find.byTooltip(l.close).last, matching: find.byType(Row)).first,
@@ -97,6 +93,38 @@ void main() {
               find.descendant(of: find.widgetWithText(PrimaryButton, l.save), matching: find.text(l.save)),
             );
             expect(label.didExceedMaxLines, isFalse, reason: 'Save is cut');
+
+            // …and further down, the muscles' role: segments while they fit
+            // the card, the role and a menu of the two where they cannot
+            // (#861). Either way nothing under the header runs off the card.
+            await tester.ensureVisible(find.byKey(AppKeys.musclePickerRole));
+            await tester.pumpTimes();
+            final role = tester.getRect(find.byKey(AppKeys.musclePickerRole));
+            expect(role.left, greaterThanOrEqualTo(card.left), reason: 'the role leaves the card');
+            expect(role.right, lessThanOrEqualTo(card.right), reason: 'the role leaves the card');
+            final segments = find.descendant(
+              of: find.byKey(AppKeys.musclePickerRole),
+              matching: find.text(l.exerciseMusclesSecondary),
+            );
+            if (segments.evaluate().isEmpty) {
+              // the menu's: the chosen role is shown, and the other is a tap away
+              await tester.tap(
+                find.descendant(
+                  of: find.byKey(AppKeys.musclePickerRole),
+                  matching: find.text(l.exerciseMusclesPrimary),
+                ),
+              );
+              await tester.pumpTimes();
+              await tester.tap(find.text(l.exerciseMusclesSecondary).last);
+              await tester.pumpTimes();
+              expect(
+                find.descendant(
+                  of: find.byKey(AppKeys.musclePickerRole),
+                  matching: find.text(l.exerciseMusclesSecondary),
+                ),
+                findsOneWidget,
+              );
+            }
           },
         );
       }

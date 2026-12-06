@@ -27,6 +27,10 @@ class FixedLengthSettingPicker<T extends Object> extends StatelessWidget {
   /// room, when its segment is an abbreviation: a weekday's whole name.
   final Map<T, String>? spoken;
 
+  /// The title's style where the row is not a setting's: a section's own
+  /// heading over what the choice governs. A settings row's when null.
+  final TextStyle? titleStyle;
+
   const new({
     super.key,
     required this.title,
@@ -34,12 +38,13 @@ class FixedLengthSettingPicker<T extends Object> extends StatelessWidget {
     required this.onValueChanged,
     required this.labels,
     this.spoken,
+    this.titleStyle,
   });
 
   @override
   Widget build(BuildContext context) {
     final ThemeData(:textTheme) = Theme.of(context);
-    final heading = Text(title, style: textTheme.bodyLarge);
+    final heading = Text(title, style: titleStyle ?? textTheme.bodyLarge);
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4.0),
