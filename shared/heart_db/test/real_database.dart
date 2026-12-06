@@ -189,6 +189,9 @@ const _schema = [
   addExerciseImplements,
   addExerciseOneSided,
   addSetSides,
+  // v40 (#871)
+  createDayPlans,
+  indexDayPlans,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

@@ -84,6 +84,7 @@ class LocalDatabase extends _LocalDatabase
         _Anomalies,
         _Charts,
         _Content,
+        _DayPlans,
         _Erase,
         _Exercises,
         _GoEasy,
@@ -122,7 +123,7 @@ class LocalDatabase extends _LocalDatabase
 
   new _(this._db);
 
-  static Future<LocalDatabase> init({int version = 39, Database? other, bool isWeb = false}) async {
+  static Future<LocalDatabase> init({int version = 40, Database? other, bool isWeb = false}) async {
     if (other != null) return LocalDatabase._(other);
 
     const name = 'heart.db';

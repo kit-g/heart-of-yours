@@ -51,6 +51,7 @@ mixin _Upsync on _LocalDatabase {
           _programsOwed,
           _skips,
           _skipSnapshots,
+          _dayPlans,
           _exerciseDetails,
           _exercises,
           _charts,
