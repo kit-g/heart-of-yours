@@ -96,6 +96,7 @@ GoRoute _settingsRoute({required String parent, String prefix = ''}) {
         onPushSettings: () => context.goNamed(named(_pushSettingsName)),
         onYourDevices: () => context.goNamed(named(_yourDevicesName)),
         onFeatures: () => context.goNamed(named(_featuresName)),
+        onPeople: () => context.goNamed(named(_peopleName)),
         onDeveloperApi: () => context.goNamed(named(_apiTokensName)),
         onErased: context.goToProfile,
       );
@@ -178,8 +179,10 @@ GoRoute _settingsRoute({required String parent, String prefix = ''}) {
       ),
       GoRoute(
         path: _featuresPath,
-        builder: (_, state) {
+        builder: (context, state) {
           return FeaturesPage(
+            // pushed, so back returns to the switch that led there
+            onPeople: () => context.pushNamed(named(_peopleName)),
             focus: Feature.values
                 .where((feature) => feature.value == state.uri.queryParameters[_featureQuery])
                 .firstOrNull,
@@ -191,6 +194,17 @@ GoRoute _settingsRoute({required String parent, String prefix = ''}) {
           );
         },
         name: named(_featuresName),
+      ),
+      GoRoute(
+        path: _peoplePath,
+        // never asked about a coach, a link here is one the app has no
+        // screen for (`docs/opt-in.md`)
+        redirect: (context, _) => switch (Preferences.of(context).featureAnswer(.yourCoach)) {
+          .unasked => settings,
+          .pending || .on || .off => null,
+        },
+        builder: (_, _) => const PeoplePage(),
+        name: named(_peopleName),
       ),
     ],
   );

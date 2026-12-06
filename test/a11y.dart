@@ -154,6 +154,7 @@ enum _Screen {
   recoveryKeyEntry,
   recoveryKeyOffer,
   features,
+  people,
   recaps,
   recapsPhone,
   monthlyReport,
@@ -1365,21 +1366,22 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     'the offer\'s two buttons at the house 32pt (lib/presentation/widgets/feature_offer.dart:85 and :89; lib/presentation/widgets/buttons.dart:109 primaryButtonMinHeight), as in every FeatureOffer, are below 44x44 — visual-density change, out of scope',
   ),
 
-  // Features (lib/presentation/routes/settings/features.dart, #226): the
-  // opt-in switches, the muscle map on so its options unfold under it.
+  // Features (lib/presentation/routes/settings/features.dart, #226, #819):
+  // the opt-in switches in their sections, the muscle map on so the row to
+  // its parts shows under it.
   (_Screen.features, _Guideline.labeledTapTarget, null),
   (_Screen.features, _Guideline.textContrastLight, null),
   (_Screen.features, _Guideline.textContrastDark, null),
-  (
-    _Screen.features,
-    _Guideline.androidTapTarget,
-    'a feature\'s option rows are dense, 40pt (lib/presentation/routes/settings/features.dart:214, #213) — the same density call as Settings\' switch rows',
-  ),
-  (
-    _Screen.features,
-    _Guideline.iosTapTarget,
-    'a feature\'s option rows are dense, 40pt (lib/presentation/routes/settings/features.dart:214, #213) — the same density call as Settings\' switch rows',
-  ),
+  (_Screen.features, _Guideline.androidTapTarget, null),
+  (_Screen.features, _Guideline.iosTapTarget, null),
+
+  // People (lib/presentation/routes/settings/people.dart, #819): a coach's
+  // card with its shares, Message and menu.
+  (_Screen.people, _Guideline.labeledTapTarget, null),
+  (_Screen.people, _Guideline.textContrastLight, null),
+  (_Screen.people, _Guideline.textContrastDark, null),
+  (_Screen.people, _Guideline.androidTapTarget, null),
+  (_Screen.people, _Guideline.iosTapTarget, null),
 
   // The upsync row on the profile (lib/presentation/widgets/upsync_row.dart) in
   // each of its three states: the bar, the Retry button, the dismiss. The tap
@@ -1641,11 +1643,11 @@ void a11y({required int shard}) {
       SharedPreferences.setMockInitialValues({});
     }
     // a feature on, so the page shows what unfolds under a switch too
-    if (screen == _Screen.features) {
+    if (screen == _Screen.features || screen == _Screen.people) {
       SharedPreferences.setMockInitialValues({
         ...pastOnboarding(),
         'feature-muscleMap': 'on',
-        // answered, so its switch and the coach under it are on the page
+        // answered, so its switch is on Features and the coach on People
         'feature-yourCoach': 'on',
       });
       // a coach, so their card and its shares are drawn: the assistant's
@@ -3153,6 +3155,16 @@ void a11y({required int shard}) {
         await tester.pumpTimes();
         await tester.ensureVisible(find.byKey(AppKeys.features));
         await tester.tapByKey(AppKeys.features);
+        await tester.pumpTimes();
+        // the muscle map's section: a jump on a phone, the pick on a tablet
+        await tester.tapByKey(AppKeys.featuresJump('profile'));
+        await tester.pumpTimes(25);
+        expect(find.byKey(const ValueKey('feature-muscleMap-options'), skipOffstage: false), findsOneWidget);
+      case _Screen.people:
+        await tester.tap(find.byIcon(Icons.settings_rounded));
+        await tester.pumpTimes();
+        await tester.ensureVisible(find.byKey(AppKeys.people));
+        await tester.tapByKey(AppKeys.people);
         await tester.pumpTimes();
         expect(find.byKey(AppKeys.yourCoachShare('c1', 'assistant'), skipOffstage: false), findsOneWidget);
       case _Screen.accountManagement:

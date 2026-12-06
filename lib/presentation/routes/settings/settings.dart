@@ -74,6 +74,7 @@ part 'your_devices.dart';
 part 'history_view.dart';
 part 'import_data.dart';
 part 'page.dart';
+part 'people.dart';
 part 'picker_grouping.dart';
 part 'rest_timers.dart';
 part 'restore.dart';
