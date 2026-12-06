@@ -1295,6 +1295,52 @@ void main() {
       ).called(1);
     });
 
+    test('a workout logged elsewhere for a day long past is found by paging again from the top (#801)', () async {
+      Workout on(String id, String day) {
+        return Workout.fromJson({
+          'id': id,
+          'start': '${day}T10:00:00.000Z',
+          'end': '${day}T11:00:00.000Z',
+          'exercises': [],
+          'synced': 1,
+        });
+      }
+
+      final newest = on('03', '2026-11-20');
+      final oldest = on('01', '2026-09-01');
+      whenFirstPage([newest], more: true);
+      whenPageAfter('03', [oldest], more: false);
+      await sut.initHistory();
+      await sut.backfillPage();
+      expect(sut.hasMoreHistory, isFalse, reason: 'the walk reached the end');
+
+      // an assistant logs last month's session: its id is dated by its start,
+      // so it sits between the two, on no page the app reads by itself
+      final logged = on('02', '2026-10-15');
+      whenPageAfter('03', [logged, oldest], more: false);
+      await sut.refreshHistory(now: DateTime.utc(2026, 12, 1));
+      expect(sut.lookup('02'), isNull, reason: 'the newest page does not carry it');
+
+      final probe = ListenerProbe()..attach(sut);
+      final revision = sut.historyRevision;
+      sut.rewindHistory();
+      expect(sut.hasMoreHistory, isTrue);
+      // the top again, then the page that holds it
+      await sut.backfillPage();
+      final page = await sut.backfillPage();
+
+      expect(page.more, isFalse);
+      expect(sut.lookup('02'), logged);
+      expect(sut.historyRevision, greaterThan(revision), reason: 'what reads the stored history reads again');
+      expect(probe.notifications, greaterThan(0));
+      // among the others by its day, and nothing twice
+      expect(sut.history.map((each) => each.id).toList()..sort(), ['01', '02', '03']);
+      expect(sut.byMonth.keys.toList(), [
+        for (final each in [newest, logged, oldest])
+          '${each.start.toLocal().year}-${each.start.toLocal().month.toString().padLeft(2, '0')}',
+      ]);
+    });
+
     test('initHistory stops when the backend reports no more (end of list)', () async {
       final w1 = Workout(name: 'w1');
       whenFirstPage([w1], more: false);

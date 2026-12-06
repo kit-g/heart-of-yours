@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -71,11 +72,12 @@ class _Pager {
 void main() {
   const user = 'u1';
 
-  Backfill build(_Store store, _Account account, _Pager pager, {RemoteAccess? access}) {
+  Backfill build(_Store store, _Account account, _Pager pager, {RemoteAccess? access, VoidCallback? rewind}) {
     return Backfill(
       local: store,
       remote: account,
       nextPage: pager.next,
+      rewind: rewind,
       access: access ?? (RemoteAccess()..account = true),
     );
   }
@@ -268,6 +270,117 @@ void main() {
 
       expect(pager.fetched, 0);
       expect(account.calls, 0);
+    });
+  });
+
+  group('back in the app (#801)', () {
+    final at = DateTime.utc(2026, 12, 1, 9);
+
+    /// A page that re-reads what is held and brings [finds] new workouts.
+    Future<BackfillPage> Function() pages(_Store store, List<int> finds, List<int> fetched) {
+      return () async {
+        final found = finds[fetched.length];
+        fetched.add(found);
+        store.held += found;
+        return (stored: 20, more: fetched.length < finds.length);
+      };
+    }
+
+    test('an account that outgrew a whole mirror is paged from the top, quietly, until the counts meet', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final fetched = <int>[];
+      var rewound = 0;
+      final backfill = Backfill(
+        local: store,
+        remote: _Account(61),
+        // the workout an assistant logged sits on the second page of three
+        nextPage: pages(store, [0, 1, 0], fetched),
+        rewind: () => rewound++,
+        access: RemoteAccess()..account = true,
+      );
+      final statuses = <BackfillStatus>[];
+      backfill.addListener(() => statuses.add(backfill.status));
+
+      expect(await backfill.recheck(user, now: at), isTrue);
+
+      expect(rewound, 1);
+      expect(fetched, [0, 1], reason: 'it stops at the page that brought it');
+      expect(store.held, 61);
+      expect(store.marked, contains(user));
+      expect(backfill.isWhole, isTrue);
+      expect(statuses, everyElement(BackfillStatus.idle), reason: 'no row for work nobody asked for');
+    });
+
+    test('an account as long as the mirror costs one request and pages nothing', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final account = _Account(60);
+      final pager = _Pager(store, pages: 3);
+      var rewound = 0;
+
+      final paged = await build(store, account, pager, rewind: () => rewound++).recheck(user, now: at);
+
+      expect(paged, isFalse);
+      expect((account.calls, pager.fetched, rewound), (1, 0, 0));
+      expect(store.marked, contains(user));
+    });
+
+    test('a workout deleted elsewhere leaves the mirror longer, and nothing is paged', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final pager = _Pager(store, pages: 3);
+
+      expect(await build(store, _Account(59), pager).recheck(user, now: at), isFalse);
+      expect(pager.fetched, 0);
+    });
+
+    test('asked at most once in ten minutes, and again at once when the count could not be read', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final account = _Account(60);
+      final backfill = build(store, account, _Pager(store));
+
+      await backfill.recheck(user, now: at);
+      await backfill.recheck(user, now: at.add(const Duration(minutes: 9)));
+      expect(account.calls, 1);
+      await backfill.recheck(user, now: at.add(const Duration(minutes: 10)));
+      expect(account.calls, 2);
+
+      final unreachable = _Account(null);
+      final offline = build(store, unreachable, _Pager(store));
+      await offline.recheck(user, now: at);
+      await offline.recheck(user, now: at.add(const Duration(minutes: 1)));
+      expect(unreachable.calls, 2);
+      expect(store.marked, contains(user), reason: 'an unread count is no reason to doubt the mirror');
+    });
+
+    test('a device not yet whole is the launch run\'s: nothing is asked', () async {
+      final store = _Store(held: 20);
+      final account = _Account(61);
+      final pager = _Pager(store, pages: 3);
+
+      expect(await build(store, account, pager).recheck(user, now: at), isFalse);
+      expect((account.calls, pager.fetched), (0, 0));
+    });
+
+    test('an anonymous session asks nothing', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final account = _Account(61);
+
+      final paged = await build(store, account, _Pager(store), access: RemoteAccess(allowed: false)).recheck(
+        user,
+        now: at,
+      );
+
+      expect((paged, account.calls), (false, 0));
+    });
+
+    test('a page that cannot be fetched ends it without a Retry row, and the next launch pages in the open', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final backfill = build(store, _Account(61), _Pager(store, pages: 3, failsOn: 1));
+
+      await backfill.recheck(user, now: at);
+
+      expect(backfill.status, BackfillStatus.idle);
+      expect(store.marked, isNot(contains(user)));
+      expect(backfill.isWhole, isFalse);
     });
   });
 

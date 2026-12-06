@@ -1371,8 +1371,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   /// Reads the newest page of history from the server over what is held, as
   /// [initHistory]'s remote step does, and nothing else: coming back to the
-  /// app, where a workout logged elsewhere, by their coach (#560), may be
-  /// waiting. At most once every ten minutes, counted from the last read
+  /// app, where a workout logged elsewhere, by their coach (#560) or by an
+  /// assistant they connected (#801), may be waiting. At most once every ten minutes, counted from the last read
   /// that landed, and one at a time. Paging carries on from where it was.
   Future<void> refreshHistory({DateTime? now}) async {
     final at = now ?? DateTime.now();
@@ -1611,6 +1611,17 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     }
 
     return (stored: 0, more: false);
+  }
+
+  /// Paging starts over from the newest page: the account gained a workout
+  /// somewhere below where the walk had got to, or after it had ended (#801).
+  /// What is held stays; the pages land over it.
+  void rewindHistory() {
+    if (!_remote.allowed) return;
+    _historyCursor = null;
+    _hasMoreHistory = true;
+    _historyPageError = false;
+    notifyListeners();
   }
 
   /// Updates paging state from a freshly fetched [page]. `hasMore` is

@@ -81,12 +81,17 @@ class Backfill with ChangeNotifier implements SignOutStateSentry {
   /// work and must not look like the user asked for a page.
   final Future<BackfillPage> Function() _nextPage;
 
+  /// Starts `Workouts`' paging over from the newest page, for [recheck]: a
+  /// walk that reached the end has no page left to hand over.
+  final VoidCallback? _rewind;
+
   final void Function(dynamic error, {dynamic stacktrace})? onError;
 
   new({
     required this._local,
     required this._remote,
     required this._nextPage,
+    this._rewind,
     RemoteAccess? access,
     this.analytics,
     this.onError,
@@ -137,6 +142,8 @@ class Backfill with ChangeNotifier implements SignOutStateSentry {
     _status = .idle;
     _done = 0;
     _total = 0;
+    _recheckedAt = null;
+    _catchingUp = false;
     notifyListeners();
   }
 
@@ -159,6 +166,51 @@ class Backfill with ChangeNotifier implements SignOutStateSentry {
     _whole = false;
     return run(uid);
   }
+
+  /// Back in the app: the account may hold a workout this device did not write
+  /// and the newest page does not carry, one an assistant logged for a day
+  /// long past (#801). Nothing tells the device of it, so the account's count
+  /// is asked for, at most once every ten minutes, and only by a device that
+  /// believes itself whole: an unmarked one is [run]'s. An account that holds
+  /// more than the mirror is paged again from the top, quietly, and only as
+  /// far down as it takes for the two counts to meet.
+  ///
+  /// Answers whether it paged. The count is a safe thing to decide this by
+  /// (see docs/2026-09-07.history-backfill.md): it only decides whether to do
+  /// more work. It cannot see a workout added while another was deleted.
+  Future<bool> recheck(String uid, {DateTime? now}) async {
+    final at = now ?? DateTime.now();
+    final last = _recheckedAt;
+    if (last != null && at.difference(last) < const Duration(minutes: 10)) return false;
+    if (_running != null || !_access.allowed) return false;
+    // taken now, so a second return meanwhile does not ask again
+    _recheckedAt = at;
+    if (!await _local.isHistoryBackfilled(uid)) return false;
+
+    final target = await _accountWorkouts();
+    if (target == null) {
+      // not read: the next time back asks again
+      _recheckedAt = last;
+      return false;
+    }
+    final held = await _heldWorkouts(uid);
+    // a run started meanwhile, or the session ended: theirs now
+    if (held >= target || _running != null || !_access.allowed) return false;
+    if (userId case String current when current != uid) return false;
+
+    await _local.clearHistoryBackfilled(uid);
+    _whole = false;
+    _rewind?.call();
+    _catchingUp = true;
+    await run(uid).whenComplete(() => _catchingUp = false);
+    return true;
+  }
+
+  DateTime? _recheckedAt;
+
+  /// A run [recheck] started: no row for it, and it stops at the page that
+  /// makes the mirror as long as the account.
+  bool _catchingUp = false;
 
   /// Retries a run that stopped on an unreachable server.
   Future<void> retry() {
@@ -190,7 +242,9 @@ class Backfill with ChangeNotifier implements SignOutStateSentry {
 
     _done = held;
     _total = target ?? 0;
-    _status = .running;
+    // nobody asked for a catch-up and nobody waits on it: it shows no row
+    final quiet = _catchingUp;
+    if (!quiet) _status = .running;
     notifyListeners();
 
     var pages = 0;
@@ -205,6 +259,9 @@ class Backfill with ChangeNotifier implements SignOutStateSentry {
       };
 
       if (_status == .failed) {
+        // a quiet run has no Retry to offer: the mark is off, so the next
+        // launch runs it in the open
+        if (quiet) _status = .idle;
         notifyListeners();
         return;
       }
@@ -212,6 +269,8 @@ class Backfill with ChangeNotifier implements SignOutStateSentry {
       _done += stored;
       notifyListeners();
       if (!more) break;
+      // the workout it came for may sit on the first page of many
+      if (quiet && _total > 0 && await _heldWorkouts(uid) >= _total) break;
     }
 
     if (userId != uid) return;
