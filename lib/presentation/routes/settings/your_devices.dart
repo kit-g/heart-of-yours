@@ -921,20 +921,10 @@ class _Full extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
     return Padding(
       key: AppKeys.yourDevicesFull,
       padding: const .fromLTRB(16, 16, 16, 0),
-      child: Row(
-        crossAxisAlignment: .start,
-        spacing: 12,
-        children: [
-          Icon(Icons.info_outline_rounded, size: 20, color: colorScheme.error),
-          Expanded(
-            child: Text(words, style: textTheme.bodyMedium),
-          ),
-        ],
-      ),
+      child: InfoPlaque(icon: Icons.info_outline_rounded, kind: .wrong, words: words),
     );
   }
 }
