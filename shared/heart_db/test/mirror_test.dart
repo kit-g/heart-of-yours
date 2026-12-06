@@ -235,4 +235,42 @@ void main() {
       expect(await local.isHistoryBackfilled(user), isFalse);
     });
   });
+
+  group('what the device still owes the server about its workouts (#801)', () {
+    test('a finished workout the server has not confirmed is unsent; the session in progress is not', () async {
+      await workout('0198d1-sent');
+      await workout('0198d2-edited', synced: false);
+      await workout('0198d3-active', synced: false, finished: false);
+      await workout('0198d4-theirs', uid: other, synced: false);
+
+      expect(await local.unsentWorkouts(user), {'0198d2-edited'});
+    });
+
+    test('an owed delete is kept per uid until it is settled', () async {
+      await local.oweWorkoutDelete('0198d1-gone', user);
+      await local.oweWorkoutDelete('0198d2-gone', user);
+      await local.oweWorkoutDelete('0198d1-gone', user);
+      await local.oweWorkoutDelete('0198d9-theirs', other);
+      // the mark shares the table, and is not one of them
+      await local.markHistoryBackfilled(user);
+
+      expect(await local.owedWorkoutDeletes(user), {'0198d1-gone', '0198d2-gone'});
+
+      await local.settleWorkoutDelete('0198d1-gone', user);
+
+      expect(await local.owedWorkoutDeletes(user), {'0198d2-gone'});
+      expect(await local.owedWorkoutDeletes(other), {'0198d9-theirs'});
+      expect(await local.isHistoryBackfilled(user), isTrue);
+    });
+
+    test('an erase takes the owed deletes of that uid only', () async {
+      await local.oweWorkoutDelete('0198d1-gone', user);
+      await local.oweWorkoutDelete('0198d9-theirs', other);
+
+      await local.eraseUser(user);
+
+      expect(await local.owedWorkoutDeletes(user), isEmpty);
+      expect(await local.owedWorkoutDeletes(other), {'0198d9-theirs'});
+    });
+  });
 }
