@@ -48,12 +48,19 @@ void _closed(String id) {
 }
 
 /// Shows the comparison [opened] of a code with another of the account's devices
-/// (#555), as [approval] has it, until it is closed. Closed while it runs,
+/// (#555), or with a device of [person]'s, the other person of a conversation,
+/// named as the conversation names them (#763), as [approval] has it, until
+/// it is closed. Closed while it runs,
 /// that comparison ends on both devices: walking away from it is saying no.
 /// One that came after it is never touched.
 ///
 /// Shows nothing while another sheet is up.
-Future<void> showCodeComparison(BuildContext context, DeviceApproval approval, String opened) async {
+Future<void> showCodeComparison(
+  BuildContext context,
+  DeviceApproval approval,
+  String opened, {
+  String? person,
+}) async {
   if (_sheet.value != null) return;
   _sheet.value = opened;
   try {
@@ -62,7 +69,7 @@ Future<void> showCodeComparison(BuildContext context, DeviceApproval approval, S
       useRootNavigator: true,
       isScrollControlled: true,
       constraints: const BoxConstraints(maxWidth: dialogWidth),
-      builder: (_) => _ComparisonSheet(approval: approval, id: opened),
+      builder: (_) => _ComparisonSheet(approval: approval, id: opened, person: person),
     );
   } finally {
     _closed(opened);
@@ -133,7 +140,10 @@ class _ComparisonSheet extends StatefulWidget {
   final DeviceApproval approval;
   final String id;
 
-  const new({required this.approval, required this.id});
+  /// The other person, where the device compared with is theirs.
+  final String? person;
+
+  const new({required this.approval, required this.id, this.person});
 
   @override
   State<_ComparisonSheet> createState() => _ComparisonSheetState();
@@ -176,6 +186,8 @@ class _ComparisonSheetState extends State<_ComparisonSheet> {
         _shown.value = CodeComparison(
           id: shown.id,
           deviceId: shown.deviceId,
+          userId: shown.userId,
+          inPerson: shown.inPerson,
           role: shown.role,
           phase: const ComparisonCancelled(),
         );
@@ -226,9 +238,11 @@ class _ComparisonSheetState extends State<_ComparisonSheet> {
     return switch (comparison.phase) {
       ComparisonWaiting() => [
         Text(
-          switch (comparison.role) {
-            .initiator => l.compareCodesWaiting,
-            .responder => l.compareCodesAsked(
+          switch ((comparison.role, comparison.inPerson, widget.person)) {
+            (.initiator, _, _) => l.compareCodesWaiting,
+            // someone else asks: who, never which device, which says nothing
+            (.responder, true, final String person) => l.compareCodesAskedPerson(person),
+            (.responder, _, _) => l.compareCodesAsked(
               deviceName(l, comparison.deviceId, kind: DeviceKeys.of(context).kindOf(comparison.deviceId)),
             ),
           },
@@ -269,20 +283,42 @@ class _ComparisonSheetState extends State<_ComparisonSheet> {
           ],
         },
       ],
-      ComparisonDone() => [Text(l.compareCodesDone, textAlign: .center), close],
-      ComparisonFailed(:final reason) => [
+      ComparisonDone() => [
         Text(
-          switch (reason) {
-            .commitment || .keys => l.compareCodesTampered,
-            .unreachable || .timeout => l.compareCodesNoAnswer,
-            .unconfirmed => l.compareCodesUnconfirmed,
-            .vouch => l.compareCodesVouchOwed,
+          switch (comparison.inPerson) {
+            true => l.compareCodesDonePerson,
+            false => l.compareCodesDone,
           },
           textAlign: .center,
         ),
         close,
       ],
-      ComparisonCancelled() => [Text(l.compareCodesCancelled, textAlign: .center), close],
+      ComparisonFailed(:final reason) => [
+        Text(
+          switch ((reason, comparison.inPerson)) {
+            (.commitment || .keys, false) => l.compareCodesTampered,
+            (.commitment || .keys, true) => l.compareCodesTamperedPerson,
+            (.unreachable || .timeout, _) => l.compareCodesNoAnswer,
+            (.unconfirmed, false) => l.compareCodesUnconfirmed,
+            (.unconfirmed, true) => l.compareCodesUnconfirmedPerson,
+            (.vouch, false) => l.compareCodesVouchOwed,
+            // nothing is vouched for between two people
+            (.vouch, true) => l.compareCodesDonePerson,
+          },
+          textAlign: .center,
+        ),
+        close,
+      ],
+      ComparisonCancelled() => [
+        Text(
+          switch (comparison.inPerson) {
+            true => l.compareCodesCancelledPerson,
+            false => l.compareCodesCancelled,
+          },
+          textAlign: .center,
+        ),
+        close,
+      ],
     };
   }
 }

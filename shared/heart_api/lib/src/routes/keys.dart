@@ -210,4 +210,35 @@ mixin _KeyRoutes on Requests {
   }
 
   static const _confirmable = 500;
+
+  /// The account's key backup (heart-api#485): text only a recovery key
+  /// opens, which the server keeps and can't read. Null when the account
+  /// keeps none.
+  Future<KeyBackup?> getKeyBackup() async {
+    try {
+      final (json, _) = await get(Router.keyBackup);
+      return KeyBackup.fromJson(json);
+    } on Exception catch (error) {
+      if (_gone(error)) return null;
+      rethrow;
+    }
+  }
+
+  /// Stores [content] as [revision], a UUIDv7 the device made, in the place
+  /// of [replaces], or as the account's first when that is null. The same
+  /// write again answers as it did the first time. The [ServerRefusal]s
+  /// `409 backup_changed` when another backup stands than the one named (its
+  /// `revision` among the details), `409 no_backup` when the one named was
+  /// turned off, and `400 backup_too_large` past [KeyBackup.maxLength].
+  Future<KeyBackup> saveKeyBackup({required String content, required String revision, String? replaces}) async {
+    final (json, _) = await put(
+      Router.keyBackup,
+      body: {'content': content, 'revision': revision, 'replaces': ?replaces},
+    );
+    return KeyBackup.fromJson(json);
+  }
+
+  /// Turns the backup off: [revision] is the one this device knows, and the
+  /// server keeps nothing of it. `409 backup_changed` when another stands.
+  Future<void> deleteKeyBackup(String revision) => delete(Router.keyBackup, query: {'revision': revision});
 }

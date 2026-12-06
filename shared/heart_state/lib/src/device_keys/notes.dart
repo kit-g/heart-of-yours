@@ -132,6 +132,7 @@ extension _Notes on DeviceKeys {
     await record.save(run);
     // one made here: who holds it is known
     await run.notesRekeyed();
+    _backupSoon(run);
     return made;
   }
 
@@ -336,6 +337,7 @@ extension _Notes on DeviceKeys {
       await record.save(run);
       return true;
     });
+    if (taken) _backupSoon(run);
     if (taken && !_noteKeys.isClosed) _noteKeys.add(null);
   }
 

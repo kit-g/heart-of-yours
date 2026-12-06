@@ -32,7 +32,12 @@ final class Opened extends OpenedMessage {
   /// The key that proves [text] against the item's commitment.
   final String frankingKey;
 
-  const new({required this.text, required this.frankingKey});
+  /// The device that sealed it, where the key it was sealed under came with
+  /// one: what a message from a device nobody approved is marked by (#763).
+  /// Null for a key from before devices were kept.
+  final String? deviceId;
+
+  const new({required this.text, required this.frankingKey, this.deviceId});
 }
 
 /// Sealed under a key that hasn't reached this device yet: it opens once it
@@ -106,6 +111,13 @@ abstract interface class ThreadCipher {
 /// account's own devices this one trusts: pinned, which a compared code
 /// makes them, or vouched for from one that is. A key is shared from
 /// its first message, so a device that comes later reads the whole session.
+///
+/// The other person's new device is never held back (#763): it gets the keys
+/// made from the moment it was added, whoever approved it. The keys from
+/// before go only to one its owner approved or that was checked in person,
+/// so someone holding only a password reads nothing already said; the key
+/// in use is replaced when such a device appears, and the next message is
+/// sealed under one it gets.
 /// A key is replaced after [_messagesPerKey] messages, after [_keyLife], when
 /// one of the devices it reached is no longer listed (checked as it seals,
 /// against the devices last read, so a removal heard before a relaunch counts
@@ -140,6 +152,12 @@ extension _Threads on DeviceKeys {
       if (record.held(record.current) case final Map<String, String> held when await run.heldByGone(held)) {
         record.current = null;
       }
+      // a device of the other person's added since the key was made, that
+      // nobody approved: it gets no key from before it, so what is sealed
+      // now goes under a new one, which it does get (#763)
+      if (record.current case final _Outbound out when await _joinedSince(run, record, out)) {
+        record.current = null;
+      }
       // a second try under a new key, when the first finds its state stale
       final sealed =
           await _sealOnce(run, threadId, record, franked.inner) ??
@@ -171,6 +189,26 @@ extension _Threads on DeviceKeys {
     return _ThreadEnvelope(sessionId: sealed.sessionId, ciphertext: sealed.ciphertext).encode();
   }
 
+  /// Whether a device nobody approved was added, since [out] was made, to
+  /// the devices of someone it reached, and doesn't hold it: read from the
+  /// vault, as [_Run.heldByGone] is, so it needs no network.
+  Future<bool> _joinedSince(_Run run, _ThreadRecord record, _Outbound out) async {
+    final held = record.held(out) ?? const <String, String>{};
+    for (final owner in held.values.toSet()) {
+      if (owner == run.userId) continue;
+      final (seen, settled) = (await run.seen(owner), await run.settled(owner));
+      final joined = seen.entries.any(
+        (each) => switch (each.value) {
+          final DateTime added =>
+            added.isAfter(out.createdAt) && !settled.containsKey(each.key) && !held.containsKey(each.key),
+          null => false,
+        },
+      );
+      if (joined) return true;
+    }
+    return false;
+  }
+
   /// A new key for [threadId], joined at once so this device reads its own.
   Future<_Outbound> _newKey(_Run run, String threadId, _ThreadRecord record) async {
     final device = await _local(run);
@@ -189,8 +227,17 @@ extension _Threads on DeviceKeys {
     final out = _Outbound(outbound: made.outbound, sessionId: made.sessionId, createdAt: _now(), count: 0);
     record
       ..current = out
-      ..own.add(_OwnKey(sessionId: made.sessionId, sessionKey: made.sessionKey, shared: {}, proof: proof));
+      ..own.add(
+        _OwnKey(
+          sessionId: made.sessionId,
+          sessionKey: made.sessionKey,
+          shared: {},
+          proof: proof,
+          madeAt: out.createdAt,
+        ),
+      );
     await record.save(run);
+    _backupSoon(run);
     return out;
   }
 
@@ -279,13 +326,21 @@ extension _Threads on DeviceKeys {
       final carried = <({String reader, _OwnKey key})>[];
       // the keys some device of the other person's still lacks
       final owed = <_OwnKey>{};
+      var replaced = false;
       for (final peer in peers) {
         final reader = peer.userId;
-        final receiving = {
-          for (final each in peer.devices)
-            if (_receives(run, peer, each)) each.id,
-        };
         for (final key in record.own) {
+          final receiving = {
+            for (final each in peer.devices)
+              if (_gets(run, peer, each, key)) each.id,
+          };
+          // the key in use, and a device that gets none from before it was
+          // added: the next message is sealed under a new one (#763)
+          if (key.sessionId == record.current?.sessionId &&
+              peer.devices.any((each) => _receives(run, peer, each) && !receiving.contains(each.id))) {
+            record.current = null;
+            replaced = true;
+          }
           final again = switch (resend) {
             (:final deviceId, :final sessions) when sessions.contains(key.sessionId) => deviceId,
             _ => null,
@@ -320,7 +375,7 @@ extension _Threads on DeviceKeys {
       for (final (:to, of: (:reader, :key)) in reached) {
         key.shared[to] = reader;
       }
-      if (reached.isNotEmpty) await record.save(run);
+      if (reached.isNotEmpty || replaced) await record.save(run);
       return (
         answers: answers,
         // a key none of the other person's devices holds: what it seals
@@ -346,27 +401,72 @@ extension _Threads on DeviceKeys {
     }
   }
 
+  /// Hands the keys of every thread this device shared with [peer], someone
+  /// else's devices as just read, to the ones that get them and don't hold
+  /// them yet: a device just checked in person reads what was said before
+  /// it (#763). Under a fingerprint none of theirs matches, nothing is sent.
+  Future<void> _shareThreadsWithPerson(_Run run, Peer peer) async {
+    if (peer.check == .mismatch || peer.userId == run.userId) return;
+    for (final threadId in await _serial(run, run.threads)) {
+      final record = await _serial(run, () => _ThreadRecord.read(run, threadId));
+      if (!record.own.any((key) => key.shared.containsValue(peer.userId))) continue;
+      await _sharing(run, threadId, () => _shareWith(run, threadId, [peer]));
+    }
+  }
+
   /// Whether [key] reached every device of [reader]'s this device last read
   /// and shares with, proof and all: one from before proofs has yet to.
   bool _covers(_Run run, _OwnKey key, String reader) {
     final peer = run.peers[reader];
     if (peer == null || key.proof == null) return false;
     return peer.devices.every(
-      (each) => each.id == run.device?.id || !_receives(run, peer, each) || key.shared.containsKey(each.id),
+      (each) => each.id == run.device?.id || !_gets(run, peer, each, key) || key.shared.containsKey(each.id),
     );
   }
 
-  /// Whether [device], one of [peer]'s, gets this device's thread keys. The
-  /// account's own, and the other person's once a fingerprint anchored them,
-  /// only once trusted: one the server merely lists could be anyone's, and
-  /// gets its keys once a code is compared with it or a trusted one vouches.
-  /// With no fingerprint known (a coach's side towards a student, or a link
-  /// opened some other way) there is no anchor to trust from, so every device
-  /// listed gets them, as the thread says.
+  /// Whether [device], one of [peer]'s, gets this device's thread keys at
+  /// all. The account's own only once trusted: one the server merely lists
+  /// could be anyone's, and gets its keys once a code is compared with it or
+  /// a trusted one vouches. The other person's always (#763): a new device
+  /// of theirs is announced, not held back. Under a fingerprint none of
+  /// their devices matches nothing is sent at all, which [_sealTo] sees to.
   bool _receives(_Run run, Peer peer, PeerDevice device) {
-    return switch ((peer.userId == run.userId, peer.check)) {
-      (true, _) || (false, .matched) => device.trusted,
-      (false, .nothingToCheck || .noDevices || .mismatch) => true,
+    return switch (peer.userId == run.userId) {
+      true => device.trusted,
+      false => true,
+    };
+  }
+
+  /// Whether [device], one of [peer]'s, gets [key]. The other person's
+  /// device that its owner didn't approve and nobody checked in person gets
+  /// the keys made since it was added, and none from before: it reads what
+  /// is said from then on, never anything older (#763). Approved or checked
+  /// later, it gets the rest.
+  bool _gets(_Run run, Peer peer, PeerDevice device, _OwnKey key) {
+    if (!_receives(run, peer, device)) return false;
+    if (peer.userId == run.userId || device.approved) return true;
+    return switch ((device.addedAt, key.madeAt)) {
+      // a key from before this was kept: from before the device was known
+      // for what it is, and held back as it was then
+      (_, null) => false,
+      // every device not approved has a moment it was first told of, so
+      // this is one nothing is known of: it waits
+      (null, DateTime _) => false,
+      (final DateTime added, final DateTime made) => !made.isBefore(added),
+    };
+  }
+
+  /// The device that handed each of [threadId]'s keys over as the one it
+  /// made, by session: whose messages they are, for the mark a device nobody
+  /// approved carries (#763). The pairwise session says which device sent a
+  /// key, so this needs no proof; a key from before it was kept has none.
+  Future<Map<String, String>> _sealers(_Run run, String threadId) async {
+    return switch (_Run._decode(await run.read('thread.$threadId.sealers'))) {
+      final Map map => {
+        for (final MapEntry(:key, :value) in map.entries)
+          if (value case final String deviceId) '$key': deviceId,
+      },
+      null => {},
     };
   }
 
@@ -375,10 +475,15 @@ extension _Threads on DeviceKeys {
     if (run == null) return [for (final _ in items) const Locked()];
     final _InboundKeys inbound;
     final Set<String> unpassable;
+    final Map<String, String> sealers;
     try {
       await _local(run);
-      (inbound, unpassable) = await _serial(run, () async {
-        return (await _InboundKeys.read(run, threadId), await _unpassable(run, threadId));
+      (inbound, unpassable, sealers) = await _serial(run, () async {
+        return (
+          await _InboundKeys.read(run, threadId),
+          await _unpassable(run, threadId),
+          await _sealers(run, threadId),
+        );
       });
     } on _Stopped {
       // removed, or stopped on the way: nothing opens with keys it no longer has
@@ -387,7 +492,7 @@ extension _Threads on DeviceKeys {
     // (session, position) → the item that took it
     final taken = <(String, int), String>{};
     return [
-      for (final item in items) _openOne(run, inbound, unpassable, item, taken),
+      for (final item in items) _openOne(run, inbound, unpassable, sealers, item, taken),
     ];
   }
 
@@ -395,6 +500,7 @@ extension _Threads on DeviceKeys {
     _Run run,
     _InboundKeys inbound,
     Set<String> unpassable,
+    Map<String, String> sealers,
     ThreadCiphertext item,
     Map<(String, int), String> taken,
   ) {
@@ -410,7 +516,13 @@ extension _Threads on DeviceKeys {
       if (taken[position] case final String other when other != item.id) return const Refused();
       taken[position] = item.id;
       final franked = Sealbox.openFranked(inner: opened.plaintext, commitment: item.commitment);
-      return Opened(text: franked.plaintext, frankingKey: franked.frankingKey);
+      return Opened(
+        text: franked.plaintext,
+        frankingKey: franked.frankingKey,
+        // the device that handed the key over as its own, or the one a
+        // passed-on key's proof names
+        deviceId: sealers[opened.sessionId] ?? key.maker?.deviceId,
+      );
     } on SealboxException catch (error) {
       return switch (error.code) {
         // a key that starts past this message: an earlier one may still come
@@ -538,9 +650,9 @@ extension _Threads on DeviceKeys {
         payload: jsonEncode({'t': threadId, 's': sessions}),
         fingerprint: fingerprint,
         // only a device whose keys this one would take could have made them:
-        // the account's own once trusted, the other person's once the
-        // fingerprint anchored them, and any of theirs without one
-        to: (device) => device.trusted || (!own && fingerprint == null),
+        // the account's own once trusted, and any of the other person's,
+        // whose new devices are taken at their word and marked (#763)
+        to: (device) => device.trusted || !own,
       );
       return reached.isNotEmpty;
     } on ServerRefusal catch (refusal, stacktrace) {
@@ -815,9 +927,21 @@ extension _Threads on DeviceKeys {
       if (kept == null) return _Taken.later;
       inbound.keys[joined.sessionId] = kept;
       await inbound.save(run);
+      // which device sealed under it: the first to hand the key over as its
+      // own, or the one whose word took the place of a key passed on
+      if (kept.via == .maker && kept.from == delivery.fromUserId) {
+        final sealers = await _sealers(run, threadId);
+        if (!sealers.containsKey(joined.sessionId) || held?.via != _Via.maker) {
+          await run.write(
+            'thread.$threadId.sealers',
+            jsonEncode({...sealers, joined.sessionId: delivery.fromDeviceId}),
+          );
+        }
+      }
       return _Taken.kept;
     });
     if (taken == .later) throw const _Held();
+    if (taken == .kept) _backupSoon(run);
     if (taken == .kept && !_threadKeys.isClosed) _threadKeys.add(threadId);
   }
 
@@ -985,6 +1109,7 @@ extension _Threads on DeviceKeys {
       await inbound.save(run);
       return true;
     });
+    if (taken) _backupSoon(run);
     if (taken && !_threadKeys.isClosed) _threadKeys.add(forwarded.threadId);
   }
 
@@ -1014,6 +1139,13 @@ extension _Threads on DeviceKeys {
     // taken before that
     final check = run.peers[userId]?.check;
     if (!own && check == null) throw const _Held();
+    // a list read a moment ago didn't name it: the same answer, for every
+    // key of that device's that waits, as a backup may hold many
+    final unlisted = switch (run.makerless[(userId, deviceId)]) {
+      final DateTime at => !_now().isBefore(at) && _now().difference(at) < _reachAgain,
+      null => false,
+    };
+    if (unlisted) return null;
     final List<CryptoDevice> devices;
     try {
       devices = await _serial(run, () async {
@@ -1046,8 +1178,13 @@ extension _Threads on DeviceKeys {
               .matched || .mismatch || null => false,
             },
       ),
-      null => null,
+      null => _unlisted(run, userId, deviceId),
     };
+  }
+
+  Null _unlisted(_Run run, String userId, String deviceId) {
+    run.makerless[(userId, deviceId)] = _now();
+    return null;
   }
 }
 
@@ -1140,13 +1277,19 @@ class _OwnKey {
   /// before there were any, until it next travels.
   String? proof;
 
-  new({required this.sessionId, required this.sessionKey, required this.shared, this.proof});
+  /// When it was made: what the other person's device nobody approved is
+  /// held to, which gets no key from before it was added (#763). Null on one
+  /// from before this was kept, which such a device never gets.
+  final DateTime? madeAt;
+
+  new({required this.sessionId, required this.sessionKey, required this.shared, this.proof, this.madeAt});
 
   Map<String, Object> toMap() => {
     'sessionId': sessionId,
     'sessionKey': sessionKey,
     'shared': shared,
     'proof': ?proof,
+    'madeAt': ?madeAt?.toUtc().toIso8601String(),
   };
 
   static _OwnKey? of(Object? json) {
@@ -1159,6 +1302,10 @@ class _OwnKey {
           shared: {for (final MapEntry(:key, :value) in shared.entries) '$key': '$value'},
           proof: switch (map['proof']) {
             final String proof => proof,
+            _ => null,
+          },
+          madeAt: switch (map['madeAt']) {
+            final String at => DateTime.tryParse(at),
             _ => null,
           },
         ),
@@ -1279,8 +1426,8 @@ class _InboundKeys {
     };
   }
 
-  Future<void> save(_Run run) {
-    return run.write(
+  Future<void> save(_Run run) async {
+    await run.write(
       'thread.$threadId.in',
       jsonEncode({
         for (final MapEntry(:key, :value) in keys.entries)
@@ -1292,6 +1439,7 @@ class _InboundKeys {
           },
       }),
     );
+    await run.addReader(threadId);
   }
 }
 

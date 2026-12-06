@@ -71,4 +71,15 @@ class RemoteDeviceKeys implements RemoteKeyService {
 
   @override
   Future<void> confirmKeyItems(String deviceId, List<String> ids) => _api.confirmKeyItems(deviceId, ids);
+
+  @override
+  Future<KeyBackup?> getKeyBackup() => _api.getKeyBackup();
+
+  @override
+  Future<KeyBackup> saveKeyBackup({required String content, required String revision, String? replaces}) {
+    return _api.saveKeyBackup(content: content, revision: revision, replaces: replaces);
+  }
+
+  @override
+  Future<void> deleteKeyBackup(String revision) => _api.deleteKeyBackup(revision);
 }

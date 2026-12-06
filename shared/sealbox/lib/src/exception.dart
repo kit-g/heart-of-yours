@@ -4,7 +4,8 @@
 /// key), `not_text`, `session_failed`, `not_first_message`, `encrypt_failed`,
 /// `decrypt_failed`, `not_known` (a thread key that doesn't reach back that
 /// far), `no_comparison`, `comparison_state`, `comparison_failed`,
-/// `wont_open` (a note), `not_franked`, `commitment_mismatch`, `unknown_op`.
+/// `wont_open` (a note or a backup), `bad_recovery_key`, `backup_version`,
+/// `not_franked`, `commitment_mismatch`, `unknown_op`.
 final class SealboxException implements Exception {
   const new(this.code, this.message);
 

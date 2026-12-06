@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:heart/core/utils/lifecycle.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
+import 'package:heart/presentation/routes/messages/messages.dart' show personName;
 import 'package:heart/presentation/widgets/compare_codes.dart';
+import 'package:heart/presentation/widgets/recovery_key.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,7 +18,12 @@ import 'package:material_ui/material_ui.dart';
 /// the server, reads what arrived and restocks single-use keys.
 ///
 /// Another of the account's devices asking to compare a code with this one
-/// (#555) opens the comparison over whatever is on screen.
+/// (#555) opens the comparison over whatever is on screen. So does the other
+/// person of a conversation asking to, when the two meet (#763).
+///
+/// A recovery key made on this device is shown, over whatever is on screen,
+/// until the person says they saved it (#764): the app going away while it
+/// showed, or before it could, doesn't lose it.
 class DeviceKeysPresenter extends StatefulWidget {
   final Widget child;
 
@@ -42,6 +49,7 @@ class _DeviceKeysPresenterState extends State<DeviceKeysPresenter> {
   String? _running;
 
   DeviceApproval? _approval;
+  DeviceKeys? _keys;
 
   /// The last comparison asked for that a sheet showed: closed while it
   /// finishes, it isn't shown again.
@@ -83,7 +91,12 @@ class _DeviceKeysPresenterState extends State<DeviceKeysPresenter> {
       _opening?.removeListener(_sync);
       _opening = opening?..addListener(_sync);
     }
-    final approval = DeviceKeys.of(context).approval;
+    final keys = DeviceKeys.of(context);
+    if (!identical(keys, _keys)) {
+      _keys?.removeListener(_unsaved);
+      _keys = keys..addListener(_unsaved);
+    }
+    final approval = keys.approval;
     if (!identical(approval, _approval)) {
       _approval?.removeListener(_asked);
       _approval = approval..addListener(_asked);
@@ -98,6 +111,7 @@ class _DeviceKeysPresenterState extends State<DeviceKeysPresenter> {
     _upsync?.opened.removeListener(_sync);
     _opening?.removeListener(_sync);
     _approval?.removeListener(_asked);
+    _keys?.removeListener(_unsaved);
     comparisonSheet.removeListener(_asked);
     _lifecycle.dispose();
     super.dispose();
@@ -158,14 +172,30 @@ class _DeviceKeysPresenterState extends State<DeviceKeysPresenter> {
       }
       return;
     }
-    final asked = switch (approval.value) {
-      CodeComparison(role: .responder, running: true, :final id) => id,
-      _ => null,
+    final (asked, person) = switch (approval.value) {
+      CodeComparison(role: .responder, running: true, :final id, inPerson: true, :final String userId) => (
+        id,
+        personName(context, userId),
+      ),
+      CodeComparison(role: .responder, running: true, :final id) => (id, null),
+      _ => (null, null),
     };
     final root = HeartRouter.maybeOf(context)?.rootContext;
     if (asked == null || asked == _shown || root == null || !root.mounted) return;
     _shown = asked;
-    unawaited(showCodeComparison(root, approval, asked));
+    unawaited(showCodeComparison(root, approval, asked, person: person));
+  }
+
+  /// A turn later, as [_asked]: the keys speak from inside their own steps.
+  void _unsaved() {
+    if (_keys?.recoveryUnsaved ?? false) scheduleMicrotask(_showUnsaved);
+  }
+
+  void _showUnsaved() {
+    final keys = _keys;
+    final root = HeartRouter.maybeOf(context)?.rootContext;
+    if (!mounted || keys == null || !keys.recoveryUnsaved || root == null || !root.mounted) return;
+    unawaited(showUnsavedRecoveryKey(root, keys));
   }
 
   void _onReturn() {

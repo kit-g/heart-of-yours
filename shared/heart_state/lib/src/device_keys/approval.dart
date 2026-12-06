@@ -77,6 +77,10 @@ class CodeComparison {
 
   /// The other device.
   final String deviceId;
+
+  /// Whose the other device is: the account itself, for one of its own, or
+  /// the other person of a conversation, checked in person (#763).
+  final String? userId;
   final ComparisonRole role;
   final ComparisonPhase phase;
 
@@ -89,11 +93,17 @@ class CodeComparison {
   /// goes on with this one.
   final String? replaced;
 
+  /// Whether the other device is someone else's: nothing is let in, the
+  /// device is checked.
+  final bool inPerson;
+
   const new({
     required this.id,
     required this.deviceId,
     required this.role,
     required this.phase,
+    this.userId,
+    this.inPerson = false,
     this.confirmed = false,
     this.replaced,
   });
@@ -123,6 +133,12 @@ class CodeComparison {
 /// it sees it, so whoever moves the keys can't grind a key until the codes
 /// match ([Comparison]).
 ///
+/// The same comparison checks a device of the other person's in a
+/// conversation, when the two meet (#763): nothing is let in and nothing is
+/// vouched for on the server, each device remembers the other's keys as
+/// checked. Its code and proofs are bound to both people as well as both
+/// devices, under a context of its own, so neither kind passes for the other.
+///
 /// Memory only: a restart abandons it. One at a time, and gone after five
 /// minutes. A device said no to twice in ten minutes is said no to for the
 /// next ten without asking: asking again is not a reason to be asked again.
@@ -140,6 +156,9 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
 
   /// Names a comparison's code and proofs, bound to both devices.
   static const _context = 'heart-of.me/compare/v1';
+
+  /// The same between two people's devices, bound to both people too (#763).
+  static const _personContext = 'heart-of.me/compare-person/v1';
 
   static const _life = Duration(minutes: 5);
 
@@ -169,12 +188,13 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
   CodeComparison? get value => _value;
 
   /// Starts comparing a code with [deviceId], one of the account's other
-  /// devices: [value] is the new comparison as soon as this returns, and the
-  /// future completes once the other device was asked.
+  /// devices, or one of [userId]'s, the other person of a conversation, to
+  /// check it in person (#763): [value] is the new comparison as soon as
+  /// this returns, and the future completes once the other device was asked.
   ///
   /// Throws [StateError] at once, before anything begins, while another
   /// comparison runs, while keys are off, or for this device itself.
-  Future<void> start(String deviceId) {
+  Future<void> start(String deviceId, {String? userId}) {
     final run = _keys._run;
     final device = run?.device;
     if (run == null || device == null) throw StateError('device keys are off');
@@ -183,6 +203,7 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     final comparing = _begin(
       run,
       id: _keys._newId(),
+      userId: userId ?? run.userId,
       deviceId: deviceId,
       role: .initiator,
       comparison: _guard(Comparison.start),
@@ -222,7 +243,7 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     // one it asked for itself, and went on with as the other's, is not refused
     if (comparing.role == .responder && comparing.replaced == null) _declined(comparing.deviceId);
     _finish(comparing, const ComparisonCancelled());
-    await _cancel(comparing.run, comparing.deviceId, comparing.id);
+    await _cancel(comparing.run, comparing.userId, comparing.deviceId, comparing.id);
   }
 
   /// Forgets one that ended: [id]'s, or whichever it was.
@@ -262,6 +283,7 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
   _Comparing _begin(
     _Run run, {
     required String id,
+    required String userId,
     required String deviceId,
     required ComparisonRole role,
     required Comparison comparison,
@@ -271,6 +293,7 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     final comparing = _Comparing(
       run: run,
       id: id,
+      userId: userId,
       deviceId: deviceId,
       role: role,
       comparison: comparison,
@@ -385,6 +408,8 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     _value = CodeComparison(
       id: comparing.id,
       deviceId: comparing.deviceId,
+      userId: comparing.userId,
+      inPerson: comparing.inPerson,
       role: comparing.role,
       phase: phase,
       confirmed: comparing.confirmed,
@@ -416,7 +441,7 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
   Future<void> _fail(_Comparing comparing, ComparisonFailure reason) async {
     if (comparing.ended || comparing.completing) return;
     _finish(comparing, ComparisonFailed(reason));
-    await _cancel(comparing.run, comparing.deviceId, comparing.id);
+    await _cancel(comparing.run, comparing.userId, comparing.deviceId, comparing.id);
   }
 
   void _expire(_Comparing comparing) {
@@ -447,7 +472,10 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
   /// comparison; answers whether it went.
   Future<bool> _send(_Comparing comparing, String kind, Map<String, String> payload) async {
     try {
-      final reached = await _deliver(comparing.run, comparing.deviceId, kind, {'c': comparing.id, ...payload});
+      final reached = await _deliver(comparing.run, comparing.userId, comparing.deviceId, kind, {
+        'c': comparing.id,
+        ...payload,
+      });
       if (reached) return true;
     } catch (error, stacktrace) {
       _keys._report(error, stacktrace);
@@ -456,24 +484,29 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     return false;
   }
 
-  Future<bool> _deliver(_Run run, String deviceId, String kind, Map<String, String> payload) async {
+  Future<bool> _deliver(_Run run, String userId, String deviceId, String kind, Map<String, String> payload) async {
     final reached = await _keys.deliver(
-      userId: run.userId,
+      userId: userId,
       kind: kind,
       payload: jsonEncode(payload),
       to: (device) => device.id == deviceId,
+      // a public key, a proof and an id: nothing a device that matched no
+      // fingerprint mustn't see, and comparing is how it comes to be checked
+      unchecked: userId != run.userId,
     );
     return reached.contains(deviceId);
   }
 
   /// Tells the other device it ended, as far as it can be told.
-  Future<void> _cancel(_Run run, String deviceId, String id) => _tell(run, deviceId, _cancelKind, id);
+  Future<void> _cancel(_Run run, String userId, String deviceId, String id) {
+    return _tell(run, userId, deviceId, _cancelKind, id);
+  }
 
   /// Sends [kind] with nothing but the comparison's id, as far as it goes:
   /// what doesn't arrive, the other side's timeout ends.
-  Future<void> _tell(_Run run, String deviceId, String kind, String id) async {
+  Future<void> _tell(_Run run, String userId, String deviceId, String kind, String id) async {
     try {
-      await _deliver(run, deviceId, kind, {'c': id});
+      await _deliver(run, userId, deviceId, kind, {'c': id});
     } on _Stopped {
       // stopped on the way: the other side times out
     } catch (error, stacktrace) {
@@ -500,11 +533,6 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
   Future<void> _take(KeyDelivery delivery) async {
     final run = _keys._run;
     if (run == null) throw StateError('device keys are off');
-    // a comparison is between the account's own devices, or nowhere
-    if (delivery.fromUserId != run.userId) {
-      _keys._report(const KeyFailure('foreign_comparison'));
-      return;
-    }
     final payload = _decodeMap(delivery.payload);
     final id = switch (payload) {
       {'c': final String id} => id,
@@ -518,10 +546,19 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     // only what belongs to the one running here: anything else is from one
     // that ended, here or on the other side, or never was, and says nothing
     final comparing = _current;
-    if (comparing == null || comparing.ended || comparing.id != id || comparing.deviceId != delivery.fromDeviceId) {
+    if (comparing == null ||
+        comparing.ended ||
+        comparing.id != id ||
+        comparing.deviceId != delivery.fromDeviceId ||
+        comparing.userId != delivery.fromUserId) {
       // an answer to one this device no longer runs, as after a restart: the
       // other side would wait for the rest until it timed out
-      if (delivery.kind == _keyKind && !_disposed) await _cancel(run, delivery.fromDeviceId, id);
+      // Only among the account's own: to someone else's device that names a
+      // comparison this one doesn't run, nothing is read, kept or said (#763)
+      final own = delivery.fromUserId == run.userId;
+      if (own && delivery.kind == _keyKind && !_disposed) {
+        await _cancel(run, delivery.fromUserId, delivery.fromDeviceId, id);
+      }
       return;
     }
     switch ((delivery.kind, payload)) {
@@ -537,8 +574,9 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
       case (_doneKind, _):
         comparing.theyDone = true;
         _settle(comparing);
-        // the other side's vouch is on the server now: read it
-        await _keys.devicesOf(run.userId);
+        // the other side's vouch is on the server now: read it. Between two
+        // people nothing was vouched for
+        if (!comparing.inPerson) await _keys.devicesOf(run.userId);
       case _:
         _keys._report(const KeyFailure('unreadable_comparison'));
     }
@@ -554,6 +592,24 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     // gave up: dropped
     final at = _timeOf(id);
     if (commitment == null || at == null || _keys._now().difference(at).abs() > _life) return;
+    // someone else's device (#763): only one the server lists as theirs to
+    // this account, which it does for the other person of a conversation and
+    // for nobody else. Anything else is dropped without a word
+    final foreign = delivery.fromUserId != run.userId;
+    if (foreign) {
+      switch (await _lists(run, delivery.fromUserId, delivery.fromDeviceId)) {
+        case true:
+          break;
+        case false:
+          _keys._report(const KeyFailure('foreign_comparison'));
+          return;
+        // their list couldn't be read: nothing is wrong with the ask, and
+        // the other side hears it ended where it would wait out its time
+        case null:
+          await _cancel(run, delivery.fromUserId, delivery.fromDeviceId, id);
+          return;
+      }
+    }
     // both asked each other: both keep the same one, the one with the smaller
     // id, and the other is dropped without a word
     final crossed = switch (_current) {
@@ -567,7 +623,7 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
       _end(crossed);
       // the other side runs [id], unless it ended it: then it may have taken
       // this device's
-      await _cancel(run, crossed.deviceId, crossed.id);
+      await _cancel(run, crossed.userId, crossed.deviceId, crossed.id);
     }
     // said no to twice just now: no again, without asking the person, or
     // busy with another, which goes on
@@ -576,12 +632,13 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
       _ => false,
     };
     if (busy || (crossed == null && _throttled(delivery.fromDeviceId))) {
-      await _cancel(run, delivery.fromDeviceId, id);
+      await _cancel(run, delivery.fromUserId, delivery.fromDeviceId, id);
       return;
     }
     final comparing = _begin(
       run,
       id: id,
+      userId: delivery.fromUserId,
       deviceId: delivery.fromDeviceId,
       role: .responder,
       comparison: _guard(Comparison.start),
@@ -589,6 +646,25 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
       replaced: crossed?.id,
     );
     await _send(comparing, _keyKind, {'key': comparing.comparison.publicKey});
+  }
+
+  /// Whether the server lists [deviceId] among [userId]'s devices, as it
+  /// lists them to this account: by the list the queue was just read
+  /// against, which is the one that let the ask through, and read again only
+  /// when none is kept or it is older than a comparison lasts. Null when it
+  /// can't be read.
+  Future<bool?> _lists(_Run run, String userId, String deviceId) async {
+    if (run.listed[userId] case (:final at, :final devices) when _keys._now().difference(at).abs() <= _life) {
+      return devices.any((each) => each.id == deviceId);
+    }
+    try {
+      final devices = await _keys._serial(run, () => _keys._listed(run, userId));
+      return devices.any((each) => each.id == deviceId);
+    } on _Stopped {
+      rethrow;
+    } on Exception {
+      return null;
+    }
   }
 
   /// Whether the other side's end of [id] already waits to be handed over.
@@ -614,9 +690,13 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
       if (!await _send(comparing, _keyKind, {'key': comparing.comparison.publicKey}) || !_live(comparing)) return;
     }
     final own = comparing.run.device!.id;
-    final info = comparing.info = switch (comparing.role) {
-      .initiator => [_context, own, comparing.deviceId],
-      .responder => [_context, comparing.deviceId, own],
+    final (mine, theirs) = (comparing.run.userId, comparing.userId);
+    final info = comparing.info = switch ((comparing.inPerson, comparing.role)) {
+      (false, .initiator) => [_context, own, comparing.deviceId],
+      (false, .responder) => [_context, comparing.deviceId, own],
+      // between two people: both of them, and both devices, asker first
+      (true, .initiator) => [_personContext, mine, own, theirs, comparing.deviceId],
+      (true, .responder) => [_personContext, theirs, comparing.deviceId, mine, own],
     }.join('\n');
     final code = _guard(() => comparing.comparison.code(info));
     _show(comparing, ComparisonCode(decimals: code.decimals, emoji: code.emoji));
@@ -628,9 +708,14 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
   Future<void> _proved(_Comparing comparing, String mac, {int attempt = 0}) async {
     final info = comparing.info;
     if (info == null) return _fail(comparing, .keys);
-    final Peer listed;
+    final List<CryptoDevice> listed;
     try {
-      listed = await _keys.devicesOf(comparing.run.userId);
+      listed = switch (comparing.inPerson) {
+        false => [for (final each in (await _keys.devicesOf(comparing.run.userId)).devices) each.device],
+        // the other person's, as the server lists them now: the proof is
+        // what says the keys are that device's, the list only which keys
+        true => await _keys._serial(comparing.run, () => _keys._listed(comparing.run, comparing.userId)),
+      };
     } on _Stopped {
       rethrow;
     } catch (error, stacktrace) {
@@ -650,7 +735,7 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
       return;
     }
     if (!_live(comparing)) return;
-    final device = listed.devices.where((each) => each.id == comparing.deviceId).firstOrNull?.device;
+    final device = listed.where((each) => each.id == comparing.deviceId).firstOrNull;
     final valid = switch (device) {
       final CryptoDevice device => _verify(comparing, device, mac, info),
       null => false,
@@ -676,15 +761,21 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     comparing.completing = true;
     final run = comparing.run;
     try {
-      await _keys._serial(run, () => run.saveCompared(device.id, _keysOf(device)));
+      await _keys._serial(run, () async {
+        return switch (comparing.inPerson) {
+          false => run.saveCompared(device.id, _keysOf(device)),
+          true => run.saveComparedWith(comparing.userId, device.id, _keysOf(device)),
+        };
+      });
       // every share reads the devices again, and reaches this one
       run.sharedAt.clear();
       // and a request for keys may reach it now
       run.unreachedAt.clear();
       // vouched for on the server too, for the account's other devices and
       // for the people it shares keys with: by whichever side finds it not
-      // vouched for yet
-      if (device.vouchedBy == null) {
+      // vouched for yet. Never someone else's device: only its owner's
+      // devices sign for it, and what this one checked stays on this one
+      if (!comparing.inPerson && device.vouchedBy == null) {
         try {
           await _keys.vouchFor(device);
         } on _Stopped {
@@ -697,10 +788,13 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
         }
       }
       if (comparing.ended) return;
-      await _tell(run, comparing.deviceId, _doneKind, comparing.id);
+      await _tell(run, comparing.userId, comparing.deviceId, _doneKind, comparing.id);
       comparing.completed = true;
       _settle(comparing);
-      unawaited(_shareAfter(run));
+      unawaited(switch (comparing.inPerson) {
+        false => _shareAfter(run),
+        true => _checkedAfter(run, comparing.userId),
+      });
     } on _Stopped {
       // stopped on the way: what was saved stands
     } catch (error, stacktrace) {
@@ -708,8 +802,23 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
       // the other side hears it ended, unless it already heard this one done
       if (!comparing.completed && !comparing.ended) {
         _finish(comparing, const ComparisonCancelled());
-        await _cancel(run, comparing.deviceId, comparing.id);
+        await _cancel(run, comparing.userId, comparing.deviceId, comparing.id);
       }
+    }
+  }
+
+  /// [userId]'s devices are read again, so the one just checked shows as
+  /// checked wherever they are shown, and it gets the keys from before it
+  /// was added at once: what was said before it opens there without waiting
+  /// for the next message.
+  Future<void> _checkedAfter(_Run run, String userId) async {
+    try {
+      final peer = await _keys.devicesOf(userId);
+      await _keys._shareThreadsWithPerson(run, peer);
+    } on _Stopped {
+      // stopped on the way: what was saved stands
+    } catch (error, stacktrace) {
+      _keys._report(error, stacktrace);
     }
   }
 
@@ -781,6 +890,9 @@ class _Comparing {
 
   /// The initiator's id for it, a UUIDv7.
   final String id;
+
+  /// Whose the other device is.
+  final String userId;
   final String deviceId;
   final ComparisonRole role;
   final Comparison comparison;
@@ -822,12 +934,16 @@ class _Comparing {
   new({
     required this.run,
     required this.id,
+    required this.userId,
     required this.deviceId,
     required this.role,
     required this.comparison,
     this.theirCommitment,
     this.replaced,
   });
+
+  /// Between two people's devices (#763), where nothing is let in.
+  bool get inPerson => userId != run.userId;
 }
 
 /// When a UUIDv7 was made, from its first 48 bits.

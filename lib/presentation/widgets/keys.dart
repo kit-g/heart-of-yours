@@ -266,6 +266,23 @@ abstract final class AppKeys {
   /// A device the server removed (#750): the notice, and starting over.
   static const yourDevicesRemoved = Key('YourDevices.removed');
   static const deviceStartOver = Key('YourDevices.startOver');
+
+  /// The recovery key (#764): its row in Your devices, the row's one action
+  /// and its menu, the dialogs, and the one offer after a first message.
+  static const recoveryRow = Key('YourDevices.recovery');
+  static const recoveryAction = Key('YourDevices.recovery.action');
+  static const recoveryMenu = Key('YourDevices.recovery.menu');
+  static const recoveryReplace = Key('YourDevices.recovery.replace');
+  static const recoveryTurnOff = Key('YourDevices.recovery.turnOff');
+  static const recoveryConfirm = Key('YourDevices.recovery.confirm');
+  static const recoveryKeyShown = Key('RecoveryKey.shown');
+  static const recoveryKeyCopy = Key('RecoveryKey.copy');
+  static const recoveryKeySaved = Key('RecoveryKey.saved');
+  static const recoveryKeyField = Key('RecoveryKey.field');
+  static const recoveryKeyRestore = Key('RecoveryKey.restore');
+  static const recoveryOffer = Key('RecoveryKey.offer');
+  static const recoveryOfferAccept = Key('RecoveryKey.offer.accept');
+  static const recoveryOfferDecline = Key('RecoveryKey.offer.decline');
   static const codesMatch = Key('CompareCodes.match');
   static const codesDontMatch = Key('CompareCodes.dontMatch');
   static const closeComparison = Key('CompareCodes.close');
@@ -575,6 +592,15 @@ abstract final class AppKeys {
   static const messageBox = Key('Messages.box');
   static const messageSend = Key('Messages.send');
   static const messagesLockedLine = Key('Messages.locked');
+  static const messagesDevices = Key('Messages.devices');
+  static const threadDevices = Key('Messages.menu.devices');
+
+  static Key messagesDeviceAdded(String id) => Key('Messages.deviceAdded.$id');
+
+  static Key messagesDevice(String id) => Key('Messages.device.$id');
+  static const messagesDevicesCantStart = Key('Messages.devices.cantStart');
+
+  static Key messageUnapproved(String id) => Key('Messages.unapproved.$id');
   static const messagesNoPlace = Key('Messages.noPlace');
   static const messagesYourDevices = Key('Messages.locked.devices');
   static const messagesCopyDevicesLink = Key('Messages.locked.copyLink');
