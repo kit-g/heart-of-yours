@@ -498,7 +498,11 @@ void main() {
 
     testWidgets('what was asked for before the launch is recorded once the skips are known', (tester) async {
       preferences.setFeature(.notToday, on: true);
-      final at = DateTime.timestamp().subtract(const Duration(minutes: 5));
+      // five minutes ago, but never yesterday: in the first minutes of a day
+      // the skip would be for a day that is over, and none is published
+      final now = DateTime.now();
+      final asked = now.subtract(const Duration(minutes: 5));
+      final at = (asked.day == now.day ? asked : now).toUtc();
       recorder.asked.add(at);
       await pump(tester);
       verifyNever(programService.storeSkip(any, any));
