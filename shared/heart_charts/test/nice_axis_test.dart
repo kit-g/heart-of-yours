@@ -1,18 +1,27 @@
 import 'dart:math';
 
+// ignore: implementation_imports
+import 'package:fl_chart/src/chart/base/axis_chart/axis_chart_helper.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_charts/src/nice_axis.dart';
 
 typedef Axis = ({double min, double max, double interval});
 
 void main() {
-  // The gridlines HistoryChart actually labels: interior ticks, min/max excluded.
+  // The gridlines HistoryChart draws and labels, by the chart library's own
+  // walk: whole steps counted from zero, the two bounds left out. Not steps
+  // counted from the axis minimum, which a flat band does not put on one.
   List<double> interiorTicks(Axis a) {
-    final ticks = <double>[];
-    for (var v = a.min + a.interval; v < a.max - 1e-9; v += a.interval) {
-      ticks.add(v);
-    }
-    return ticks;
+    return AxisChartHelper()
+        .iterateThroughAxis(
+          min: a.min,
+          minIncluded: false,
+          max: a.max,
+          maxIncluded: false,
+          baseLine: 0,
+          interval: a.interval,
+        )
+        .toList();
   }
 
   // A value lies on the tick grid if it's an integer number of steps away from 0.
@@ -367,6 +376,168 @@ void main() {
         expect(labels.toSet(), hasLength(labels.length), reason: '($lo, $hi) $axis reads $labels');
         expect(axis.min, lessThanOrEqualTo(lo));
         expect(axis.max, greaterThanOrEqualTo(hi));
+      }
+    });
+  });
+
+  // #841: labels that shorten a number to a few figures (25.3K) show less as
+  // the number grows, so the precision has to grow with it.
+  group('labelPrecision', () {
+    String figures(double value) => double.parse(value.toStringAsPrecision(3)).toString();
+
+    test('is the fixed precision where no figures are named', () {
+      expect(labelPrecision(.1, largest: 25300), .1);
+      expect(labelPrecision(0, largest: 25300), 0);
+    });
+
+    test('is what the figures leave at that size, and never finer than the fixed one', () {
+      expect(labelPrecision(0, significantDigits: 3, largest: 25300), 100);
+      expect(labelPrecision(0, significantDigits: 3, largest: 9999), 10);
+      expect(labelPrecision(0, significantDigits: 3, largest: 10000), 100);
+      expect(labelPrecision(0, significantDigits: 3, largest: 1000), 10, reason: 'a thousand is four figures long');
+      expect(labelPrecision(0, significantDigits: 3, largest: 999), 1);
+      expect(labelPrecision(0, significantDigits: 3, largest: 12.5), closeTo(.1, 1e-12));
+      expect(labelPrecision(1, significantDigits: 3, largest: 12.5), 1);
+    });
+
+    test('nothing to measure against leaves the fixed precision', () {
+      expect(labelPrecision(.1, significantDigits: 3, largest: 0), .1);
+      expect(labelPrecision(.1, significantDigits: 3, largest: double.infinity), .1);
+    });
+
+    test('an exact power of ten is as long as it is written', () {
+      // log10 of some of these comes back a hair under the whole number
+      for (var power = -6; power <= 15; power++) {
+        final exact = double.parse('1e$power');
+        expect(
+          labelPrecision(0, significantDigits: 3, largest: exact),
+          closeTo(exact / 100, exact * 1e-12),
+          reason: '1e$power',
+        );
+        expect(
+          labelPrecision(0, significantDigits: 3, largest: exact * (1 - 1e-12)),
+          closeTo(exact / 1000, exact * 1e-12),
+          reason: 'just under 1e$power',
+        );
+      }
+    });
+
+    test('an axis that starts on an exact power of ten never repeats a label', () {
+      for (var power = 0; power <= 9; power++) {
+        final lo = double.parse('1e$power');
+        for (final range in [lo * .001, lo * .004, lo * .02, lo * .3]) {
+          final axis = niceYAxis(lo, lo + range, significantDigits: 3);
+          final labels = interiorTicks(axis).map(figures).toList();
+          expect(labels.toSet(), hasLength(labels.length), reason: '($lo, ${lo + range}) $axis reads $labels');
+        }
+      }
+    });
+
+    test('an axis built on it never repeats a three-figure label, at any size', () {
+      final random = Random(841);
+      for (var i = 0; i < 4000; i++) {
+        final lo = pow(10, random.nextDouble() * 8 - 1).toDouble();
+        final range = switch (random.nextInt(3)) {
+          0 => lo * pow(10, -random.nextDouble() * 9).toDouble(),
+          1 => lo * random.nextDouble() * .05,
+          _ => pow(10, random.nextDouble() * 8 - 2).toDouble(),
+        };
+        final hi = lo + range;
+        final axis = niceYAxis(lo, hi, significantDigits: 3);
+        final labels = interiorTicks(axis).map(figures).toList();
+        expect(labels, isNotEmpty, reason: '($lo, $hi) $axis');
+        expect(labels.toSet(), hasLength(labels.length), reason: '($lo, $hi) $axis reads $labels');
+        expect(axis.min, lessThanOrEqualTo(lo));
+        expect(axis.max, greaterThanOrEqualTo(hi));
+        // two ends the labels write apart are a slope, whichever side of a
+        // power of ten each is on; two they write as one are the flat band
+        final rise = (hi - lo) / (axis.max - axis.min);
+        switch (figures(lo) == figures(hi)) {
+          case false when hi - lo > labelPrecision(0, significantDigits: 3, largest: lo) * 1.001:
+            expect(sameOnLabels(lo, hi, significantDigits: 3), isFalse, reason: '($lo, $hi)');
+            expect(rise, greaterThan(.04), reason: '($lo, $hi) drew flat: $axis');
+          case true:
+            expect(sameOnLabels(lo, hi, significantDigits: 3), isTrue, reason: '($lo, $hi)');
+            expect(rise, lessThan(.5), reason: '($lo, $hi) $axis');
+          case false:
+          // written apart by a rounding alone, 25,349 and 25,351: flat, as
+          // with a fixed precision
+        }
+      }
+    });
+  });
+
+  // The coarse precision above a power of ten is for the step. Whether the
+  // range is one value is asked of each end as it is written.
+  group('sameOnLabels', () {
+    test('a range that crosses a power of ten is not held to the coarser side', () {
+      // 9.92K and 10K: the top of it shows hundreds, and they are 90 apart
+      expect(sameOnLabels(9920, 10010, significantDigits: 3), isFalse);
+      final axis = niceYAxis(9920, 10010, significantDigits: 3);
+      expect(axis.interval, 100, reason: 'the step is still what the top of the range shows');
+      expect(90 / (axis.max - axis.min), greaterThan(.25), reason: 'a rise, not the flat band: $axis');
+      expect(interiorTicks(axis), [9900, 10000]);
+    });
+
+    test('two values written as one are one, on either side of the power or across it', () {
+      expect(sameOnLabels(25300, 25304, significantDigits: 3), isTrue);
+      expect(sameOnLabels(9996, 10049, significantDigits: 3), isTrue, reason: 'both 10K');
+      expect(sameOnLabels(9996, 10004, significantDigits: 3), isTrue);
+      expect(sameOnLabels(9994, 10049, significantDigits: 3), isFalse, reason: '9.99K and 10K');
+      expect(sameOnLabels(25300, 25400, significantDigits: 3), isFalse);
+      expect(sameOnLabels(10010, 9920, significantDigits: 3), isFalse, reason: 'either way round');
+    });
+
+    test('with a fixed precision it is the old rule: strictly closer than the labels show', () {
+      expect(sameOnLabels(160, 160.0005, precision: .1), isTrue);
+      expect(sameOnLabels(160, 160.1, precision: .1), isFalse);
+      expect(sameOnLabels(10, 11, precision: 1), isFalse);
+      expect(sameOnLabels(10, 10.9, precision: 1), isTrue);
+      expect(sameOnLabels(10, 10.9), isFalse, reason: 'no precision named, no rounding assumed');
+      expect(sameOnLabels(160, 160 + 3e-14), isTrue, reason: 'what a double barely holds');
+      expect(sameOnLabels(7, 7), isTrue);
+      expect(sameOnLabels(0, 0, significantDigits: 3), isTrue);
+      expect(sameOnLabels(0, 3, significantDigits: 3), isFalse);
+    });
+  });
+
+  group('axisNumber', () {
+    test('writes a tenth, and a whole number whole', () {
+      expect(axisNumber(160), '160');
+      expect(axisNumber(160.04), '160');
+      expect(axisNumber(160.0004), '160');
+      expect(axisNumber(159.96), '160');
+      expect(axisNumber(160.05), '160.1');
+      expect(axisNumber(72.5), '72.5');
+      expect(axisNumber(0), '0');
+      expect(axisNumber(-2.5), '-2.5');
+      expect(axisNumber(-0.04), '0');
+    });
+
+    test('rounds as toStringAsFixed(1) does, so a header written that way agrees', () {
+      // a hair under the half as doubles: a tenth down, not up
+      expect(axisNumber(0.35), '0.3');
+      expect(axisNumber(72.45), 72.45.toStringAsFixed(1));
+      expect(axisNumber(1.05), 1.05.toStringAsFixed(1));
+      final random = Random(841);
+      for (var i = 0; i < 5000; i++) {
+        // readings a conversion leaves on or beside a half tenth
+        final value = (random.nextInt(4000) + 5) / 100 * (random.nextBool() ? 1 : 2.20462262185);
+        final fixed = value.toStringAsFixed(1);
+        expect(
+          axisNumber(value),
+          fixed.endsWith('.0') ? fixed.substring(0, fixed.length - 2) : fixed,
+          reason: '$value',
+        );
+      }
+    });
+
+    test('never ends in a zero decimal', () {
+      final random = Random(841);
+      for (var i = 0; i < 5000; i++) {
+        final value = (random.nextDouble() - .2) * pow(10, random.nextInt(6));
+        expect(axisNumber(value), isNot(endsWith('.0')), reason: '$value');
+        expect(double.parse(axisNumber(value)), closeTo(value, .0500001), reason: '$value');
       }
     });
   });

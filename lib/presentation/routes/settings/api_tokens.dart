@@ -629,9 +629,9 @@ class _NewApiTokenPageState extends State<NewApiTokenPage>
                   buzz();
                   if (picked != null) _expiry.value = picked;
                 },
-                children: {
-                  .year: Text(apiTokenExpiryYear),
-                  .never: Text(apiTokenExpiryNever),
+                labels: {
+                  .year: apiTokenExpiryYear,
+                  .never: apiTokenExpiryNever,
                 },
               ),
             );

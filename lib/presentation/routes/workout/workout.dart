@@ -42,6 +42,7 @@ import 'package:heart/presentation/widgets/shared_program.dart';
 import 'package:heart/presentation/widgets/skip_sheet.dart';
 import 'package:heart/presentation/widgets/template_card.dart';
 import 'package:heart/presentation/widgets/workout/growth_measure.dart';
+import 'package:heart/presentation/widgets/whole_words.dart';
 import 'package:heart/presentation/widgets/workout/previous_scope.dart';
 import 'package:heart/presentation/widgets/workout/timer.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';

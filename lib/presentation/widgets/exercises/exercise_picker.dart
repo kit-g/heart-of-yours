@@ -81,8 +81,11 @@ class ExercisePicker extends StatelessWidget with HasHaptic<ExercisePicker> {
         if (appBar case Widget bar) bar,
         SliverPersistentHeader(
           pinned: true,
-          delegate: FixedHeightHeaderDelegate(
+          // each header here grows with its line of text (#769)
+          delegate: FixedHeightHeaderDelegate.following(
+            context,
             height: 64,
+            text: textTheme.bodyLarge,
             backgroundColor: backgroundColor,
             child: Row(
               spacing: 4,
@@ -104,8 +107,10 @@ class ExercisePicker extends StatelessWidget with HasHaptic<ExercisePicker> {
         if (filters.buttons || exercises.hasOwn)
           SliverPersistentHeader(
             pinned: true,
-            delegate: FixedHeightHeaderDelegate(
+            delegate: FixedHeightHeaderDelegate.following(
+              context,
               height: 44,
+              text: textTheme.labelLarge,
               backgroundColor: backgroundColor,
               child: AnimatedSwitcher(
                 duration: motion,
@@ -267,9 +272,11 @@ class ExercisePicker extends StatelessWidget with HasHaptic<ExercisePicker> {
         if (filters.applied && exercises.filters.isNotEmpty)
           SliverPersistentHeader(
             pinned: true,
-            delegate: FixedHeightHeaderDelegate(
+            delegate: FixedHeightHeaderDelegate.following(
+              context,
               backgroundColor: backgroundColor,
               height: 40,
+              text: textTheme.labelLarge,
               padding: EdgeInsets.zero,
               child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -457,11 +464,9 @@ class _FilterLabel extends StatelessWidget {
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        final painter = TextPainter(
-          text: TextSpan(text: label, style: style),
-          maxLines: 1,
-          textDirection: Directionality.of(context),
-        )..layout();
+        // as it is drawn, at the reader's text size: measured at its plain
+        // size, the mirror was kept and the label shrunk to make room for it
+        final width = lineWidth(context, label, style: style);
         final room = constraints.maxWidth - _icon;
 
         return Row(
@@ -469,15 +474,15 @@ class _FilterLabel extends StatelessWidget {
             Icon(Icons.filter_alt_rounded, color: color),
             Expanded(
               child: Center(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: .ellipsis,
-                  style: style,
+                // gives way where two buttons share a narrow phone at a
+                // large text size, rather than lose its end (#769)
+                child: FittedBox(
+                  fit: .scaleDown,
+                  child: Text(label, maxLines: 1, style: style),
                 ),
               ),
             ),
-            if (painter.width <= room - _icon) const SizedBox(width: _icon),
+            if (width <= room - _icon) const SizedBox(width: _icon),
           ],
         );
       },

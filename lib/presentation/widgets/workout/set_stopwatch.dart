@@ -26,6 +26,9 @@ Future<void> _showSetStopwatch(
       return Dialog(
         backgroundColor: Theme.of(context).scaffoldBackgroundColor,
         shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
+        // capped like the app's other dialogs: a tablet's window is not a
+        // card's width
+        constraints: const BoxConstraints(maxWidth: dialogWidth),
         child: _SetStopwatch(
           title: title,
           subtitle: subtitle,
@@ -39,7 +42,7 @@ Future<void> _showSetStopwatch(
   );
 }
 
-class _SetStopwatch extends StatelessWidget {
+class _SetStopwatch extends StatefulWidget {
   /// The exercise, on a line of its own.
   final String title;
 
@@ -62,10 +65,46 @@ class _SetStopwatch extends StatelessWidget {
   });
 
   @override
+  State<_SetStopwatch> createState() => _SetStopwatchState();
+}
+
+class _SetStopwatchState extends State<_SetStopwatch> {
+  late final SetStopwatch _stopwatch;
+
+  @override
+  void initState() {
+    super.initState();
+    _stopwatch = Workouts.of(context).stopwatch..addListener(_leaveWhenCleared);
+  }
+
+  @override
+  void dispose() {
+    _stopwatch.removeListener(_leaveWhenCleared);
+    super.dispose();
+  }
+
+  /// The clock gone under the dialog (its set removed, the workout finished,
+  /// stopped from the watch or the lock screen) takes the dialog with it:
+  /// there is nothing left for it to show. A button here that pops and then
+  /// clears finds the route already on its way out.
+  void _leaveWhenCleared() {
+    if (!mounted || _stopwatch.setId == widget.setId) return;
+    final navigator = Navigator.of(context);
+    switch (ModalRoute.of(context)) {
+      case final route? when route.isCurrent:
+        navigator.pop();
+      case final route? when route.isActive:
+        navigator.removeRoute(route);
+      case _:
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
     final l = L.of(context);
-    final stopwatch = Workouts.of(context).stopwatch;
+    final stopwatch = _stopwatch;
+    final _SetStopwatch(:title, :subtitle, :setId, :target, :onDone, :onLog) = widget;
 
     return ListenableBuilder(
       listenable: stopwatch,
@@ -121,41 +160,111 @@ class _SetStopwatch extends StatelessWidget {
               ),
               ValueListenableBuilder<int>(
                 valueListenable: stopwatch.seconds,
-                builder: (_, seconds, _) {
-                  return Semantics(
+                builder: (context, seconds, _) {
+                  final time = seconds.toDuration();
+                  final style = textTheme.displayMedium?.copyWith(
+                    fontFeatures: const [.tabularFigures()],
+                    fontWeight: switch (MediaQuery.boldTextOf(context)) {
+                      true => .bold,
+                      false => null,
+                    },
+                    color: switch (paused) {
+                      true => colorScheme.onSurfaceVariant,
+                      false => colorScheme.primary,
+                    },
+                  );
+                  final count = Semantics(
                     liveRegion: true,
                     label: switch (paused) {
-                      true => '${seconds.toDuration()}, ${l.stopwatchPaused}',
-                      false => seconds.toDuration(),
+                      true => '$time, ${l.stopwatchPaused}',
+                      false => time,
                     },
                     excludeSemantics: true,
-                    child: Column(
-                      spacing: 12,
-                      children: [
-                        Text(
-                          seconds.toDuration(),
-                          style: textTheme.displayMedium?.copyWith(
-                            fontFeatures: const [.tabularFigures()],
-                            color: switch (paused) {
-                              true => colorScheme.onSurfaceVariant,
-                              false => colorScheme.primary,
-                            },
-                          ),
-                        ),
-                        SizedBox(
-                          width: 200,
-                          child: _StopwatchLine(seconds: seconds, target: target, paused: paused, thickness: 4),
-                        ),
-                        // held open, so pausing does not shift the clock
-                        Text(
+                    child: Text(time, maxLines: 1, softWrap: false, style: style),
+                  );
+                  // Ten seconds off or on (#837). Nothing to take off a count
+                  // at zero, but the control stays, disabled: it is half of a
+                  // pair, there from the first second.
+                  final back = _StopwatchStep(
+                    key: WorkoutDetailKeys.stopwatchBack,
+                    tooltip: l.stopwatchBack,
+                    icon: Icons.replay_10_rounded,
+                    onPressed: switch (seconds) {
+                      > 0 => () => stopwatch.shift(-_stopwatchStep),
+                      _ => null,
+                    },
+                  );
+                  final forward = _StopwatchStep(
+                    key: WorkoutDetailKeys.stopwatchForward,
+                    tooltip: l.stopwatchForward,
+                    icon: Icons.forward_10_rounded,
+                    onPressed: () => stopwatch.shift(_stopwatchStep),
+                  );
+                  return Column(
+                    spacing: 12,
+                    children: [
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          // The count's place is as wide as the count gets at
+                          // this length, every figure the widest, so a
+                          // turning second never moves the steps.
+                          final painter = TextPainter(
+                            text: TextSpan(text: time.replaceAll(RegExp(r'\d'), '0'), style: style),
+                            textDirection: Directionality.of(context),
+                            textScaler: MediaQuery.textScalerOf(context),
+                            maxLines: 1,
+                          )..layout();
+                          final slot = painter.width.ceilToDouble();
+                          painter.dispose();
+                          final beside = slot + 2 * (_stopwatchStepTarget + _stopwatchStepGap);
+                          return switch (beside <= constraints.maxWidth) {
+                            // either side of the count they move, kept to it
+                            // rather than the card's edges
+                            true => Row(
+                              mainAxisSize: .min,
+                              spacing: _stopwatchStepGap,
+                              children: [
+                                back,
+                                SizedBox(
+                                  width: slot,
+                                  child: Center(child: count),
+                                ),
+                                forward,
+                              ],
+                            ),
+                            // No room beside it, a large text size on a small
+                            // phone or a count of hours: the count keeps its
+                            // size and the steps go under it. It gives way
+                            // only when the card alone cannot hold it.
+                            false => Column(
+                              children: [
+                                FittedBox(fit: .scaleDown, child: count),
+                                Row(
+                                  mainAxisSize: .min,
+                                  spacing: 24,
+                                  children: [back, forward],
+                                ),
+                              ],
+                            ),
+                          };
+                        },
+                      ),
+                      SizedBox(
+                        width: 200,
+                        child: _StopwatchLine(seconds: seconds, target: target, paused: paused, thickness: 4),
+                      ),
+                      // held open, so pausing does not shift the clock; said
+                      // with the count, above
+                      ExcludeSemantics(
+                        child: Text(
                           switch (paused) {
                             true => l.stopwatchPaused,
                             false => '',
                           },
                           style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   );
                 },
               ),
@@ -187,17 +296,30 @@ class _SetStopwatch extends StatelessWidget {
                       ),
                     ),
                   ),
+                  // Done logs the count, and at zero there is none to log:
+                  // absent, its place kept so the other two stand still
                   Expanded(
-                    child: _StopwatchButton(
-                      backgroundColor: colorScheme.primary,
-                      onPressed: () {
-                        Navigator.pop(context);
-                        onDone();
-                      },
-                      child: Center(
-                        child: Text(
-                          l.stopwatchDone,
-                          style: textTheme.bodyMedium?.copyWith(color: colorScheme.onPrimary),
+                    child: ValueListenableBuilder<int>(
+                      valueListenable: stopwatch.seconds,
+                      // not `Visibility.maintain`, which keeps it tappable
+                      builder: (context, seconds, child) => Visibility(
+                        visible: seconds > 0,
+                        maintainSize: true,
+                        maintainAnimation: true,
+                        maintainState: true,
+                        child: child!,
+                      ),
+                      child: _StopwatchButton(
+                        backgroundColor: colorScheme.primary,
+                        onPressed: () {
+                          Navigator.pop(context);
+                          onDone();
+                        },
+                        child: Center(
+                          child: Text(
+                            l.stopwatchDone,
+                            style: textTheme.bodyMedium?.copyWith(color: colorScheme.onPrimary),
+                          ),
                         ),
                       ),
                     ),
@@ -225,6 +347,36 @@ class _SetStopwatch extends StatelessWidget {
           ),
         );
       },
+    );
+  }
+}
+
+/// What one tap on a step moves the count by (#837).
+const _stopwatchStep = Duration(seconds: 10);
+
+/// A step's tap target, and the space between it and the count.
+const _stopwatchStepTarget = 48.0;
+const _stopwatchStepGap = 4.0;
+
+/// One of the two steps beside the count: a glyph that says its ten seconds,
+/// in a whole tap target.
+class _StopwatchStep extends StatelessWidget {
+  final String tooltip;
+  final IconData icon;
+
+  /// Null while there is nothing for it to do: shown, and inert.
+  final VoidCallback? onPressed;
+
+  const new({super.key, required this.tooltip, required this.icon, required this.onPressed});
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      tooltip: tooltip,
+      constraints: const .new(minWidth: _stopwatchStepTarget, minHeight: _stopwatchStepTarget),
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+      onPressed: onPressed,
+      icon: Icon(icon),
     );
   }
 }
