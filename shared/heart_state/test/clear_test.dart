@@ -338,8 +338,6 @@ class _Workouts extends Workouts {
   void onSignOut() => calls++;
 }
 
-void _noRewind() {}
-
 class _Backfill extends Backfill {
   int calls = 0;
 
@@ -348,7 +346,6 @@ class _Backfill extends Backfill {
         local: MockLocalMirrorService(),
         remote: MockRemoteAccountSummaryService(),
         nextPage: _noPage,
-        rewind: _noRewind,
       );
 
   static Future<BackfillPage> _noPage() async => (stored: 0, more: false);
