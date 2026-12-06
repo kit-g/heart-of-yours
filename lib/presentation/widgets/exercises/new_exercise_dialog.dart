@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/semantics.dart' show OrdinalSortKey;
 import 'package:flutter/services.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
@@ -168,162 +169,219 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                   mainAxisSize: .min,
                   crossAxisAlignment: .start,
                   children: [
-                    Row(
-                      mainAxisAlignment: .spaceBetween,
-                      children: [
-                        IconButton(
-                          tooltip: L.of(context).close,
-                          // maybe: it asks the dialog's PopScope, which says no mid-save
-                          onPressed: () => Navigator.of(context, rootNavigator: true).maybePop(),
-                          icon: const Icon(Icons.close_rounded),
-                        ),
-                        Text(
-                          switch (editable) {
+                    // Close, the title, Save. The title takes what the two
+                    // leave and wraps; where even its longest word has no
+                    // room there (large text, a 320pt phone), it goes on a
+                    // line of its own under them. Side by side at their own
+                    // widths the three ran off the card (#853). Its text follows
+                    // the reader as far as a pinned header's does and no
+                    // further: it stays put over the form, and at the largest
+                    // sizes it would leave the form no room.
+                    MediaQuery.withClampedTextScaling(
+                      maxScaleFactor: FixedHeightHeaderDelegate.pinnedTextScale,
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final title = switch (editable) {
                             Exercise _ => L.of(context).editOwnExercise,
                             null => createNewExercise,
-                          },
-                          style: textTheme.titleMedium,
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 8.0),
-                          child: ListenableBuilder(
-                            listenable: Listenable.merge([
-                              loading,
-                              target,
-                              category,
-                              pattern,
-                              paired,
-                              oneSided,
-                              roles,
-                              nameController,
-                              instructionsController,
-                            ]),
-                            builder: (_, _) {
-                              final (l, t, c, p, r, n) = (
-                                loading.value,
-                                target.value,
-                                category.value,
-                                pattern.value,
-                                roles.value,
-                                nameController.value,
-                              );
-                              final retagged = !sameRoles(r, initialRoles);
-                              final typed = n.text.trim();
-                              final written = _written(instructionsController.text);
-                              // a category that counts no volume has neither
-                              // switch, so it carries neither answer; a count
-                              // the switch cannot say (three, from elsewhere)
-                              // stays until the switch is flipped
-                              final counted = _countsVolume(c);
-                              final implementCount = switch ((counted, paired.value, editable?.implementCount)) {
-                                (false, _, _) => 1,
-                                (true, true, final int held) when held > 1 => held,
-                                (true, true, _) => 2,
-                                (true, false, _) => 1,
-                              };
-                              final sided = counted && oneSided.value;
-                              final enough = switch (editable) {
-                                Exercise e =>
-                                  t != null &&
-                                      c != null &&
-                                      typed.isNotEmpty &&
-                                      !_ownNameTaken(Exercises.of(context), e, typed) &&
-                                      (typed != e.name.trim() ||
-                                          e.target != t ||
-                                          e.category != c ||
-                                          e.movement.groups.firstOrNull != p ||
-                                          e.implementCount != implementCount ||
-                                          e.oneSided != sided ||
-                                          (written != _written(e.instructions) &&
-                                              !_removesFromAccount(context, e, written)) ||
-                                          retagged),
-                                null => t != null && c != null && typed.isNotEmpty,
-                              };
-                              final movement = _withPattern(editable?.movement ?? Movement.empty(), p);
-                              return PrimaryButton.shrunk(
-                                onPressed: switch ((enough, l)) {
-                                  (_, true) => null,
-                                  (false, false) => null,
-                                  (true, false) => () async {
-                                    if (c != null && t != null) {
-                                      final root = Navigator.of(context, rootNavigator: true);
-                                      final route = ModalRoute.of<Exercise>(context);
-                                      Exercise? saved;
-                                      // a save that failed stays open, saying why: a name
-                                      // already taken on its field, the fix a keystroke
-                                      // away; anything else above the form, to try again
-                                      var close = true;
-                                      try {
-                                        loading.value = true;
-                                        failure.value = null;
-                                        if (editable == null) {
-                                          final n = nameController.text.trim();
-                                          final exercise = Exercise(
-                                            name: n,
-                                            category: c,
-                                            target: t,
-                                            isMine: true,
-                                            movement: movement,
-                                            tags: taggingOf(r),
-                                            instructions: written,
-                                            implementCount: implementCount,
-                                            oneSided: sided,
+                          };
+                          // what Close's target and Save leave: its label, the
+                          // button's own padding and the 8 either side of it
+                          final beside =
+                              constraints.maxWidth -
+                              kMinInteractiveDimension -
+                              lineWidth(context, save) -
+                              primaryButtonPadding.horizontal -
+                              16;
+                          final fits = title
+                              .split(' ')
+                              .every((word) => lineWidth(context, word, style: textTheme.titleMedium) <= beside);
+                          // said first, wherever it is drawn: under the two
+                          // buttons a reader would otherwise hear Close and
+                          // Save before learning what they close and save
+                          final heading = Semantics(
+                            header: true,
+                            container: true,
+                            sortKey: const OrdinalSortKey(0),
+                            child: Text(title, style: textTheme.titleMedium, textAlign: .center),
+                          );
+                          return Column(
+                            mainAxisSize: .min,
+                            crossAxisAlignment: .stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Semantics(
+                                    container: true,
+                                    sortKey: const OrdinalSortKey(1),
+                                    child: IconButton(
+                                      tooltip: L.of(context).close,
+                                      // maybe: it asks the dialog's PopScope, which says no mid-save
+                                      onPressed: () => Navigator.of(context, rootNavigator: true).maybePop(),
+                                      icon: const Icon(Icons.close_rounded),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: switch (fits) {
+                                      true => heading,
+                                      false => const SizedBox.shrink(),
+                                    },
+                                  ),
+                                  Semantics(
+                                    container: true,
+                                    sortKey: const OrdinalSortKey(2),
+                                    child: Padding(
+                                      padding: const .symmetric(horizontal: 8),
+                                      child: ListenableBuilder(
+                                        listenable: Listenable.merge([
+                                          loading,
+                                          target,
+                                          category,
+                                          pattern,
+                                          paired,
+                                          oneSided,
+                                          roles,
+                                          nameController,
+                                          instructionsController,
+                                        ]),
+                                        builder: (_, _) {
+                                          final (l, t, c, p, r, n) = (
+                                            loading.value,
+                                            target.value,
+                                            category.value,
+                                            pattern.value,
+                                            roles.value,
+                                            nameController.value,
                                           );
-                                          await Exercises.of(context).makeExercise(exercise);
-                                          saved = exercise;
-                                        } else {
-                                          // a stored name padded with whitespace is not a rename
-                                          final named = typed == editable.name.trim()
-                                              ? editable
-                                              : editable.renamed(typed);
-                                          final kept = written == _written(editable.instructions);
-                                          final described = kept ? named : named.withInstructions(written);
-                                          final edited = described.copyWith(
-                                            category: c,
-                                            target: t,
-                                            movement: movement,
-                                            // untouched, the tagging stays exactly as it was
-                                            tags: retagged ? taggingOf(r) : null,
-                                            implementCount: implementCount,
-                                            oneSided: sided,
+                                          final retagged = !sameRoles(r, initialRoles);
+                                          final typed = n.text.trim();
+                                          final written = _written(instructionsController.text);
+                                          // a category that counts no volume has neither
+                                          // switch, so it carries neither answer; a count
+                                          // the switch cannot say (three, from elsewhere)
+                                          // stays until the switch is flipped
+                                          final counted = _countsVolume(c);
+                                          final implementCount = switch ((
+                                            counted,
+                                            paired.value,
+                                            editable?.implementCount,
+                                          )) {
+                                            (false, _, _) => 1,
+                                            (true, true, final int held) when held > 1 => held,
+                                            (true, true, _) => 2,
+                                            (true, false, _) => 1,
+                                          };
+                                          final sided = counted && oneSided.value;
+                                          final enough = switch (editable) {
+                                            Exercise e =>
+                                              t != null &&
+                                                  c != null &&
+                                                  typed.isNotEmpty &&
+                                                  !_ownNameTaken(Exercises.of(context), e, typed) &&
+                                                  (typed != e.name.trim() ||
+                                                      e.target != t ||
+                                                      e.category != c ||
+                                                      e.movement.groups.firstOrNull != p ||
+                                                      e.implementCount != implementCount ||
+                                                      e.oneSided != sided ||
+                                                      (written != _written(e.instructions) &&
+                                                          !_removesFromAccount(context, e, written)) ||
+                                                      retagged),
+                                            null => t != null && c != null && typed.isNotEmpty,
+                                          };
+                                          final movement = _withPattern(editable?.movement ?? Movement.empty(), p);
+                                          return PrimaryButton.shrunk(
+                                            onPressed: switch ((enough, l)) {
+                                              (_, true) => null,
+                                              (false, false) => null,
+                                              (true, false) => () async {
+                                                if (c != null && t != null) {
+                                                  final root = Navigator.of(context, rootNavigator: true);
+                                                  final route = ModalRoute.of<Exercise>(context);
+                                                  Exercise? saved;
+                                                  // a save that failed stays open, saying why: a name
+                                                  // already taken on its field, the fix a keystroke
+                                                  // away; anything else above the form, to try again
+                                                  var close = true;
+                                                  try {
+                                                    loading.value = true;
+                                                    failure.value = null;
+                                                    if (editable == null) {
+                                                      final n = nameController.text.trim();
+                                                      final exercise = Exercise(
+                                                        name: n,
+                                                        category: c,
+                                                        target: t,
+                                                        isMine: true,
+                                                        movement: movement,
+                                                        tags: taggingOf(r),
+                                                        instructions: written,
+                                                        implementCount: implementCount,
+                                                        oneSided: sided,
+                                                      );
+                                                      await Exercises.of(context).makeExercise(exercise);
+                                                      saved = exercise;
+                                                    } else {
+                                                      // a stored name padded with whitespace is not a rename
+                                                      final named = switch (typed == editable.name.trim()) {
+                                                        true => editable,
+                                                        false => editable.renamed(typed),
+                                                      };
+                                                      final kept = written == _written(editable.instructions);
+                                                      final described = kept ? named : named.withInstructions(written);
+                                                      final edited = described.copyWith(
+                                                        category: c,
+                                                        target: t,
+                                                        movement: movement,
+                                                        // untouched, the tagging stays exactly as it was
+                                                        tags: retagged ? taggingOf(r) : null,
+                                                        implementCount: implementCount,
+                                                        oneSided: sided,
+                                                      );
+                                                      await Exercises.of(context).editExercise(edited);
+                                                      saved = edited;
+                                                    }
+                                                    loading.value = false;
+                                                  } on ExerciseNameTaken {
+                                                    close = false;
+                                                    refused.value = true;
+                                                  } on ArgumentError catch (e) {
+                                                    close = false;
+                                                    failure.value = '${e.message}';
+                                                  } catch (e) {
+                                                    close = false;
+                                                    failure.value = '$e';
+                                                  } finally {
+                                                    loading.value = false;
+                                                    // this dialog's route and nothing else: a bare pop
+                                                    // takes whatever is on top by then
+                                                    switch (route) {
+                                                      case _ when !close:
+                                                        break;
+                                                      case ModalRoute<Exercise>(isCurrent: true):
+                                                        root.pop(saved);
+                                                      case final ModalRoute<Exercise> route when route.isActive:
+                                                        root.removeRoute(route, saved);
+                                                      default:
+                                                        break;
+                                                    }
+                                                  }
+                                                }
+                                              },
+                                            },
+                                            child: Text(save),
                                           );
-                                          await Exercises.of(context).editExercise(edited);
-                                          saved = edited;
-                                        }
-                                        loading.value = false;
-                                      } on ExerciseNameTaken {
-                                        close = false;
-                                        refused.value = true;
-                                      } on ArgumentError catch (e) {
-                                        close = false;
-                                        failure.value = '${e.message}';
-                                      } catch (e) {
-                                        close = false;
-                                        failure.value = '$e';
-                                      } finally {
-                                        loading.value = false;
-                                        // this dialog's route and nothing else: a bare pop
-                                        // takes whatever is on top by then
-                                        switch (route) {
-                                          case _ when !close:
-                                            break;
-                                          case ModalRoute<Exercise>(isCurrent: true):
-                                            root.pop(saved);
-                                          case final ModalRoute<Exercise> route when route.isActive:
-                                            root.removeRoute(route, saved);
-                                          default:
-                                            break;
-                                        }
-                                      }
-                                    }
-                                  },
-                                },
-                                child: Text(save),
-                              );
-                            },
-                          ),
-                        ),
-                      ],
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (!fits) Padding(padding: const .symmetric(horizontal: 16), child: heading),
+                            ],
+                          );
+                        },
+                      ),
                     ),
                     ValueListenableBuilder<String?>(
                       valueListenable: failure,
@@ -485,19 +543,17 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                   if (!_countsVolume(category.value)) return const SizedBox.shrink();
                                   return Column(
                                     children: [
-                                      SwitchListTile.adaptive(
+                                      _CountSwitch(
                                         key: AppKeys.newExerciseWeightInEachHand,
-                                        contentPadding: .zero,
-                                        title: Text(l.exerciseWeightInEachHand, style: textTheme.titleMedium),
-                                        subtitle: Text(l.exerciseWeightInEachHandHint),
+                                        title: l.exerciseWeightInEachHand,
+                                        hint: l.exerciseWeightInEachHandHint,
                                         value: paired.value,
                                         onChanged: (on) => paired.value = on,
                                       ),
-                                      SwitchListTile.adaptive(
+                                      _CountSwitch(
                                         key: AppKeys.newExerciseOneSided,
-                                        contentPadding: .zero,
-                                        title: Text(l.exerciseOneSideAtATime, style: textTheme.titleMedium),
-                                        subtitle: Text(l.exerciseOneSideAtATimeHint),
+                                        title: l.exerciseOneSideAtATime,
+                                        hint: l.exerciseOneSideAtATimeHint,
                                         value: oneSided.value,
                                         onChanged: (on) => oneSided.value = on,
                                       ),
@@ -561,6 +617,72 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
       );
     },
   );
+}
+
+/// One of the two switches for how an own exercise's weight counts (#624):
+/// its words with the switch beside them, as any Settings row. Where a word
+/// of them has no room beside the switch (the largest text on a narrow
+/// phone, in a language of long words), the switch goes under the words,
+/// which then have the whole card to wrap in.
+class _CountSwitch extends StatelessWidget {
+  final String title;
+  final String hint;
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  const new({
+    super.key,
+    required this.title,
+    required this.hint,
+    required this.value,
+    required this.onChanged,
+  });
+
+  // the adaptive switch at its widest (Material's 52 + its 8 of touch slop)
+  // and the tile's own gap before it
+  static const _switchRoom = 60.0 + 16.0;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final beside = constraints.maxWidth - _switchRoom;
+        final fits = [
+          (title, textTheme.titleMedium),
+          (hint, textTheme.bodyMedium),
+        ].every((line) => line.$1.split(' ').every((word) => lineWidth(context, word, style: line.$2) <= beside));
+        return switch (fits) {
+          true => SwitchListTile.adaptive(
+            contentPadding: .zero,
+            title: Text(title, style: textTheme.titleMedium),
+            subtitle: Text(hint),
+            value: value,
+            onChanged: onChanged,
+          ),
+          false => MergeSemantics(
+            child: InkWell(
+              onTap: () => onChanged(!value),
+              child: Padding(
+                padding: const .symmetric(vertical: 8),
+                child: Column(
+                  crossAxisAlignment: .stretch,
+                  children: [
+                    Text(title, style: textTheme.titleMedium),
+                    Text(hint, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: Switch.adaptive(value: value, onChanged: onChanged),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        };
+      },
+    );
+  }
 }
 
 /// Whether a set of [category] has volume, weight times reps: where how the

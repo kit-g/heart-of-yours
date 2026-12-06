@@ -564,6 +564,8 @@ abstract final class AppKeys {
   static Key yourCoach(String id) => Key('YourCoach.$id');
   static const yourCoachLeaveConfirm = Key('YourCoach.leaveConfirm');
   static Key yourCoachRename(String id) => Key('YourCoach.rename.$id');
+  static Key yourCoachShare(String id, String share) => Key('YourCoach.share.$id.$share');
+  static Key coachingClientAssistant(String id) => Key('Coaching.client.assistant.$id');
 
   static Key yourCoachUnblock(String userId) => Key('YourCoach.unblock.$userId');
   static const invitationRetry = Key('Invitation.retry');

@@ -177,8 +177,7 @@ void main() {
   });
 
   testWidgets('New exercise is in the workout picker\'s ⋯, and opens the dialog', (tester) async {
-    // wide enough for the dialog's own rows in the test font
-    await launch(tester, size: const Size(800, 600));
+    await launch(tester);
     await openWorkoutPicker(tester);
     await tester.tapByKey(WorkoutDetailKeys.libraryOptions);
     await tester.pumpTimes();

@@ -97,6 +97,8 @@ void main() {
     router.openInvitation(token, fingerprint: 'fp22chars');
     await tester.pumpTimes();
     expect(find.text('Alex would like to coach you'), findsOneWidget);
+    // the coach's assistant is no part of accepting: it stays off until asked for in Settings (#583)
+    expect(find.textContaining('assistant'), findsNothing);
 
     await tester.tapByKey(AppKeys.invitationShareGoals);
     await tester.pumpTimes();
@@ -298,6 +300,119 @@ void main() {
         find.descendant(of: find.byKey(AppKeys.yourCoach('c1')), matching: find.text('Alex Rivera')),
         findsOneWidget,
       );
+    });
+
+    testWidgets("the coach's assistant reads nothing until the student says so, and stops when they say so (#583)", (
+      tester,
+    ) async {
+      Connection sharing(Iterable<String> shares) => Connection(
+        targetId: 'alex',
+        role: .student,
+        domain: .fitness,
+        status: .active,
+        createdAt: DateTime.utc(2026, 11, 8),
+        connectionId: 'c1',
+        acceptedAt: DateTime.utc(2026, 11, 8),
+        name: 'Alex',
+        shares: [...shares],
+      );
+      // a share a newer server added rides along untouched
+      when(api.getConnections()).thenAnswer(
+        (_) async => [
+          sharing(['goals', 'somethingNew']),
+        ],
+      );
+      when(api.setConnectionShares('c1', any)).thenAnswer((invocation) async {
+        return sharing(invocation.positionalArguments.last as Set<String>);
+      });
+      await pump(tester, prefs: {'feature-yourCoach': 'on'});
+      await openFeatures(tester);
+      final assistant = find.byKey(AppKeys.yourCoachShare('c1', 'assistant'));
+      await tester.scrollUntilVisible(assistant, 200);
+
+      expect(tester.widget<SwitchListTile>(assistant).value, isFalse, reason: 'off until they turn it on');
+      // true to what the server hands the assistant: workout notes are among what a coach sees
+      expect(
+        find.text('It reads what your coach already sees, workout notes included. Never your messages.'),
+        findsOneWidget,
+      );
+      verifyNever(api.setConnectionShares(any, any));
+
+      await tester.tap(assistant);
+      await tester.pumpTimes();
+      verify(api.setConnectionShares('c1', {'goals', 'assistant', 'somethingNew'})).called(1);
+      expect(tester.widget<SwitchListTile>(assistant).value, isTrue);
+
+      await tester.tap(assistant);
+      await tester.pumpTimes();
+      verify(api.setConnectionShares('c1', {'goals', 'somethingNew'})).called(1);
+      expect(tester.widget<SwitchListTile>(assistant).value, isFalse);
+    });
+
+    testWidgets("while a share is on its way the card's switches wait, so a second tap cannot put it back (#583)", (
+      tester,
+    ) async {
+      Connection sharing(Iterable<String> shares) => Connection(
+        targetId: 'alex',
+        role: .student,
+        domain: .fitness,
+        status: .active,
+        createdAt: DateTime.utc(2026, 11, 8),
+        connectionId: 'c1',
+        acceptedAt: DateTime.utc(2026, 11, 8),
+        name: 'Alex',
+        shares: [...shares],
+      );
+      when(api.getConnections()).thenAnswer(
+        (_) async => [
+          sharing(['history', 'goals', 'assistant']),
+        ],
+      );
+      final slow = Completer<void>();
+      final sent = <Set<String>>[];
+      when(api.setConnectionShares('c1', any)).thenAnswer((invocation) async {
+        final shares = invocation.positionalArguments.last as Set<String>;
+        sent.add(shares);
+        if (sent.length == 1) await slow.future;
+        return sharing(shares);
+      });
+      await pump(tester, prefs: {'feature-yourCoach': 'on'});
+      await openFeatures(tester);
+      final assistant = find.byKey(AppKeys.yourCoachShare('c1', 'assistant'));
+      final goals = find.byKey(AppKeys.yourCoachShare('c1', 'goals'));
+      await tester.scrollUntilVisible(assistant, 200);
+
+      await tester.tap(assistant);
+      await tester.pump();
+      expect(tester.widget<SwitchListTile>(goals).onChanged, isNull, reason: 'one change at a time');
+      await tester.tap(goals, warnIfMissed: false);
+      await tester.pump();
+      expect(sent, hasLength(1));
+
+      slow.complete();
+      await tester.pumpTimes();
+      expect(tester.widget<SwitchListTile>(assistant).value, isFalse);
+      await tester.tap(goals);
+      await tester.pumpTimes();
+
+      expect(sent, [
+        {'history', 'goals'},
+        {'history'},
+      ]);
+    });
+
+    testWidgets('back in the app with the page up, what each coach is shown is read again (#583)', (tester) async {
+      when(api.getConnections()).thenAnswer((_) async => []);
+      await pump(tester, prefs: {'feature-yourCoach': 'on'});
+      await openFeatures(tester);
+      clearInteractions(api);
+
+      for (final AppLifecycleState state in [.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpTimes();
+
+      verify(api.getConnections()).called(greaterThanOrEqualTo(1));
     });
 
     testWidgets('a student names their coach, and takes the name back (#753)', (tester) async {

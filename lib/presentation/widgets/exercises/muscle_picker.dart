@@ -107,29 +107,25 @@ class _MusclePickerState extends State<MusclePicker> {
       spacing: 8,
       children: [
         // the switch drops under the title rather than squeezing it: two long
-        // segments ("Вспомогательные") leave a phone-width title one word wide
-        Wrap(
-          alignment: .spaceBetween,
-          crossAxisAlignment: .center,
-          spacing: 12,
-          runSpacing: 8,
-          children: [
-            Text(l.exerciseMuscles, style: textTheme.titleMedium),
-            ValueListenableBuilder<_Role>(
-              valueListenable: _role,
-              builder: (_, role, _) {
-                return SettingSwitcher<_Role>(
-                  key: AppKeys.musclePickerRole,
-                  value: role,
-                  onValueChanged: (picked) => _role.value = picked ?? role,
-                  children: {
-                    .primary: Text(l.exerciseMusclesPrimary),
-                    .secondary: Text(l.exerciseMusclesSecondary),
-                  },
-                );
+        // segments ("Вспомогательные") leave a phone-width title one word
+        // wide. Where even the dialog's whole width cannot hold them — twice
+        // the text size on a narrow phone — the role is a value and a menu
+        // (#861)
+        ValueListenableBuilder<_Role>(
+          valueListenable: _role,
+          builder: (_, role, _) {
+            return FixedLengthSettingPicker<_Role>(
+              key: AppKeys.musclePickerRole,
+              title: l.exerciseMuscles,
+              titleStyle: textTheme.titleMedium,
+              value: role,
+              onValueChanged: (picked) => _role.value = picked ?? role,
+              labels: {
+                .primary: l.exerciseMusclesPrimary,
+                .secondary: l.exerciseMusclesSecondary,
               },
-            ),
-          ],
+            );
+          },
         ),
         ValueListenableBuilder<MuscleRoles>(
           valueListenable: widget.roles,

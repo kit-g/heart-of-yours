@@ -1039,9 +1039,9 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     await _show(threadId);
   }
 
-  /// A device asked for keys this device made for a thread: answered when
-  /// the thread is this account's and still takes messages, and the device
-  /// is its other person's or the account's own. Whether that device gets
+  /// A device asked for keys this device holds for a thread: answered when
+  /// the thread is this account's and the device is the account's own, or
+  /// its other person's while the thread still takes messages. Whether that device gets
   /// them is the cipher's to decide, as for any share. Answers false to keep
   /// the request for later: no account yet, or the answer failed.
   Future<bool> _keysAsked(KeyRequest request) async {
@@ -1050,11 +1050,17 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     final thread = lookup(request.threadId) ?? await _heldThread(userId, request.threadId);
     if (userId != _userId) return false;
     final otherId = thread?.otherId;
-    // not a thread of this account's, one whose connection ended, or one
-    // that takes nothing more: nothing goes
-    if (thread == null || otherId == null || thread.connectionId == null || this.thread(thread.id).closed) return true;
+    // not a thread of this account's: nothing goes
+    if (thread == null || otherId == null) return true;
     if (!{userId, otherId}.contains(request.userId)) return true;
-    final answered = '${thread.id} ${request.deviceId}';
+    // one whose connection ended, or that takes nothing more, answers the
+    // other person nothing. The account's own devices still get what was
+    // said there: it is theirs to read, whatever became of it (#756)
+    final over = thread.connectionId == null || this.thread(thread.id).closed;
+    if (over && request.userId != userId) return true;
+    // by what was asked for: a device asks for a thread's keys a few at a
+    // time, and each asking names others
+    final answered = [thread.id, request.deviceId, ...request.sessions.toList()..sort()].join(' ');
     if (_answered[answered] case final DateTime at when _now().difference(at) < _answerAgain) return true;
     try {
       await _cipher.answer(

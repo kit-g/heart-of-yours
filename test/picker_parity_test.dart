@@ -313,8 +313,7 @@ void main() {
 
     testWidgets('is the answer', (tester) async {
       library([bench]);
-      // wide enough for the new exercise's own header in the test font
-      await launch(tester, size: const Size(800, 600));
+      await launch(tester);
       final answer = await openSinglePicker(tester);
 
       await create(tester);
@@ -328,7 +327,7 @@ void main() {
 
     testWidgets('a search that found nothing offers it, under the name typed', (tester) async {
       library([bench]);
-      await launch(tester, size: const Size(800, 600));
+      await launch(tester);
       await openSinglePicker(tester);
       final search = find.descendant(of: find.byType(SearchField), matching: find.byType(TextField));
 
@@ -343,7 +342,7 @@ void main() {
 
     testWidgets('one that could not be saved says so in its own dialog, which stays for another try', (tester) async {
       library([bench]);
-      await launch(tester, size: const Size(800, 600));
+      await launch(tester);
       var answered = false;
       final answer = await openSinglePicker(tester);
       unawaited(answer.then((_) => answered = true));
@@ -365,7 +364,7 @@ void main() {
 
     testWidgets('one the question refuses stays in the list, found by the search, and is no answer', (tester) async {
       library([bench]);
-      await launch(tester, size: const Size(800, 600));
+      await launch(tester);
       var answered = false;
       final answer = await openSinglePicker(tester, refuses: (each) => each.name == name ? 'Not this one' : null);
       unawaited(answer.then((_) => answered = true));

@@ -270,16 +270,70 @@ void main() {
     server.connections.add(_connection('alex', .student, shares: ['history']));
     await coaching.load();
 
-    await coaching.setShares(coaching.coaches.single, {.history, .goals});
+    await coaching.setShare(coaching.coaches.single, .goals, on: true);
 
     expect(coaching.coaches.single.shares, ['history', 'goals']);
+  });
+
+  test('the assistant share turned off stays off through the next change (#583)', () async {
+    server.connections.add(_connection('alex', .student, shares: ['history', 'goals', 'assistant']));
+    await coaching.load();
+    // the card as it was drawn: both taps are made against this one
+    final drawn = coaching.coaches.single;
+
+    final off = coaching.setShare(drawn, .assistant, on: false);
+    expect(coaching.sharing('connection-alex'), isTrue, reason: 'its switches wait');
+    final goals = coaching.setShare(drawn, .goals, on: false);
+    await (off, goals).wait;
+
+    expect(server.connections.single.shares, ['history'], reason: 'the second write did not put the first back');
+    expect(coaching.coaches.single.shares, ['history']);
+    expect(coaching.sharing('connection-alex'), isFalse);
+  });
+
+  test('a refused share change is its own caller\'s to hear of, and the one behind it still goes', () async {
+    server.connections.add(_connection('alex', .student, shares: ['history']));
+    await coaching.load();
+    final drawn = coaching.coaches.single;
+    server.refuse = refusedAs({'code': 'forbidden'});
+
+    final refused = coaching.setShare(drawn, .goals, on: true);
+    // the server is itself again by the time the first has been refused
+    final heard = refused.then<Object?>(
+      (_) => null,
+      onError: (Object error) {
+        server.refuse = null;
+        return error;
+      },
+    );
+    // asked for while the first is still out: it waits its turn, and goes
+    final next = coaching.setShare(drawn, .assistant, on: true);
+    expect(await heard, isRefusal('forbidden'));
+    await next;
+
+    expect(coaching.coaches.single.shares, ['history', 'assistant']);
+  });
+
+  test('a read that began before a share changed does not bring the old list back', () async {
+    server.connections.add(_connection('alex', .student, shares: ['history', 'assistant']));
+    await coaching.load();
+    final gate = server.holdReads = Completer<void>();
+
+    // the read answers with the list as it was when it was asked for
+    final read = coaching.load();
+    await coaching.setShare(coaching.coaches.single, .assistant, on: false);
+    gate.complete();
+    await read;
+
+    expect(coaching.coaches.single.shares, ['history']);
   });
 
   test('a share this build does not know goes back as it came', () async {
     server.connections.add(_connection('alex', .student, shares: ['history', 'photos']));
     await coaching.load();
 
-    await coaching.setShares(coaching.coaches.single, {.goals});
+    await coaching.setShare(coaching.coaches.single, .goals, on: true);
+    await coaching.setShare(coaching.coaches.single, .history, on: false);
 
     expect(coaching.coaches.single.shares.toSet(), {'goals', 'photos'});
   });
@@ -290,7 +344,7 @@ void main() {
     server.refuse = refusedAs({'code': 'forbidden'});
 
     await expectLater(
-      coaching.setShares(coaching.clients.single, {.goals}),
+      coaching.setShare(coaching.clients.single, .goals, on: true),
       throwsA(isRefusal('forbidden')),
     );
     expect(coaching.clients.single.shares, isEmpty);
