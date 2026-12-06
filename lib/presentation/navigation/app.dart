@@ -222,6 +222,8 @@ class HeartApp extends StatelessWidget {
             remotePlans: RemoteWorkoutPlans(api),
             // edits and deletes the server has not heard of (#801)
             owed: LocalOwedWorkouts(db),
+            // an unsent edit is told from an unsent finish by the server's word
+            replay: api.replayWorkout,
             remoteService: api,
             remote: RemoteAccess.of(context),
             analytics: analytics,
@@ -565,8 +567,6 @@ class HeartApp extends StatelessWidget {
             local: LocalMirror(db),
             remote: RemoteAccountSummary(api),
             nextPage: Workouts.of(context).backfillPage,
-            rewind: Workouts.of(context).rewindHistory,
-            settle: Workouts.of(context).settlePending,
             access: RemoteAccess.of(context),
             analytics: analytics,
             onError: reportToSentry,
@@ -821,8 +821,6 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     final workouts = Workouts.of(context);
     final refreshed = workouts.refreshHistory();
     _catchUp(
-      workouts,
-      Backfill.of(context),
       PreviousExercises.of(context),
       Stats.of(context),
       after: refreshed,
@@ -1529,27 +1527,18 @@ Future<void> _growLogged(
   await programs.growLogged(workouts.history, sessionOf: templates.lookup, shown: shown, reread: reread);
 }
 
-/// Back in the app, once the newest page is read again: a workout logged
-/// elsewhere for a day long past sits on no page the device reads by itself
-/// (#801), so the backfill is asked whether the account outgrew the mirror.
-/// What reads the mirror is read again when anything landed: Previous, the
-/// weekly numbers, and through them the goals that count workouts.
+/// Back in the app, once the newest page is read again: what reads the mirror
+/// is read again when the page changed anything (#801). Previous, the weekly
+/// numbers, and through them the goals that count workouts.
 Future<void> _catchUp(
-  Workouts workouts,
-  Backfill backfill,
   PreviousExercises previous,
   Stats stats, {
   required Future<bool> after,
   void Function(dynamic error, {dynamic stacktrace})? onError,
 }) async {
   try {
-    final landed = await after;
-    final grew = switch (workouts.userId) {
-      final String uid => await backfill.recheck(uid),
-      null => false,
-    };
     // a page that only confirmed what is held moves nothing they read
-    if (!landed && !grew) return;
+    if (!await after) return;
     previous.init();
     stats.init();
   } catch (error, stacktrace) {
