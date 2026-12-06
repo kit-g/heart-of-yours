@@ -6393,6 +6393,8 @@
   "@connectedAppScopeReadCoaching": {"description": "Connected app row: what the read:coaching scope lets a coach's assistant do", "type": "text", "placeholders": {}},
   "connectedAppScopeWriteTemplates": "Create and change templates",
   "@connectedAppScopeWriteTemplates": {"description": "Connected app row: what the write:templates scope lets it do", "type": "text", "placeholders": {}},
+  "connectedAppScopeWriteWorkouts": "Log workouts you’ve done",
+  "@connectedAppScopeWriteWorkouts": {"description": "Connected app row: what the write:workouts scope lets it do", "type": "text", "placeholders": {}},
   "connectedAppScopeOther": "Other access",
   "@connectedAppScopeOther": {"description": "Connected app row: stands for a permission this version of the app has no words for", "type": "text", "placeholders": {}},
   "connectedAppConnectedOn": "Connected {date}",
