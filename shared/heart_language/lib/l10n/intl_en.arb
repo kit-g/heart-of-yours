@@ -6534,5 +6534,7 @@
   "compareCodesCancelledPerson": "The comparison ended. Nothing was checked.",
   "@compareCodesCancelledPerson": {"description": "Comparison sheet between two people when either side ended it (#763)", "type": "text", "placeholders": {}},
   "compareCodesUnconfirmedPerson": "This device checked the other one, but the other one couldn't confirm this device. Compare codes again.",
-  "@compareCodesUnconfirmedPerson": {"description": "Comparison sheet between two people when this device finished but the other ended or went quiet before saying it checked this one (#763)", "type": "text", "placeholders": {}}
+  "@compareCodesUnconfirmedPerson": {"description": "Comparison sheet between two people when this device finished but the other ended or went quiet before saying it checked this one (#763)", "type": "text", "placeholders": {}},
+  "messagesDeviceNotApprovedRemoved": "Not approved from any of their devices. Removed since.",
+  "@messagesDeviceNotApprovedRemoved": {"description": "Under the line saying the other person added a device, once that device, which none of their own devices approved and nobody checked in person, is no longer among their devices (#763)", "type": "text", "placeholders": {}}
 }
