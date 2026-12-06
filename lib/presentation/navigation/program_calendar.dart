@@ -131,7 +131,8 @@ class _ProgramCalendarPresenterState extends State<ProgramCalendarPresenter> {
       _ => copy.template,
     };
     final exercises = [
-      for (final exercise in session.take(4)) copy.programCalendarExercise(exercise.length, exercise.exercise.name),
+      for (final exercise in session.take(4))
+        copy.programCalendarExercise(exercise.efforts.length, exercise.exercise.name),
       if (session.length > 4) copy.programCalendarMore(session.length - 4),
     ];
     return CalendarEventDraft(

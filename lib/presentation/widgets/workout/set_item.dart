@@ -11,6 +11,14 @@ class _ExerciseSetItem extends StatefulWidget {
   /// warm-up, drop or failure set before it does not take (#151).
   final int number;
   final ExerciseSet set;
+
+  /// The set and the drops hanging off it (#614), [set] among them: alone,
+  /// for a set with no drops. The first is the one that carries the number.
+  final List<ExerciseSet> effort;
+
+  /// Adds a drop to [effort], from the number's popup; null where sets are
+  /// only shown.
+  final void Function(WorkoutExercise, ExerciseSet)? onAddDrop;
   final WorkoutExercise exercise;
   final void Function(WorkoutExercise, ExerciseSet) onRemoveSet;
   final void Function(WorkoutExercise, ExerciseSet)? onSetDone;
@@ -38,6 +46,8 @@ class _ExerciseSetItem extends StatefulWidget {
     required this.set,
     required this.index,
     required this.number,
+    required this.effort,
+    this.onAddDrop,
     this.onSetType,
     this.onSetRpe,
     this.onSetSides,
@@ -302,6 +312,16 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
                       onSetRpe: widget.onSetRpe,
                       onSetSides: widget.onSetSides,
                       onSetTarget: widget.onSetTarget,
+                      drop: switch ((widget.effort.first == set, widget.effort.last == set)) {
+                        (true, true) => .none,
+                        (true, false) => .lead,
+                        (false, false) => .middle,
+                        (false, true) => .last,
+                      },
+                      onAddDrop: switch (widget.onAddDrop) {
+                        final add? when set.setType != .warmup => () => add(exercise, set),
+                        _ => null,
+                      },
                     ),
                     // absent for someone else's sets (#591), its share kept: the
                     // values stay where one's own are
@@ -325,64 +345,72 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
                       height: _fixedButtonHeight,
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 2.0),
-                        child: PrimaryButton.shrunk(
-                          key: WorkoutDetailKeys.doneFor(exercise.exercise.id, widget.index),
-                          backgroundColor: switch (set.isCompleted) {
-                            true => tertiaryContainer,
-                            false => fill,
+                        child: _EffortTick(
+                          // one press and hold ticks the set and its drops (#614)
+                          onLongPress: switch (widget.effort.length > 1 && !widget.isLocked) {
+                            true => _toggleEffort,
+                            false => null,
                           },
-                          margin: EdgeInsets.zero,
-                          onPressed: () {
-                            if (!widget.isLocked) {
-                              if (widget.onSetDone case final onSetDone?) {
-                                _toggle(onSetDone);
-                              } else {
-                                switch ((_timing, _canStartStopwatch)) {
-                                  // ■ brings the running stopwatch back
-                                  case (true, _):
-                                    _openStopwatch();
-                                  // ▶ starts it, and shows it counting
-                                  case (false, true):
-                                    _startStopwatch();
-                                    _openStopwatch();
-                                  // ✓ ticks and unticks as ever
-                                  case _:
-                                    _onDone(context);
+                          unticks: widget.effort.every((each) => each.isCompleted),
+                          child: PrimaryButton.shrunk(
+                            key: WorkoutDetailKeys.doneFor(exercise.exercise.id, widget.index),
+                            backgroundColor: switch (set.isCompleted) {
+                              true => tertiaryContainer,
+                              false => fill,
+                            },
+                            margin: EdgeInsets.zero,
+                            onPressed: () {
+                              if (!widget.isLocked) {
+                                if (widget.onSetDone case final onSetDone?) {
+                                  _toggle(onSetDone);
+                                } else {
+                                  switch ((_timing, _canStartStopwatch)) {
+                                    // ■ brings the running stopwatch back
+                                    case (true, _):
+                                      _openStopwatch();
+                                    // ▶ starts it, and shows it counting
+                                    case (false, true):
+                                      _startStopwatch();
+                                      _openStopwatch();
+                                    // ✓ ticks and unticks as ever
+                                    case _:
+                                      _onDone(context);
+                                  }
                                 }
                               }
-                            }
-                          },
-                          child: Center(
-                            child: Opacity(
-                              opacity: widget.isLocked ? .5 : 1,
-                              child: ListenableBuilder(
-                                listenable: workouts.stopwatch,
-                                builder: (context, _) {
-                                  return switch ((_timing, _canStartStopwatch)) {
-                                    (true, _) => Semantics(
-                                      label: L.of(context).showSetStopwatch,
-                                      child: Icon(Icons.stop_rounded, size: 18, color: primary),
-                                    ),
-                                    (false, true) => Semantics(
-                                      label: L.of(context).timeSet,
-                                      child: Icon(Icons.play_arrow_rounded, size: 18, color: onSurfaceVariant),
-                                    ),
-                                    _ => Semantics(
-                                      label: switch (set.isCompleted) {
-                                        true => L.of(context).untickSet,
-                                        false => L.of(context).tickSet,
-                                      },
-                                      child: Icon(
-                                        Icons.done,
-                                        size: 18,
-                                        color: switch (set.isCompleted) {
-                                          true => onTertiaryContainer,
-                                          false => onSurfaceVariant,
-                                        },
+                            },
+                            child: Center(
+                              child: Opacity(
+                                opacity: widget.isLocked ? .5 : 1,
+                                child: ListenableBuilder(
+                                  listenable: workouts.stopwatch,
+                                  builder: (context, _) {
+                                    return switch ((_timing, _canStartStopwatch)) {
+                                      (true, _) => Semantics(
+                                        label: L.of(context).showSetStopwatch,
+                                        child: Icon(Icons.stop_rounded, size: 18, color: primary),
                                       ),
-                                    ),
-                                  };
-                                },
+                                      (false, true) => Semantics(
+                                        label: L.of(context).timeSet,
+                                        child: Icon(Icons.play_arrow_rounded, size: 18, color: onSurfaceVariant),
+                                      ),
+                                      _ => Semantics(
+                                        label: switch (set.isCompleted) {
+                                          true => L.of(context).untickSet,
+                                          false => L.of(context).tickSet,
+                                        },
+                                        child: Icon(
+                                          Icons.done,
+                                          size: 18,
+                                          color: switch (set.isCompleted) {
+                                            true => onTertiaryContainer,
+                                            false => onSurfaceVariant,
+                                          },
+                                        ),
+                                      ),
+                                    };
+                                  },
+                                ),
                               ),
                             ),
                           ),
@@ -798,6 +826,45 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     onSetDone(exercise, set);
   }
 
+  /// Ticks every set of the effort that can be ticked, or, when all of them
+  /// already are, unticks them all (#614): the long press on any of its ticks.
+  /// Through the path one tick takes, so a screen with its own keeps it. In a
+  /// live workout the rest starts, as it does after the effort's last tick.
+  Future<void> _toggleEffort() async {
+    final effort = widget.effort;
+    final untick = effort.every((each) => each.isCompleted);
+    if (!untick) {
+      for (final each in effort.where((each) => !each.isCompleted).toList()) {
+        await workouts.acceptTarget(each);
+      }
+      if (!mounted) return;
+    }
+    final targets = effort
+        .where(
+          (each) => switch (untick) {
+            true => true,
+            false => !each.isCompleted && each.canBeCompleted,
+          },
+        )
+        .toList();
+    // a row with nothing a set can take says so, as its own tick would
+    if (!untick && !set.isCompleted && !set.canBeCompleted) _showErrors();
+    if (targets.isEmpty) return;
+    buzz();
+    for (final each in targets) {
+      switch ((widget.onSetDone, untick)) {
+        case (final toggle?, _):
+          toggle(exercise, each);
+        case (null, true):
+          workouts.markSetAsIncomplete(exercise, each);
+        case (null, false):
+          workouts.markEdited(each);
+          workouts.markSetAsComplete(exercise, each);
+      }
+    }
+    if (!untick && widget.onSetDone == null && mounted) await _startTimer(context);
+  }
+
   void _clearErrors() {
     _hasWeightError.value = false;
     _hasRepsError.value = false;
@@ -926,6 +993,9 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
   /// next brought into view — mid-round instead of a rest, since a superset
   /// rests once, after the round; and with it, the next round's first.
   Future<void> _startTimer(BuildContext context) async {
+    // a drop set rests once, after its last drop (#614): straight into the
+    // lighter weight until then
+    if (widget.effort.any((each) => !each.isCompleted)) return;
     final workouts = Workouts.of(context);
     final workout = workouts.activeWorkout;
     if (workout?.nextInGroup(exercise) case (WorkoutExercise next, _) when next != exercise) {
@@ -1163,6 +1233,37 @@ class _PreviousCell extends StatelessWidget {
           ),
           _ => const Text(_emptyValue),
         },
+      ),
+    );
+  }
+}
+
+/// A tick that, pressed and held, ticks or unticks the whole drop set it is
+/// part of (#614). Without [onLongPress] (a set with no drops) it is [child].
+class _EffortTick extends StatelessWidget {
+  final VoidCallback? onLongPress;
+
+  /// Whether the long press unticks: every set of the effort is ticked.
+  final bool unticks;
+  final Widget child;
+
+  const new({required this.onLongPress, required this.unticks, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final onLongPress = this.onLongPress;
+    if (onLongPress == null) return child;
+    final l = L.of(context);
+    return Semantics(
+      onLongPress: onLongPress,
+      onLongPressHint: switch (unticks) {
+        true => l.untickDropSet,
+        false => l.tickDropSet,
+      },
+      child: GestureDetector(
+        onLongPress: onLongPress,
+        excludeFromSemantics: true,
+        child: child,
       ),
     );
   }

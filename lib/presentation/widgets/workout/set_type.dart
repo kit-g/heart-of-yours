@@ -32,11 +32,20 @@ class _SetTypeButton extends StatefulWidget {
   /// opens the target's dialog: a template's editor, not a workout.
   final void Function(ExerciseSet, SetTarget?)? onSetTarget;
 
+  /// Where the set stands in a drop set (#614): the set its drops hang off,
+  /// or one of the drops, which shows the rail and no letter.
+  final _DropPlace drop;
+
+  /// Adds a drop after the set's effort. With it, the popup carries the row.
+  final VoidCallback? onAddDrop;
+
   const new({
     super.key,
     required this.set,
     required this.number,
     required this.fill,
+    this.drop = .none,
+    this.onAddDrop,
     this.onSetType,
     this.onSetRpe,
     this.onSetSides,
@@ -91,7 +100,8 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
 
     // the one side the set did, said quietly beside its number (#624)
     final side = _markedSide(widget.set);
-    final face = SizedBox(
+    final hangs = widget.drop == .middle || widget.drop == .last;
+    final numbered = SizedBox(
       width: _setColumnWidth,
       height: _fixedButtonHeight,
       child: Center(
@@ -105,7 +115,8 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
               crossAxisAlignment: .start,
               spacing: 2,
               children: [
-                label,
+                // a drop on its rail says its side, and still no letter
+                if (!hangs) label,
                 Text(
                   side.letters(l),
                   key: WorkoutDetailKeys.setSideMark(widget.set.id),
@@ -114,10 +125,41 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
               ],
             ),
           ),
+          // a drop hanging off its set is the rail alone: no letter, no number
+          null when hangs => const SizedBox.shrink(),
           null => label,
         },
       ),
     );
+    final face = switch (widget.drop) {
+      .none => numbered,
+      final place => Stack(
+        clipBehavior: .none,
+        alignment: .center,
+        children: [
+          Positioned(
+            // through the rows' own padding, so the rail runs unbroken from
+            // the set's number to the middle of its last drop
+            top: switch (place) {
+              .lead => _fixedButtonHeight,
+              _ => -_dropRailReach,
+            },
+            bottom: switch (place) {
+              .last => _fixedButtonHeight / 2,
+              _ => -_dropRailReach,
+            },
+            child: IgnorePointer(
+              child: Container(
+                key: WorkoutDetailKeys.dropRail(widget.set.id),
+                width: 2,
+                color: colorScheme.outlineVariant,
+              ),
+            ),
+          ),
+          numbered,
+        ],
+      ),
+    };
     // said after the set's kind, where a reader hears it
     final sided = switch (side) {
       final SetSides side => ', ${side.copy(l)}',
@@ -134,7 +176,10 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
           _ => '${setType.copy(l)}$sided',
         },
         child: DecoratedBox(
-          decoration: BoxDecoration(color: widget.fill, borderRadius: const .all(.circular(8))),
+          decoration: BoxDecoration(
+            color: hangs ? Colors.transparent : widget.fill,
+            borderRadius: const .all(.circular(8)),
+          ),
           child: face,
         ),
       );
@@ -161,7 +206,7 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
         excludeFromSemantics: true,
         child: PrimaryButton.shrunk(
           margin: .zero,
-          backgroundColor: widget.fill,
+          backgroundColor: hangs ? Colors.transparent : widget.fill,
           onPressed: open,
           child: face,
         ),
@@ -204,6 +249,8 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
           .offer => [_sidesOfferItem(context)],
           .none => const <PopupMenuEntry<_SetChoice>>[],
         },
+        // after what the set is, the one row that adds to it
+        if (widget.onAddDrop != null) _addDropItem(),
         if (widget.onSetTarget != null) _targetItem(),
       ],
     );
@@ -218,6 +265,9 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
         final retyped = type == current ? SetType.normal : type;
         Analytics.of(context).setTypeChanged(type: retyped);
         onSetType(widget.set, retyped);
+      case _DropAdded():
+        buzz();
+        widget.onAddDrop?.call();
       case _RpeChoice(:final rpe):
         buzz();
         // and the rating it already has clears it
@@ -241,6 +291,36 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
   _Cells _cells() {
     final ExerciseSet(:exercise, :category) = widget.set;
     return _Cells(Preferences.of(context), Exercises.of(context).unitFor(exercise.id), category);
+  }
+
+  /// "Add drop" (#614): the next drop of this set, straight after the last.
+  PopupMenuItem<_SetChoice> _addDropItem() {
+    return PopupMenuItem<_SetChoice>(
+      key: WorkoutDetailKeys.addDrop,
+      value: const _DropAdded(),
+      padding: .zero,
+      // the theme read where the row is drawn, not where the popup was opened
+      // from: the row follows a change of theme while it is open
+      child: Builder(
+        builder: (context) {
+          final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+          return Container(
+            width: _setTypeMenuWidth,
+            padding: const .symmetric(horizontal: 12, vertical: 10),
+            child: Row(
+              spacing: 12,
+              children: [
+                SizedBox(
+                  width: 20,
+                  child: Icon(Icons.subdirectory_arrow_right_rounded, size: 18, color: colorScheme.onSurfaceVariant),
+                ),
+                Expanded(child: Text(L.of(context).addDrop, style: textTheme.titleSmall)),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   /// The popup's last row: what the set aims for, and the way to change it.
@@ -388,6 +468,25 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
     );
   }
 }
+
+/// A set's place in a drop set (#614).
+enum _DropPlace {
+  /// No drops, or a drop with no set to hang off.
+  none,
+
+  /// The set its drops hang off.
+  lead,
+
+  /// A drop with another after it.
+  middle,
+
+  /// The effort's last drop, where the rail ends.
+  last,
+}
+
+/// How far the rail runs past a row's controls: the row's own padding, and a
+/// hair more so two rows' halves overlap rather than leave a seam.
+const _dropRailReach = 5.0;
 
 /// Copy and color for a [SetType]; the model carries the wire word only.
 /// A set type's copy, for every surface that names one: the set column and

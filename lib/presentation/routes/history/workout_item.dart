@@ -176,18 +176,27 @@ class WorkoutItem extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                             ),
-                            Text(
-                              _formatSet(
-                                context,
-                                _best(exercise),
-                                Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
-                                Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
-                              ),
-                              // the result column reads in full ink and lines up
-                              // digit-for-digit
-                              style: textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurface,
-                                fontFeatures: const [FontFeature.tabularFigures()],
+                            // a best set with drops carries them after it, cut
+                            // short before it takes the name's room (#614)
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 220),
+                              child: Text(
+                                _formatSet(
+                                      context,
+                                      _best(exercise),
+                                      Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
+                                      Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
+                                    ) +
+                                    _dropsAfter(context, exercise, _best(exercise)),
+                                maxLines: 1,
+                                softWrap: false,
+                                overflow: .ellipsis,
+                                // the result column reads in full ink and lines up
+                                // digit-for-digit
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: colorScheme.onSurface,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
                               ),
                             ),
                           ],
@@ -424,6 +433,27 @@ class WorkoutItem extends StatelessWidget {
         },
       ),
     };
+  }
+
+  /// The ticked drops of [best]'s effort, as the tail of its line: " → 8 x 8
+  /// → 6 x 8", the unit said once, by the set itself. Nothing for a set with
+  /// no drops, or one measured in anything but weight and reps.
+  static String _dropsAfter(BuildContext context, WorkoutExercise exercise, ExerciseSet? best) {
+    if (best == null) return '';
+    final prefs = Preferences.of(context);
+    final unit = Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit;
+    return exercise
+        .effortOf(best)
+        .skip(1)
+        .where((drop) => drop.isCompleted)
+        .map(
+          (drop) => switch ((drop.weight, drop.reps)) {
+            (final double weight, final int reps) when weight > 0 => ' → ${prefs.weight(weight, unit: unit)} x $reps',
+            (_, final int reps) => ' → ${reps}x',
+            _ => '',
+          },
+        )
+        .join();
   }
 
   static String _formatSet(
