@@ -12,6 +12,7 @@ import 'remote.dart';
 
 part 'device_keys/approval.dart';
 part 'device_keys/arrivals.dart';
+part 'device_keys/backup.dart';
 part 'device_keys/notes.dart';
 part 'device_keys/boundary.dart';
 part 'device_keys/own_keys.dart';
@@ -145,6 +146,9 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   final String Function() _newId;
   final DateTime Function() _now;
 
+  /// The most the server stores of a backup, in characters.
+  final int _mostBackup;
+
   new({
     required this._service,
     required this._vault,
@@ -154,6 +158,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     this._kind,
     String Function()? newId,
     DateTime Function()? now,
+    this._mostBackup = KeyBackup.maxLength,
   }) : _remote = remote ?? RemoteAccess(),
        _newId = newId ?? uuidV7,
        _now = now ?? DateTime.now {
@@ -161,6 +166,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     _handlers[threadKeyRequestKind] = _takeKeyRequest;
     _handlers[threadKeyForwardKind] = _takeForwardedKey;
     _handlers[noteKeyKind] = _takeNoteKey;
+    _handlers[backupKeyKind] = _takeBackupKey;
     for (final kind in DeviceApproval._kinds) {
       _handlers[kind] = approval._take;
     }
@@ -288,6 +294,59 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       // stopped on the way: shared at the next start
     }
   }
+
+  /// What the recovery key, or word that the backup is off, travels as
+  /// between the account's own devices (#764). A kind of its own: a build
+  /// from before it leaves it alone.
+  static const backupKeyKind = 'backup_key';
+
+  /// Where the recovery key stands on this device, as last read (#764).
+  RecoveryStatus get recovery => _run?.recovery ?? .unknown;
+
+  /// Whether this device made the recovery key it holds and the person hasn't
+  /// said they saved it: it is shown again, wherever the app was when it
+  /// stopped showing it, until [recoveryKeySaved].
+  bool get recoveryUnsaved => _run?.recoveryUnsaved ?? false;
+
+  /// The recovery key made here that the person hasn't said they saved, to
+  /// show them; null once they have, and on a device that didn't make it.
+  /// Never logged, and never part of anything thrown.
+  Future<String?> unsavedRecoveryKey() => _unsavedKey();
+
+  /// The person said they saved the key [unsavedRecoveryKey] showed: from
+  /// here no device shows it again.
+  Future<void> recoveryKeySaved() => _keySaved();
+
+  /// Reads where the recovery key stands: whether the account keeps a
+  /// backup, and whether this device holds its key. Throws [RecoveryRefused]
+  /// when the server can't be asked.
+  Future<RecoveryStatus> readRecovery() => _readRecovery();
+
+  /// Makes a recovery key and stores the account's first backup under it.
+  /// Answers the key, for the person to see once: it is kept on the account's
+  /// devices and nowhere else, and nothing answers it again. Throws
+  /// [RecoveryRefused] `exists` when the account already keeps a backup.
+  Future<String> setUpRecovery() => _newRecoveryKey(replace: false);
+
+  /// Makes a new recovery key in the place of the one that stands: the
+  /// backup is written again under it, and the old key opens nothing from
+  /// then on. Answers the new key, once.
+  Future<String> replaceRecoveryKey() => _newRecoveryKey(replace: true);
+
+  /// Opens the account's backup with the key the person [typed], takes every
+  /// key in it this device lacks, and keeps the backup current from here on.
+  /// Throws [RecoveryRefused]: `mistyped` before anything is asked of the
+  /// server, `noBackup`, `wrongKey`, `newer`.
+  Future<void> restoreFromRecovery(String typed) => _restoreWith(typed);
+
+  /// Whether [typed] is a recovery key as one is written, whatever its case
+  /// and spacing: its check characters catch a typo. Says nothing of whether
+  /// it opens anything.
+  static bool isRecoveryKey(String typed) => _Recovery._readKey(typed) != null;
+
+  /// Turns the backup off: the server keeps nothing of it, and the account's
+  /// devices forget the key.
+  Future<void> turnOffRecovery() => _turnOffRecovery();
 
   /// The account running now, from its start until a stop or sign-out.
   _Run? _run;
@@ -431,6 +490,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       await _receive(run);
       await _serial(run, () => _restock(run));
       await _payOwed(run);
+      _backupSoon(run);
     } on _Stopped {
       // stopped on the way: nothing more goes out
     } catch (error, stacktrace) {
@@ -535,6 +595,8 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       // the next message, or for the notes to be opened somewhere
       await _shareThreadsWithOwn(run);
       if (sharesNoteKeys?.call() ?? true) await _shareNoteKeys();
+      // and the recovery key, or word that it went with a device
+      _backupSoon(run);
     } on _Stopped {
       // stopped on the way: read again at the next start
     } catch (error, stacktrace) {
@@ -619,7 +681,9 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     // kept before anything else: a seal that comes before the next read of
     // the devices finds it gone, even after a relaunch
     await run.saveSeen(run.userId, {...await run.seen(run.userId)}..remove(deviceId));
-    await run.ownDeviceWent();
+    await run.ownDeviceWent(_now());
+    // said where the recovery key is shown without waiting for the next sync
+    if (run.recovery == .on) run.recovery = .exposed;
     await run.forgetSessions(deviceId);
     if (run.peers[run.userId] case final Peer own) {
       run.peers[run.userId] = Peer(
@@ -880,7 +944,12 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     if (own && trustedNow) run.ownTrustedAt = _now();
     // a key passed on that waited for the other person's devices to be
     // checked can be judged now
-    if ((own && trustedNow) || (!own && first)) _redispatch(run);
+    if ((own && trustedNow) || (!own && first)) {
+      _redispatch(run);
+      // and so can what a backup holds of theirs
+      run.backupRetry = true;
+      _backupSoon(run);
+    }
   }
 
   /// Whether this device compared a code with [deviceId] and its vouch hasn't

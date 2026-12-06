@@ -237,6 +237,7 @@ extension _Threads on DeviceKeys {
         ),
       );
     await record.save(run);
+    _backupSoon(run);
     return out;
   }
 
@@ -940,6 +941,7 @@ extension _Threads on DeviceKeys {
       return _Taken.kept;
     });
     if (taken == .later) throw const _Held();
+    if (taken == .kept) _backupSoon(run);
     if (taken == .kept && !_threadKeys.isClosed) _threadKeys.add(threadId);
   }
 
@@ -1107,6 +1109,7 @@ extension _Threads on DeviceKeys {
       await inbound.save(run);
       return true;
     });
+    if (taken) _backupSoon(run);
     if (taken && !_threadKeys.isClosed) _threadKeys.add(forwarded.threadId);
   }
 
@@ -1136,6 +1139,13 @@ extension _Threads on DeviceKeys {
     // taken before that
     final check = run.peers[userId]?.check;
     if (!own && check == null) throw const _Held();
+    // a list read a moment ago didn't name it: the same answer, for every
+    // key of that device's that waits, as a backup may hold many
+    final unlisted = switch (run.makerless[(userId, deviceId)]) {
+      final DateTime at => !_now().isBefore(at) && _now().difference(at) < _reachAgain,
+      null => false,
+    };
+    if (unlisted) return null;
     final List<CryptoDevice> devices;
     try {
       devices = await _serial(run, () async {
@@ -1168,8 +1178,13 @@ extension _Threads on DeviceKeys {
               .matched || .mismatch || null => false,
             },
       ),
-      null => null,
+      null => _unlisted(run, userId, deviceId),
     };
+  }
+
+  Null _unlisted(_Run run, String userId, String deviceId) {
+    run.makerless[(userId, deviceId)] = _now();
+    return null;
   }
 }
 
@@ -1411,8 +1426,8 @@ class _InboundKeys {
     };
   }
 
-  Future<void> save(_Run run) {
-    return run.write(
+  Future<void> save(_Run run) async {
+    await run.write(
       'thread.$threadId.in',
       jsonEncode({
         for (final MapEntry(:key, :value) in keys.entries)
@@ -1424,6 +1439,7 @@ class _InboundKeys {
           },
       }),
     );
+    await run.addReader(threadId);
   }
 }
 

@@ -55,6 +55,10 @@ class _Run {
   /// where it would otherwise take every device listed for theirs.
   final fingerprints = <String, String>{};
 
+  /// When a list last read named no such device, by whose it would be and
+  /// its id: a maker of thread keys that is gone.
+  final makerless = <(String, String), DateTime>{};
+
   /// When someone's list last couldn't be read for a proof, by whose it is.
   final unlistedAt = <String, DateTime>{};
 
@@ -72,6 +76,23 @@ class _Run {
   /// The note keys' turn: their record is read and written one step at a
   /// time, apart from the steps that wait on the network.
   Future<void> notesTail = Future.value();
+
+  /// Where the recovery key stands, once read (#764).
+  RecoveryStatus? recovery;
+
+  /// This device made the recovery key it holds, and the person hasn't said
+  /// they saved it: it is shown until they do.
+  bool recoveryUnsaved = false;
+
+  /// What a backup holds that waited for someone's devices may be judged
+  /// now: the next sync reads it again.
+  bool backupRetry = false;
+
+  /// The backup's turn, apart from every other step.
+  Future<void> backupTail = Future.value();
+
+  /// A sync of the backup waits its turn.
+  bool backupQueued = false;
 
   /// The server no longer has this device (#750): what it held is forgotten,
   /// and nothing more is read, written or sent until it starts over as a new
@@ -120,12 +141,17 @@ class _Run {
     unreachedAt.clear();
     listed.clear();
     unlistedAt.clear();
+    makerless.clear();
     fingerprints.clear();
     ownTrustedAt = null;
     refusedAt.clear();
     owing.clear();
     arrived = false;
     received = false;
+    recovery = null;
+    recoveryUnsaved = false;
+    backupRetry = false;
+    _readers = null;
     status = .removed;
   }
 
@@ -145,7 +171,86 @@ class _Run {
   /// One of the account's own devices went: a note key that came from
   /// another device may be held by more than this one knows of, so the next
   /// note seals under one made here.
-  Future<void> ownDeviceWent() => write('notes.rekey', '1');
+  ///
+  /// It took the recovery key with it too, if this device holds one: nothing
+  /// more goes into the backup until that key is replaced (#764). [at] is
+  /// when this device came to know, which a key made later is told from.
+  Future<void> ownDeviceWent(DateTime at) async {
+    await write('notes.rekey', '1');
+    await write('backup.exposed', '${at.millisecondsSinceEpoch}');
+  }
+
+  /// The next note seals under a key made here, whoever went or didn't.
+  Future<void> notesRekeyNext() => write('notes.rekey', '1');
+
+  /// Whether a device of the account's went since the recovery key was made.
+  Future<bool> backupExposed() async => await read('backup.exposed') != null;
+
+  /// A recovery key made at [madeAt] is the one held now: the mark a device
+  /// left by going stands unless the key was made after this device knew.
+  /// One made before it may be the very key that device took, however late
+  /// it comes.
+  Future<void> backupKeyMade(int madeAt) async {
+    final wentAt = switch (await read('backup.exposed')) {
+      final String at => int.tryParse(at) ?? 0,
+      null => null,
+    };
+    if (wentAt != null && madeAt >= wentAt) await forget('backup.exposed');
+  }
+
+  /// No recovery key is held any more: nothing is left for a device to have
+  /// taken.
+  Future<void> backupGone() => forget('backup.exposed');
+
+  /// The devices still to hear that the backup was turned off, and when it
+  /// was: a key made later is another backup's.
+  Future<({Set<String> ids, int at})> backupOff() async {
+    return switch (_decode(await read('backup.off'))) {
+      {'ids': final List ids} && final map => (
+        ids: {for (final each in ids) '$each'},
+        at: switch (map['at']) {
+          final int at => at,
+          _ => 0,
+        },
+      ),
+      _ => (ids: <String>{}, at: 0),
+    };
+  }
+
+  Future<void> saveBackupOff(Set<String> ids, int at) async {
+    if (ids.isEmpty) return forget('backup.off');
+    await write('backup.off', jsonEncode({'ids': ids.toList(), 'at': at}));
+  }
+
+  Set<String>? _readers;
+
+  /// The threads this device holds a key to read: what a backup goes
+  /// through. Kept as a list of its own, since asking the vault for every
+  /// name reads everything in it; an install from before the list was kept
+  /// does that once.
+  Future<Set<String>> readers() async {
+    if (_readers case final Set<String> known) return known;
+    final kept = switch (_decode(await read('readers'))) {
+      {'ids': final List ids} => {for (final each in ids) '$each'},
+      _ => null,
+    };
+    if (kept != null) return _readers = kept;
+    final prefix = _key('thread.');
+    const suffix = '.in';
+    final found = {
+      for (final name in await vault.names())
+        if (name.startsWith(prefix) && name.endsWith(suffix))
+          name.substring(prefix.length, name.length - suffix.length),
+    };
+    await write('readers', jsonEncode({'ids': found.toList()}));
+    return _readers = found;
+  }
+
+  Future<void> addReader(String threadId) async {
+    final known = await readers();
+    if (!known.add(threadId)) return;
+    await write('readers', jsonEncode({'ids': known.toList()}));
+  }
 
   Future<bool> notesRekey() async => await read('notes.rekey') != null;
 
