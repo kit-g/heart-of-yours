@@ -1022,7 +1022,7 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (
     _Screen.newExerciseDialog,
     _Guideline.textContrastDark,
-    'the Name/Target/Category labels sit in the body scroll view (new_exercise_dialog.dart:120) and are measured '
+    'the Name/Target/Category labels sit in the body scroll view (new_exercise_dialog.dart:370) and are measured '
         'at their scroll-local rect (16,16), not on screen; a dark-mode simulator capture shows them light on the card',
   ),
   (_Screen.newExerciseDialog, _Guideline.androidTapTarget, null),
@@ -1640,7 +1640,30 @@ void a11y({required int shard}) {
     }
     // a feature on, so the page shows what unfolds under a switch too
     if (screen == _Screen.features) {
-      SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-muscleMap': 'on'});
+      SharedPreferences.setMockInitialValues({
+        ...pastOnboarding(),
+        'feature-muscleMap': 'on',
+        // answered, so its switch and the coach under it are on the page
+        'feature-yourCoach': 'on',
+      });
+      // a coach, so their card and its shares are drawn: the assistant's
+      // switch and the line under it (#583)
+      when(api.getConnections()).thenAnswer(
+        (_) async => [
+          Connection(
+            targetId: 'alex',
+            role: .student,
+            domain: .fitness,
+            status: .active,
+            createdAt: DateTime.utc(2026, 11, 8),
+            connectionId: 'c1',
+            acceptedAt: DateTime.utc(2026, 11, 8),
+            name: 'Alex',
+            shares: const ['history', 'assistant'],
+          ),
+        ],
+      );
+      when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
     }
     if (screen == _Screen.setStopwatch) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-rpe': 'on', 'feature-setStopwatch': 'on'});
@@ -1884,7 +1907,14 @@ void a11y({required int shard}) {
             recent: [DateTime.utc(2026, 11, 7, 18)],
             reasons: const ['note', 'lighter'],
           ),
-          ClientSummary(connectionId: 'c-riley', studentId: 'riley', name: 'Riley', status: 'paused'),
+          // shares with the coach's assistant: the mark beside the name (#583)
+          ClientSummary(
+            connectionId: 'c-riley',
+            studentId: 'riley',
+            name: 'Riley',
+            status: 'paused',
+            assistant: true,
+          ),
         ],
         _ => <ClientSummary>[],
       };
@@ -3104,6 +3134,8 @@ void a11y({required int shard}) {
         await tester.pumpTimes();
         await tester.ensureVisible(find.byKey(AppKeys.features));
         await tester.tapByKey(AppKeys.features);
+        await tester.pumpTimes();
+        expect(find.byKey(AppKeys.yourCoachShare('c1', 'assistant'), skipOffstage: false), findsOneWidget);
       case _Screen.accountManagement:
         await tester.tap(find.byIcon(Icons.settings_rounded));
         await tester.pumpTimes();

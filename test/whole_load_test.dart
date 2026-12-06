@@ -259,8 +259,10 @@ void main() {
       final mine = Exercise(name: 'Muffin Curl', category: .dumbbell, target: .arms, isMine: true, implementCount: 2);
       await pumpDialog(tester, editable: mine);
 
-      final paired = tester.widget<SwitchListTile>(find.byKey(AppKeys.newExerciseWeightInEachHand));
-      final sided = tester.widget<SwitchListTile>(find.byKey(AppKeys.newExerciseOneSided));
+      SwitchListTile tile(Key key) =>
+          tester.widget(find.descendant(of: find.byKey(key), matching: find.byType(SwitchListTile)));
+      final paired = tile(AppKeys.newExerciseWeightInEachHand);
+      final sided = tile(AppKeys.newExerciseOneSided);
       expect((paired.value, sided.value), (true, false));
       expect(save(tester).onPressed, isNull, reason: 'nothing changed yet');
 
@@ -277,9 +279,6 @@ void main() {
       for (final size in const [Size(320, 568), Size(1194, 834)]) {
         final mine = Exercise(name: 'Muffin Curl', category: .dumbbell, target: .arms, isMine: true);
         await pumpDialog(tester, editable: mine, size: size);
-        // the dialog's header row overflows a narrow phone on its own (#853),
-        // nothing of this change: what is asked here is the two rows
-        tester.takeException();
         for (final key in [AppKeys.newExerciseWeightInEachHand, AppKeys.newExerciseOneSided]) {
           await tester.ensureVisible(find.byKey(key));
           await tester.pumpAndSettle();
