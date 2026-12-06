@@ -181,6 +181,8 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     _invitations.clear();
     _blocks.clear();
     _names.clear();
+    _sharing.clear();
+    _shared.clear();
     _lifted.clear();
     _blocked.clear();
     _lifting.clear();
@@ -204,6 +206,12 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
       for (final (:at, :connection) in _names.values) {
         if (at > began) _rename(connection);
       }
+      // what a connection shares, changed while it was out
+      for (final (:at, :connection) in _shared.values) {
+        if (at <= began) continue;
+        final index = _connections.indexWhere((each) => each.connectionId == connection.connectionId);
+        if (index != -1) _connections[index] = connection;
+      }
       // and a block lifted while it was out, which it still reads as standing
       for (final MapEntry(key: userId, value: at) in _lifted.entries) {
         if (at > began) _endBlocked(userId);
@@ -219,17 +227,53 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     notifyListeners();
   }
 
-  /// What a student opens to [coach] beyond workouts since accepting.
-  /// Throws what the service threw; the list here changes only once the
-  /// server has agreed.
+  /// Opens one thing more to [coach] than workouts since accepting, or closes
+  /// it again. Throws what the service threw; the list here changes only once
+  /// the server has agreed.
   ///
-  /// The server replaces the whole list, so a share this build doesn't know,
-  /// one a newer app turned on, goes back exactly as it came.
-  Future<void> setShares(Connection coach, Set<ConnectionShare> shares) async {
-    final known = {for (final share in ConnectionShare.values) share.name};
-    final kept = coach.shares.where((share) => !known.contains(share));
-    _replace(await _service.setConnectionShares(_idOf(coach), {for (final share in shares) share.name, ...kept}));
+  /// The server replaces the whole list, so each change is made to the list
+  /// as the server last answered it, and one at a time for a connection: two
+  /// taps in a row, each sent with the list as it stood when the card was
+  /// drawn, would have the second put back what the first took out. That
+  /// matters most for the one share whose off has to hold, the coach's
+  /// assistant (#583).
+  ///
+  /// A share this build doesn't know, one a newer app turned on, goes back
+  /// exactly as it came.
+  Future<void> setShare(Connection coach, ConnectionShare which, {required bool on}) {
+    final id = _idOf(coach);
+    late final Future<void> write;
+    // a refused change before this one is its own caller's to hear of
+    write = (_sharing[id] ?? Future<void>.value())
+        .then((_) {}, onError: (_) {})
+        .then((_) async {
+          final latest = _connections.where((each) => each.connectionId == id).firstOrNull ?? coach;
+          final answered = await _service.setConnectionShares(id, {
+            ...latest.shares.where((share) => share != which.name),
+            if (on) which.name,
+          });
+          _shared[id] = (at: ++_clock, connection: answered);
+          _replace(answered);
+        })
+        .whenComplete(() {
+          if (!identical(_sharing[id], write)) return;
+          _sharing.remove(id);
+          notifyListeners();
+        });
+    _sharing[id] = write;
+    notifyListeners();
+    return write;
   }
+
+  /// Whether a change to what [connectionId] shares is still on its way: its
+  /// switches wait, since each is drawn from the answer.
+  bool sharing(String connectionId) => _sharing.containsKey(connectionId);
+
+  final _sharing = <String, Future<void>>{};
+
+  /// What each connection shares as the server last agreed, and when by
+  /// [_clock]: a read that began before one would bring the old list back.
+  final _shared = <String, ({int at, Connection connection})>{};
 
   /// Gives the other person of [connectionId] this account's own name for
   /// them (#753), a coach's for a client or a student's for a coach, or with
