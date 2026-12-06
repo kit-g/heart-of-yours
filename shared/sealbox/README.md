@@ -22,6 +22,11 @@ serve another app with a harsher threat model.
 - **Fingerprints:** 22 URL-safe characters naming a device's keys under the caller's context, short
   enough for a link's fragment.
 - **Notes:** sealing to oneself (XChaCha20-Poly1305), bound to a context.
+- **A backup only a recovery key opens:** the key is 32 random bytes written in Crockford's base32
+  with two check bytes, so a mistyped one is caught before it is tried. The backup is a version byte, a
+  nonce and XChaCha20-Poly1305 ciphertext under a key derived from the recovery key (HMAC-SHA256 over a
+  fixed label), with the version and the caller's context as associated data. The caller decides what
+  goes in it, where it is stored, and what the context binds (whose it is, which revision).
 - **Franking**, for reporting: the words go inside the encryption with a fresh key, and
   `HMAC-SHA256(key, words)` travels beside them as the commitment. A server that tags the commitment
   with sender, recipient and time can later check a report with a stock HMAC.

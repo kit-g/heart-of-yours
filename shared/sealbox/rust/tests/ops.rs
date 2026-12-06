@@ -451,3 +451,104 @@ fn missing_or_bad_arguments_name_themselves() {
             .contains("session is missing")
     );
 }
+
+#[test]
+fn a_backup_opens_with_the_recovery_key_it_was_sealed_under() {
+    let key = op("recoveryKey", json!({}))["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(key.len(), 65);
+    // however it is typed, it reads back as it was written
+    let typed = key.to_lowercase().replace('-', " ");
+    assert_eq!(
+        op("recoveryRead", json!({ "key": typed }))["key"],
+        json!(key)
+    );
+
+    let sealed = op(
+        "backupSeal",
+        json!({ "key": key, "context": "u1|r1", "plaintext": "{\"keys\":[]}" }),
+    );
+    let opened = op(
+        "backupOpen",
+        json!({ "key": typed, "context": "u1|r1", "sealed": sealed["sealed"] }),
+    );
+    assert_eq!(opened["plaintext"], json!("{\"keys\":[]}"));
+
+    let other = op("recoveryKey", json!({}))["key"].clone();
+    assert_eq!(
+        fails(
+            "backupOpen",
+            json!({ "key": other, "context": "u1|r1", "sealed": sealed["sealed"] })
+        ),
+        "wont_open"
+    );
+    assert_eq!(
+        fails(
+            "backupOpen",
+            json!({ "key": key, "context": "u2|r1", "sealed": sealed["sealed"] })
+        ),
+        "wont_open"
+    );
+    assert_eq!(
+        fails(
+            "backupOpen",
+            json!({ "key": key, "context": "u1|r0", "sealed": sealed["sealed"] })
+        ),
+        "wont_open"
+    );
+}
+
+#[test]
+fn a_mistyped_recovery_key_is_said_before_anything_is_tried() {
+    let key = op("recoveryKey", json!({}))["key"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let last = key.chars().last().unwrap();
+    let other = if last == '0' { '8' } else { '0' };
+    let typo = format!("{}{other}", &key[..key.len() - 1]);
+    assert_eq!(
+        fails("recoveryRead", json!({ "key": typo })),
+        "bad_recovery_key"
+    );
+    assert_eq!(
+        fails(
+            "backupSeal",
+            json!({ "key": typo, "context": "c", "plaintext": "x" })
+        ),
+        "bad_recovery_key"
+    );
+    assert_eq!(
+        fails("recoveryRead", json!({ "key": "" })),
+        "bad_recovery_key"
+    );
+}
+
+#[test]
+fn a_backup_from_a_later_version_is_told_apart() {
+    let key = op("recoveryKey", json!({}))["key"].clone();
+    let sealed = op(
+        "backupSeal",
+        json!({ "key": key, "context": "c", "plaintext": "x" }),
+    );
+    let mut bytes = STANDARD.decode(sealed["sealed"].as_str().unwrap()).unwrap();
+    bytes[0] = 9;
+    assert_eq!(
+        fails(
+            "backupOpen",
+            json!({ "key": key, "context": "c", "sealed": STANDARD.encode(&bytes) })
+        ),
+        "backup_version"
+    );
+    bytes[0] = 1;
+    bytes.truncate(10);
+    assert_eq!(
+        fails(
+            "backupOpen",
+            json!({ "key": key, "context": "c", "sealed": STANDARD.encode(&bytes) })
+        ),
+        "wont_open"
+    );
+}

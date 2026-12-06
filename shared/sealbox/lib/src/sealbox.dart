@@ -203,6 +203,29 @@ final class Sealbox {
   static String openNote({required String key, required String context, required String sealed}) =>
       call('noteOpen', {'key': key, 'context': context, 'sealed': sealed})['plaintext'] as String;
 
+  // ---- a backup only a recovery key opens ----
+
+  /// A new recovery key, as a person copies it: 55 characters of Crockford's
+  /// base32 in groups of five, the last of them a check on the rest. Whoever
+  /// holds it opens every backup sealed under it, so it is shown, never sent.
+  static String newRecoveryKey() => call('recoveryKey')['key'] as String;
+
+  /// [typed] as [newRecoveryKey] wrote it, whatever its case and spacing.
+  /// Throws `bad_recovery_key` for anything that isn't one, a single
+  /// mistyped character included.
+  static String readRecoveryKey(String typed) => call('recoveryRead', {'key': typed})['key'] as String;
+
+  /// Sealed under [recoveryKey], bound to [context]: it opens with both, and
+  /// nothing else. A version byte leads it, so a later format is told apart.
+  static String sealBackup({required String recoveryKey, required String context, required String plaintext}) =>
+      call('backupSeal', {'key': recoveryKey, 'context': context, 'plaintext': plaintext})['sealed'] as String;
+
+  /// Throws `bad_recovery_key` for a key that isn't one, `backup_version` for
+  /// a backup a later build wrote, and `wont_open` for a wrong key, a wrong
+  /// context, or anything altered or cut short.
+  static String openBackup({required String recoveryKey, required String context, required String sealed}) =>
+      call('backupOpen', {'key': recoveryKey, 'context': context, 'sealed': sealed})['plaintext'] as String;
+
   // ---- franking: proving later what was said ----
 
   /// What to encrypt in place of [plaintext], and the commitment to send beside

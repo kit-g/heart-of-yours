@@ -139,6 +139,24 @@ void main() {
     );
   });
 
+  test('a backup opens with its recovery key and context only', () {
+    final key = Sealbox.newRecoveryKey();
+    expect(key, matches(RegExp(r'^([0-9A-HJKMNP-TV-Z]{5}-){10}[0-9A-HJKMNP-TV-Z]{5}$')));
+    expect(Sealbox.readRecoveryKey(key.toLowerCase().replaceAll('-', ' ')), key);
+    final sealed = Sealbox.sealBackup(recoveryKey: key, context: 'whose', plaintext: 'keys');
+    expect(Sealbox.openBackup(recoveryKey: key, context: 'whose', sealed: sealed), 'keys');
+    Matcher fails(String code) => throwsA(isA<SealboxException>().having((e) => e.code, 'code', code));
+    expect(() => Sealbox.openBackup(recoveryKey: key, context: 'another', sealed: sealed), fails('wont_open'));
+    expect(
+      () => Sealbox.openBackup(recoveryKey: Sealbox.newRecoveryKey(), context: 'whose', sealed: sealed),
+      fails('wont_open'),
+    );
+    // one character off is a typo, said as one, and nothing is tried with it
+    final typo = key.replaceRange(0, 1, key.startsWith('7') ? '8' : '7');
+    expect(() => Sealbox.readRecoveryKey(typo), fails('bad_recovery_key'));
+    expect(() => Sealbox.openBackup(recoveryKey: typo, context: 'whose', sealed: sealed), fails('bad_recovery_key'));
+  });
+
   test('franked words survive the thread and check out, and altered ones do not', () {
     final franked = Sealbox.frank('see you Thursday');
     final thread = box.newThread();

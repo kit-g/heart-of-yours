@@ -511,4 +511,91 @@ void main() {
       expect(second['ids'], ['id-500']);
     });
   });
+
+  group('the backup', () {
+    // as heart-api's own run of the routes answered (#485)
+    const revision = '01a22500-b597-7a5d-826c-110b1d373503';
+    const next = '01a22500-b599-7f3b-a72b-3ccb1f8dd298';
+    const stored = {'revision': revision, 'updatedAt': '2026-11-29T01:52:13.280881Z'};
+
+    test('getKeyBackup reads the sealed text and its revision', () async {
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.keyBackup,
+        statusCode: 200,
+        body: {...stored, 'content': 'c2VhbGVkLWtleXMtdjE='},
+      );
+
+      final backup = await api.getKeyBackup();
+
+      expect(backup?.content, 'c2VhbGVkLWtleXMtdjE=');
+      expect(backup?.revision, revision);
+    });
+
+    test('getKeyBackup answers null for an account that keeps none, and throws anything else', () async {
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.keyBackup,
+        statusCode: 404,
+        body: {'error': 'not found', 'code': 'not_found', 'message': 'Key backup #u not found'},
+      );
+      expect(await api.getKeyBackup(), isNull);
+
+      respond(client: client, method: 'GET', path: Router.keyBackup, statusCode: 500, body: {'message': 'down'});
+      await expectLater(api.getKeyBackup(), throwsA(anything));
+    });
+
+    test('saveKeyBackup sends the first without replaces, and a later one naming what it replaces', () async {
+      respond(client: client, method: 'PUT', path: Router.keyBackup, statusCode: 200, body: stored);
+
+      final first = await api.saveKeyBackup(content: 'sealed', revision: revision);
+      expect(first.revision, revision);
+      expect(first.content, isNull);
+      await api.saveKeyBackup(content: 'sealed again', revision: next, replaces: revision);
+
+      final sent = verify(
+        client.put(
+          Uri.https('api.example.com', Router.keyBackup),
+          headers: anyNamed('headers'),
+          body: captureAnyNamed('body'),
+        ),
+      ).captured.map((body) => jsonDecode(body as String)).toList();
+      expect(sent, [
+        {'content': 'sealed', 'revision': revision},
+        {'content': 'sealed again', 'revision': next, 'replaces': revision},
+      ]);
+    });
+
+    test('saveKeyBackup throws the refusal, with the revision that stands', () async {
+      const body = {'error': 'conflict', 'code': 'backup_changed', 'message': 'changed', 'revision': next};
+      respond(client: client, method: 'PUT', path: Router.keyBackup, statusCode: 409, body: body);
+
+      await expectLater(
+        api.saveKeyBackup(content: 'sealed', revision: revision),
+        throwsA(refused('backup_changed', {'revision': next})),
+      );
+    });
+
+    test('deleteKeyBackup names the revision it knows', () async {
+      respond(
+        client: client,
+        method: 'DELETE',
+        path: Router.keyBackup,
+        statusCode: 204,
+        body: {},
+        query: {'revision': revision},
+      );
+
+      await api.deleteKeyBackup(revision);
+
+      verify(
+        client.delete(
+          Uri.https('api.example.com', Router.keyBackup, {'revision': revision}),
+          headers: anyNamed('headers'),
+        ),
+      ).called(1);
+    });
+  });
 }

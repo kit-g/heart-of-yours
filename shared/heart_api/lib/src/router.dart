@@ -64,6 +64,9 @@ abstract final class Router {
   /// Several queue items in one request (heart-api#497).
   static const keyQueueBatch = '$keyQueue/batch';
 
+  /// The account's key backup, sealed under a recovery key (heart-api#485).
+  static const keyBackup = '$_keys/backup';
+
   /// A device by the UUID it chose for itself. Held to that shape before it
   /// reaches a path, as an invitation's token is: an id read off the server or
   /// a queue item must not send the account's requests anywhere else.

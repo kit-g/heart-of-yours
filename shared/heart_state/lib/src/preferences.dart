@@ -34,6 +34,7 @@ const _programChanged = 'programChanged';
 const _coachFingerprint = 'coachFingerprint';
 const _pendingInvitation = 'pendingInvitation';
 const _coachPauseOwed = 'coachPauseOwed';
+const _recoveryKeyOffered = 'recoveryKeyOffered';
 const _notificationsReminderDismissed = 'notificationsReminderDismissed';
 const _installed = 'installed';
 const _lockScreenWorkout = 'lockScreenWorkout';
@@ -193,6 +194,13 @@ class Preferences with ChangeNotifier {
   bool get coachPauseOwed => _prefs?.getBool(_coachPauseOwed) ?? false;
 
   Future<bool>? setCoachPauseOwed({required bool owed}) => _prefs?.setBool(_coachPauseOwed, owed);
+
+  /// The one offer of a recovery key was put on screen on this device
+  /// (#764): never again, whatever was answered. Not a feature's answer: the
+  /// key is part of coaching's keys and has no switch.
+  bool get recoveryKeyOffered => _prefs?.getBool(_recoveryKeyOffered) ?? false;
+
+  void markRecoveryKeyOffered() => _prefs?.setBool(_recoveryKeyOffered, true);
 
   Future<bool>? setPendingInvitation(({String token, String? fingerprint})? invitation) {
     return switch (invitation) {

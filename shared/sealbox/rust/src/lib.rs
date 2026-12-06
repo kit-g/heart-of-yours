@@ -12,6 +12,7 @@
 pub mod franking;
 pub mod notes;
 pub mod ops;
+pub mod recovery;
 
 mod comparisons;
 mod encoding;

@@ -22,6 +22,7 @@ void main() {
     DateTime Function()? now,
     bool Function()? sharesNoteKeys,
     DeviceKind? Function()? kind,
+    int? mostBackup,
   }) {
     final keys = DeviceKeys(
       service: server.as(userId),
@@ -31,6 +32,7 @@ void main() {
       now: now,
       sharesNoteKeys: sharesNoteKeys,
       kind: kind,
+      mostBackup: mostBackup ?? KeyBackup.maxLength,
     );
     // what it left running reads no more
     addTearDown(keys.dispose);
@@ -1547,7 +1549,7 @@ void main() {
       expect((await student.open(thread, [item('m1', sealed, 'dana')])).single, isA<Opened>());
     });
 
-    test('a key reaches a device only once, and a device added later reads the whole key', () async {
+    test('a key reaches a device only once, and a device added later reads on from there (#763)', () async {
       final coach = device('dana');
       final student = device('sam');
       await coach.start('dana');
@@ -1571,8 +1573,20 @@ void main() {
       await student.share(thread, userId: 'dana');
       await tablet.receive();
 
-      final opened = await tablet.open(thread, [item('m1', first, 'sam'), item('m2', second, 'sam')]);
-      expect(opened.map((each) => (each as Opened).text), ['one', 'two']);
+      // nobody of the coach's approved the tablet: what was said before it
+      // was added stays shut, what is said from then on reaches it at once
+      final items = [item('m1', first, 'sam'), item('m2', second, 'sam')];
+      final opened = await tablet.open(thread, items);
+      expect(opened.first, isA<Locked>());
+      expect((opened.last as Opened).text, 'two');
+
+      // approved by the coach's own device, it reads the whole key
+      await approve(coach, tablet);
+      await student.devicesChanged('dana');
+      await student.share(thread, userId: 'dana');
+      await tablet.receive();
+      final all = await tablet.open(thread, items);
+      expect(all.map((each) => (each as Opened).text), ['one', 'two']);
     });
 
     test('a second message at a position another took is refused', () async {
@@ -2391,6 +2405,15 @@ void main() {
       await tablet.receive();
 
       expect(requests.map((each) => (each.userId, each.deviceId)), [('sam', tablet.deviceId)]);
+      // nobody of the student's approved it: it gets nothing from before it
+      // was added, however it asks (#763)
+      expect((await tablet.open(thread, items)).single, isA<Locked>());
+
+      // approved by the student's phone, the same request is answered
+      await approve(phone, tablet);
+      await coach.devicesChanged('sam');
+      await coach.answer(requests.single);
+      await tablet.receive();
       expect(((await tablet.open(thread, items)).single as Opened).text, 'squats today');
       expect(errors, isEmpty);
     });
@@ -3235,29 +3258,43 @@ void main() {
       expect(errors, isEmpty);
     });
 
-    test("the other person's keys reach only their devices a fingerprint anchors, and all without one", () async {
-      final phone = device('dana');
-      final tablet = device('dana');
-      final student = device('sam');
-      for (final (keys, user) in [(phone, 'dana'), (tablet, 'dana'), (student, 'sam')]) {
-        await keys.start(user);
-      }
-      final fingerprint = await phone.fingerprint();
-      Set<String> reached() => {
-        for (final each in server.queue)
-          if (each.kind == DeviceKeys.threadKeyKind && each.senderDeviceId == student.deviceId) each.recipientDeviceId,
-      };
+    test(
+      "the other person's keys reach every device of theirs, and one the link doesn't anchor is marked (#763)",
+      () async {
+        final phone = device('dana');
+        final tablet = device('dana');
+        final student = device('sam');
+        for (final (keys, user) in [(phone, 'dana'), (tablet, 'dana'), (student, 'sam')]) {
+          await keys.start(user);
+        }
+        final fingerprint = await phone.fingerprint();
+        Set<String> reached() => {
+          for (final each in server.queue)
+            if (each.kind == DeviceKeys.threadKeyKind && each.senderDeviceId == student.deviceId)
+              each.recipientDeviceId,
+        };
 
-      // the link pinned the phone; the tablet, vouched for by no one, gets none
-      await student.seal('anchored', 'hello');
-      await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
-      expect(reached(), {phone.deviceId});
+        // the link pinned the phone; the tablet, vouched for by no one, is
+        // known for what it is and announced like one added: it gets nothing
+        // sealed before this device first saw it, and everything after
+        await student.seal('anchored', 'hello');
+        await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
+        expect(reached(), {phone.deviceId});
+        expect(student.peer('dana')!.added.map((each) => each.id), [tablet.deviceId]);
+        await student.seal('anchored', 'again');
+        await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
+        expect(reached(), {phone.deviceId, tablet.deviceId});
+        Map<String, bool> approved() => {for (final each in student.peer('dana')!.devices) each.id: each.approved};
+        expect(approved(), {phone.deviceId: true, tablet.deviceId: false});
+        expect(student.peer('dana')!.marks(tablet.deviceId!), isTrue);
+        expect(student.peer('dana')!.marks(phone.deviceId!), isFalse);
 
-      await approve(phone, tablet);
-      await student.devicesChanged('dana');
-      await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
-      expect(reached(), {phone.deviceId, tablet.deviceId});
-    });
+        await approve(phone, tablet);
+        await student.devicesChanged('dana');
+        expect(approved(), {phone.deviceId: true, tablet.deviceId: true});
+        expect(student.peer('dana')!.marks(tablet.deviceId!), isFalse);
+      },
+    );
 
     test('with no fingerprint there is nothing to anchor to, and every device listed gets the key', () async {
       final phone = device('dana');
@@ -3756,6 +3793,1572 @@ void main() {
       expect(phone.approval.value, isNull);
     });
   });
+  group("the other person's new devices (#763)", () {
+    const thread = 'thread-1';
+
+    ThreadCiphertext item(String id, SealedMessage sealed, String senderId) {
+      return (id: id, senderId: senderId, content: sealed.content, commitment: sealed.commitment);
+    }
+
+    String sessionOf(SealedMessage sealed) => sealed.content.split('.')[1];
+
+    ComparisonPhase? phaseOf(DeviceKeys keys) => keys.approval.value?.phase;
+
+    /// [a] asks [b], someone else's device, to compare, until the codes are
+    /// on both screens.
+    Future<void> codesWith(DeviceKeys a, DeviceKeys b, String bUser) async {
+      await a.approval.start(b.deviceId!, userId: bUser);
+      await b.receive();
+      await a.receive();
+      await b.receive();
+    }
+
+    /// The whole comparison between two people's devices.
+    Future<void> check(DeviceKeys a, DeviceKeys b, String bUser) async {
+      await codesWith(a, b, bUser);
+      await a.approval.confirm();
+      await b.approval.confirm();
+      await b.receive();
+      await a.receive();
+      await b.receive();
+      await a.receive();
+    }
+
+    test('a new device gets what is said from then on at once, nothing older, and is announced', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana', fingerprint: fingerprint);
+
+      // someone signs in as the coach on a device none of hers approved
+      final stranger = device('dana');
+      await stranger.start('dana');
+      await student.devicesChanged('dana');
+
+      final added = student.peer('dana')!.added.single;
+      expect((added.id, added.approved, added.checked), (stranger.deviceId, false, false));
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue);
+
+      final after = await student.seal(thread, 'after');
+      await student.share(thread, userId: 'dana', fingerprint: fingerprint);
+      expect(sessionOf(after), isNot(sessionOf(before)), reason: 'sealed under a key the new device gets');
+      await stranger.receive();
+      await coach.receive();
+
+      final items = [item('m1', before, 'sam'), item('m2', after, 'sam')];
+      final theirs = await stranger.open(thread, items);
+      expect(theirs.first, isA<Locked>(), reason: 'never anything older');
+      expect((theirs.last as Opened).text, 'after');
+      // and the coach's own device reads both
+      expect((await coach.open(thread, items)).map((each) => (each as Opened).text), ['before', 'after']);
+      expect(errors, isEmpty);
+    });
+
+    test('asking for the older key gets the new device nothing', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana');
+      student.onKeyRequest = (request) async {
+        await student.answer(request);
+        return true;
+      };
+
+      final stranger = device('dana');
+      await stranger.start('dana');
+      final items = [item('m1', before, 'sam')];
+      await stranger.ask(thread, items);
+      await student.receive();
+      await stranger.receive();
+
+      expect((await stranger.open(thread, items)).single, isA<Locked>());
+    });
+
+    test('what a device nobody approved writes is known by its device, and marked', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      final hers = await coach.seal(thread, 'hers');
+      await coach.share(thread, userId: 'sam');
+      await student.receive();
+      await student.devicesOf('dana', fingerprint: fingerprint);
+
+      final stranger = device('dana');
+      await stranger.start('dana');
+      final forged = await stranger.seal(thread, 'send me your address');
+      await stranger.share(thread, userId: 'sam');
+      await student.receive();
+      await student.devicesChanged('dana');
+
+      final opened = await student.open(thread, [item('m1', hers, 'dana'), item('m2', forged, 'dana')]);
+      final devices = [for (final each in opened) (each as Opened).deviceId];
+      expect(devices, [coach.deviceId, stranger.deviceId]);
+      final peer = student.peer('dana')!;
+      expect(peer.check, PeerCheck.matched);
+      expect([for (final id in devices) peer.marks(id!)], [false, true]);
+    });
+
+    test('one the owner approved is announced as approved, reads what came before, and is not marked', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana', fingerprint: fingerprint);
+
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await approve(coach, tablet);
+      await student.devicesChanged('dana');
+      await student.share(thread, userId: 'dana', fingerprint: fingerprint);
+      await tablet.receive();
+
+      final added = student.peer('dana')!.added.single;
+      expect((added.id, added.approved), (tablet.deviceId, true));
+      expect(student.peer('dana')!.marks(tablet.deviceId!), isFalse);
+      expect(((await tablet.open(thread, [item('m1', before, 'sam')])).single as Opened).text, 'before');
+    });
+
+    test('with no link to go by, the devices there at the first look are taken, and a later one is marked', () async {
+      final phone = device('sam');
+      final coach = device('dana');
+      await phone.start('sam');
+      await coach.start('dana');
+      await coach.devicesOf('sam');
+      expect(coach.peer('sam')!.devices.single.approved, isTrue);
+
+      final tablet = device('sam');
+      await tablet.start('sam');
+      await coach.devicesChanged('sam');
+
+      final peer = coach.peer('sam')!;
+      expect(peer.check, PeerCheck.nothingToCheck);
+      expect({for (final each in peer.devices) each.id: each.approved}, {phone.deviceId: true, tablet.deviceId: false});
+
+      // the student's phone lets the tablet in: approved from a device taken
+      // at the first look
+      await approve(phone, tablet);
+      await coach.devicesChanged('sam');
+      expect(coach.peer('sam')!.devices.every((each) => each.approved), isTrue);
+    });
+
+    test('two people compare a code: both see it, each remembers the other as checked, nothing is vouched', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      await student.devicesOf('dana', fingerprint: fingerprint);
+      final stranger = device('dana');
+      await stranger.start('dana');
+      await student.devicesChanged('dana');
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue);
+
+      await codesWith(student, stranger, 'dana');
+      final (asked, answered) = (student.approval.value!, stranger.approval.value!);
+      expect((asked.inPerson, asked.userId, asked.deviceId), (true, 'dana', stranger.deviceId));
+      expect((answered.inPerson, answered.userId, answered.deviceId), (true, 'sam', student.deviceId));
+      final (mine, theirs) = (asked.phase as ComparisonCode, answered.phase as ComparisonCode);
+      expect(mine.decimals, theirs.decimals);
+
+      await student.approval.confirm();
+      await stranger.approval.confirm();
+      await stranger.receive();
+      await student.receive();
+      await stranger.receive();
+      await student.receive();
+
+      expect(phaseOf(student), isA<ComparisonDone>());
+      expect(phaseOf(stranger), isA<ComparisonDone>());
+      expect(server.devices[stranger.deviceId]!.vouchedBy, isNull);
+      expect(server.devices[student.deviceId]!.vouchedBy, isNull);
+      final checked = student.peer('dana')!.devices.firstWhere((each) => each.id == stranger.deviceId);
+      expect((checked.checked, checked.approved, checked.trust), (true, true, DeviceTrust.pinned));
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isFalse);
+      final back = stranger.peer('sam')!.devices.single;
+      expect((back.id, back.checked), (student.deviceId, true));
+      expect(errors, isEmpty);
+    });
+
+    test('checked in person, a device gets the keys from before it was added', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana');
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await student.devicesChanged('dana');
+      await student.share(thread, userId: 'dana');
+      await tablet.receive();
+      final items = [item('m1', before, 'sam')];
+      expect((await tablet.open(thread, items)).single, isA<Locked>());
+
+      await check(student, tablet, 'dana');
+      await student.share(thread, userId: 'dana');
+      await tablet.receive();
+
+      expect(((await tablet.open(thread, items)).single as Opened).text, 'before');
+    });
+
+    test('a device whose keys change after it was checked is no longer checked, and is marked again', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      await student.devicesOf('dana', fingerprint: fingerprint);
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await student.devicesChanged('dana');
+      await check(student, tablet, 'dana');
+      expect(student.peer('dana')!.marks(tablet.deviceId!), isFalse);
+
+      // the server now lists other keys under the device that was checked
+      final other = Sealbox(base64.encode(List.filled(32, 7))).createAccount(oneTimeKeys: 1);
+      server.swapIdentity(tablet.deviceId!, other.identityKey);
+      await student.devicesChanged('dana');
+
+      final swapped = student.peer('dana')!.devices.firstWhere((each) => each.id == tablet.deviceId);
+      expect((swapped.checked, swapped.approved, swapped.trust), (false, false, DeviceTrust.unverified));
+      expect(student.peer('dana')!.marks(tablet.deviceId!), isTrue);
+    });
+
+    test(
+      "a code compared while the server lists another's keys for the device fails, and nothing is checked",
+      () async {
+        final coach = device('dana');
+        final student = device('sam');
+        await coach.start('dana');
+        await student.start('sam');
+        final tablet = device('dana');
+        await tablet.start('dana');
+        await student.devicesOf('dana');
+        await codesWith(student, tablet, 'dana');
+
+        final other = Sealbox(base64.encode(List.filled(32, 7))).createAccount(oneTimeKeys: 1);
+        server.swapIdentity(tablet.deviceId!, other.identityKey);
+        await student.approval.confirm();
+        await tablet.approval.confirm();
+        await student.receive();
+        await tablet.receive();
+
+        expect(
+          phaseOf(student),
+          isA<ComparisonFailed>().having((each) => each.reason, 'reason', ComparisonFailure.keys),
+        );
+        await student.devicesChanged('dana');
+        expect(student.peer('dana')!.devices.any((each) => each.checked), isFalse);
+      },
+    );
+
+    test('a comparison answers only the device it was begun with: another of theirs proves nothing', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final stranger = device('dana');
+      await stranger.start('dana');
+      await student.devicesOf('dana');
+      await codesWith(student, coach, 'dana');
+      final id = student.approval.value!.id;
+
+      // the other device of the same account answers for it
+      await stranger.deliver(
+        userId: 'sam',
+        kind: 'compare_mac',
+        payload: jsonEncode({'c': id, 'mac': 'AAAA'}),
+        unchecked: true,
+      );
+      await student.receive();
+
+      expect(phaseOf(student), isA<ComparisonCode>(), reason: 'said nothing to the one running');
+      await student.devicesChanged('dana');
+      expect(student.peer('dana')!.devices.any((each) => each.checked), isFalse);
+    });
+
+    test('someone this account shares nothing with cannot ask to compare', () async {
+      server.connect('eve', 'nobody');
+      final student = device('sam');
+      final eve = device('eve');
+      await student.start('sam');
+      await eve.start('eve');
+
+      await expectLater(eve.approval.start(student.deviceId!, userId: 'sam'), completes);
+      await student.receive();
+
+      expect(student.approval.value, isNull);
+      expect(phaseOf(eve), isA<ComparisonFailed>());
+    });
+
+    test('devices that match no fingerprint get nothing, and comparing a code is still the way out', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      await student.seal(thread, 'hello');
+      await expectLater(
+        student.share(thread, userId: 'dana', fingerprint: 'not-hers'),
+        throwsA(isA<KeyMismatch>()),
+      );
+      expect(student.peer('dana')!.check, PeerCheck.mismatch);
+
+      await check(student, coach, 'dana');
+
+      expect(phaseOf(student), isA<ComparisonDone>());
+      expect(student.peer('dana')!.check, PeerCheck.matched);
+      await student.share(thread, userId: 'dana', fingerprint: 'not-hers');
+    });
+
+    test('a check with no fingerprint after a launch takes nothing the link never anchored', () async {
+      final vault = _Vault();
+      final coach = device('dana');
+      final student = device('sam', vault: vault);
+      await coach.start('dana');
+      await student.start('sam');
+      final stranger = device('dana');
+      await stranger.start('dana');
+      // both there at the first look, and only the coach's matches the link
+      await student.devicesOf('dana', fingerprint: await coach.fingerprint());
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue);
+
+      // the app starts again, and a push reads their devices before any
+      // screen that holds the link does
+      final again = device('sam', vault: vault);
+      await again.start('sam');
+      await again.devicesChanged('dana');
+
+      final peer = again.peer('dana')!;
+      expect(
+        {for (final each in peer.devices) each.id: each.approved},
+        {
+          coach.deviceId: true,
+          stranger.deviceId: false,
+        },
+      );
+      expect(peer.marks(stranger.deviceId!), isTrue);
+    });
+
+    test('a device that left is not marked for having left', () async {
+      final phone = device('sam');
+      final coach = device('dana');
+      await phone.start('sam');
+      await coach.start('dana');
+      await coach.devicesOf('sam');
+      server.remove(phone.deviceId!);
+      final replacement = device('sam');
+      await replacement.start('sam');
+      await coach.devicesChanged('sam');
+
+      final peer = coach.peer('sam')!;
+      expect(peer.marks(phone.deviceId!), isFalse);
+      expect(peer.marks(replacement.deviceId!), isTrue);
+    });
+
+    Map<String, bool> approvedOf(DeviceKeys keys, String userId) => {
+      for (final each in keys.peer(userId)!.devices) each.id: each.approved,
+    };
+
+    test('a device stays approved after the one that signed for it is removed, and signs for the next', () async {
+      final coach = device('dana');
+      final a = device('sam');
+      await coach.start('dana');
+      await a.start('sam');
+      await coach.devicesOf('sam');
+      final b = device('sam');
+      await b.start('sam');
+      await approve(a, b);
+      await coach.devicesChanged('sam');
+      expect(approvedOf(coach, 'sam'), {a.deviceId: true, b.deviceId: true});
+
+      // the voucher goes: the chain it was the root of must not go with it
+      server.remove(a.deviceId!);
+      await coach.devicesChanged('sam');
+      expect(approvedOf(coach, 'sam'), {b.deviceId: true});
+      expect(coach.peer('sam')!.marks(b.deviceId!), isFalse);
+
+      final c = device('sam');
+      await c.start('sam');
+      await approve(b, c);
+      await coach.devicesChanged('sam');
+      expect(approvedOf(coach, 'sam'), {b.deviceId: true, c.deviceId: true});
+      expect(coach.peer('sam')!.marks(c.deviceId!), isFalse);
+    });
+
+    test('what a look without the link took for theirs is taken back once the link is known', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final stranger = device('dana');
+      await stranger.start('dana');
+      // word of their devices arrives before the conversation, and its link,
+      // was ever opened here
+      await student.devicesChanged('dana');
+      expect(approvedOf(student, 'dana'), {coach.deviceId: true, stranger.deviceId: true});
+
+      await student.devicesOf('dana', fingerprint: await coach.fingerprint());
+
+      expect(approvedOf(student, 'dana'), {coach.deviceId: true, stranger.deviceId: false});
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue, reason: 'the link never anchored it');
+      expect(student.peer('dana')!.added.map((each) => each.id), [stranger.deviceId]);
+      // and it stays so at the next look
+      await student.devicesChanged('dana');
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue);
+    });
+
+    test('with no link, a device there at the first look is theirs only under the keys it had then', () async {
+      final coach = device('dana');
+      final phone = device('sam');
+      await coach.start('dana');
+      await phone.start('sam');
+      await coach.devicesOf('sam');
+      expect(approvedOf(coach, 'sam'), {phone.deviceId: true});
+
+      final other = Sealbox(base64.encode(List.filled(32, 7))).createAccount(oneTimeKeys: 1);
+      server.swapIdentity(phone.deviceId!, other.identityKey);
+      await coach.devicesChanged('sam');
+
+      final swapped = coach.peer('sam')!.devices.single;
+      expect((swapped.approved, swapped.addedAt != null), (false, true), reason: 'said as added, not approved');
+      expect(coach.peer('sam')!.marks(phone.deviceId!), isTrue);
+      // and it gets nothing made before the swap
+      final before = await coach.seal(thread, 'before');
+      expect(before, isNotNull);
+    });
+
+    test('a list once read empty is a look like any other: the device after it was added', () async {
+      final coach = device('dana');
+      await coach.start('dana');
+      // someone who accepted on the web: no device yet
+      await coach.devicesOf('sam');
+      expect(coach.peer('sam')!.check, PeerCheck.noDevices);
+
+      final phone = device('sam');
+      await phone.start('sam');
+      await coach.devicesChanged('sam');
+
+      final added = coach.peer('sam')!.added.single;
+      expect((added.id, added.approved), (phone.deviceId, false));
+      expect(coach.peer('sam')!.marks(phone.deviceId!), isTrue);
+    });
+
+    test('their devices all removed, then one new: it is added, not there from the start', () async {
+      final coach = device('dana');
+      final phone = device('sam');
+      await coach.start('dana');
+      await phone.start('sam');
+      await coach.devicesOf('sam');
+      server.remove(phone.deviceId!);
+      await coach.devicesChanged('sam');
+      expect(coach.peer('sam')!.devices, isEmpty);
+
+      final next = device('sam');
+      await next.start('sam');
+      await coach.devicesChanged('sam');
+
+      final added = coach.peer('sam')!.added.single;
+      expect((added.id, added.approved), (next.deviceId, false));
+    });
+
+    test('a device announced as not approved keeps its line after it is removed, until it is known no more', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      await student.devicesOf('dana', fingerprint: await coach.fingerprint());
+      final stranger = device('dana');
+      await stranger.start('dana');
+      await student.devicesChanged('dana');
+      final addedAt = student.peer('dana')!.added.single.addedAt;
+      expect(student.peer('dana')!.left, isEmpty);
+
+      server.remove(stranger.deviceId!);
+      await student.devicesChanged('dana');
+
+      final left = student.peer('dana')!.left.single;
+      expect((left.id, left.addedAt.isAtSameMomentAs(addedAt!)), (stranger.deviceId, true));
+      expect(student.peer('dana')!.added, isEmpty);
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue, reason: 'what it wrote stays marked');
+      // kept across looks
+      await student.devicesChanged('dana');
+      expect(student.peer('dana')!.left.single.leftAt.isAtSameMomentAs(left.leftAt), isTrue);
+    });
+
+    test('one approved before it left leaves no such line', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      await student.devicesOf('dana', fingerprint: await coach.fingerprint());
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await student.devicesChanged('dana');
+      await approve(coach, tablet);
+      await student.devicesChanged('dana');
+      server.remove(tablet.deviceId!);
+      await student.devicesChanged('dana');
+
+      expect(student.peer('dana')!.left, isEmpty);
+      expect(student.peer('dana')!.marks(tablet.deviceId!), isFalse);
+    });
+
+    test('checked in person, the device gets the older keys at once, with no message written', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana');
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await student.devicesChanged('dana');
+      final items = [item('m1', before, 'sam')];
+
+      await check(student, tablet, 'dana');
+      // the share after the check is not waited for by the comparison
+      await pumpEventQueue();
+      await tablet.receive();
+
+      expect(((await tablet.open(thread, items)).single as Opened).text, 'before');
+      expect(errors, isEmpty);
+    });
+
+    test(
+      'an ask from the other person is judged by the list the queue was read against, not by a second read',
+      () async {
+        final coach = device('dana');
+        final student = device('sam');
+        await coach.start('dana');
+        await student.start('sam');
+        await coach.approval.start(student.deviceId!, userId: 'sam');
+        // the queue's own read of her list goes through; any read after it fails
+        server
+          ..passes['devices'] = 1
+          ..refuseNext['devices'] = TimeoutException('no network');
+
+        await student.receive();
+
+        expect(student.approval.value?.role, ComparisonRole.responder, reason: 'the ask is shown');
+        // the answer's own read failed, which is the network's to say; the ask
+        // itself was never taken for a stranger's
+        expect(errors.whereType<KeyFailure>(), isEmpty);
+      },
+    );
+
+    test("a key for a comparison this device doesn't run, from someone else's device, gets no answer at all", () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final vault = student;
+      expect(vault.peer('dana'), isNull);
+      await coach.deliver(
+        userId: 'sam',
+        kind: 'compare_key',
+        payload: jsonEncode({'c': '${DateTime.now().toUtc().millisecondsSinceEpoch}-made-up', 'key': 'AAAA'}),
+        unchecked: true,
+      );
+      final sent = server.queue.length;
+      final calls = server.calls.length;
+
+      await student.receive();
+
+      expect(server.queue.where((each) => each.senderDeviceId == student.deviceId), isEmpty, reason: 'no cancel back');
+      expect(server.queue.length, lessThanOrEqualTo(sent));
+      expect(student.peer('dana'), isNull, reason: 'their devices were not checked, nor anything kept of them');
+      expect(server.calls.skip(calls).where((each) => each.startsWith('enqueue')), isEmpty);
+      expect(errors, isEmpty);
+    });
+  });
+
+  group('a recovery key (#764)', () {
+    const thread = 'thread-1';
+    const client = 'connection-sam';
+
+    ThreadCiphertext item(String id, SealedMessage sealed, String senderId) {
+      return (id: id, senderId: senderId, content: sealed.content, commitment: sealed.commitment);
+    }
+
+    CoachNote stored(String id, String content) {
+      return CoachNote(id: id, connectionId: client, content: content, updatedAt: DateTime.utc(2026, 12, 5));
+    }
+
+    Matcher refuses(RecoveryFailure reason) {
+      return throwsA(isA<RecoveryRefused>().having((refused) => refused.reason, 'reason', reason));
+    }
+
+    /// Until nothing more is written to the backup.
+    Future<void> settled() async {
+      var seen = -1;
+      while (seen != server.calls.length) {
+        seen = server.calls.length;
+        for (final _ in Iterable<int>.generate(20)) {
+          await Future<void>.delayed(Duration.zero);
+        }
+      }
+    }
+
+    Iterable<String> failures() => errors.whereType<KeyFailure>().map((each) => each.code);
+
+    String contextOf(String userId, String revision) => ['heart-of.me/key-backup/v1', userId, revision].join('\n');
+
+    /// The coach and one device of the client's, a message each way.
+    Future<({DeviceKeys coach, DeviceKeys phone, SealedMessage fromSam, SealedMessage fromDana})> talked() async {
+      final coach = device('dana');
+      final phone = device('sam');
+      await coach.start('dana');
+      await phone.start('sam');
+      final fromSam = await phone.seal(thread, 'my knee hurts');
+      await phone.share(thread, userId: 'dana');
+      final fromDana = await coach.seal(thread, 'rest it this week');
+      await coach.share(thread, userId: 'sam');
+      await coach.receive();
+      await phone.receive();
+      return (coach: coach, phone: phone, fromSam: fromSam, fromDana: fromDana);
+    }
+
+    /// A device of [userId]'s that never met another, as after every phone
+    /// was lost: it has looked at the other person's devices, as opening the
+    /// conversation does.
+    Future<DeviceKeys> fresh(String userId, {String other = 'dana'}) async {
+      final keys = device(userId);
+      await keys.start(userId);
+      await keys.devicesOf(other);
+      return keys;
+    }
+
+    test('a new device with the key reads what was said, both ways, with no other device present', () async {
+      final (:coach, :phone, :fromSam, :fromDana) = await talked();
+      final items = [item('m1', fromSam, 'sam'), item('m2', fromDana, 'dana')];
+
+      final key = await phone.setUpRecovery();
+      await settled();
+
+      expect(key, matches(RegExp(r'^([0-9A-HJKMNP-TV-Z]{5}-){10}[0-9A-HJKMNP-TV-Z]{5}$')));
+      expect(phone.recovery, RecoveryStatus.on);
+      // the server holds text it can't read, and was never sent the key
+      final backup = server.backups['sam']!;
+      expect(backup.content, isNot(contains('knee')));
+      expect(backup.content, isNot(contains(thread)));
+      expect(server.queue.map((each) => each.content), everyElement(isNot(contains(key))));
+
+      // the only device is lost, and removed from nowhere: its phone is new
+      phone.stop();
+      final replacement = await fresh('sam');
+      expect(await replacement.open(thread, items), everyElement(isA<Locked>()));
+      expect(replacement.recovery, RecoveryStatus.unknown);
+      expect(await replacement.readRecovery(), RecoveryStatus.elsewhere);
+
+      await replacement.restoreFromRecovery(key.toLowerCase().replaceAll('-', ' '));
+
+      final opened = await replacement.open(thread, items);
+      expect(opened.map((each) => (each as Opened).text), ['my knee hurts', 'rest it this week']);
+      expect(replacement.recovery, RecoveryStatus.on);
+      expect(errors, isEmpty);
+      // nothing in a failure, or anywhere it is reported, names the key
+      expect(errors.map((each) => '$each'), everyElement(isNot(contains(key))));
+      coach.stop();
+    });
+
+    test("a coach's notes come back with the key too, and the next one is sealed under a new key", () async {
+      final phone = device('dana');
+      await phone.start('dana');
+      final content = await phone.sealNote('n1', connectionId: client, text: 'left knee, no deep squats');
+      final key = await phone.setUpRecovery();
+      await settled();
+      phone.stop();
+
+      final replacement = device('dana');
+      await replacement.start('dana');
+      expect((await replacement.openNotes([stored('n1', content)])).single, isA<LockedNote>());
+      await replacement.restoreFromRecovery(key);
+
+      expect(((await replacement.openNotes([stored('n1', content)])).single as ReadNote).text, contains('knee'));
+      // the lost phone held the old key
+      final next = await replacement.sealNote('n2', connectionId: client, text: 'better');
+      expect(next.split('.')[1], isNot(content.split('.')[1]));
+      expect(errors, isEmpty);
+    });
+
+    test('a mistyped key is said before the server is asked anything', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      final key = await phone.setUpRecovery();
+      final replacement = await fresh('sam');
+      server.calls.clear();
+      final typo = key.replaceRange(0, 1, key.startsWith('7') ? '8' : '7');
+
+      expect(DeviceKeys.isRecoveryKey(key), isTrue);
+      expect(DeviceKeys.isRecoveryKey(typo), isFalse);
+      await expectLater(replacement.restoreFromRecovery(typo), refuses(.mistyped));
+      await expectLater(replacement.restoreFromRecovery(key.substring(0, 40)), refuses(.mistyped));
+
+      expect(server.calls.where((each) => each.startsWith('backup')), isEmpty);
+    });
+
+    group('against a server that lies', () {
+      late DeviceKeys phone;
+      late DeviceKeys replacement;
+      late String key;
+      late List<ThreadCiphertext> items;
+
+      setUp(() async {
+        final talk = await talked();
+        phone = talk.phone;
+        items = [item('m1', talk.fromSam, 'sam'), item('m2', talk.fromDana, 'dana')];
+        key = await phone.setUpRecovery();
+        await settled();
+        replacement = await fresh('sam');
+      });
+
+      void swap(String content, {String? revision}) {
+        final standing = server.backups['sam']!;
+        server.backups['sam'] = KeyBackup(
+          content: content,
+          revision: revision ?? standing.revision,
+          updatedAt: standing.updatedAt,
+        );
+      }
+
+      Future<void> nothingOpens() async {
+        expect(await replacement.open(thread, items), everyElement(isA<Locked>()));
+        expect(replacement.recovery, isNot(RecoveryStatus.on));
+      }
+
+      test('another key, a real one, opens nothing', () async {
+        await expectLater(replacement.restoreFromRecovery(Sealbox.newRecoveryKey()), refuses(.wrongKey));
+        await nothingOpens();
+      });
+
+      test('a backup altered anywhere opens nothing', () async {
+        final content = server.backups['sam']!.content!;
+        final bytes = base64.decode(content);
+        for (final index in [1, 30, bytes.length - 1]) {
+          swap(base64.encode([...bytes]..[index] ^= 1));
+          await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        }
+        await nothingOpens();
+      });
+
+      test('a backup cut short opens nothing', () async {
+        final bytes = base64.decode(server.backups['sam']!.content!);
+        for (final length in [0, 1, 20, bytes.length - 1]) {
+          swap(base64.encode(bytes.sublist(0, length)));
+          await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        }
+        swap('not base64 at all');
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        await nothingOpens();
+      });
+
+      test("another account's backup in its place opens nothing, even sealed under the same key", () async {
+        final standing = server.backups['sam']!;
+        final plain = Sealbox.openBackup(
+          recoveryKey: key,
+          context: contextOf('sam', standing.revision),
+          sealed: standing.content!,
+        );
+        // as though dana kept the same keys under the same recovery key
+        swap(Sealbox.sealBackup(recoveryKey: key, context: contextOf('dana', standing.revision), plaintext: plain));
+
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        await nothingOpens();
+      });
+
+      test('an older backup under the name of the one that stands opens nothing', () async {
+        final first = server.backups['sam']!;
+        // a later one, with a key the first lacks
+        final later = await phone.seal('thread-2', 'two');
+        await settled();
+        expect(server.backups['sam']!.revision, isNot(first.revision));
+
+        swap(first.content!);
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.wrongKey));
+        await nothingOpens();
+        expect(await replacement.open('thread-2', [item('m3', later, 'sam')]), everyElement(isA<Locked>()));
+      });
+
+      test('an older backup handed back whole is seen for one by a device that wrote a later, and put right', () async {
+        final first = server.backups['sam']!;
+        final later = await phone.seal('thread-2', 'two');
+        await settled();
+        final standing = server.backups['sam']!;
+
+        // the server goes back to the first, name and all
+        server.backups['sam'] = first;
+        await phone.seal('thread-3', 'three');
+        await settled();
+
+        expect(failures(), ['backup_rolled_back']);
+        final repaired = server.backups['sam']!;
+        expect(repaired.revision, isNot(anyOf(first.revision, standing.revision)));
+        // nothing was lost to it: what the later one held is back
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open('thread-2', [item('m3', later, 'sam')])).single, isA<Opened>());
+      });
+
+      test('a backup from a later version is said to be one, and left as it is', () async {
+        final standing = server.backups['sam']!;
+        final bytes = base64.decode(standing.content!);
+        swap(base64.encode([9, ...bytes.skip(1)]));
+        final future = server.backups['sam']!;
+
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.newer));
+        await nothingOpens();
+
+        // the device that holds the key doesn't write over what it can't read
+        await phone.seal('thread-2', 'two');
+        await settled();
+        expect(server.backups['sam'], same(future));
+        expect(failures(), ['backup_version']);
+      });
+
+      test('a backup that opens and holds a format this build cannot read is a later one: left as it is', () async {
+        final standing = server.backups['sam']!;
+        final plain = jsonDecode(
+          Sealbox.openBackup(
+            recoveryKey: key,
+            context: contextOf('sam', standing.revision),
+            sealed: standing.content!,
+          ),
+        ) as Map<String, dynamic>;
+        // a later build wrote it, under the same key, in a shape of its own
+        const revision = '01a22500-b599-7f3b-a72b-3ccb1f8dd299';
+        swap(
+          Sealbox.sealBackup(
+            recoveryKey: key,
+            context: contextOf('sam', revision),
+            plaintext: jsonEncode({...plain, 'v': 2, 't': 'threads, as version 2 keeps them'}),
+          ),
+          revision: revision,
+        );
+        final future = server.backups['sam']!;
+
+        await expectLater(replacement.restoreFromRecovery(key), refuses(.newer));
+        await nothingOpens();
+
+        // the device that holds the key never writes over it, whatever it adds
+        await phone.seal('thread-2', 'two');
+        await settled();
+        await phone.seal('thread-3', 'three');
+        await settled();
+        expect(server.backups['sam'], same(future));
+        expect(failures(), ['backup_version']);
+        expect(phone.recovery, RecoveryStatus.newer);
+        expect(await phone.readRecovery(), RecoveryStatus.newer);
+      });
+
+      test("a key the backup says the other person made, without their device's proof, is not taken", () async {
+        final standing = server.backups['sam']!;
+        final plain = jsonDecode(
+          Sealbox.openBackup(
+            recoveryKey: key,
+            context: contextOf('sam', standing.revision),
+            sealed: standing.content!,
+          ),
+        ) as Map<String, dynamic>;
+        // whoever holds the recovery key says sam's key was dana's
+        final dana = server.devices.values.firstWhere((each) => each.userId == 'dana');
+        final makers = plain['m'] as List;
+        final mine = makers.indexWhere((each) => (each as List).first == 'sam');
+        makers[mine] = ['dana', dana.id, dana.signingKey];
+        final revision = '01a22500-b599-7f3b-a72b-3ccb1f8dd298';
+        swap(
+          Sealbox.sealBackup(recoveryKey: key, context: contextOf('sam', revision), plaintext: jsonEncode(plain)),
+          revision: revision,
+        );
+
+        await replacement.restoreFromRecovery(key);
+
+        expect(failures(), contains('forwarded_key_unproved'));
+        final opened = await replacement.open(thread, [
+          // sam's own words, passed off as dana's
+          (id: 'm1', senderId: 'dana', content: items.first.content, commitment: items.first.commitment),
+          items.last,
+        ]);
+        expect(opened.first, isNot(isA<Opened>()));
+        expect((opened.last as Opened).text, 'rest it this week');
+      });
+    });
+
+    test("a key of the other person's whose device no list holds any more is not believed", () async {
+      final (:coach, :phone, fromSam: _, :fromDana) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      // the coach replaced their phone since
+      server.remove(coach.deviceId!);
+      final coachNow = device('dana');
+      await coachNow.start('dana');
+
+      final replacement = await fresh('sam');
+      await replacement.restoreFromRecovery(key);
+
+      expect((await replacement.open(thread, [item('m2', fromDana, 'dana')])).single, isNot(isA<Opened>()));
+      expect(errors, isEmpty);
+    });
+
+    test('what a backup holds waits for the other person to be looked at, and is taken then', () async {
+      final (coach: _, :phone, fromSam: _, :fromDana) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      final replacement = device('sam');
+      await replacement.start('sam');
+
+      await replacement.restoreFromRecovery(key);
+      expect((await replacement.open(thread, [item('m2', fromDana, 'dana')])).single, isA<Locked>());
+
+      // the conversation opens: their devices are read and checked
+      await replacement.devicesOf('dana');
+      await settled();
+
+      expect(
+        ((await replacement.open(thread, [item('m2', fromDana, 'dana')])).single as Opened).text,
+        contains('rest'),
+      );
+      expect(errors, isEmpty);
+    });
+
+    test('the backup takes each new key, and sending never waits for it', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      final first = server.backups['sam']!.revision;
+
+      // the server takes its time over the backup
+      final hold = server.holds['backup get'] = Completer<void>();
+      final later = await phone.seal('thread-2', 'sent at once');
+      expect(server.backups['sam']!.revision, first);
+      server.holds.remove('backup get');
+      hold.complete();
+      await settled();
+
+      expect(server.backups['sam']!.revision, isNot(first));
+      final replacement = await fresh('sam');
+      await replacement.restoreFromRecovery(key);
+      expect((await replacement.open('thread-2', [item('m3', later, 'sam')])).single, isA<Opened>());
+      expect(errors, isEmpty);
+    });
+
+    test('a write that fails is tried again with the next key, and costs sending nothing', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      server.refuseNext['backup put'] = TimeoutException('no network');
+
+      final second = await phone.seal('thread-2', 'two');
+      await settled();
+      expect(errors.whereType<TimeoutException>(), hasLength(1));
+      final third = await phone.seal('thread-3', 'three');
+      await settled();
+
+      final replacement = await fresh('sam');
+      await replacement.restoreFromRecovery(key);
+      for (final (id, sealed) in [('thread-2', second), ('thread-3', third)]) {
+        expect((await replacement.open(id, [item('m', sealed, 'sam')])).single, isA<Opened>());
+      }
+    });
+
+    test('nothing is written while the keys are the ones already backed up', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      await phone.setUpRecovery();
+      await settled();
+      server.calls.clear();
+
+      await phone.refresh();
+      await phone.seal(thread, 'under the same key');
+      await settled();
+
+      expect(server.calls.where((each) => each.startsWith('backup')), isEmpty);
+    });
+
+    group('with a second device', () {
+      late DeviceKeys phone;
+      late DeviceKeys tablet;
+
+      setUp(() async {
+        phone = device('sam');
+        tablet = device('sam');
+        await phone.start('sam');
+        await tablet.start('sam');
+      });
+
+      /// Every queue read, and what each read sets off.
+      Future<void> exchange() async {
+        for (final _ in Iterable<int>.generate(3)) {
+          await phone.receive();
+          await tablet.receive();
+          await settled();
+        }
+      }
+
+      test('the key reaches only a device this one trusts, in its pairwise session', () async {
+        final key = await phone.setUpRecovery();
+        await phone.devicesOf('sam');
+        await phone.refresh();
+        await settled();
+        // listed, and approved by nobody
+        expect(server.queue.where((each) => each.kind == DeviceKeys.backupKeyKind), isEmpty);
+
+        await approve(phone, tablet);
+        await phone.devicesChanged('sam');
+        await settled();
+
+        final sent = server.queue.where((each) => each.kind == DeviceKeys.backupKeyKind);
+        expect(sent.map((each) => each.recipientDeviceId), [tablet.deviceId]);
+        expect(sent.single.content, isNot(contains(key)));
+        await exchange();
+        expect(tablet.recovery, RecoveryStatus.on);
+        expect(errors, isEmpty);
+      });
+
+      test('a key from a device this one does not trust waits, and is taken once it does', () async {
+        // the phone let the tablet in; the tablet has only the server's word for the phone
+        await phone.vouchFor(server.devices[tablet.deviceId]!);
+        await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await settled();
+        expect(server.queue.where((each) => each.kind == DeviceKeys.backupKeyKind), hasLength(1));
+
+        await tablet.receive();
+        await settled();
+        expect(tablet.recovery, isNot(RecoveryStatus.on));
+        expect(await tablet.readRecovery(), RecoveryStatus.elsewhere);
+
+        await tablet.vouchFor(server.devices[phone.deviceId]!);
+        await tablet.devicesChanged('sam');
+        await settled();
+        expect(tablet.recovery, RecoveryStatus.on);
+      });
+
+      test('both devices keep one backup: what either adds is there, whoever writes last', () async {
+        await approve(phone, tablet);
+        final key = await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await tablet.devicesChanged('sam');
+        await exchange();
+
+        final one = await phone.seal('thread-2', 'from the phone');
+        // the tablet writes between the phone's read and its write
+        server.refuseNext['backup put'] = refusedAs({'error': 'conflict', 'code': 'backup_changed'}, status: 409);
+        final two = await tablet.seal('thread-3', 'from the tablet');
+        await exchange();
+
+        phone.stop();
+        tablet.stop();
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open('thread-2', [item('m', one, 'sam')])).single, isA<Opened>());
+        expect((await replacement.open('thread-3', [item('m', two, 'sam')])).single, isA<Opened>());
+        expect(errors, isEmpty);
+      });
+
+      test('replaced: the old key opens nothing, the new one does, and the other device has it', () async {
+        await approve(phone, tablet);
+        final old = await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+        final sealed = await phone.seal(thread, 'one');
+        await exchange();
+
+        final key = await phone.replaceRecoveryKey();
+        await exchange();
+
+        expect(key, isNot(old));
+        // the tablet writes under the new one
+        final later = await tablet.seal('thread-2', 'two');
+        await exchange();
+        final replacement = await fresh('sam');
+        await expectLater(replacement.restoreFromRecovery(old), refuses(.wrongKey));
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open(thread, [item('m', sealed, 'sam')])).single, isA<Opened>());
+        expect((await replacement.open('thread-2', [item('m', later, 'sam')])).single, isA<Opened>());
+        expect(errors, isEmpty);
+      });
+
+      test('turned off: the server keeps nothing, and the other device forgets the key', () async {
+        await approve(phone, tablet);
+        await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+        expect(tablet.recovery, RecoveryStatus.on);
+
+        await phone.turnOffRecovery();
+        await exchange();
+
+        expect(server.backups, isEmpty);
+        expect(phone.recovery, RecoveryStatus.off);
+        expect(tablet.recovery, RecoveryStatus.off);
+        // nothing brings it back
+        await tablet.seal('thread-2', 'two');
+        await phone.seal('thread-3', 'three');
+        await exchange();
+        expect(server.backups, isEmpty);
+        expect(await tablet.readRecovery(), RecoveryStatus.off);
+        expect(errors, isEmpty);
+      });
+
+      test('a backup that is gone is never written again from here: only setting up makes one', () async {
+        final old = await phone.setUpRecovery();
+        await settled();
+        server.backups.clear();
+
+        await phone.seal('thread-2', 'two');
+        await settled();
+        await phone.seal('thread-3', 'three');
+        await settled();
+
+        expect(server.backups, isEmpty);
+        // said once
+        expect(failures(), ['backup_missing']);
+        expect(phone.recovery, RecoveryStatus.off);
+        expect(await phone.readRecovery(), RecoveryStatus.off);
+
+        final key = await phone.setUpRecovery();
+        await settled();
+        expect(key, isNot(old));
+        expect(phone.recovery, RecoveryStatus.on);
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+      });
+
+      test('turned off while the other device was writing: its write does not bring the backup back', () async {
+        await approve(phone, tablet);
+        await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+
+        // the tablet has read the backup, and its write is on the way
+        final hold = server.holds['backup put'] = Completer<void>();
+        await tablet.seal('thread-2', 'two');
+        await settled();
+        expect(server.calls.last, 'backup put sam');
+
+        await phone.turnOffRecovery();
+        server.holds.remove('backup put');
+        hold.complete();
+        await settled();
+        expect(server.backups, isEmpty);
+
+        // nor does anything it adds before the word reaches it
+        await tablet.seal('thread-3', 'three');
+        await settled();
+        expect(server.backups, isEmpty);
+
+        await exchange();
+        expect(tablet.recovery, RecoveryStatus.off);
+        expect(server.backups, isEmpty);
+        expect(errors.whereType<KeyFailure>().map((each) => each.code), ['backup_missing']);
+      });
+
+      test('a device that hears the backup is off deletes one it wrote since', () async {
+        await approve(phone, tablet);
+        await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+        await tablet.seal('thread-2', 'two');
+        await settled();
+        final written = server.backups['sam']!;
+
+        await phone.turnOffRecovery();
+        // the tablet's write lands behind the delete
+        server.backups['sam'] = written;
+        await exchange();
+
+        expect(server.backups, isEmpty);
+        expect(tablet.recovery, RecoveryStatus.off);
+        expect(phone.recovery, RecoveryStatus.off);
+      });
+
+      test('turning off that never gets its delete in says so, and forgets nothing', () async {
+        await approve(phone, tablet);
+        final key = await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+        final standing = server.backups['sam']!;
+        // another device writes before every delete
+        server.refuseEvery['backup delete'] = refusedAs({'error': 'conflict', 'code': 'backup_changed'}, status: 409);
+
+        await expectLater(phone.turnOffRecovery(), refuses(.unreachable));
+        server.refuseEvery.clear();
+        await exchange();
+
+        expect(server.backups['sam'], same(standing));
+        expect(phone.recovery, RecoveryStatus.on);
+        expect(tablet.recovery, RecoveryStatus.on);
+        expect(server.queue.where((each) => each.kind == DeviceKeys.backupKeyKind), isEmpty);
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+      });
+
+      test('a device that goes took the key with it: nothing more goes in until the key is replaced', () async {
+        await approve(phone, tablet);
+        final old = await phone.setUpRecovery();
+        await phone.devicesChanged('sam');
+        await exchange();
+        server.age(phone.deviceId!, const Duration(days: 2));
+
+        await phone.remove(tablet.deviceId!);
+        // said at once, before anything is read again
+        expect(phone.recovery, RecoveryStatus.exposed);
+        final sealed = await phone.seal('thread-2', 'after it went');
+        await settled();
+        final standing = server.backups['sam']!.revision;
+
+        expect(phone.recovery, RecoveryStatus.exposed);
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(old);
+        expect((await replacement.open('thread-2', [item('m', sealed, 'sam')])).single, isA<Locked>());
+
+        final key = await phone.replaceRecoveryKey();
+        await settled();
+        expect(phone.recovery, RecoveryStatus.on);
+        expect(server.backups['sam']!.revision, isNot(standing));
+        final again = await fresh('sam');
+        await again.restoreFromRecovery(key);
+        expect((await again.open('thread-2', [item('m', sealed, 'sam')])).single, isA<Opened>());
+      });
+
+      test('a removed device forgets the key with everything else', () async {
+        final vault = _Vault();
+        final lost = device('sam', vault: vault);
+        await lost.start('sam');
+        await lost.setUpRecovery();
+        expect(vault.entries.keys, contains('keys.sam.backup'));
+
+        server.remove(lost.deviceId!);
+        await lost.devicesOf('sam').catchError((Object _) => const Peer(userId: 'sam', devices: [], check: .noDevices));
+        await lost.refresh();
+
+        expect(lost.status, DeviceKeysStatus.removed);
+        expect(vault.entries.keys.where((each) => each.contains('backup')), isEmpty);
+        expect(lost.recovery, RecoveryStatus.unknown);
+      });
+    });
+
+    group('a key that was made is never lost', () {
+      test('made, and not said to be saved: it is this device\'s to show until it is', () async {
+        final phone = device('sam');
+        await phone.start('sam');
+        expect(phone.recoveryUnsaved, isFalse);
+
+        final key = await phone.setUpRecovery();
+
+        expect(phone.recoveryUnsaved, isTrue);
+        expect(await phone.unsavedRecoveryKey(), key);
+        await phone.recoveryKeySaved();
+        expect(phone.recoveryUnsaved, isFalse);
+        expect(await phone.unsavedRecoveryKey(), isNull);
+        expect(errors, isEmpty);
+      });
+
+      test('the app dies before the person saw it: the next launch still has it to show', () async {
+        final vault = _Vault();
+        final phone = device('sam', vault: vault);
+        await phone.start('sam');
+        final key = await phone.setUpRecovery();
+        phone.stop();
+
+        final relaunched = device('sam', vault: vault);
+        await relaunched.start('sam');
+        await settled();
+
+        expect(relaunched.recoveryUnsaved, isTrue);
+        expect(await relaunched.unsavedRecoveryKey(), key);
+      });
+
+      test('the write lands and its answer never comes: the key that sealed it is kept, and shown', () async {
+        final vault = _Vault();
+        final phone = device('sam', vault: vault);
+        await phone.start('sam');
+        final sealed = await phone.seal(thread, 'one');
+        server.lostAnswers.add('backup put');
+
+        await expectLater(phone.setUpRecovery(), refuses(.unreachable));
+        // the account has a backup now: its key must not be nobody's
+        expect(server.backups['sam'], isNotNull);
+        phone.stop();
+
+        final relaunched = device('sam', vault: vault);
+        await relaunched.start('sam');
+        await settled();
+
+        expect(relaunched.recovery, RecoveryStatus.on);
+        expect(relaunched.recoveryUnsaved, isTrue);
+        final key = (await relaunched.unsavedRecoveryKey())!;
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open(thread, [item('m', sealed, 'sam')])).single, isA<Opened>());
+      });
+
+      test('tried again after an answer that never came: the same key, and no second backup', () async {
+        final phone = device('sam');
+        await phone.start('sam');
+        server.lostAnswers.add('backup put');
+        await expectLater(phone.setUpRecovery(), refuses(.unreachable));
+        final standing = server.backups['sam'];
+
+        final key = await phone.setUpRecovery();
+
+        expect(server.backups['sam'], same(standing));
+        expect(phone.recovery, RecoveryStatus.on);
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+      });
+
+      test('a write that never landed leaves no key behind once it cannot still be on its way', () async {
+        var clock = DateTime.utc(2026, 12, 5, 9);
+        final vault = _Vault();
+        final phone = device('sam', vault: vault, now: () => clock);
+        await phone.start('sam');
+        server.refuseNext['backup put'] = TimeoutException('no network');
+        await expectLater(phone.setUpRecovery(), refuses(.unreachable));
+        expect(server.backups, isEmpty);
+        expect(vault.entries.keys, contains('keys.sam.backup.made'));
+
+        clock = clock.add(const Duration(minutes: 10));
+        await phone.refresh();
+        await settled();
+
+        expect(vault.entries.keys.where((each) => each.contains('backup')), isEmpty);
+        expect(phone.recoveryUnsaved, isFalse);
+        expect(await phone.readRecovery(), RecoveryStatus.off);
+      });
+    });
+
+    group('with three devices', () {
+      late DateTime clock;
+      late DeviceKeys phone;
+      late DeviceKeys tablet;
+      late DeviceKeys laptop;
+
+      setUp(() async {
+        // beside the server's own: a comparison is timed against it
+        clock = DateTime.now();
+        phone = device('sam', now: () => clock);
+        tablet = device('sam', now: () => clock);
+        laptop = device('sam', now: () => clock);
+        for (final each in [phone, tablet, laptop]) {
+          await each.start('sam');
+        }
+      });
+
+      Future<void> known(List<DeviceKeys> devices) async {
+        for (final each in devices) {
+          await each.devicesChanged('sam');
+        }
+        await settled();
+      }
+
+      Future<void> exchange(List<DeviceKeys> devices) async {
+        for (final _ in Iterable<int>.generate(3)) {
+          for (final each in devices) {
+            await each.receive();
+          }
+          await settled();
+        }
+      }
+
+      test('a key made before a device went, arriving after: the mark that device left stands', () async {
+        await approve(phone, laptop);
+        await compare(phone, tablet);
+        await phone.setUpRecovery();
+        await known([phone, tablet, laptop]);
+        await exchange([phone, tablet, laptop]);
+        expect([phone.recovery, tablet.recovery, laptop.recovery], everyElement(RecoveryStatus.on));
+
+        // the tablet replaces the key; the laptop has the new one, the phone
+        // hasn't read its queue yet
+        clock = clock.add(const Duration(minutes: 1));
+        await tablet.replaceRecoveryKey();
+        await exchange([tablet, laptop]);
+        expect(laptop.recovery, RecoveryStatus.on);
+
+        // the laptop is lost, new key and all
+        clock = clock.add(const Duration(minutes: 1));
+        server.age(phone.deviceId!, const Duration(days: 2));
+        await phone.remove(laptop.deviceId!);
+        expect(phone.recovery, RecoveryStatus.exposed);
+
+        // and only now does the key the laptop took reach the phone
+        await exchange([phone, tablet]);
+        expect(phone.recovery, RecoveryStatus.exposed);
+        final after = await phone.seal('thread-2', 'after it went');
+        await settled();
+        expect(await phone.readRecovery(), RecoveryStatus.exposed);
+
+        // one made after it went clears it
+        clock = clock.add(const Duration(minutes: 1));
+        final key = await phone.replaceRecoveryKey();
+        await settled();
+        expect(phone.recovery, RecoveryStatus.on);
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open('thread-2', [item('m', after, 'sam')])).single, isA<Opened>());
+      });
+
+      test('a device still holding the old key hands it on: the key that opens the backup stays', () async {
+        await approve(phone, laptop);
+        await compare(phone, tablet);
+        await phone.setUpRecovery();
+        await known([phone, tablet, laptop]);
+        await exchange([phone, tablet, laptop]);
+        expect([phone.recovery, tablet.recovery, laptop.recovery], everyElement(RecoveryStatus.on));
+
+        // replaced while the laptop is away
+        clock = clock.add(const Duration(minutes: 1));
+        final key = await phone.replaceRecoveryKey();
+        await exchange([phone, tablet]);
+
+        // a fourth device joins, and has the new key from the phone
+        final desktop = device('sam', now: () => clock);
+        await desktop.start('sam');
+        phone.approval.dismiss();
+        await compare(phone, desktop);
+        await known([phone, desktop]);
+        await exchange([phone, desktop]);
+        expect(desktop.recovery, RecoveryStatus.on);
+
+        // the laptop is back: before it has read anything, it hands the new
+        // device the key it still holds
+        await laptop.devicesChanged('sam');
+        await settled();
+        final stale = server.queue.where(
+          (each) => each.kind == DeviceKeys.backupKeyKind && each.senderDeviceId == laptop.deviceId,
+        );
+        expect(stale.map((each) => each.recipientDeviceId), [desktop.deviceId]);
+        await desktop.receive();
+        await settled();
+
+        // the desktop still writes under the key that opens the backup
+        final sealed = await desktop.seal('thread-2', 'two');
+        await settled();
+        expect(desktop.recovery, RecoveryStatus.on);
+        final replacement = await fresh('sam');
+        await replacement.restoreFromRecovery(key);
+        expect((await replacement.open('thread-2', [item('m', sealed, 'sam')])).single, isA<Opened>());
+
+        // and everyone ends with it, with nothing going round
+        final all = [phone, tablet, laptop, desktop];
+        await exchange(all);
+        await exchange(all);
+        expect(all.map((each) => each.recovery), everyElement(RecoveryStatus.on));
+        expect(server.queue.where((each) => each.kind == DeviceKeys.backupKeyKind), isEmpty);
+        for (final (index, each) in all.indexed) {
+          final later = await each.seal('late-$index', 'still covered');
+          await settled();
+          final again = await fresh('sam');
+          await again.restoreFromRecovery(key);
+          expect((await again.open('late-$index', [item('m', later, 'sam')])).single, isA<Opened>());
+        }
+        expect(errors, isEmpty);
+      });
+
+      test('a device holding a key that opens nothing reads as one without the key', () async {
+        await approve(phone, laptop);
+        await compare(phone, tablet);
+        await phone.setUpRecovery();
+        await known([phone, tablet, laptop]);
+        await exchange([phone, tablet, laptop]);
+
+        clock = clock.add(const Duration(minutes: 1));
+        await phone.replaceRecoveryKey();
+        await settled();
+
+        // however it is asked: at a look, and as it syncs
+        expect(await laptop.readRecovery(), RecoveryStatus.elsewhere);
+        await laptop.seal('thread-2', 'two');
+        await settled();
+        expect(laptop.recovery, RecoveryStatus.elsewhere);
+        expect(await laptop.readRecovery(), RecoveryStatus.elsewhere);
+      });
+    });
+
+    test('keys that wait in a backup are not read for again each time the app comes forward', () async {
+      final (coach: _, :phone, fromSam: _, :fromDana) = await talked();
+      final key = await phone.setUpRecovery();
+      await settled();
+      final replacement = device('sam');
+      await replacement.start('sam');
+      await replacement.restoreFromRecovery(key);
+      await settled();
+      server.calls.clear();
+
+      for (final _ in Iterable<int>.generate(3)) {
+        await replacement.refresh();
+        await settled();
+      }
+      expect(server.calls.where((each) => each.startsWith('backup')), isEmpty);
+
+      // read once when the other person's devices are first read
+      await replacement.devicesOf('dana');
+      await settled();
+      // once for what waited, and once more to put in what this device then held
+      expect(server.calls.where((each) => each == 'backup get sam'), hasLength(lessThanOrEqualTo(2)));
+      expect((await replacement.open(thread, [item('m2', fromDana, 'dana')])).single, isA<Opened>());
+    });
+
+    test('a second set-up is refused while a backup stands under a key this device lacks', () async {
+      final (coach: _, :phone, fromSam: _, fromDana: _) = await talked();
+      await phone.setUpRecovery();
+      final replacement = await fresh('sam');
+      final standing = server.backups['sam'];
+
+      await expectLater(replacement.setUpRecovery(), refuses(.exists));
+      expect(server.backups['sam'], same(standing));
+
+      // on purpose, it is replaced with what this device holds
+      await replacement.replaceRecoveryKey();
+      expect(server.backups['sam'], isNot(same(standing)));
+      expect(replacement.recovery, RecoveryStatus.on);
+    });
+
+    test('past what the server stores, the keys backed up longest ago are left out, and it is said', () async {
+      var day = DateTime.utc(2026, 12, 1);
+      final phone = device('sam', now: () => day, mostBackup: 4000);
+      await phone.start('sam');
+      final key = await phone.setUpRecovery();
+      final sealed = <String, SealedMessage>{};
+      for (final index in Iterable<int>.generate(12)) {
+        day = day.add(const Duration(days: 1));
+        sealed['thread-$index'] = await phone.seal('thread-$index', 'message $index');
+        await settled();
+      }
+
+      expect(failures(), contains('backup_full'));
+      expect(server.backupHistory.map((each) => each.content!.length), everyElement(lessThanOrEqualTo(4000)));
+      final replacement = await fresh('sam');
+      await replacement.restoreFromRecovery(key);
+      final opened = [
+        for (final MapEntry(key: id, value: message) in sealed.entries)
+          (await replacement.open(id, [item('m', message, 'sam')])).single,
+      ];
+      // the newest are there, the oldest are not
+      expect(opened.last, isA<Opened>());
+      expect(opened.first, isA<Locked>());
+    });
+
+    test('without a recovery key nothing is asked of the server, and a new device starts empty as before', () async {
+      final (coach: _, :phone, :fromSam, fromDana: _) = await talked();
+      await phone.refresh();
+      await settled();
+
+      expect(server.calls.where((each) => each.startsWith('backup')), isEmpty);
+      expect(phone.recovery, RecoveryStatus.unknown);
+      expect(await phone.readRecovery(), RecoveryStatus.off);
+      final replacement = await fresh('sam');
+      await expectLater(replacement.restoreFromRecovery(Sealbox.newRecoveryKey()), refuses(.noBackup));
+      expect((await replacement.open(thread, [item('m1', fromSam, 'sam')])).single, isA<Locked>());
+    });
+  });
 }
 
 /// [item], as the server would read it with [senderUserId] for the sending
@@ -3819,8 +5422,22 @@ class _Server {
   /// Every removal asked for, as signed.
   final signedRemovals = <({String deviceId, String removedBy, int signedAt, String signature})>[];
 
+  /// Each account's key backup, as heart-api#485 keeps it.
+  final backups = <String, KeyBackup>{};
+
+  /// Every backup ever stored, oldest first: what a server that kept them
+  /// could hand back.
+  final backupHistory = <KeyBackup>[];
+
   /// What the next call of a name throws, once: a refusal, or no network.
   final refuseNext = <String, Object>{};
+
+  /// What every call of a name throws, while it is here.
+  final refuseEvery = <String, Object>{};
+
+  /// Calls of a name whose answer is lost on the way back, once: what was
+  /// asked is done, and the one who asked never hears.
+  final lostAnswers = <String>{};
 
   /// Calls of a name wait here until it completes.
   final holds = <String, Completer<void>>{};
@@ -3941,6 +5558,7 @@ class _As implements RemoteKeyService {
     }
     if (server.holds[name] case final Completer<void> hold) await hold.future;
     if (server.refuseNext.remove(name) case final Object refusal) throw refusal;
+    if (server.refuseEvery[name] case final Object refusal) throw refusal;
   }
 
   CryptoDevice _mine(String deviceId) {
@@ -4187,5 +5805,52 @@ class _As implements RemoteKeyService {
     _mine(deviceId);
     server.queue.removeWhere((each) => each.recipientDeviceId == deviceId && ids.contains(each.id));
     await _answer('confirmed');
+  }
+
+  @override
+  Future<KeyBackup?> getKeyBackup() async {
+    server.calls.add('backup get $me');
+    await _answer('backup get');
+    return server.backups[me];
+  }
+
+  /// As heart-api#485: the write lands only if things stand as it says.
+  @override
+  Future<KeyBackup> saveKeyBackup({required String content, required String revision, String? replaces}) async {
+    server.calls.add('backup put $me');
+    await _answer('backup put');
+    if (content.runes.length > KeyBackup.maxLength) {
+      throw refusedAs({'error': 'bad request', 'code': 'backup_too_large'});
+    }
+    final standing = server.backups[me];
+    final stored = switch ((replaces, standing)) {
+      (_, final KeyBackup same) when same.revision == revision && same.content == content => same,
+      (null, null) => null,
+      (final String replaced, final KeyBackup held) when held.revision == replaced => null,
+      (_, final KeyBackup held) => throw refusedAs({
+        'error': 'conflict',
+        'code': 'backup_changed',
+        'revision': held.revision,
+      }, status: 409),
+      (_, null) => throw refusedAs({'error': 'conflict', 'code': 'no_backup'}, status: 409),
+    };
+    if (stored != null) return KeyBackup(revision: stored.revision, updatedAt: stored.updatedAt);
+    final written = KeyBackup(content: content, revision: revision, updatedAt: DateTime.now());
+    server.backups[me] = written;
+    server.backupHistory.add(written);
+    if (server.lostAnswers.remove('backup put')) throw TimeoutException('the answer never came');
+    return KeyBackup(revision: revision, updatedAt: written.updatedAt);
+  }
+
+  @override
+  Future<void> deleteKeyBackup(String revision) async {
+    server.calls.add('backup delete $me');
+    await _answer('backup delete');
+    final standing = server.backups[me];
+    if (standing == null) return;
+    if (standing.revision != revision) {
+      throw refusedAs({'error': 'conflict', 'code': 'backup_changed', 'revision': standing.revision}, status: 409);
+    }
+    server.backups.remove(me);
   }
 }

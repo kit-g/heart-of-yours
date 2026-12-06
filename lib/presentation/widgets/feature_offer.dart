@@ -19,6 +19,9 @@ class FeatureOffer extends StatefulWidget {
   final Key? acceptKey;
   final Key? declineKey;
 
+  /// What a yes is called, where it isn't turning a feature on.
+  final String? accept;
+
   const new({
     super.key,
     required this.icon,
@@ -28,6 +31,7 @@ class FeatureOffer extends StatefulWidget {
     required this.onShown,
     this.acceptKey,
     this.declineKey,
+    this.accept,
   });
 
   @override
@@ -85,7 +89,7 @@ class _FeatureOfferState extends State<FeatureOffer> {
                   PrimaryButton.shrunk(
                     key: widget.acceptKey,
                     onPressed: () => widget.onAnswer(true),
-                    child: Text(turnOn),
+                    child: Text(widget.accept ?? turnOn),
                   ),
                 ],
               ),

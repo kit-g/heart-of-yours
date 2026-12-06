@@ -16,7 +16,7 @@ use vodozemac::{Curve25519PublicKey, Ed25519PublicKey, Ed25519Signature, KeyId};
 
 use crate::comparisons::{self, Comparison};
 use crate::encoding::{decode, decode_key, encode, encode_url};
-use crate::{franking, notes};
+use crate::{franking, notes, recovery};
 
 /// A device holds at most this many unused one-time keys at once.
 pub const MAX_ONE_TIME_KEYS: usize = 50;
@@ -69,6 +69,17 @@ impl Args<'_> {
                 .map(Some)
                 .ok_or_else(|| bad_input(format!("{name} isn't a count"))),
         }
+    }
+
+    /// A recovery key as a person holds it. What it says of a key that
+    /// isn't one never names the key.
+    fn recovery_key(&self) -> Result<[u8; 32]> {
+        recovery::parse(self.str("key")?).ok_or_else(|| {
+            OpError::new(
+                "bad_recovery_key",
+                "not a recovery key: mistyped, or cut short",
+            )
+        })
     }
 
     fn storage_key(&self) -> Result<[u8; 32]> {
@@ -467,6 +478,39 @@ pub fn call(input: &Value) -> Result<Value> {
             )
             .ok_or_else(|| {
                 OpError::new("wont_open", "wrong key or context, or the note was altered")
+            })?;
+            Ok(json!({ "plaintext": text(plain)? }))
+        }
+
+        // ---- a backup only a recovery key opens ----
+        "recoveryKey" => Ok(json!({ "key": recovery::format(&recovery::new_key()) })),
+        "recoveryRead" => {
+            let key = args.recovery_key()?;
+            Ok(json!({ "key": recovery::format(&key) }))
+        }
+        "backupSeal" => {
+            let sealed = recovery::seal(
+                &args.recovery_key()?,
+                args.str("context")?,
+                args.str("plaintext")?.as_bytes(),
+            );
+            Ok(json!({ "sealed": encode(&sealed) }))
+        }
+        "backupOpen" => {
+            let plain = recovery::open(
+                &args.recovery_key()?,
+                args.str("context")?,
+                &args.bytes("sealed")?,
+            )
+            .map_err(|unopened| match unopened {
+                recovery::Unopened::Version(version) => OpError::new(
+                    "backup_version",
+                    format!("written as version {version}, which this build doesn't read"),
+                ),
+                recovery::Unopened::WontOpen => OpError::new(
+                    "wont_open",
+                    "wrong key or context, or the backup was altered",
+                ),
             })?;
             Ok(json!({ "plaintext": text(plain)? }))
         }
