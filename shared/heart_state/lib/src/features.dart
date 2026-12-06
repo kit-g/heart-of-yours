@@ -176,7 +176,16 @@ enum Feature {
   /// A set's sides are stored, synced, counted and marked by the set's number
   /// whatever the answer (`docs/opt-in.md`, the stated exception: the app's
   /// totals must agree with the server's); off, the row that picks them goes.
-  setSides('setSides');
+  setSides('setSides'),
+
+  /// A workout planned for a day to come (#871): written on a future day of
+  /// History's calendar, from a template or from nothing, and offered on the
+  /// Workout tab when its day comes. Asked once, the first time a future day
+  /// is tapped: the one moment that says someone plans ahead. A plan is no
+  /// workout and counts in nothing until it is started. The plans are kept
+  /// whatever the answer; off, future days do nothing, as before, and the
+  /// Workout tab has no card.
+  dayPlans('dayPlans');
 
   final String value;
 

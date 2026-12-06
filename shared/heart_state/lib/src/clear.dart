@@ -11,6 +11,7 @@ import 'coach_library.dart';
 import 'coach_notes.dart';
 import 'coaching.dart';
 import 'connected_apps.dart';
+import 'day_plans.dart';
 import 'device_keys.dart';
 import 'exercises.dart';
 import 'go_easy.dart';
@@ -111,6 +112,7 @@ List<({void Function()? clear, void Function(String?)? key})> _sessionState(Buil
     (clear: Stats.of(context).onSignOut, key: (id) => Stats.of(context).userId = id),
     (clear: Templates.of(context).onSignOut, key: (id) => Templates.of(context).userId = id),
     (clear: Programs.of(context).onSignOut, key: (id) => Programs.of(context).userId = id),
+    (clear: DayPlans.of(context).onSignOut, key: (id) => DayPlans.of(context).userId = id),
     // forgets what it held whenever it is keyed on another uid
     (clear: null, key: (id) => GoEasy.of(context).userId = id),
     (clear: Timers.of(context).onSignOut, key: (id) => Timers.of(context).userId = id),
