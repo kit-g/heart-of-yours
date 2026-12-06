@@ -8,6 +8,7 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
   final void Function(WorkoutExercise) onAddSet;
   final void Function(WorkoutExercise, ExerciseSet) onRemoveSet;
   final void Function(WorkoutExercise, ExerciseSet)? onSetDone;
+  final void Function(WorkoutExercise, ExerciseSet)? onAddDrop;
   final void Function(ExerciseSet, SetType)? onSetType;
   final void Function(ExerciseSet, double?)? onSetRpe;
   final void Function(ExerciseSet, SetSides)? onSetSides;
@@ -52,6 +53,7 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
     required this.onAddSet,
     required this.onRemoveSet,
     this.onSetDone,
+    this.onAddDrop,
     this.onSetType,
     this.onSetRpe,
     this.onSetSides,
@@ -307,12 +309,14 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
                             index: set.$1 + 1,
                             number: exercise.take(set.$1).where((each) => each.setType == .normal).length + 1,
                             set: set.$2,
+                            effort: exercise.effortOf(set.$2),
+                            onAddDrop: onAddDrop,
                             onSetType: onSetType,
                             onSetRpe: onSetRpe,
                             onSetSides: onSetSides,
                             onSetTarget: onSetTarget,
                             exercise: exercise,
-                            onRemoveSet: onRemoveSet,
+                            onRemoveSet: _removeSet,
                             isLocked: !allowCompleting,
                             onSetDone: onSetDone,
                             previousValue: showsPrevious ? previous.matching(exercise, set.$1) : null,
@@ -441,6 +445,16 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
         case .duration:
           workouts.editSet(set, duration: value.toInt());
       }
+    }
+  }
+
+  /// Removes [set], and with a set its drops (#614): left behind, they would
+  /// hang off whatever set came before it.
+  void _removeSet(WorkoutExercise exercise, ExerciseSet set) {
+    final effort = exercise.effortOf(set);
+    final gone = effort.first == set ? effort.reversed.toList() : [set];
+    for (final each in gone) {
+      onRemoveSet(exercise, each);
     }
   }
 

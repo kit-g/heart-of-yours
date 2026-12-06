@@ -11,6 +11,14 @@ class _ExerciseSetItem extends StatefulWidget {
   /// warm-up, drop or failure set before it does not take (#151).
   final int number;
   final ExerciseSet set;
+
+  /// The set and the drops hanging off it (#614), [set] among them: alone,
+  /// for a set with no drops. The first is the one that carries the number.
+  final List<ExerciseSet> effort;
+
+  /// Adds a drop to [effort], from the number's popup; null where sets are
+  /// only shown.
+  final void Function(WorkoutExercise, ExerciseSet)? onAddDrop;
   final WorkoutExercise exercise;
   final void Function(WorkoutExercise, ExerciseSet) onRemoveSet;
   final void Function(WorkoutExercise, ExerciseSet)? onSetDone;
@@ -38,6 +46,8 @@ class _ExerciseSetItem extends StatefulWidget {
     required this.set,
     required this.index,
     required this.number,
+    required this.effort,
+    this.onAddDrop,
     this.onSetType,
     this.onSetRpe,
     this.onSetSides,
@@ -302,6 +312,16 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
                       onSetRpe: widget.onSetRpe,
                       onSetSides: widget.onSetSides,
                       onSetTarget: widget.onSetTarget,
+                      drop: switch ((widget.effort.first == set, widget.effort.last == set)) {
+                        (true, true) => .none,
+                        (true, false) => .lead,
+                        (false, false) => .middle,
+                        (false, true) => .last,
+                      },
+                      onAddDrop: switch (widget.onAddDrop) {
+                        final add? when set.setType != .warmup => () => add(exercise, set),
+                        _ => null,
+                      },
                     ),
                     // absent for someone else's sets (#591), its share kept: the
                     // values stay where one's own are
@@ -327,6 +347,11 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
                         padding: const EdgeInsets.symmetric(horizontal: 2.0),
                         child: PrimaryButton.shrunk(
                           key: WorkoutDetailKeys.doneFor(exercise.exercise.id, widget.index),
+                          // one press and hold ticks the set and its drops (#614)
+                          onLongPress: widget.effort.length > 1 && !widget.isLocked ? _toggleEffort : null,
+                          onLongPressHint: widget.effort.every((each) => each.isCompleted)
+                              ? L.of(context).untickDropSet
+                              : L.of(context).tickDropSet,
                           backgroundColor: switch (set.isCompleted) {
                             true => tertiaryContainer,
                             false => fill,
@@ -798,6 +823,42 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     onSetDone(exercise, set);
   }
 
+  /// Ticks every set of the effort that can be ticked, or, when all of them
+  /// already are, unticks them all (#614): the long press on any of its ticks.
+  /// Through the path one tick takes, so a screen with its own keeps it. In a
+  /// live workout the rest starts, as it does after the effort's last tick.
+  Future<void> _toggleEffort() async {
+    final effort = widget.effort;
+    final untick = effort.every((each) => each.isCompleted);
+    if (!untick) {
+      for (final each in effort.where((each) => !each.isCompleted).toList()) {
+        await workouts.acceptTarget(each);
+      }
+      if (!mounted) return;
+    }
+    final targets = effort
+        .where(
+          (each) => untick || (!each.isCompleted && each.canBeCompleted),
+        )
+        .toList();
+    // a row with nothing a set can take says so, as its own tick would
+    if (!untick && !set.isCompleted && !set.canBeCompleted) _showErrors();
+    if (targets.isEmpty) return;
+    buzz();
+    for (final each in targets) {
+      switch ((widget.onSetDone, untick)) {
+        case (final toggle?, _):
+          toggle(exercise, each);
+        case (null, true):
+          workouts.markSetAsIncomplete(exercise, each);
+        case (null, false):
+          workouts.markEdited(each);
+          workouts.markSetAsComplete(exercise, each);
+      }
+    }
+    if (!untick && widget.onSetDone == null && mounted) await _startTimer(context);
+  }
+
   void _clearErrors() {
     _hasWeightError.value = false;
     _hasRepsError.value = false;
@@ -926,6 +987,9 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
   /// next brought into view — mid-round instead of a rest, since a superset
   /// rests once, after the round; and with it, the next round's first.
   Future<void> _startTimer(BuildContext context) async {
+    // a drop set rests once, after its last drop (#614): straight into the
+    // lighter weight until then
+    if (widget.effort.any((each) => !each.isCompleted)) return;
     final workouts = Workouts.of(context);
     final workout = workouts.activeWorkout;
     if (workout?.nextInGroup(exercise) case (WorkoutExercise next, _) when next != exercise) {
@@ -986,6 +1050,8 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     if (double.tryParse(_weightController.text) case double weight when weight >= 0) {
       _setMeasurements(weight: weight);
       hasChanged = true;
+    } else if (_weightController.text.trim().isEmpty) {
+      hasChanged = _clearMeasurement(.weight, set.weight);
     }
 
     if (hasChanged) {
@@ -1001,6 +1067,8 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     if (int.tryParse(_repsController.text) case int reps when reps > 0) {
       _setMeasurements(reps: reps);
       hasChanged = true;
+    } else if (_repsController.text.trim().isEmpty) {
+      hasChanged = _clearMeasurement(.reps, set.reps);
     }
 
     if (hasChanged) {
@@ -1016,6 +1084,8 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     if (double.tryParse(_distanceController.text) case double distance when distance > 0) {
       _setMeasurements(distance: distance);
       hasChanged = true;
+    } else if (_distanceController.text.trim().isEmpty) {
+      hasChanged = _clearMeasurement(.distance, set.distance);
     }
 
     if (hasChanged) {
@@ -1048,6 +1118,8 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     if (seconds > 0) {
       set.setMeasurements(duration: seconds);
       hasChanged = true;
+    } else if (_durationController.text.trim().isEmpty) {
+      hasChanged = _clearMeasurement(.duration, set.duration);
     }
 
     if (hasChanged) {
@@ -1065,6 +1137,16 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
   }
 
   static int _parse(String v) => int.tryParse(v) ?? 0;
+
+  /// A field emptied empties the set's value too, so nothing still logs what
+  /// the row no longer shows: a long press ticks a drop set from its sets, not
+  /// from rows it cannot read (#614). False when there was nothing to clear.
+  bool _clearMeasurement(ExerciseSetField field, Object? stored) {
+    if (stored == null || !context.mounted) return false;
+    Workouts.of(context).markEdited(set);
+    set.clearMeasurements({field});
+    return true;
+  }
 
   void _setMeasurements({double? weight, int? reps, int? duration, double? distance}) {
     if (!context.mounted) return;

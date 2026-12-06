@@ -182,6 +182,7 @@ class _TemplateEditorState extends State<TemplateEditor> {
               ],
               onDragExercise: templates.append,
               onRemoveSet: templates.removeSet,
+              onAddDrop: templates.addDrop,
               onSetType: templates.setSetType,
               onSetTarget: templates.setSetTarget,
               onSetSides: templates.setSides,

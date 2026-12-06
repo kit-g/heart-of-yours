@@ -1,5 +1,9 @@
 part of 'history.dart';
 
+/// The most of a card's exercise row its result may take: a best set and its
+/// drops (#614) are cut short there, and the name keeps the rest.
+const _resultShare = 0.6;
+
 class WorkoutItem extends StatelessWidget {
   final Workout workout;
   final void Function(Workout)? onTap;
@@ -169,33 +173,45 @@ class WorkoutItem extends StatelessWidget {
                       crossAxisAlignment: .start,
                       spacing: 2,
                       children: [
-                        Row(
-                          spacing: 12,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                // the sets done, a drop set one however many drops (#614)
-                                '${exercise.exercise.name} ×${exercise.countEfforts((set) => set.isCompleted)}',
-                                style: textTheme.bodySmall,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
+                        LayoutBuilder(
+                          builder: (context, constraints) => Row(
+                            spacing: 12,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  // the sets done, a drop set one however many drops (#614)
+                                  '${exercise.exercise.name} ×${exercise.countEfforts((set) => set.isCompleted)}',
+                                  style: textTheme.bodySmall,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
                               ),
-                            ),
-                            Text(
-                              _formatSet(
-                                context,
-                                _best(exercise),
-                                Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
-                                Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
+                              // a best set with drops carries them after it, cut
+                              // short at a share of the row so the name keeps
+                              // the rest (#614)
+                              ConstrainedBox(
+                                constraints: BoxConstraints(maxWidth: (constraints.maxWidth - 12) * _resultShare),
+                                child: Text(
+                                  _formatSet(
+                                        context,
+                                        _best(exercise),
+                                        Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
+                                        Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
+                                      ) +
+                                      _dropsAfter(context, exercise, _best(exercise)),
+                                  maxLines: 1,
+                                  softWrap: false,
+                                  overflow: .ellipsis,
+                                  // the result column reads in full ink and lines up
+                                  // digit-for-digit
+                                  style: textTheme.bodySmall?.copyWith(
+                                    color: colorScheme.onSurface,
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                ),
                               ),
-                              // the result column reads in full ink and lines up
-                              // digit-for-digit
-                              style: textTheme.bodySmall?.copyWith(
-                                color: colorScheme.onSurface,
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                         // the Done page's summary: what this exercise set, as pills
                         if (showsRecords) _ExercisePills(workout: workout, exercise: exercise),
@@ -433,6 +449,27 @@ class WorkoutItem extends StatelessWidget {
         },
       ),
     };
+  }
+
+  /// The ticked drops of [best]'s effort, as the tail of its line: " → 8 x 8
+  /// → 6 x 8", the unit said once, by the set itself. Nothing for a set with
+  /// no drops, or one measured in anything but weight and reps.
+  static String _dropsAfter(BuildContext context, WorkoutExercise exercise, ExerciseSet? best) {
+    if (best == null) return '';
+    final prefs = Preferences.of(context);
+    final unit = Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit;
+    return exercise
+        .effortOf(best)
+        .skip(1)
+        .where((drop) => drop.isCompleted)
+        .map(
+          (drop) => switch ((drop.weight, drop.reps)) {
+            (final double weight, final int reps) when weight > 0 => ' → ${prefs.weight(weight, unit: unit)} x $reps',
+            (_, final int reps) => ' → ${reps}x',
+            _ => '',
+          },
+        )
+        .join();
   }
 
   static String _formatSet(

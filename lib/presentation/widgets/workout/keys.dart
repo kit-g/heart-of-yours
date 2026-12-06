@@ -130,6 +130,12 @@ class WorkoutDetailKeys {
   /// The small letter by a set's number saying it did one side only.
   static Key setSideMark(String setId) => Key('WorkoutDetail.setSideMark.$setId');
 
+  /// The set-number popup's "Add drop" row (#614).
+  static const addDrop = Key('WorkoutDetail.addDrop');
+
+  /// The rail a drop hangs off its set by (#614).
+  static Key dropRail(String setId) => Key('WorkoutDetail.dropRail.$setId');
+
   /// The set-number popup's row that opens the set's target (#173).
   static const setTarget = Key('WorkoutDetail.setTarget');
 

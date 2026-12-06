@@ -4193,6 +4193,14 @@
     "type": "text",
     "placeholders": {}
   },
+  "addDrop": "Add drop",
+  "@addDrop": {"description": "Row in the popup behind a set's number in a workout: adds a drop (a lighter set done straight after, with no rest) to that set", "type": "text", "placeholders": {}},
+  "tickDropSet": "Tick the whole drop set",
+  "@tickDropSet": {"description": "Screen-reader hint for pressing and holding a set's checkmark: ticks the set and all its drops at once", "type": "text", "placeholders": {}},
+  "untickDropSet": "Untick the whole drop set",
+  "@untickDropSet": {"description": "Screen-reader hint for pressing and holding a set's checkmark when the set and all its drops are ticked: unticks them all", "type": "text", "placeholders": {}},
+  "dropsCount": "{count, plural, one{1 drop} other{{count} drops}}",
+  "@dropsCount": {"description": "How many drops (lighter sets done straight after a set, with no rest) an exercise in a template plans, after its muscle group, such as 'Shoulders · 3 drops'", "type": "text", "placeholders": {"count": {"type": "int"}}},
   "setTypeDropLetter": "D",
   "@setTypeDropLetter": {
     "description": "One-letter badge shown instead of the set number for a drop set. Must be a single character",

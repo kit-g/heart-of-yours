@@ -294,6 +294,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
                       onAddSet: _notifier.addSet,
                       onNoteChanged: _notifier.setNote,
                       onRemoveSet: _notifier.removeSet,
+                      onAddDrop: _notifier.addDrop,
                       onSetType: _notifier.setSetType,
                       onSetRpe: _notifier.setRpe,
                       onSetSides: _notifier.setSides,
@@ -587,6 +588,12 @@ class _WorkoutNotifier with ChangeNotifier {
     };
     if (logging) set.isCompleted = true;
     _forExercise(exercise, (each) => each.add(set));
+  }
+
+  void addDrop(WorkoutExercise exercise, ExerciseSet set) {
+    _forExercise(exercise, (each) {
+      if (addDropTo(each, set) case (:final drop, after: _) when logging) drop.isCompleted = true;
+    });
   }
 
   void removeSet(WorkoutExercise exercise, ExerciseSet set) {
