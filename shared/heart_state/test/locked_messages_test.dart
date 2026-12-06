@@ -34,6 +34,7 @@ void main() {
     bool removed = false,
     bool mine = false,
     bool theirs = false,
+    bool awaited = true,
     bool checked = true,
     bool closed = false,
     Peer? own,
@@ -45,6 +46,7 @@ void main() {
       removed: removed,
       mine: mine,
       theirs: theirs,
+      awaited: awaited && theirs,
       checked: checked,
       closed: closed,
       own: own,
@@ -127,6 +129,12 @@ void main() {
     expect(reason(mine: true, closed: true, own: letsIn), LockedReason.ownLater);
     expect(reason(mine: true, theirs: true, closed: true, own: withNew), LockedReason.ownLater);
     expect(reason(theirs: true, closed: true, own: alone), LockedReason.ended);
+    // a device of theirs that no list holds made the keys: the account's own
+    // can't pass them on, however many of them there are
+    expect(reason(theirs: true, awaited: false, closed: true, own: letsIn), LockedReason.ended);
+    expect(reason(mine: true, theirs: true, awaited: false, closed: true, own: letsIn), LockedReason.ownLater);
+    // while the conversation lasts, the device that made them may answer yet
+    expect(reason(theirs: true, awaited: false, own: letsIn), LockedReason.others);
     expect(reason(mine: true, closed: true, own: alone), LockedReason.gone);
     expect(
       reason(mine: true, closed: true, own: notLetIn),

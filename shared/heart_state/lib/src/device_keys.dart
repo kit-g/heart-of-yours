@@ -858,11 +858,17 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       for (final each in run.peers[peer.userId]?.devices ?? const <PeerDevice>[])
         if (each.trusted) each.id,
     };
+    final first = !run.peers.containsKey(peer.userId);
     run.peers[peer.userId] = peer;
     final trustedNow = peer.devices.any((each) => each.trusted && !before.contains(each.id));
+    final own = peer.userId == run.userId;
     // someone's device newly trusted may answer a request none could before
     if (trustedNow) run.unreachedAt.clear();
-    if (peer.userId == run.userId && trustedNow) _redispatch(run);
+    // and one of the account's own is asked at once for what the others were
+    if (own && trustedNow) run.ownTrustedAt = _now();
+    // a key passed on that waited for the other person's devices to be
+    // checked can be judged now
+    if ((own && trustedNow) || (!own && first)) _redispatch(run);
   }
 
   /// Whether this device compared a code with [deviceId] and its vouch hasn't

@@ -6046,7 +6046,7 @@
   "messagesLockedLater": "Some messages will open when your other device is next online.",
   "@messagesLockedLater": {"description": "Beside locked messages, the person's own or the other person's, when another of the account's devices holds the keys and has let this one in (#556, #756)", "type": "text", "placeholders": {}},
   "messagesLockedEnded": "Some messages can't be opened any more.",
-  "@messagesLockedEnded": {"description": "Beside the other person's locked messages in a conversation that is over, when no device of the account's holds their keys (#556, #756)", "type": "text", "placeholders": {}},
+  "@messagesLockedEnded": {"description": "Beside the other person's locked messages in a conversation that is over, when no device of the account's holds their keys or can pass them on (#556, #756)", "type": "text", "placeholders": {}},
   "messagesLockedElsewhere": "Messages open on your phone, in the Heart app.",
   "@messagesLockedElsewhere": {"description": "Beside locked messages on the web or a desktop, where the app keeps no keys (#556)", "type": "text", "placeholders": {}},
   "messagesCopyDevicesLink": "Copy link",

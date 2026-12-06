@@ -24,8 +24,9 @@ enum LockedReason {
   /// for what the other person did once nobody of theirs answers (#756).
   ownLater,
 
-  /// The conversation is over and no device of the account's holds the keys:
-  /// nobody answers for them any more.
+  /// The conversation is over and no device of the account's holds the keys,
+  /// or none can pass them on, the device that made them gone from every
+  /// list: nobody answers for them any more.
   ended,
 
   /// Written by the account, with no other device of its own left to hold
@@ -45,6 +46,8 @@ enum LockedReason {
 /// - [full]: its keys wait for room on the account;
 /// - [removed]: it was removed, and forgot its keys;
 /// - [mine], [theirs]: whose messages are locked;
+/// - [awaited]: a device of the account's could still pass on a key for
+///   some of the other person's ([Locked.awaited]);
 /// - [checked]: the other person has a fingerprint to check this one's devices
 ///   against, as a student has of their coach's, and so leaves out one that
 ///   wasn't let in. A coach has none of a student's, and shares with each;
@@ -57,6 +60,7 @@ LockedReason? lockedReason({
   required bool removed,
   required bool mine,
   required bool theirs,
+  required bool awaited,
   required bool checked,
   required bool closed,
   required Peer? own,
@@ -86,8 +90,9 @@ LockedReason? lockedReason({
   // other person's where theirs won't, checked or over
   if (approves && (mine || (theirs && (checked || closed)))) return .approve;
   if (theirsOpen) return .others;
-  if (others.isNotEmpty && letIn) return .ownLater;
-  // over, and no device of the account's to ask
+  if (others.isNotEmpty && letIn && (mine || awaited)) return .ownLater;
+  // over, and no device of the account's to ask, or none that can pass on
+  // what a device no list holds any more made
   if (theirs) return .ended;
   return .gone;
 }
