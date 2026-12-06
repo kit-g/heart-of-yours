@@ -192,4 +192,105 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   });
+
+  // #841: the grid was left to pick its own spacing, so its lines fell
+  // between the numbers on the axis beside them.
+  LineChartData dataOf(WidgetTester tester) => tester.widget<LineChart>(find.byType(LineChart)).data;
+
+  group('gridlines sit on the labels', () {
+    for (final (name, series, steps, precision, figures) in <(String, List<Dot>, List<double>?, double, int?)>[
+      ('a plain range', const [Dot(0, 10), Dot(1, 12), Dot(2, 11)], null, 0, null),
+      ('a range the labels cannot show', const [Dot(0, 160), Dot(1, 160.0005)], null, .1, null),
+      ('seconds on clock steps', const [Dot(0, 270), Dot(1, 330)], const [15.0, 30.0, 60.0], 1, null),
+      ('three-figure labels', const [Dot(0, 25300), Dot(1, 25304)], null, 0, 3),
+      ('a wide range', const [Dot(0, 3), Dot(1, 48000)], null, .1, null),
+    ]) {
+      testWidgets(name, (tester) async {
+        await pumpChart(
+          tester,
+          HistoryChart(
+            series: series,
+            yStepCandidates: steps,
+            yPrecision: precision,
+            ySignificantDigits: figures,
+            getLeftLabel: (y) => Text(axisNumber(y)),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final data = dataOf(tester);
+        final labels = data.titlesData.leftTitles.sideTitles.interval;
+        expect(data.gridData.show, isTrue);
+        expect(data.gridData.drawHorizontalLine, isTrue);
+        expect(data.gridData.horizontalInterval, labels);
+        // titles and grid are both placed on whole steps counted from zero,
+        // so one interval is one set of positions
+        expect(labels, greaterThan(0));
+        expect(tester.takeException(), isNull);
+      });
+    }
+
+    testWidgets('figures widen the step with the numbers', (tester) async {
+      await pumpChart(
+        tester,
+        HistoryChart(series: const [Dot(0, 25300), Dot(1, 25304)], ySignificantDigits: 3),
+      );
+      await tester.pumpAndSettle();
+
+      expect(dataOf(tester).gridData.horizontalInterval, greaterThanOrEqualTo(100));
+    });
+  });
+
+  // Across, the grid was on its own spacing too: lines on dates the axis
+  // never names, between the ones it does.
+  testWidgets('a vertical gridline stands on a labelled date and nowhere else', (tester) async {
+    const labelled = {0, 3, 6, 9};
+    await pumpChart(
+      tester,
+      HistoryChart(
+        series: [for (var x = 0; x < 10; x++) Dot(x.toDouble(), 10.0 + x)],
+        getBottomLabel: (x) => labelled.contains(x) ? 'd$x' : '',
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final LineChartData(:gridData, :titlesData) = dataOf(tester);
+    expect(gridData.verticalInterval, titlesData.bottomTitles.sideTitles.interval);
+    expect(
+      [for (var x = 0.0; x < 10; x++) gridData.checkToShowVerticalLine(x)],
+      [for (var x = 0; x < 10; x++) labelled.contains(x)],
+    );
+  });
+
+  testWidgets('with every position labelled, every position has its line', (tester) async {
+    await pumpChart(tester, HistoryChart(series: const [Dot(0, 1), Dot(1, 2), Dot(2, 3)]));
+    await tester.pumpAndSettle();
+
+    final grid = dataOf(tester).gridData;
+    expect(grid.verticalInterval, 1);
+    expect([0.0, 1.0, 2.0].map(grid.checkToShowVerticalLine), everyElement(isTrue));
+  });
+
+  testWidgets('three-figure labels either side of a power of ten draw a rise', (tester) async {
+    await pumpChart(
+      tester,
+      HistoryChart(series: const [Dot(0, 9920), Dot(1, 10010)], ySignificantDigits: 3),
+    );
+    await tester.pumpAndSettle();
+
+    final LineChartData(:minY, :maxY) = dataOf(tester);
+    expect(90 / (maxY - minY), greaterThan(.25), reason: '9.92K to 10K is not the flat band: $minY…$maxY');
+  });
+
+  testWidgets('a tooltip nobody formats writes its number as an axis does', (tester) async {
+    await pumpChart(tester, HistoryChart(series: const [Dot(0, 160.0004), Dot(1, 162.46)]));
+    await tester.pumpAndSettle();
+
+    final touch = tester.widget<LineChart>(find.byType(LineChart)).data.lineTouchData.touchTooltipData;
+    final bar = tester.widget<LineChart>(find.byType(LineChart)).data.lineBarsData.first;
+    final items = touch.getTooltipItems([
+      for (final spot in bar.spots) LineBarSpot(bar, 0, spot),
+    ]);
+    expect(items.map((item) => item?.text), ['160', '162.5']);
+  });
 }

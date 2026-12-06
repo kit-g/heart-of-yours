@@ -19,6 +19,9 @@ class ExerciseChart extends StatefulWidget {
 
   /// The smallest difference [getLeftLabel] shows; see [HistoryChart].
   final double yPrecision;
+
+  /// The figures [getLeftLabel] keeps where it shortens; see [HistoryChart].
+  final int? ySignificantDigits;
   final Color? color;
 
   /// Values to mark across the plot. Already in display units — the chart is
@@ -60,6 +63,7 @@ class ExerciseChart extends StatefulWidget {
     this.loadingState,
     this.yStepCandidates,
     this.yPrecision = 0,
+    this.ySignificantDigits,
     this.color,
     this.thresholds = const [],
     this.timeline = false,
@@ -139,8 +143,14 @@ class _ExerciseChartState extends State<ExerciseChart> {
     final firstValue = widget.converter(reversed.first.$1);
     final lastValue = widget.converter(reversed.last.$1);
     // what the axis draws flat is said flat: a difference its labels cannot show
+    final flat = sameOnLabels(
+      firstValue,
+      lastValue,
+      precision: widget.yPrecision,
+      significantDigits: widget.ySignificantDigits,
+    );
     final trend = switch (lastValue - firstValue) {
-      final change when change.abs() < widget.yPrecision => l.exerciseChartTrendFlat,
+      _ when flat => l.exerciseChartTrendFlat,
       > 0 => l.exerciseChartTrendUp,
       < 0 => l.exerciseChartTrendDown,
       _ => l.exerciseChartTrendFlat,
@@ -149,7 +159,7 @@ class _ExerciseChartState extends State<ExerciseChart> {
       widget.label ?? l.chartGenericLabel,
       dated(reversed.first.$2),
       dated(reversed.last.$2),
-      widget.getTooltip?.call(lastValue) ?? _double(lastValue),
+      widget.getTooltip?.call(lastValue) ?? axisNumber(lastValue),
       trend,
     );
 
@@ -180,8 +190,9 @@ class _ExerciseChartState extends State<ExerciseChart> {
         thresholds: widget.thresholds,
         yStepCandidates: widget.yStepCandidates,
         yPrecision: widget.yPrecision,
+        ySignificantDigits: widget.ySignificantDigits,
         getLeftLabel: widget.getLeftLabel,
-        getTooltip: (y) => widget.getTooltip?.call(y) ?? _double(y),
+        getTooltip: (y) => widget.getTooltip?.call(y) ?? axisNumber(y),
         topLabel: topLabel,
         series: [
           for (final (metric, at) in reversed) (at: at, value: widget.converter(metric)),
@@ -197,6 +208,7 @@ class _ExerciseChartState extends State<ExerciseChart> {
           thresholds: widget.thresholds,
           yStepCandidates: widget.yStepCandidates,
           yPrecision: widget.yPrecision,
+          ySignificantDigits: widget.ySignificantDigits,
           color: widget.color,
           indicatorStrokeColor: colorScheme.surface,
           bottomAxisLabelStyle: textTheme.bodySmall,
@@ -217,14 +229,9 @@ class _ExerciseChartState extends State<ExerciseChart> {
           },
           getLeftLabel: widget.getLeftLabel,
           topLabel: topLabel,
-          getTooltip: (_, y) => widget.getTooltip?.call(y) ?? _double(y),
+          getTooltip: (_, y) => widget.getTooltip?.call(y) ?? axisNumber(y),
         ),
       ),
     );
   }
-}
-
-String _double(double value) {
-  final rounded = double.parse(value.toStringAsFixed(2));
-  return rounded % 1 == 0 ? rounded.toInt().toString() : rounded.toStringAsFixed(1);
 }

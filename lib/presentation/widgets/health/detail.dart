@@ -104,6 +104,8 @@ class const _HealthMetricDetail({
               semanticName: metric.label(l),
               leftAxisSize: metric.axisWidth,
               yStepCandidates: metric.yStepCandidates,
+              yPrecision: metric.yPrecision,
+              ySignificantDigits: metric.ySignificantDigits,
               getLeftLabel: metric.leftLabel(textTheme.bodySmall, settings, l),
               getTooltip: metric.tooltip(settings, l),
               series: [
