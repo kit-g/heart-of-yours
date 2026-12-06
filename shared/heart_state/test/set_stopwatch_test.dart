@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -50,6 +51,120 @@ void main() {
     now = now.add(const Duration(seconds: 15));
     expect(restored.isPaused, isFalse);
     expect(restored.elapsed, 45);
+  });
+
+  test('a shift moves the count either way, never below zero, and what stops is what shows (#837)', () async {
+    final clock = SetStopwatch(persistent: true, now: () => now);
+    final set = workout.first.first;
+    var heard = 0;
+    clock.addListener(() => heard++);
+    await clock.start(workout, set);
+    now = now.add(const Duration(seconds: 25));
+
+    await clock.shift(const Duration(seconds: 10));
+    expect(clock.elapsed, 35);
+    expect(clock.seconds.value, 35, reason: 'shown at once, not on the next second');
+    await clock.shift(const Duration(seconds: -10));
+    await clock.shift(const Duration(seconds: -10));
+    expect(clock.elapsed, 15);
+    expect(heard, 4, reason: 'the lock screen and the watch count from the start, and hear it moved');
+
+    // further back than there is: zero, and it counts on from there
+    await clock.shift(const Duration(seconds: -20));
+    expect(clock.elapsed, 0);
+    now = now.add(const Duration(seconds: 7));
+    expect(clock.elapsed, 7);
+
+    // paused, it moves and stays paused; never before the pause
+    await clock.pause();
+    now = now.add(const Duration(minutes: 5));
+    await clock.shift(const Duration(seconds: 10));
+    expect(clock.isPaused, isTrue);
+    expect(clock.elapsed, 17);
+    await clock.shift(const Duration(seconds: -30));
+    expect(clock.elapsed, 0);
+    await clock.shift(const Duration(seconds: 10));
+    clock.dispose();
+
+    // the moved start is the one a cold start finds
+    final restored = SetStopwatch(persistent: true, now: () => now);
+    addTearDown(restored.dispose);
+    await restored.restore(workout);
+    expect(restored.elapsed, 10);
+    await restored.resume();
+    now = now.add(const Duration(seconds: 5));
+    expect(restored.stop(), 15);
+  });
+
+  // The count shown is the count Done logs (#837): the dial turns over on the
+  // start's seconds, wherever in one the clock was resumed or stepped.
+  test('resumed part way through a second, the count shown is never behind the one a stop logs', () {
+    fakeAsync((async) {
+      final base = DateTime.utc(2026, 10, 3);
+      final clock = SetStopwatch(now: () => base.add(async.elapsed));
+      final set = workout.first.first;
+      clock.start(workout, set);
+      async.elapse(const Duration(seconds: 25, milliseconds: 700));
+      expect(clock.seconds.value, 25);
+
+      clock.pause();
+      async.elapse(const Duration(seconds: 10, milliseconds: 150));
+      clock.resume();
+      // 25.7 s in: the next second is 300 ms off, not a whole one
+      async.elapse(const Duration(milliseconds: 400));
+      expect(clock.elapsed, 26);
+      expect(clock.seconds.value, 26, reason: 'a stop now logs 26');
+      async.elapse(const Duration(milliseconds: 950));
+      expect(clock.seconds.value, clock.elapsed);
+
+      // a step moves the count shown, whole: ten on is ten more on the dial,
+      // and the next second lands a second after the tap
+      async.elapse(const Duration(milliseconds: 500));
+      final shown = clock.seconds.value;
+      clock.shift(const Duration(seconds: 10));
+      expect(clock.seconds.value, shown + 10);
+      async.elapse(const Duration(milliseconds: 950));
+      expect(clock.seconds.value, shown + 10);
+      expect(clock.elapsed, shown + 10);
+      async.elapse(const Duration(milliseconds: 100));
+      expect(clock.seconds.value, shown + 11);
+
+      clock.shift(const Duration(seconds: -10));
+      expect(clock.seconds.value, shown + 1);
+      async.elapse(const Duration(milliseconds: 600));
+      expect(clock.stop(), shown + 1, reason: 'what stops is what shows');
+      clock.dispose();
+    });
+  });
+
+  test('restored part way through a second, the dial turns over with the clock', () {
+    fakeAsync((async) {
+      final base = DateTime.utc(2026, 10, 3);
+      final set = workout.first.first;
+      SharedPreferences.setMockInitialValues({
+        'setStopwatch.running': jsonEncode({
+          'workoutId': workout.id,
+          'setId': set.id,
+          'start': base.subtract(const Duration(seconds: 65, milliseconds: 800)).toIso8601String(),
+        }),
+      });
+      final clock = SetStopwatch(persistent: true, now: () => base.add(async.elapsed));
+      clock.restore(workout);
+      async.flushMicrotasks();
+      expect(clock.seconds.value, 65);
+      async.elapse(const Duration(milliseconds: 250));
+      expect(clock.seconds.value, 66);
+      expect(clock.stop(), 66);
+      clock.dispose();
+    });
+  });
+
+  test('a shift with nothing running does nothing', () async {
+    final clock = SetStopwatch(now: () => now);
+    addTearDown(clock.dispose);
+    await clock.shift(const Duration(seconds: 10));
+    expect(clock.isRunning, isFalse);
+    expect(clock.elapsed, 0);
   });
 
   test('a cancel writes nothing and leaves no entry behind', () async {

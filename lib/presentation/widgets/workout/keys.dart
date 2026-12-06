@@ -4,6 +4,10 @@ class WorkoutDetailKeys {
   new _();
 
   static const cancelWorkout = Key('WorkoutDetail.cancelWorkout');
+
+  /// The set stopwatch's two steps: ten seconds off, ten on (#837).
+  static const stopwatchBack = Key('WorkoutDetail.stopwatchBack');
+  static const stopwatchForward = Key('WorkoutDetail.stopwatchForward');
   static const options = Key('WorkoutDetail.options');
   static const sessionNote = Key('WorkoutDetail.sessionNote');
   static const supplementalExplained = Key('WorkoutDetail.supplementalExplained');
