@@ -639,6 +639,7 @@ RouteBase _exercisesRoute() {
                   detail: opened,
                   leading: BackButton(onPressed: context.closeExerciseDetail),
                   onExercise: (exercise, _) => context.goToArchivedExerciseDetail(exercise.id),
+                  onEmptied: () => _leaveEmptiedArchive(context),
                   onOpenActiveWorkout: () {
                     HapticFeedback.mediumImpact();
                     context.goToActiveWorkout();
@@ -674,6 +675,7 @@ RouteBase _exercisesRoute() {
                 .wide => const SizedBox.shrink(), // already rendered by the builder
                 .compact => ExerciseArchive(
                   onExercise: (exercise, _) => context.goToArchivedExerciseDetail(exercise.id),
+                  onEmptied: () => _leaveEmptiedArchive(context),
                 ),
               };
             },
@@ -1296,6 +1298,9 @@ RouteBase _exerciseArchiveOverRoute() {
                   );
                   if (left == _LeftExercise.emptiedArchive && context.mounted) _leaveOver(context);
                 },
+                // not from under a page the user opened over it: that one
+                // hands back what it did as it leaves
+                onEmptied: () => _leaveOver(context),
               ),
             ),
           ),
@@ -1326,6 +1331,19 @@ void _leaveOver(BuildContext context, [Object? result]) {
   final page = ModalRoute.of(context);
   if (page == null || !page.isCurrent) return;
   if (!popIfCurrent(page, result)) context.go(_exercisesPath);
+}
+
+/// Off the tab's archive, emptied from elsewhere while it was up, to the
+/// library; nowhere when the tab has moved on since, as the page that took
+/// the last one out moves it itself.
+void _leaveEmptiedArchive(BuildContext context) {
+  if (!context.mounted) return;
+  switch (GoRouter.of(context).state.uri.pathSegments) {
+    case [_exercisesName, _exerciseArchivedSegment, ...]:
+      context.closeExerciseDetail();
+    default:
+      break;
+  }
 }
 
 /// Where an exercise's page in the tab lands once [exercise] is out of the

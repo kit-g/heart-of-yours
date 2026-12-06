@@ -601,6 +601,17 @@ class _WorkoutDetailState extends State<WorkoutDetail> with HasHaptic<WorkoutDet
                                 // Add comes after it: the menu keeps its width
                                 trailing: false,
                                 onNewExercise: create,
+                                // out of the archive an exercise is in the
+                                // list under it, to tick (#840)
+                                onShowArchived: switch (exercises.archived.isNotEmpty) {
+                                  true => () => showArchivedExercises(
+                                    context,
+                                    // in the list to tick: no search or
+                                    // filter it fails stands in the way
+                                    onUnarchived: (exercise) => showUnarchived(exercises, _searchController, exercise),
+                                  ),
+                                  false => null,
+                                },
                                 // a search lists by match whatever the
                                 // grouping: over one, a grouping picked
                                 // would look as if it did nothing

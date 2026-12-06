@@ -128,6 +128,9 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
   // the next keystroke
   final refused = ValueNotifier(false);
   nameController.addListener(() => refused.value = false);
+  // why the last save failed, said in the dialog, which stays for another
+  // try: over a picker a snack is drawn on the page under both, out of sight
+  final failure = ValueNotifier<String?>(null);
   // the user's own words on how it's done, shown on the About tab as written,
   // in every language (#621)
   final instructionsController = TextEditingController(text: editable?.instructions);
@@ -217,16 +220,16 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                   (false, false) => null,
                                   (true, false) => () async {
                                     if (c != null && t != null) {
-                                      final messenger = ScaffoldMessenger.of(context);
                                       final root = Navigator.of(context, rootNavigator: true);
                                       final route = ModalRoute.of<Exercise>(context);
                                       Exercise? saved;
-                                      // a name already taken is the one refusal worth staying
-                                      // open for: the fix is a keystroke away, and the field
-                                      // says why, where a snack would sit under the barrier
+                                      // a save that failed stays open, saying why: a name
+                                      // already taken on its field, the fix a keystroke
+                                      // away; anything else above the form, to try again
                                       var close = true;
                                       try {
                                         loading.value = true;
+                                        failure.value = null;
                                         if (editable == null) {
                                           final n = nameController.text.trim();
                                           final exercise = Exercise(
@@ -262,9 +265,11 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                         close = false;
                                         refused.value = true;
                                       } on ArgumentError catch (e) {
-                                        messenger.snack('${e.message}');
+                                        close = false;
+                                        failure.value = '${e.message}';
                                       } catch (e) {
-                                        messenger.snack('$e');
+                                        close = false;
+                                        failure.value = '$e';
                                       } finally {
                                         loading.value = false;
                                         // this dialog's route and nothing else: a bare pop
@@ -289,6 +294,23 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                           ),
                         ),
                       ],
+                    ),
+                    ValueListenableBuilder<String?>(
+                      valueListenable: failure,
+                      builder: (_, failed, _) => switch (failed) {
+                        final String failed => Padding(
+                          padding: const .symmetric(horizontal: 16),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(
+                              failed,
+                              key: AppKeys.newExerciseFailure,
+                              style: textTheme.bodySmall?.copyWith(color: colorScheme.error),
+                            ),
+                          ),
+                        ),
+                        null => const SizedBox.shrink(),
+                      },
                     ),
                     Flexible(
                       child: SingleChildScrollView(

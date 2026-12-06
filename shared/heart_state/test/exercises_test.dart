@@ -1122,6 +1122,17 @@ void main() {
       expect(archived.name, 'Half-kneeling Press');
       expect(archived.isArchived, isTrue);
     });
+
+    test('an edit the device cannot store leaves the lists as they were (#840)', () async {
+      await sut.archive(own);
+      when(local.storeExercises(any, userId: anyNamed('userId'))).thenThrow(StateError('disk'));
+      addTearDown(() => when(local.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {}));
+
+      await expectLater(sut.unarchive(own), throwsStateError);
+
+      expect(sut.archived.map((each) => each.id), [own.id], reason: 'still archived, as the store has it');
+      expect(sut.lookup(own.id)?.isArchived, isTrue);
+    });
   });
 
   group('an edit with the server out of reach (#616)', () {
