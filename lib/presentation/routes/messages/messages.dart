@@ -17,6 +17,7 @@ import 'package:heart/presentation/navigation/pushes.dart' show askForPushes, pu
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/widgets/beta.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
+import 'package:heart/presentation/widgets/compare_codes.dart';
 import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/keys.dart';
@@ -30,6 +31,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 part 'actions.dart';
+part 'devices.dart';
 
 /// The conversation of [connectionId] as a page of its own.
 class ThreadPage extends StatelessWidget {
@@ -247,6 +249,15 @@ class _ThreadViewState extends State<ThreadView> {
   /// The account's devices were read for this conversation, or are being.
   bool _readDevices = false;
 
+  /// So were the other person's (#763).
+  bool _readTheirs = false;
+
+  /// When reading theirs last failed: tried again at the next word of a
+  /// change, not at every one.
+  DateTime? _theirsFailedAt;
+
+  static const _readsAgainAfter = Duration(seconds: 5);
+
   @override
   void initState() {
     super.initState();
@@ -279,6 +290,7 @@ class _ThreadViewState extends State<ThreadView> {
     final keys = _keys;
     final (userId, threadId) = (_messages.userId, _threadId);
     if (keys == null || userId == null || threadId == null) return;
+    unawaited(_theirDevices(keys, threadId));
     if (_readDevices || keys.status != .published || keys.peer(userId) != null) return;
     if (_messages.thread(threadId).locked.isEmpty) return;
     _readDevices = true;
@@ -286,6 +298,26 @@ class _ThreadViewState extends State<ThreadView> {
       await keys.devicesOf(userId);
     } catch (_) {
       // offline, or keys stopped on the way: nothing is said of them
+    }
+  }
+
+  /// Whether the other person added a device, and how each of theirs stands,
+  /// is said in the conversation (#763): read once it is open and this
+  /// device's keys run, against the fingerprint their invitation carried.
+  Future<void> _theirDevices(DeviceKeys keys, String threadId) async {
+    final thread = _messages.lookup(threadId);
+    final otherId = thread?.otherId;
+    if (_readTheirs || thread == null || otherId == null || keys.status != .published) return;
+    if (_theirsFailedAt case final DateTime at when clock.now().difference(at) < _readsAgainAfter) return;
+    _readTheirs = true;
+    try {
+      await keys.devicesOf(otherId, fingerprint: _messages.fingerprintFor?.call(thread));
+    } catch (_) {
+      // offline, blocked, or keys stopped on the way: read again once
+      // something changes, or what an unapproved device wrote would show
+      // unmarked for as long as the conversation stays open
+      _readTheirs = false;
+      _theirsFailedAt = clock.now();
     }
   }
 
@@ -300,6 +332,7 @@ class _ThreadViewState extends State<ThreadView> {
       _text.text = _messages.draft(thread.id);
       _opening.value = .open;
       await _messages.open(thread.id);
+      if (mounted) unawaited(_devicesFor());
       if (mounted) unawaited(_readSubjects(thread.id));
     } catch (_) {
       if (mounted) _opening.value = .failed;
@@ -441,6 +474,44 @@ class _Conversation extends StatelessWidget {
     final places = const MessageRuns().of([
       for (final each in kept) (at: each.at, mine: each.mine),
     ]);
+    // the other person's devices (#763): each one added since is said where
+    // it was, after the newest message from before it, and what a device
+    // nobody approved wrote is marked
+    final inbox = messages.lookup(threadId);
+    final peer = switch (inbox?.otherId) {
+      final String otherId => Provider.of<DeviceKeys?>(context)?.peer(otherId),
+      null => null,
+    };
+    // oldest first; one removed since keeps its line where it was added
+    final lines = <({String id, DateTime at, _Standing standing})>[
+      for (final each in [...?peer?.added])
+        (id: each.id, at: each.addedAt!, standing: _standing(l, each, announced: true)),
+      for (final each in [...?peer?.left])
+        (
+          id: each.id,
+          at: each.addedAt,
+          standing: (icon: Icons.gpp_maybe_outlined, words: l.messagesDeviceNotApprovedRemoved, marked: true),
+        ),
+    ]..sort((a, b) => a.at.compareTo(b.at));
+    final after = {
+      for (final each in lines) each.id: shown.where((message) => !message.at.isAfter(each.at)).firstOrNull?.id,
+    };
+    final name = threadName(context, inbox, connectionId: connectionId, listen: true);
+    _DeviceLine line(({String id, DateTime at, _Standing standing}) each) => _DeviceLine(
+      deviceId: each.id,
+      standing: each.standing,
+      name: name,
+      onOpen: () => switch (inbox) {
+        final Thread inbox => showPersonDevices(context, inbox, name: name),
+        null => null,
+      },
+    );
+    // added before the oldest message here: said above it, once there is
+    // nothing older to read, on the side of the deletion they were on
+    final first = lines.where((each) => after[each.id] == null);
+    final clearedAt = inbox?.clearedAt;
+    bool beforeClearing(({String id, DateTime at, _Standing standing}) each) =>
+        clearedAt != null && each.at.isBefore(clearedAt);
     return Column(
       children: [
         Expanded(
@@ -472,9 +543,14 @@ class _Conversation extends StatelessWidget {
                         place: places[shown.length - 1 - index],
                         connectionId: connectionId,
                         onOpenWorkout: onOpenWorkout,
+                        unapproved: switch ((shown[index].mine, shown[index].deviceId, peer)) {
+                          (false, final String deviceId, final Peer peer) => peer.marks(deviceId),
+                          _ => false,
+                        },
                       ),
                       if (shown[index].id == newestLocked)
                         _LockedLine(connectionId: connectionId, thread: thread, closed: closed),
+                      for (final each in lines.where((each) => after[each.id] == shown[index].id)) line(each),
                     ],
                   ),
                   false => switch (thread.hasOlder) {
@@ -484,18 +560,26 @@ class _Conversation extends StatelessWidget {
                         child: Text(l.messagesOlder),
                       ),
                     ),
-                    false => switch (cleared) {
-                      final String cleared => Padding(
-                        padding: const .symmetric(vertical: 12),
-                        child: Text(
-                          cleared,
-                          key: AppKeys.threadCleared,
-                          textAlign: .center,
-                          style: textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                        ),
-                      ),
-                      null => const SizedBox(height: 8),
-                    },
+                    // the deletion's line and the devices' both: neither
+                    // stands in for the other
+                    false => Column(
+                      children: [
+                        for (final each in first.where(beforeClearing)) line(each),
+                        switch (cleared) {
+                          final String cleared => Padding(
+                            padding: const .symmetric(vertical: 12),
+                            child: Text(
+                              cleared,
+                              key: AppKeys.threadCleared,
+                              textAlign: .center,
+                              style: textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                            ),
+                          ),
+                          null => const SizedBox(height: 8),
+                        },
+                        for (final each in first.where((each) => !beforeClearing(each))) line(each),
+                      ],
+                    ),
                   },
                 },
               ),
@@ -783,7 +867,16 @@ class _Bubble extends StatelessWidget {
   final String connectionId;
   final WorkoutOpeners? onOpenWorkout;
 
-  const new({required this.message, required this.place, required this.connectionId, this.onOpenWorkout});
+  /// Sent from a device its owner didn't approve and nobody checked (#763).
+  final bool unapproved;
+
+  const new({
+    required this.message,
+    required this.place,
+    required this.connectionId,
+    this.onOpenWorkout,
+    this.unapproved = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -909,6 +1002,12 @@ class _Bubble extends StatelessWidget {
               ),
             ),
           ),
+          if (unapproved)
+            Padding(
+              key: AppKeys.messageUnapproved(message.id),
+              padding: const .only(top: 2, left: 4),
+              child: const _UnapprovedMark(),
+            ),
           if (message.delivery == .closed && mine)
             Padding(
               padding: const .only(top: 2, right: 4),

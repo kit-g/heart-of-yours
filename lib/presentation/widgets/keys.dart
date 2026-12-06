@@ -572,6 +572,15 @@ abstract final class AppKeys {
   static const messageBox = Key('Messages.box');
   static const messageSend = Key('Messages.send');
   static const messagesLockedLine = Key('Messages.locked');
+  static const messagesDevices = Key('Messages.devices');
+  static const threadDevices = Key('Messages.menu.devices');
+
+  static Key messagesDeviceAdded(String id) => Key('Messages.deviceAdded.$id');
+
+  static Key messagesDevice(String id) => Key('Messages.device.$id');
+  static const messagesDevicesCantStart = Key('Messages.devices.cantStart');
+
+  static Key messageUnapproved(String id) => Key('Messages.unapproved.$id');
   static const messagesNoPlace = Key('Messages.noPlace');
   static const messagesYourDevices = Key('Messages.locked.devices');
   static const messagesCopyDevicesLink = Key('Messages.locked.copyLink');

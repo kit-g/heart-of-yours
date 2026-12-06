@@ -34,6 +34,14 @@ class ThreadMenu extends StatelessWidget {
       context: context,
       position: menuUnder(context),
       items: [
+        // the other person's devices, and comparing a code with one (#763):
+        // only while this device's keys run
+        if (thread.otherId != null && Provider.of<DeviceKeys?>(context, listen: false)?.status == .published)
+          PopupMenuItem(
+            key: AppKeys.threadDevices,
+            value: .devices,
+            child: _Item(icon: Icons.devices_rounded, label: l.messagesDevices),
+          ),
         PopupMenuItem(
           key: AppKeys.threadDelete,
           value: .delete,
@@ -63,6 +71,8 @@ class ThreadMenu extends StatelessWidget {
     if (!context.mounted) return;
     final name = threadName(context, thread, connectionId: connectionId);
     switch (picked) {
+      case .devices:
+        await showPersonDevices(context, thread, name: name);
       case .delete:
         if (await _delete(context, thread, name)) onDeleted?.call();
       case .report:
@@ -120,7 +130,7 @@ class ThreadMenu extends StatelessWidget {
 }
 
 /// What the conversation's menu offers.
-enum _ThreadAction { delete, report, block, unblock }
+enum _ThreadAction { devices, delete, report, block, unblock }
 
 class _Item extends StatelessWidget {
   final IconData icon;

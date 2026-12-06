@@ -181,6 +181,13 @@ class Message {
     Locked() || Refused() => null,
   };
 
+  /// The device that sealed it, where its key said: what a message from a
+  /// device nobody approved is marked by (#763).
+  String? get deviceId => switch (opened) {
+    Opened(:final deviceId) => deviceId,
+    Locked() || Refused() => null,
+  };
+
   /// What it's about, when it's about something this build knows.
   MessageSubject? get subject => MessageSubject.of(item.subjectType, item.subjectId);
 }
