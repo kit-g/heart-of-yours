@@ -18,8 +18,8 @@ workspace:
   - "shared/sealbox"
 
 dependencies:
-  app_settings: ^9.0.1
-  cached_network_image: ^4.0.7
+  app_settings: ^9.1.0
+  cached_network_image: ^4.1.1
   # the recap card shows in the first days of a month: a clock tests can fix
   clock: ^1.1.3
   cupertino_ui: ^1.1.7
@@ -33,7 +33,7 @@ dependencies:
   # the push client (#567): coaching's pushes, registered only with a coaching
   # switch on
   firebase_messaging: 17.1.0
-  fl_chart: 1.3.1
+  fl_chart: 1.3.2
   flutter: { sdk: flutter }
   flutter_body_atlas: ^0.2.3
   flutter_driver: { sdk: flutter }
@@ -45,7 +45,7 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   flutter_svg: ^2.5.1
   flutter_web_plugins: { sdk: flutter }
-  go_router: ^18.1.4
+  go_router: ^18.1.5
   google_sign_in_web: 1.1.3 # required for the sign-in button on the web
   heart_api:
   heart_charts:
@@ -77,11 +77,11 @@ dependencies:
   # flutter/material.dart or flutter/cupertino.dart. The two copies cannot see
   # each other's types; the dependencies still on the framework's are bridged
   # in HeartApp.
-  material_ui: ^1.11.1
+  material_ui: ^1.12.0
   mime: ^2.1.0
   package_info_plus: ^10.2.2
   reorderable_grid: ^1.0.13
-  sentry_flutter: ^10.6.0
+  sentry_flutter: ^10.7.0
   share_plus: ^13.3.1
   timezone: ^0.11.2
   url_launcher: ^6.3.3
