@@ -1315,6 +1315,9 @@ void main() {
     testCalendar('calendar is capped and fits $size', (tester) async {
       await pump(tester, _Workouts(), size: size);
       final months = find.descendant(of: find.byType(HistoryCalendar), matching: find.byType(ListView));
+      // one month to show, so one column of it however wide the page: the
+      // grid (#787) has no more columns than months (history_grid_test)
+      expect(find.descendant(of: find.byType(HistoryCalendar), matching: find.text('M')), findsOneWidget);
       expect(tester.getSize(months).width, lessThanOrEqualTo(calendarWidth));
       expect(tester.takeException(), isNull);
     });

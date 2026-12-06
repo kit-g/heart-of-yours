@@ -445,6 +445,7 @@ RouteBase _historyRoute() {
               HapticFeedback.mediumImpact();
               context.goToActiveWorkout();
             },
+            onTapImage: context.goToGallery,
             detail: switch ((workoutId, reviewing || logging)) {
               (String(), _) || (_, true) => child, // workout selected, or the list
               (null, false) => null,
