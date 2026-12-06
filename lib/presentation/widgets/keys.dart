@@ -288,6 +288,7 @@ abstract final class AppKeys {
   static const retryConnectedApps = Key('ConnectedApps.retry');
   static const apiTokenName = Key('NewApiToken.name');
   static Key apiTokenPurposeOption(Object? purpose) => Key('NewApiToken.purpose.${purpose ?? 'unset'}');
+  static const apiTokenReadsClients = Key('NewApiToken.readsClients');
   static const createApiToken = Key('NewApiToken.create');
   static const apiTokenSecret = Key('NewApiToken.secret');
   static const copyApiToken = Key('NewApiToken.copy');
