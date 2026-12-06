@@ -47,4 +47,48 @@ void main() {
     expect([top, set(.drop)].countEfforts(kept), 1);
     expect([set(.normal), bad, set(.drop)].countEfforts(kept), 1);
   });
+
+  group('rows', () {
+    test('a set and the drops after it are one effort; a warm-up and a stray drop stand alone', () {
+      final sets = [set(.warmup), set(.drop), set(.normal), set(.drop), set(.drop), set(.failure), set(.drop)];
+      expect(sets.efforts.map((effort) => effort.length), [1, 1, 3, 2]);
+      expect(sets.effortOf(sets[4]), [sets[2], sets[3], sets[4]]);
+      expect(sets.effortOf(sets[0]), [sets[0]]);
+      expect(sets.dropCount, 3);
+    });
+
+    test('a drop straight after a stray drop hangs off it', () {
+      final sets = [set(.drop), set(.drop)];
+      expect(sets.efforts.map((effort) => effort.length), [2]);
+    });
+
+    test('a new drop starts after its effort and before the next set', () {
+      final at = DateTime.utc(2026, 12, 6, 10);
+      final last = ExerciseSet(bench, start: at);
+      final next = ExerciseSet(bench, start: at.add(const Duration(seconds: 4)));
+      expect(dropStart(last, next), at.add(const Duration(seconds: 2)));
+      expect(dropStart(last, null).isAfter(at), isTrue);
+      // a copy staggered a millisecond behind still leaves room
+      final close = ExerciseSet(bench, start: at.add(const Duration(milliseconds: 1)));
+      final between = dropStart(last, close);
+      expect(between.isAfter(at) && between.isBefore(close.start), isTrue);
+    });
+
+    test('addDropTo puts the drop behind the effort, the rest behind it, unticked and with no target', () {
+      final exercise = WorkoutExercise(starter: ExerciseSet(bench, weight: 100, reps: 8)..isCompleted = true);
+      final plain = ExerciseSet(bench, weight: 100, reps: 8);
+      exercise.add(plain);
+      final lead = exercise.first;
+
+      final (:drop, :after) = addDropTo(exercise, lead);
+
+      expect(exercise.toList(), [same(lead), same(drop), same(plain)]);
+      expect(after, [same(plain)]);
+      expect(
+        (drop.setType, drop.weight, drop.reps, drop.isCompleted, drop.target),
+        (SetType.drop, 100.0, 8, false, null),
+      );
+      expect(exercise.toList()..sort(), exercise.toList());
+    });
+  });
 }

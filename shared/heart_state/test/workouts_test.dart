@@ -438,6 +438,30 @@ void main() {
       ]);
     });
 
+    test('addDrop puts a drop after the effort, in memory and on disk (#614)', () async {
+      await sut.startWorkout(source: .blank, name: 'Chest');
+      await sut.startExercise(bench);
+      final we = sut.activeWorkout!.first;
+      await sut.addSet(we);
+      final [first, second] = we.toList();
+      clearInteractions(local);
+
+      final probe = ListenerProbe()..attach(sut);
+      await sut.addDrop(we, first);
+
+      final drop = we.elementAt(1);
+      expect(we.toList(), [same(first), same(drop), same(second)]);
+      expect(drop.setType, SetType.drop);
+      expect(we.toList()..sort(), we.toList(), reason: 'the server orders by start');
+      expect(probe.notifications, 1);
+      // written in the order shown: the drop, then the set after it again
+      verifyInOrder([
+        local.addSet(we, drop),
+        local.removeSet(second),
+        local.addSet(we, second),
+      ]);
+    });
+
     // Whoever hears of a set reads the store back, and the store answers in
     // the order it is asked: told before the write, they read the set as it
     // was (#842).

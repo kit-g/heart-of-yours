@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import 'analytics.dart';
 import 'backfill.dart';
+import 'drop_sets.dart';
 import 'owed_workouts.dart';
 import 'remote.dart';
 import 'set_stopwatch.dart';
@@ -1051,6 +1052,20 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     };
     _forExercise(exercise, (each) => each.add(set), notifies: false);
     return _heard(_localService.addSet(exercise, set));
+  }
+
+  /// Adds a drop to the effort [set] is part of (#614): after its last drop,
+  /// with that one's load to retype, and unticked.
+  Future<void> addDrop(WorkoutExercise exercise, ExerciseSet set) async {
+    final workout = activeWorkout;
+    if (workout == null || !workout.contains(exercise) || !exercise.contains(set)) return;
+    final (:drop, :after) = addDropTo(exercise, set);
+    notifyListeners();
+    await _localService.addSet(exercise, drop);
+    for (final each in after) {
+      await _localService.removeSet(each);
+      await _localService.addSet(exercise, each);
+    }
   }
 
   /// Puts [sets] before every other set of [exercise] as warm-ups (#158): the

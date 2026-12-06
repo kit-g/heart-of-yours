@@ -38,3 +38,65 @@ extension DropEfforts on Iterable<ExerciseSet> {
 /// Ticked and not a warm-up: the sets every record, chart, lens count and
 /// goal counts (#151).
 bool isTickedWorkingSet(ExerciseSet set) => set.isCompleted && set.setType != .warmup;
+
+/// How a set table lays an exercise's sets out (#614): which rows are drops
+/// hanging off the set before, and which sets make one effort. Read from the
+/// order alone, ticked or not, so a row never changes shape as it is ticked.
+extension DropEffortRows on Iterable<ExerciseSet> {
+  /// The efforts, in order: a set and the drops straight after it. A warm-up
+  /// is an effort of its own, and so is a drop with nothing to hang off (the
+  /// first set, or one straight after a warm-up).
+  List<List<ExerciseSet>> get efforts {
+    final efforts = <List<ExerciseSet>>[];
+    for (final set in this) {
+      switch (efforts.lastOrNull) {
+        case final List<ExerciseSet> open when set.setType == .drop && open.first.setType != .warmup:
+          open.add(set);
+        case _:
+          efforts.add([set]);
+      }
+    }
+    return efforts;
+  }
+
+  /// How many drops hang off a set: what a plan says beside its set count
+  /// ("3 sets, 3 drops").
+  int get dropCount => efforts.fold(0, (sum, effort) => sum + effort.length - 1);
+
+  /// The effort [set] is part of, itself alone when it is in none.
+  List<ExerciseSet> effortOf(ExerciseSet set) {
+    return efforts.firstWhere((effort) => effort.contains(set), orElse: () => [set]);
+  }
+}
+
+/// When a drop added to an effort starts, so the server, which orders sets
+/// by their start, keeps it straight after [last], the effort's last set, and
+/// before [next], the set after the effort.
+DateTime dropStart(ExerciseSet last, ExerciseSet? next) {
+  final gap = switch (next) {
+    final ExerciseSet next when next.start.isAfter(last.start) => next.start.difference(last.start) ~/ 2,
+    _ => const Duration(milliseconds: 1),
+  };
+  return last.start.add(gap > Duration.zero ? gap : const Duration(microseconds: 1));
+}
+
+/// The drop "Add drop" adds after [effort]: its last set again, to retype.
+ExerciseSet nextDrop(List<ExerciseSet> effort, ExerciseSet? next) {
+  return effort.last.copy(start: dropStart(effort.last, next))
+    ..setType = .drop
+    // what the set before aimed for is not what its drop does
+    ..target = null;
+}
+
+/// Puts a new drop at the end of [set]'s effort in [exercise]: the drop, and
+/// the sets that follow it, taken out and put back behind it. A store that
+/// reads sets in the order they were written rewrites those too.
+({ExerciseSet drop, List<ExerciseSet> after}) addDropTo(WorkoutExercise exercise, ExerciseSet set) {
+  final sets = exercise.toList();
+  final effort = sets.effortOf(set);
+  final after = sets.skip(sets.indexOf(effort.last) + 1).toList();
+  final drop = nextDrop(effort, after.firstOrNull);
+  after.forEach(exercise.remove);
+  [drop, ...after].forEach(exercise.add);
+  return (drop: drop, after: after);
+}
