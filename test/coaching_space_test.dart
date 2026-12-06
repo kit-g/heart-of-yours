@@ -566,6 +566,28 @@ void main() {
           .thenAnswer((_) async => (items: clients, cursor: null));
     }
 
+    for (final size in const [Size(390, 844), Size(1194, 834)]) {
+      testWidgets('a client who shares with the assistant is marked, and nobody else is (#583), at $size', (
+        tester,
+      ) async {
+        tester.view
+          ..physicalSize = size
+          ..devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        account(coach: true);
+        clients([
+          ClientSummary(connectionId: 'c-sam', studentId: 'sam', name: 'Sam', status: 'active', assistant: true),
+          pip,
+        ]);
+        await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+
+        expect(find.byKey(AppKeys.coachingClientAssistant('c-sam')), findsOneWidget);
+        expect(find.byKey(AppKeys.coachingClientAssistant('c-pip')), findsNothing);
+        expect(find.byTooltip('Shares with your AI assistant'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      });
+    }
+
     testWidgets('who needs a word comes first, with why in words, and opening them clears what a look can', (
       tester,
     ) async {

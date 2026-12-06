@@ -52,9 +52,14 @@ class _CoachCard extends StatelessWidget {
           known,
     };
 
-    Widget share(ConnectionShare which, String title) => SwitchListTile(
+    Widget share(ConnectionShare which, String title, {String? hint}) => SwitchListTile(
+      key: AppKeys.yourCoachShare(coach.connectionId ?? coach.targetId, which.name),
       contentPadding: .zero,
       title: Text(title),
+      subtitle: switch (hint) {
+        final String hint => Text(hint),
+        null => null,
+      },
       value: shares.contains(which),
       onChanged: (on) => _try(
         context,
@@ -103,6 +108,9 @@ class _CoachCard extends StatelessWidget {
             Text(l.yourCoachPaused, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
           share(.history, l.invitationShareHistory),
           share(.goals, l.invitationShareGoals),
+          // the coach's software, not the coach (#583): never on by itself,
+          // so it is offered here and not among an invitation's shares
+          share(.assistant, l.yourCoachShareAssistant, hint: l.yourCoachShareAssistantHint),
           // their one conversation (#556): only while Your coach runs, since
           // off sends nothing anywhere
           if ((coach.connectionId, Preferences.watch(context).isOn(.yourCoach)) case (final String id, true))
