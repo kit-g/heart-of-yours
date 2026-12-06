@@ -48,6 +48,7 @@ import 'package:heart/presentation/widgets/image.dart';
 import 'package:heart/presentation/widgets/menu.dart';
 import 'package:heart/presentation/widgets/popping_text.dart';
 import 'package:heart/presentation/widgets/selection_controls.dart';
+import 'package:heart/presentation/widgets/setting_picker.dart' show SettingSwitcher;
 import 'package:heart/presentation/widgets/vector.dart';
 import 'package:heart/presentation/widgets/whole_words.dart';
 import 'package:heart/presentation/widgets/workout/previous_scope.dart';
@@ -75,6 +76,7 @@ part 'set_item.dart';
 part 'set_stopwatch.dart';
 part 'rpe.dart';
 part 'set_type.dart';
+part 'sides.dart';
 part 'superset.dart';
 part 'target.dart';
 part 'text_field_button.dart';
@@ -111,6 +113,10 @@ class WorkoutDetail extends StatefulWidget {
   /// Rates a set, or clears its rating (#234), from the set-number popup.
   /// Without it, as in a template, sets carry no RPE and the popup no ratings.
   final void Function(ExerciseSet, double?)? onSetRpe;
+
+  /// Says which sides a set did (#624), from the set-number popup, on an
+  /// exercise done one side at a time. Without it the popup has no such row.
+  final void Function(ExerciseSet, SetSides)? onSetSides;
 
   /// Sets what a set aims for (#173), from the set-number popup. Only a
   /// template's editor plans sets; without it the popup has no target row.
@@ -176,6 +182,7 @@ class WorkoutDetail extends StatefulWidget {
     this.onSetDone,
     this.onSetType,
     this.onSetRpe,
+    this.onSetSides,
     this.onSetTarget,
     this.onAddWarmups,
     this.showsPlan = false,
@@ -477,6 +484,7 @@ class _WorkoutDetailState extends State<WorkoutDetail> with HasHaptic<WorkoutDet
                                 onSetDone: widget.onSetDone,
                                 onSetType: widget.onSetType,
                                 onSetRpe: widget.onSetRpe,
+                                onSetSides: widget.onSetSides,
                                 onSetTarget: widget.onSetTarget,
                                 onAddWarmups: widget.onAddWarmups,
                                 offersWarmups: warmupsAnchor == set.id,
@@ -1258,6 +1266,7 @@ class _ActiveWorkoutSheetState extends State<ActiveWorkoutSheet> {
                             onRemoveSet: workouts.removeSet,
                             onSetType: workouts.setSetType,
                             onSetRpe: workouts.setRpe,
+                            onSetSides: workouts.setSides,
                             onAddWarmups: workouts.addWarmups,
                             offersDefaultRest: true,
                             onRemoveExercise: workouts.removeExercise,

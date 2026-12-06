@@ -184,6 +184,7 @@ class _TemplateEditorState extends State<TemplateEditor> {
               onRemoveSet: templates.removeSet,
               onSetType: templates.setSetType,
               onSetTarget: templates.setSetTarget,
+              onSetSides: templates.setSides,
               onAddSet: templates.addSet,
               onRemoveExercise: templates.removeExercise,
               onGroup: templates.group,

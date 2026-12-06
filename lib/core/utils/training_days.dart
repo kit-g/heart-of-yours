@@ -46,7 +46,13 @@ Map<DateTime, TrainingDay> trainingDays(
 
 double _volume(ExerciseSet set) {
   return switch (set.category) {
-    .barbell || .dumbbell || .machine || .weightedBodyWeight || .assistedBodyWeight => set.total ?? 0,
+    // the whole load: the logged weight, for the implements it is one of and
+    // the sides it was lifted on (#624)
+    .barbell ||
+    .dumbbell ||
+    .machine ||
+    .weightedBodyWeight ||
+    .assistedBodyWeight => (set.total ?? 0) * set.multiplier,
     .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => 0,
   };
 }

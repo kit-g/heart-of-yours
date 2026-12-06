@@ -56,6 +56,7 @@ void main() {
       reps: reps,
       duration: null,
       distance: null,
+      multiplier: 1,
       drop: false,
       continuesEffort: false,
     );

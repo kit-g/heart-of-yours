@@ -391,7 +391,8 @@ class WorkoutItem extends StatelessWidget {
     );
   }
 
-  /// Weight moved: load × reps, over the lifting categories only.
+  /// Weight moved: load × reps, over the lifting categories only, each set
+  /// counted for the implements it moved and the sides it did (#624).
   ///
   /// Not `Workout.total`, which adds up each exercise's own `total` — seconds
   /// for a plank, a count for push-ups, kg × seconds for a loaded hold — and
@@ -404,7 +405,7 @@ class WorkoutItem extends StatelessWidget {
             .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => false,
           },
         )
-        .fold(0.0, (sum, each) => sum + _done(each).fold(0.0, (sum, set) => sum + (set.total ?? 0)));
+        .fold(0.0, (sum, each) => sum + _done(each).fold(0.0, (sum, set) => sum + (set.total ?? 0) * set.multiplier));
   }
 
   /// What the card counts: the working sets that were ticked, the same sets as

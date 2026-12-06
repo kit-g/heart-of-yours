@@ -26,6 +26,10 @@ class _ExerciseSetItem extends StatefulWidget {
   /// rated.
   final void Function(ExerciseSet, double?)? onSetRpe;
 
+  /// Says which sides the set did (#624), from its number's popup; null where
+  /// sets are only shown.
+  final void Function(ExerciseSet, SetSides)? onSetSides;
+
   /// Sets what the set aims for (#173), from its number's popup; only in a
   /// template's editor, where sets are planned rather than logged.
   final void Function(ExerciseSet, SetTarget?)? onSetTarget;
@@ -36,6 +40,7 @@ class _ExerciseSetItem extends StatefulWidget {
     required this.number,
     this.onSetType,
     this.onSetRpe,
+    this.onSetSides,
     this.onSetTarget,
     required this.exercise,
     required this.onRemoveSet,
@@ -295,6 +300,7 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
                       fill: fill,
                       onSetType: widget.onSetType,
                       onSetRpe: widget.onSetRpe,
+                      onSetSides: widget.onSetSides,
                       onSetTarget: widget.onSetTarget,
                     ),
                     // absent for someone else's sets (#591), its share kept: the

@@ -24,6 +24,10 @@ class _SetTypeButton extends StatefulWidget {
   /// popup carries the ratings under the types.
   final void Function(ExerciseSet, double?)? onSetRpe;
 
+  /// Says which sides the set did (#624). With it, on an exercise done one
+  /// side at a time and with the feature on, the popup carries the choice.
+  final void Function(ExerciseSet, SetSides)? onSetSides;
+
   /// Sets what the set aims for (#173). With it, the popup ends on a row that
   /// opens the target's dialog: a template's editor, not a workout.
   final void Function(ExerciseSet, SetTarget?)? onSetTarget;
@@ -35,6 +39,7 @@ class _SetTypeButton extends StatefulWidget {
     required this.fill,
     this.onSetType,
     this.onSetRpe,
+    this.onSetSides,
     this.onSetTarget,
   });
 
@@ -84,19 +89,44 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
       ),
     };
 
+    // the one side the set did, said quietly beside its number (#624)
+    final side = _markedSide(context, widget.set);
     final face = SizedBox(
       width: _setColumnWidth,
       height: _fixedButtonHeight,
-      child: Center(child: label),
+      child: Center(
+        child: switch (side) {
+          final SetSides side => Row(
+            mainAxisSize: .min,
+            crossAxisAlignment: .start,
+            spacing: 2,
+            children: [
+              label,
+              Text(
+                side.letters(l),
+                key: WorkoutDetailKeys.setSideMark(widget.set.id),
+                style: textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant, fontWeight: .w700),
+              ),
+            ],
+          ),
+          null => label,
+        },
+      ),
     );
+    // said after the set's kind, where a reader hears it
+    final sided = switch (side) {
+      final SetSides side => ', ${side.copy(l)}',
+      null => '',
+    };
 
     final onSetType = widget.onSetType;
     if (onSetType == null) {
       return Semantics(
-        value: switch ((setType, supplemental)) {
-          (.normal, true) => l.supplementalSet,
-          (.normal, false) => null,
-          _ => setType.copy(l),
+        value: switch ((setType, supplemental, side)) {
+          (.normal, true, _) => '${l.supplementalSet}$sided',
+          (.normal, false, final SetSides side) => side.copy(l),
+          (.normal, false, null) => null,
+          _ => '${setType.copy(l)}$sided',
         },
         child: DecoratedBox(
           decoration: BoxDecoration(color: widget.fill, borderRadius: const .all(.circular(8))),
@@ -115,9 +145,9 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
       button: true,
       excludeSemantics: true,
       label: switch ((setType, supplemental)) {
-        (.normal, true) => '${l.setType} ${widget.number}: ${l.supplementalSet}',
-        (.normal, false) => '${l.setType} ${widget.number}',
-        _ => '${l.setType}: ${setType.copy(l)}',
+        (.normal, true) => '${l.setType} ${widget.number}: ${l.supplementalSet}$sided',
+        (.normal, false) => '${l.setType} ${widget.number}$sided',
+        _ => '${l.setType}: ${setType.copy(l)}$sided',
       },
       onTap: open,
       child: Tooltip(
@@ -145,6 +175,10 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
     // the "+" says what it is where it is tapped: a line, not a choice
     final supplemental = current == .normal && (widget.set.target?.supplemental ?? false) && _Plan.of(context).shown;
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final onSetSides = widget.onSetSides;
+    final sides = _SidesRow.of(context, widget.set, editable: onSetSides != null);
+    // seeing the row is being shown the offer: it stays for this session
+    if (sides == .offer) preferences.markOffered(_sidesFeature);
     final picked = await showMenu<_SetChoice>(
       context: context,
       position: _anchor.position(),
@@ -160,6 +194,11 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
           ),
         ..._typed.map((type) => _item(type, selected: type == current)),
         if (onSetRpe != null) _RpeEntry(set: widget.set, explained: _rpeExplained),
+        ...switch (sides) {
+          .choice => [_SidesEntry(set: widget.set)],
+          .offer => [_sidesOfferItem(context)],
+          .none => const <PopupMenuEntry<_SetChoice>>[],
+        },
         if (widget.onSetTarget != null) _targetItem(),
       ],
     );
@@ -181,6 +220,12 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
       case _RpeCleared():
         buzz();
         onSetRpe?.call(widget.set, null);
+      case _SidesChoice(:final sides):
+        buzz();
+        onSetSides?.call(widget.set, sides);
+      case _SidesAsked():
+        // yes goes straight on: the popup again, with the choice in it
+        if (await _askForSides(context) && mounted) await _open(onSetType);
       case _TargetChoice():
         await _openTarget();
       case null:
