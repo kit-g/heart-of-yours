@@ -1972,3 +1972,14 @@ reactionCheeredBy,"Tooltip on the cheer mark of a workout or a message: the one 
 reactionCheeredByYou,Tooltip on the cheer mark of a message this person reacted to (#580),You cheered this,You cheered this,Вы поддержали,Has animado esto,Vous avez encouragé
 reactionCheers,"Tooltip on the cheer mark of a workout: how many reactions it has, when no single name says it (#580)","{count, plural, =1{1 cheer} other{{count} cheers}}","{count, plural, =1{1 cheer} other{{count} cheers}}","{count, plural, one{{count} реакция} few{{count} реакции} many{{count} реакций} other{{count} реакции}}","{count, plural, =1{1 ánimo} other{{count} ánimos}}","{count, plural, =1{1 encouragement} other{{count} encouragements}}"
 reactionFailed,Snack when leaving or taking back a cheer failed (#580),That didn't go through. Try again.,That didn't go through. Try again.,Не получилось. Попробуйте ещё раз.,No se ha podido. Inténtalo de nuevo.,Ça n'a pas fonctionné. Réessayez.
+featuresGroupWorkout,Heading of the Features section for features used during a workout,During a workout,During a workout,Во время тренировки,Durante el entrenamiento,Pendant la séance
+featuresGroupWorkoutShort,Short chip label that jumps to the 'During a workout' section of Features,Workout,Workout,Тренировка,Entreno,Séance
+featuresGroupProfile,Heading of the Features section for features on the profile and in History,On your profile,On your profile,В профиле,En tu perfil,Sur votre profil
+featuresGroupProfileShort,Short chip label that jumps to the 'On your profile' section of Features,Profile,Profile,Профиль,Perfil,Profil
+featuresGroupNavigation,"Heading of the Features section for tabs, programs, templates and shortcuts",Tabs and shortcuts,Tabs and shortcuts,Вкладки и ярлыки,Pestañas y atajos,Onglets et raccourcis
+featuresGroupNavigationShort,Short chip label that jumps to the 'Tabs and shortcuts' section of Features,Tabs,Tabs,Вкладки,Pestañas,Onglets
+featuresGroupPeople,Heading of the Features section for features that involve other people (coaching),With other people,With other people,С другими людьми,Con otras personas,Avec d’autres personnes
+people,Title of the Settings page that lists the user's coaches and blocked people; also its row in Settings and a short chip label in Features,People,People,Люди,Personas,Personnes
+peopleCoaches,Heading over the list of the user's coaches on the People page,Your coaches,Your coaches,Ваши тренеры,Tus entrenadores,Vos coachs
+peopleEmpty,Shown on the People page when the user has no coach and has blocked nobody,"No coaches, and nobody blocked.","No coaches, and nobody blocked.",Нет тренеров и никого в чёрном списке.,Sin entrenadores ni personas bloqueadas.,"Aucun coach, et personne de bloqué."
+featuresOnCount,"Under a section name in Features on a tablet: how many of the section's features are switched on",{on} of {total} on,{on} of {total} on,Включено {on} из {total},{on} de {total} activadas,{on} sur {total} activées

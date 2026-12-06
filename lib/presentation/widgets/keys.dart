@@ -188,6 +188,14 @@ abstract final class AppKeys {
   static const pushNote = Key('Push.note');
   static const features = Key('Settings.features');
 
+  /// Features' sections (#819): the list of switches, and the chip or row
+  /// that goes to a section.
+  static const featuresList = Key('Features.list');
+  static Key featuresJump(String group) => Key('Features.jump.$group');
+
+  /// People (#819): its row in Settings.
+  static const people = Key('Settings.people');
+
   /// The export page's two actions, one per format.
   static const exportJson = Key('Export.json');
   static const exportCsv = Key('Export.csv');
@@ -581,6 +589,8 @@ abstract final class AppKeys {
   static Key yourCoach(String id) => Key('YourCoach.$id');
   static const yourCoachLeaveConfirm = Key('YourCoach.leaveConfirm');
   static Key yourCoachRename(String id) => Key('YourCoach.rename.$id');
+  static Key yourCoachMenu(String id) => Key('YourCoach.menu.$id');
+  static Key yourCoachLeave(String id) => Key('YourCoach.leave.$id');
   static Key yourCoachShare(String id, String share) => Key('YourCoach.share.$id.$share');
   static Key coachingClientAssistant(String id) => Key('Coaching.client.assistant.$id');
 

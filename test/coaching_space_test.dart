@@ -506,6 +506,12 @@ void main() {
     Future<void> openFeatures(WidgetTester tester) async {
       GoRouter.of(tester.element(find.byType(Navigator).first)).go('/profile/settings/features');
       await tester.pumpTimes();
+      // the section for other people (#819), where an account has one
+      final people = find.byKey(AppKeys.featuresJump('people'));
+      if (people.evaluate().isNotEmpty) {
+        await tester.tap(people);
+        await tester.pumpTimes(5);
+      }
     }
 
     testWidgets("Coach people's switch is there only for an account that may coach", (tester) async {
@@ -522,7 +528,7 @@ void main() {
       // sign-in's own registration waits on startup a widget test never ends
       await pump(tester, {'feature-recaps': 'off'}, wide: true);
       await openFeatures(tester);
-      await tester.scrollUntilVisible(find.text('Coach people'), 200);
+      await tester.ensureVisible(find.text('Coach people'));
       expect(find.text('Coach people'), findsOneWidget);
       expect(find.text('Your coach'), findsNothing);
     });
@@ -534,7 +540,7 @@ void main() {
       final recorded = RecordedAnalytics();
       await pump(tester, {'feature-yourCoach': 'off'}, wide: true, analytics: recorded);
       await openFeatures(tester);
-      await tester.scrollUntilVisible(find.text('Your coach'), 200);
+      await tester.ensureVisible(find.text('Your coach'));
       expect(find.text('Your coach'), findsOneWidget);
 
       await tester.tap(find.text('Your coach'));

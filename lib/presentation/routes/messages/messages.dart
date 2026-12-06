@@ -21,6 +21,7 @@ import 'package:heart/presentation/widgets/cheer.dart';
 import 'package:heart/presentation/widgets/compare_codes.dart';
 import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
+import 'package:heart/presentation/widgets/info_plaque.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/message_text.dart';
 import 'package:heart/presentation/widgets/recovery_key.dart';
@@ -665,7 +666,6 @@ class _LockedLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final messages = Messages.watch(context);
     final keys = Provider.of<DeviceKeys?>(context);
     final inbox = messages.lookup(thread.threadId);
@@ -695,32 +695,27 @@ class _LockedLine extends StatelessWidget {
       .ownLater => l.messagesLockedLater,
       .ended || .gone => l.messagesLockedEnded,
     };
+    // Your devices is there only while coaching runs
+    final actions = switch (reason) {
+      .approve when pushesOn(context, listen: true) => _devicesActions(context, link: true),
+      // what helps is done on this device, so the link is no help
+      // removed from another device: the link is for that one
+      .full when pushesOn(context, listen: true) => _devicesActions(context, link: keys?.status == .full),
+      .removed when pushesOn(context, listen: true) => _devicesActions(context, link: false),
+      .approve || .full || .removed => const <PlaqueAction>[],
+      .elsewhere || .others || .ownLater || .ended || .gone => const <PlaqueAction>[],
+    };
     return Padding(
       key: AppKeys.messagesLockedLine,
-      padding: const .fromLTRB(4, 8, 4, 8),
-      child: Column(
-        crossAxisAlignment: .start,
-        children: [
-          Row(
-            spacing: 12,
-            children: [
-              Icon(Icons.key_rounded, size: 20, color: colorScheme.onSurfaceVariant),
-              Expanded(
-                child: Text(words, style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant)),
-              ),
-            ],
-          ),
-          // Your devices is there only while coaching runs
-          ...switch (reason) {
-            .approve when pushesOn(context, listen: true) => [const _DevicesButtons(link: true)],
-            // what helps is done on this device, so the link is no help
-            // removed from another device: the link is for that one
-            .full when pushesOn(context, listen: true) => [_DevicesButtons(link: keys?.status == .full)],
-            .removed when pushesOn(context, listen: true) => [const _DevicesButtons(link: false)],
-            .approve || .full || .removed => const <Widget>[],
-            .elsewhere || .others || .ownLater || .ended || .gone => const <Widget>[],
-          },
-        ],
+      padding: const .symmetric(vertical: 8),
+      child: InfoPlaque(
+        icon: Icons.key_rounded,
+        kind: switch (reason) {
+          .approve || .full || .removed => .ask,
+          .elsewhere || .others || .ownLater || .ended || .gone => .note,
+        },
+        words: words,
+        actions: actions,
       ),
     );
   }
@@ -756,7 +751,6 @@ class _NoPlace extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     // a footer under the conversation, so it is capped and scrolls: at the
     // largest text the sentence and its buttons are taller than a small
     // phone has to give, and would push the messages out and themselves off
@@ -765,25 +759,16 @@ class _NoPlace extends StatelessWidget {
       constraints: const BoxConstraints(maxHeight: _noPlaceHeight),
       child: SingleChildScrollView(
         padding: const .fromLTRB(16, 8, 16, 12),
-        child: Column(
-          crossAxisAlignment: .start,
-          children: [
-            Row(
-              spacing: 12,
-              children: [
-                Icon(Icons.key_rounded, size: 20, color: colorScheme.onSurfaceVariant),
-                Expanded(
-                  child: Text(
-                    _noPlaceWords(l, full: status == .full, removed: status == .removed),
-                    style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                  ),
-                ),
-              ],
-            ),
-            // Your devices is there only while coaching runs. Removed from
-            // another device: the link is for that one
-            if (pushesOn(context, listen: true)) _DevicesButtons(link: status == .full),
-          ],
+        child: InfoPlaque(
+          icon: Icons.key_rounded,
+          kind: .ask,
+          words: _noPlaceWords(l, full: status == .full, removed: status == .removed),
+          // Your devices is there only while coaching runs. Removed from
+          // another device: the link is for that one
+          actions: switch (pushesOn(context, listen: true)) {
+            true => _devicesActions(context, link: status == .full),
+            false => const [],
+          },
         ),
       ),
     );
@@ -795,45 +780,29 @@ const _noPlaceHeight = 220.0;
 
 /// The way to Your devices, and with [link] its link for the device that
 /// approves.
-class _DevicesButtons extends StatelessWidget {
-  final bool link;
-
-  const new({required this.link});
-
-  @override
-  Widget build(BuildContext context) {
-    final l = L.of(context);
-    final router = HeartRouter.maybeOf(context);
-    final domain = Provider.of<AppConfig?>(context, listen: false)?.appDomain;
-    return Padding(
-      // under the words, past the key
-      padding: const .only(left: 24),
-      child: Wrap(
-        spacing: 8,
-        children: [
-          if (router != null)
-            QuietButton(
-              key: AppKeys.messagesYourDevices,
-              plain: true,
-              onPressed: () => router.pushYourDevices(context),
-              child: Text(l.yourDevices),
-            ),
-          if (domain != null && link)
-            QuietButton(
-              key: AppKeys.messagesCopyDevicesLink,
-              plain: true,
-              icon: Icons.link_rounded,
-              onPressed: () async {
-                final messenger = ScaffoldMessenger.maybeOf(context);
-                await Clipboard.setData(ClipboardData(text: '${HeartRouter.yourDevicesLink(domain)}'));
-                messenger?.snack(l.copiedToClipboard);
-              },
-              child: Text(l.messagesCopyDevicesLink),
-            ),
-        ],
+List<PlaqueAction> _devicesActions(BuildContext context, {required bool link}) {
+  final l = L.of(context);
+  final router = HeartRouter.maybeOf(context);
+  final domain = Provider.of<AppConfig?>(context, listen: false)?.appDomain;
+  return [
+    if (domain != null && link)
+      PlaqueAction(
+        key: AppKeys.messagesCopyDevicesLink,
+        icon: Icons.link_rounded,
+        label: l.messagesCopyDevicesLink,
+        onPressed: () async {
+          final messenger = ScaffoldMessenger.maybeOf(context);
+          await Clipboard.setData(ClipboardData(text: '${HeartRouter.yourDevicesLink(domain)}'));
+          messenger?.snack(l.copiedToClipboard);
+        },
       ),
-    );
-  }
+    if (router != null)
+      PlaqueAction(
+        key: AppKeys.messagesYourDevices,
+        label: l.yourDevices,
+        onPressed: () => router.pushYourDevices(context),
+      ),
+  ];
 }
 
 /// A day's heading, above its first message.

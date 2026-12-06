@@ -76,7 +76,6 @@ class _NotesList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final notes = CoachNotes.watch(context);
     final written = notes.on(connectionId);
     return RefreshIndicator.adaptive(
@@ -104,18 +103,7 @@ class _NotesList extends StatelessWidget {
           children: [
             Padding(
               padding: const .only(bottom: 12),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Icon(Icons.lock_outline_rounded, size: 16, color: colorScheme.onSurfaceVariant),
-                  Expanded(
-                    child: Text(
-                      l.coachingNotesPrivate,
-                      style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
-                    ),
-                  ),
-                ],
-              ),
+              child: InfoPlaque(icon: Icons.lock_outline_rounded, words: l.coachingNotesPrivate),
             ),
             for (final note in written) _NoteCard(connectionId: connectionId, note: note),
           ],

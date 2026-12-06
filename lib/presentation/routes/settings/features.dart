@@ -15,14 +15,97 @@ class FeaturesPage extends StatefulWidget {
   /// What sent the user to [focus]; meaningless without one.
   final FeatureLinkSource source;
 
-  const new({super.key, this.focus, this.source = .link});
+  /// To the coaches themselves (#819), which Your coach's switch leads to
+  /// and does not hold.
+  final VoidCallback onPeople;
+
+  const new({super.key, required this.onPeople, this.focus, this.source = .link});
 
   @override
   State<FeaturesPage> createState() => _FeaturesPageState();
 }
 
+/// Where a feature shows in the app, which is how the page groups its
+/// switches (#819): a person scans for the place, not for the release.
+enum _FeatureGroup {
+  workout,
+  profile,
+  navigation,
+  people;
+
+  factory of(Feature feature) {
+    return switch (feature) {
+      .watchApp ||
+      .rpe ||
+      .keepAwake ||
+      .setStopwatch ||
+      .pauseWorkout ||
+      .plateCalculator ||
+      .warmups ||
+      .defaultRest ||
+      .liveRecords ||
+      .setSides => workout,
+      .muscleMap || .recaps || .copyForAi || .weeklySets || .entryReview || .pastWorkouts => profile,
+      .shortcuts || .programs || .notToday || .sampleTemplates || .exercisesTab || .previousInTemplate => navigation,
+      .coachPeople || .yourCoach => people,
+    };
+  }
+
+  String title(L l) {
+    return switch (this) {
+      workout => l.featuresGroupWorkout,
+      profile => l.featuresGroupProfile,
+      navigation => l.featuresGroupNavigation,
+      people => l.featuresGroupPeople,
+    };
+  }
+
+  /// On a chip, where four of them share a phone's width.
+  String short(L l) {
+    return switch (this) {
+      workout => l.featuresGroupWorkoutShort,
+      profile => l.featuresGroupProfileShort,
+      navigation => l.featuresGroupNavigationShort,
+      people => l.people,
+    };
+  }
+
+  IconData get icon {
+    return switch (this) {
+      workout => Icons.fitness_center_rounded,
+      profile => Icons.person_outline_rounded,
+      navigation => Icons.tab_rounded,
+      people => Icons.group_outlined,
+    };
+  }
+}
+
+/// The least a page is wide before its sections and their switches sit side
+/// by side: the section list, and a pane of switches no narrower than a
+/// phone's page.
+const _twoPanes = _sectionsWidth + 1 + 480.0;
+const _sectionsWidth = 320.0;
+
 class _FeaturesPageState extends State<FeaturesPage> {
   final _focused = GlobalKey();
+  final _headings = {for (final group in _FeatureGroup.values) group: GlobalKey()};
+
+  /// The section a wide page shows; the first with anything in it until one
+  /// is picked, and a link's own from the start.
+  late final _picked = ValueNotifier<_FeatureGroup?>(switch (widget.focus) {
+    final Feature feature => .of(feature),
+    null => null,
+  });
+
+  /// Whether a paired watch has Heart on it (#182): the watch app's switch is
+  /// absent without one, and comes or goes while the page is open. Asked here
+  /// and not in the row, since a section's count has to know too.
+  final _watch = ValueNotifier(false);
+  late final WatchLink? _link = switch (kIsWeb) {
+    false => watchLink(Theme.of(context).platform),
+    true => null,
+  };
+  StreamSubscription<WatchEvent>? _events;
 
   @override
   void initState() {
@@ -46,9 +129,48 @@ class _FeaturesPageState extends State<FeaturesPage> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_events != null) return;
+    if (_link case WatchLink link) {
+      _check(link);
+      _events = link.events.where((event) => event == .changed).listen((_) => _check(link));
+    }
+  }
+
+  Future<void> _check(WatchLink link) async {
+    final installed = await link.isInstalled();
+    if (mounted) _watch.value = installed;
+  }
+
+  @override
+  void dispose() {
+    _events?.cancel();
+    _watch.dispose();
+    _picked.dispose();
+    super.dispose();
+  }
+
+  /// A chip's jump: its section's heading to the top of the list.
+  void _jump(_FeatureGroup group) {
+    if (_headings[group]?.currentContext case BuildContext heading) {
+      HapticFeedback.selectionClick();
+      Scrollable.ensureVisible(
+        heading,
+        duration: switch (lessMotion(context)) {
+          true => Duration.zero,
+          false => const Duration(milliseconds: 300),
+        },
+        curve: Curves.easeOut,
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final ThemeData(:textTheme, colorScheme: ColorScheme(:onSurfaceVariant)) = Theme.of(context);
+    final preferences = Preferences.watch(context);
+    final auth = Auth.watch(context);
 
     return Scaffold(
       appBar: AppBar(
@@ -58,27 +180,118 @@ class _FeaturesPageState extends State<FeaturesPage> {
           child: LogoStripe(),
         ),
       ),
-      body: LayoutBuilder(
-        builder: (context, constraints) {
-          // a title and its switch per row: across a tablet pane they end up
-          // too far apart to read as one line
-          return Align(
-            alignment: .topCenter,
-            child: SizedBox(
-              width: math.min(constraints.maxWidth, readableWidth),
+      body: ValueListenableBuilder<bool>(
+        valueListenable: _watch,
+        builder: (context, watch, _) {
+          // a switch this account has no use for is absent, not dead
+          bool offered(Feature feature) {
+            return switch (feature) {
+              // only where there is a watch with Heart on it
+              .watchApp => watch,
+              // the server finds them, and an anonymous session has nothing
+              // on a server to find (#428)
+              .entryReview => !auth.isAnonymous,
+              // in the beta the server grants it by hand (#566)
+              .coachPeople => auth.user?.mayCoach ?? false,
+              // an invitation is the ask (#553): before one there is
+              // nothing to switch
+              .yourCoach => preferences.featureAnswer(.yourCoach) != .unasked,
+              .muscleMap ||
+              .rpe ||
+              .keepAwake ||
+              .setStopwatch ||
+              .pauseWorkout ||
+              .shortcuts ||
+              .programs ||
+              .previousInTemplate ||
+              .notToday ||
+              .plateCalculator ||
+              .warmups ||
+              .defaultRest ||
+              .recaps ||
+              .copyForAi ||
+              .liveRecords ||
+              .weeklySets ||
+              .sampleTemplates ||
+              .exercisesTab ||
+              .pastWorkouts ||
+              .setSides => true,
+            };
+          }
+
+          final groups = {
+            for (final group in _FeatureGroup.values)
+              if (Feature.values.where((feature) => _FeatureGroup.of(feature) == group && offered(feature)).toList()
+                  case final features when features.isNotEmpty)
+                group: features,
+          };
+
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              return switch (constraints.maxWidth >= _twoPanes) {
+                true => _panes(context, groups),
+                false => _column(context, groups, constraints.maxWidth),
+              };
+            },
+          );
+        },
+      ),
+    );
+  }
+
+  /// One column, every section under the last, and chips over it to jump
+  /// between them: a phone, and a tablet's pane too narrow for two.
+  Widget _column(BuildContext context, Map<_FeatureGroup, List<Feature>> groups, double width) {
+    final l = L.of(context);
+    final ThemeData(:textTheme, colorScheme: ColorScheme(:onSurfaceVariant)) = Theme.of(context);
+    // a title and its switch per row: across a tablet pane they end up too
+    // far apart to read as one line
+    return Align(
+      alignment: .topCenter,
+      child: SizedBox(
+        width: math.min(width, readableWidth),
+        child: Column(
+          crossAxisAlignment: .stretch,
+          children: [
+            // one section needs no way between sections
+            if (groups.length > 1)
+              SingleChildScrollView(
+                scrollDirection: .horizontal,
+                padding: const .fromLTRB(16, 8, 16, 0),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    for (final group in groups.keys)
+                      ActionChip(
+                        key: AppKeys.featuresJump(group.name),
+                        label: Text(group.short(l)),
+                        tooltip: group.title(l),
+                        onPressed: () => _jump(group),
+                      ),
+                  ],
+                ),
+              ),
+            Expanded(
               // every row built up front, not a lazy list: a link to a row
-              // below the fold has to find it to scroll to it, and a dozen
-              // switches cost nothing to build
+              // below the fold has to find it to scroll to it, and two
+              // dozen switches cost nothing to build
               child: SingleChildScrollView(
                 padding: const .symmetric(vertical: 8),
                 child: Column(
+                  key: AppKeys.featuresList,
                   crossAxisAlignment: .stretch,
                   children: [
-                    for (final feature in Feature.values)
-                      switch (feature == widget.focus) {
-                        true => _Spotlight(key: _focused, child: _row(feature)),
-                        false => _row(feature),
-                      },
+                    for (final MapEntry(key: group, value: features) in groups.entries) ...[
+                      Padding(
+                        key: _headings[group],
+                        padding: const .fromLTRB(16, 16, 16, 4),
+                        child: Semantics(
+                          header: true,
+                          child: Text(group.title(l), style: textTheme.titleMedium),
+                        ),
+                      ),
+                      ...features.map(_row),
+                    ],
                     Padding(
                       padding: const .fromLTRB(16, 8, 16, 16),
                       child: Text(l.featuresFooter, style: textTheme.bodySmall?.copyWith(color: onSurfaceVariant)),
@@ -87,74 +300,137 @@ class _FeaturesPageState extends State<FeaturesPage> {
                 ),
               ),
             ),
-          );
-        },
+          ],
+        ),
       ),
     );
   }
 
+  /// The sections beside the one picked: a page wide enough that one column
+  /// would leave most of it empty.
+  Widget _panes(BuildContext context, Map<_FeatureGroup, List<Feature>> groups) {
+    final l = L.of(context);
+    final preferences = Preferences.of(context);
+    final ThemeData(
+      :textTheme,
+      colorScheme: ColorScheme(:onSurfaceVariant, :outlineVariant, :surfaceContainerHighest),
+    ) = Theme.of(
+      context,
+    );
+    return ValueListenableBuilder<_FeatureGroup?>(
+      valueListenable: _picked,
+      builder: (context, asked, _) {
+        // the one asked for may have emptied since: a watch unpaired
+        final picked = switch (asked) {
+          final _FeatureGroup group when groups.containsKey(group) => group,
+          _ => groups.keys.first,
+        };
+        return Row(
+          crossAxisAlignment: .stretch,
+          children: [
+            SizedBox(
+              width: _sectionsWidth,
+              child: SingleChildScrollView(
+                padding: const .symmetric(vertical: 8),
+                child: Column(
+                  crossAxisAlignment: .stretch,
+                  children: [
+                    for (final MapEntry(key: group, value: features) in groups.entries)
+                      ListTile(
+                        key: AppKeys.featuresJump(group.name),
+                        leading: Icon(group.icon),
+                        title: Text(group.title(l)),
+                        subtitle: Text(l.featuresOnCount(features.where(preferences.isOn).length, features.length)),
+                        selected: group == picked,
+                        selectedTileColor: surfaceContainerHighest,
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          _picked.value = group;
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+            VerticalDivider(width: 1, color: outlineVariant),
+            Expanded(
+              child: Align(
+                alignment: .topCenter,
+                child: ConstrainedBox(
+                  // a title and its switch stay one line to the eye
+                  constraints: const BoxConstraints(maxWidth: dialogWidth),
+                  child: SingleChildScrollView(
+                    // a section picked starts at its top
+                    key: ValueKey(picked),
+                    padding: const .symmetric(vertical: 8),
+                    child: Column(
+                      key: AppKeys.featuresList,
+                      crossAxisAlignment: .stretch,
+                      children: [
+                        Padding(
+                          padding: const .fromLTRB(16, 16, 16, 8),
+                          child: Semantics(
+                            header: true,
+                            child: Text(picked.title(l), style: textTheme.headlineSmall),
+                          ),
+                        ),
+                        ...?groups[picked]?.map(_row),
+                        Padding(
+                          padding: const .fromLTRB(16, 8, 16, 16),
+                          child: Text(l.featuresFooter, style: textTheme.bodySmall?.copyWith(color: onSurfaceVariant)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _row(Feature feature) {
-    return switch (feature) {
-      // only where there is a watch with Heart on it
+    final row = switch (feature) {
       .watchApp => const _WatchAppSwitch(),
       // the ramp itself, which only the switch's own page can hold
       .warmups => const _FeatureSwitch(.warmups, extra: _WarmupScheme()),
-      .entryReview => const _EntryReviewSwitch(),
-      .coachPeople => const _CoachPeopleSwitch(),
-      .yourCoach => const _YourCoachSwitch(),
-      _ => _FeatureSwitch(feature),
-    };
-  }
-}
-
-/// Coach people's switch (#566), only for an account that may coach: in the
-/// beta the server grants that by hand, and the profile says whether it holds it.
-class _CoachPeopleSwitch extends StatelessWidget {
-  const new();
-
-  @override
-  Widget build(BuildContext context) {
-    return switch (Auth.watch(context).user?.mayCoach ?? false) {
-      true => const _FeatureSwitch(.coachPeople, beta: true),
-      false => const SizedBox.shrink(),
-    };
-  }
-}
-
-/// Your coach's switch (#566), only once it has been asked about: an
-/// invitation is the ask (#553), and before one there is nothing to switch.
-class _YourCoachSwitch extends StatelessWidget {
-  const new();
-
-  @override
-  Widget build(BuildContext context) {
-    return switch (Preferences.watch(context).featureAnswer(.yourCoach)) {
-      // never invited: nothing here, and nothing asked of the server
-      .unasked => const SizedBox.shrink(),
-      .pending || .on || .off => const Column(
-        crossAxisAlignment: .stretch,
-        children: [
-          _FeatureSwitch(.yourCoach, beta: true),
-          // each coach, whatever the switch says: leaving needs no switch on
-          Padding(padding: .symmetric(horizontal: 16), child: _YourCoaches()),
-          // a block made from an invitation outlives a no to it
-          BlockedPeople(),
-        ],
+      .coachPeople => const _FeatureSwitch(.coachPeople, beta: true),
+      // who they are, what each sees and leaving them: a page about people
+      .yourCoach => _FeatureSwitch(
+        .yourCoach,
+        beta: true,
+        extra: _InsetRow(
+          key: const ValueKey('feature-yourCoach-people'),
+          label: L.of(context).peopleCoaches,
+          onTap: widget.onPeople,
+        ),
       ),
+      .muscleMap ||
+      .rpe ||
+      .keepAwake ||
+      .setStopwatch ||
+      .pauseWorkout ||
+      .shortcuts ||
+      .programs ||
+      .previousInTemplate ||
+      .notToday ||
+      .plateCalculator ||
+      .defaultRest ||
+      .recaps ||
+      .copyForAi ||
+      .liveRecords ||
+      .entryReview ||
+      .weeklySets ||
+      .sampleTemplates ||
+      .exercisesTab ||
+      .pastWorkouts ||
+      .setSides => _FeatureSwitch(feature),
     };
-  }
-}
-
-/// Suspicious entries' switch (#428), only for an account: the server finds
-/// them, and an anonymous session has nothing on a server to find.
-class _EntryReviewSwitch extends StatelessWidget {
-  const new();
-
-  @override
-  Widget build(BuildContext context) {
-    return switch (Auth.watch(context).isAnonymous) {
-      true => const SizedBox.shrink(),
-      false => const _FeatureSwitch(.entryReview),
+    return switch (feature == widget.focus) {
+      true => _Spotlight(key: _focused, child: row),
+      false => row,
     };
   }
 }
@@ -218,9 +494,9 @@ class _SpotlightState extends State<_Spotlight> {
 }
 
 /// One feature's switch: the answer, always live, both ways — and, while it
-/// is on, what unfolds under it (#213): the parts of the feature the user can
-/// leave out, and the notes worth knowing about it. Off, they fold away with
-/// the feature.
+/// is on, what unfolds under it (#213): a row to the parts of the feature the
+/// user can leave out, and the notes worth knowing about it. Off, they fold
+/// away with the feature.
 class const _FeatureSwitch(
   final Feature feature, {
   final VoidCallback? onSwitched,
@@ -290,22 +566,10 @@ class const _FeatureSwitch(
               child: Column(
                 crossAxisAlignment: .stretch,
                 children: [
-                  for (final option in options)
-                    CheckboxListTile.adaptive(
-                      key: ValueKey('feature-${feature.value}-${option.value}'),
-                      value: preferences.isOptionOn(option),
-                      // leaving out the last one turns the feature off
-                      onChanged: (checked) {
-                        HapticFeedback.selectionClick();
-                        preferences.setOption(option, on: checked ?? false, source: .settings);
-                      },
-                      title: Text(option.title(l)),
-                      controlAffinity: ListTileControlAffinity.trailing,
-                      dense: true,
-                      visualDensity: .compact,
-                      contentPadding: const .symmetric(horizontal: 8),
-                      shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
-                    ),
+                  // its parts a level down (#819): one row here, whatever
+                  // their number, so a feature with five does not push the
+                  // next switch off the page
+                  if (options.isNotEmpty) _OptionsRow(feature),
                   ?extra,
                   for (final note in notes)
                     Padding(
@@ -322,72 +586,25 @@ class const _FeatureSwitch(
   }
 }
 
-/// The watch app's switch (#182) on the Features page.
-///
-/// Absent unless a paired watch has Heart installed — and it appears or goes
-/// while the page is open, as the watch is paired or the app added to it. Its
-/// value before the user has answered reads as off: the answer is opening
-/// Heart on the watch, which turns it on without passing through here.
-class _WatchAppSwitch extends StatefulWidget {
-  const new();
-
-  @override
-  State<_WatchAppSwitch> createState() => _WatchAppSwitchState();
-}
-
-class _WatchAppSwitchState extends State<_WatchAppSwitch> {
-  final _installed = ValueNotifier(false);
-  late final WatchLink? _link = switch (kIsWeb) {
-    false => watchLink(Theme.of(context).platform),
-    true => null,
-  };
-  StreamSubscription<WatchEvent>? _events;
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_events != null) return;
-    if (_link case WatchLink link) {
-      _check(link);
-      _events = link.events.where((event) => event == .changed).listen((_) => _check(link));
-    }
-  }
-
-  Future<void> _check(WatchLink link) async {
-    final installed = await link.isInstalled();
-    if (mounted) _installed.value = installed;
-  }
-
-  @override
-  void dispose() {
-    _events?.cancel();
-    _installed.dispose();
-    super.dispose();
-  }
-
+/// The watch app's switch (#182), which the page shows only while a paired
+/// watch has Heart on it. Its value before the user has answered reads as off:
+/// the answer is opening Heart on the watch, which turns it on without passing
+/// through here. Its notes — the phone catching up (#206), Apple's Always On
+/// switch (#213) — unfold under it with the rest of the feature.
+class const _WatchAppSwitch() extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
-    return ValueListenableBuilder<bool>(
-      valueListenable: _installed,
-      builder: (context, installed, _) {
-        return switch (installed) {
-          // its notes — the phone catching up (#206), Apple's Always On
-          // switch (#213) — unfold under it with the rest of the feature
-          true => _FeatureSwitch(
-            .watchApp,
-            onSwitched: () {
-              final on = Preferences.of(context).isOn(.watchApp);
-              Analytics.of(context).watchAppSwitched(on: on, fromWatch: false);
-            },
-            // a Wear OS watch's readings in Health Connect (#461); the Apple
-            // Watch saves its own
-            extra: switch (Theme.of(context).platform) {
-              .android => const _WatchReadingsSwitch(),
-              _ => null,
-            },
-          ),
-          false => const SizedBox.shrink(),
-        };
+    return _FeatureSwitch(
+      .watchApp,
+      onSwitched: () {
+        final on = Preferences.of(context).isOn(.watchApp);
+        Analytics.of(context).watchAppSwitched(on: on, fromWatch: false);
+      },
+      // a Wear OS watch's readings in Health Connect (#461); the Apple
+      // Watch saves its own
+      extra: switch (Theme.of(context).platform) {
+        .android => const _WatchReadingsSwitch(),
+        .iOS || .macOS || .fuchsia || .linux || .windows => null,
       },
     );
   }
@@ -420,6 +637,126 @@ class const _WatchReadingsSwitch() extends StatelessWidget {
       visualDensity: .compact,
       contentPadding: const .symmetric(horizontal: 8),
       shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
+    );
+  }
+}
+
+/// The parts of a feature that can be left out, as one row under its switch:
+/// it names the ones kept, and opens them to change.
+class const _OptionsRow(final Feature feature) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final preferences = Preferences.watch(context);
+    final kept = feature.options.where(preferences.isOptionOn).map((option) => option.title(l));
+    return _InsetRow(
+      key: ValueKey('feature-${feature.value}-options'),
+      // an add-on left out is still what the row leads to
+      label: switch (kept.isEmpty) {
+        false => kept.join(', '),
+        true => feature.options.map((option) => option.title(l)).join(', '),
+      },
+      quiet: kept.isEmpty,
+      onTap: () => _open(context),
+    );
+  }
+
+  Future<void> _open(BuildContext context) {
+    final l = L.of(context);
+    HapticFeedback.selectionClick();
+    return showBrandedDialog<void>(
+      context,
+      title: Text(feature.title(l, Theme.of(context).platform)),
+      scrollable: true,
+      padding: const .only(left: 8, right: 8, bottom: 4),
+      content: _Options(feature),
+      actions: [
+        QuietButton(
+          onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
+          child: Text(l.close),
+        ),
+      ],
+    );
+  }
+}
+
+/// A feature's parts, each a checkbox: live, as the switch is.
+class const _Options(final Feature feature) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final preferences = Preferences.watch(context);
+    return Column(
+      mainAxisSize: .min,
+      crossAxisAlignment: .stretch,
+      children: [
+        for (final option in feature.options)
+          CheckboxListTile.adaptive(
+            key: ValueKey('feature-${feature.value}-${option.value}'),
+            value: preferences.isOptionOn(option),
+            onChanged: (checked) {
+              HapticFeedback.selectionClick();
+              preferences.setOption(option, on: checked ?? false, source: .settings);
+              // leaving out the last one turns the feature off, and off it
+              // has no parts to show
+              if (!preferences.isOn(feature)) Navigator.of(context, rootNavigator: true).pop();
+            },
+            title: Text(option.title(l)),
+            controlAffinity: ListTileControlAffinity.trailing,
+            contentPadding: const .symmetric(horizontal: 8),
+            shape: const RoundedRectangleBorder(borderRadius: .all(.circular(8))),
+          ),
+      ],
+    );
+  }
+}
+
+/// What a switch leads to a level down, as one row under it: inset in the
+/// fill, with the mark that says it opens something.
+class const _InsetRow({
+  super.key,
+  required final String label,
+  required final VoidCallback onTap,
+  final bool quiet = false,
+}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData(:textTheme, colorScheme: ColorScheme(:surfaceContainerHighest, :onSurfaceVariant)) = Theme.of(
+      context,
+    );
+    return Padding(
+      padding: const .fromLTRB(8, 0, 8, 4),
+      child: Material(
+        color: surfaceContainerHighest,
+        borderRadius: const .all(.circular(8)),
+        clipBehavior: .antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const .fromLTRB(12, 8, 8, 8),
+              child: Row(
+                spacing: 8,
+                children: [
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: switch (quiet) {
+                        true => textTheme.bodyMedium?.copyWith(color: onSurfaceVariant),
+                        false => textTheme.bodyMedium,
+                      },
+                      maxLines: 2,
+                      overflow: .ellipsis,
+                    ),
+                  ),
+                  Icon(Icons.chevron_right_rounded, color: onSurfaceVariant),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

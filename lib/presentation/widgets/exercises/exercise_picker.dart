@@ -569,36 +569,15 @@ class _LibraryUnavailable extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final L(:exerciseLibraryUnavailable, :retry) = L.of(context);
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     return Padding(
       key: AppKeys.libraryUnavailable,
       padding: const .fromLTRB(16, 12, 16, 12),
-      // the button under the words, which keep the width at any text size
-      child: Row(
-        crossAxisAlignment: .start,
-        spacing: 12,
-        children: [
-          Icon(Icons.cloud_off_rounded, size: 20, color: colorScheme.onSurfaceVariant),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: .start,
-              spacing: 8,
-              children: [
-                Text(
-                  exerciseLibraryUnavailable,
-                  style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                ),
-                switch (retrying) {
-                  true => const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2)),
-                  false => QuietButton(
-                    onPressed: () => Exercises.of(context).retryLibrary(),
-                    child: Text(retry),
-                  ),
-                },
-              ],
-            ),
-          ),
-        ],
+      child: InfoPlaque(
+        icon: Icons.cloud_off_rounded,
+        kind: .wrong,
+        words: exerciseLibraryUnavailable,
+        busy: retrying,
+        actions: [PlaqueAction(label: retry, onPressed: () => Exercises.of(context).retryLibrary())],
       ),
     );
   }

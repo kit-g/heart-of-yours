@@ -198,6 +198,15 @@ row at a time. A literal in a widget is a finding.
   app: a page's way on is `PrimaryButton` (wide, as a workout's Add exercises
   and a program's Add a session are), a side action or a Retry is
   `QuietButton`. The sign-in screen's provider buttons are the one exception.
+- **A page explains itself in an `InfoPlaque`** (`widgets/info_plaque.dart`)
+  when the explanation stands on its own on the page: why something is
+  locked, who can read this, what went wrong and how to put it right. Words
+  on the fill, a glyph before them, an action or two at its bottom right; the
+  kind (`note`, `ask`, `wrong`) only colours the glyph. Never a hand-laid
+  `Row` of an icon and grey text. A line of helper text stays plain when it
+  belongs to one control (the sentence under a switch, a field's hint, a
+  row's subtitle) or is a whole empty state (a centred glyph, title and
+  body). Its actions are the one outlined button the app draws.
 - **16 on both sides.** A page's content, its list rows and its buttons start
   and end 16 from the edge: the theme gives `ListTile` that, where Material's
   own row ends at 24. A trailing `IconButton` draws its glyph 12 inside its
