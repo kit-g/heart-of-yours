@@ -124,6 +124,7 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
   final _hidden = <String, DateTime>{};
   final _invitations = <Invitation>[];
   final _blocks = <BlockedPerson>[];
+  bool _blocksRead = false;
 
   CoachingStatus _status = .idle;
 
@@ -174,12 +175,17 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
   /// Who this account has blocked: only after [loadBlocks].
   List<BlockedPerson> get blocks => UnmodifiableListView(_blocks);
 
+  /// Whether [blocks] has been read from the server since sign-in: an empty
+  /// list before that says nothing about who is blocked.
+  bool get blocksRead => _blocksRead;
+
   @override
   void onSignOut() {
     _connections.clear();
     _hidden.clear();
     _invitations.clear();
     _blocks.clear();
+    _blocksRead = false;
     _names.clear();
     _sharing.clear();
     _shared.clear();
@@ -498,6 +504,7 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     for (final (:at, :person) in _blocked.values) {
       if (at > began && _blocks.every((each) => each.id != person.id)) _blocks.insert(0, person);
     }
+    _blocksRead = true;
     notifyListeners();
   }
 

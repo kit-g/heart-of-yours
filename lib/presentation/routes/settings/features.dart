@@ -88,6 +88,11 @@ const _sectionsWidth = 320.0;
 
 class _FeaturesPageState extends State<FeaturesPage> {
   final _focused = GlobalKey();
+
+  /// Whether the linked row has had its moment: picking its section again on
+  /// a wide page builds the row anew, and it lights once per visit, not per
+  /// build.
+  final _spotlit = ValueNotifier(false);
   final _headings = {for (final group in _FeatureGroup.values) group: GlobalKey()};
 
   /// The section a wide page shows; the first with anything in it until one
@@ -429,7 +434,7 @@ class _FeaturesPageState extends State<FeaturesPage> {
       .setSides => _FeatureSwitch(feature),
     };
     return switch (feature == widget.focus) {
-      true => _Spotlight(key: _focused, child: row),
+      true => _Spotlight(key: _focused, played: _spotlit, child: row),
       false => row,
     };
   }
@@ -441,25 +446,30 @@ class _FeaturesPageState extends State<FeaturesPage> {
 class _Spotlight extends StatefulWidget {
   final Widget child;
 
-  const new({super.key, required this.child});
+  /// The page's own record that the light has shown, kept past this row.
+  final ValueNotifier<bool> played;
+
+  const new({super.key, required this.played, required this.child});
 
   @override
   State<_Spotlight> createState() => _SpotlightState();
 }
 
 class _SpotlightState extends State<_Spotlight> {
-  final _lit = ValueNotifier(true);
-  late final Timer _dim;
+  late final _lit = ValueNotifier(!widget.played.value);
+  Timer? _dim;
 
   @override
   void initState() {
     super.initState();
+    if (widget.played.value) return;
+    widget.played.value = true;
     _dim = Timer(const Duration(seconds: 2), () => _lit.value = false);
   }
 
   @override
   void dispose() {
-    _dim.cancel();
+    _dim?.cancel();
     _lit.dispose();
     super.dispose();
   }
@@ -633,8 +643,6 @@ class const _WatchReadingsSwitch() extends StatelessWidget {
       },
       title: Text(l.watchReadings),
       subtitle: Text(l.watchReadingsSubtitle),
-      dense: true,
-      visualDensity: .compact,
       contentPadding: const .symmetric(horizontal: 8),
       shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
     );
@@ -642,40 +650,57 @@ class const _WatchReadingsSwitch() extends StatelessWidget {
 }
 
 /// The parts of a feature that can be left out, as one row under its switch:
-/// it names the ones kept, and opens them to change.
-class const _OptionsRow(final Feature feature) extends StatelessWidget {
+/// it names the ones kept, and unfolds them in place to change, live, with no
+/// dialog to dismiss.
+class _OptionsRow extends StatefulWidget {
+  final Feature feature;
+
+  const new(this.feature);
+
+  @override
+  State<_OptionsRow> createState() => _OptionsRowState();
+}
+
+class _OptionsRowState extends State<_OptionsRow> {
+  final _open = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _open.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
+    final feature = widget.feature;
     final preferences = Preferences.watch(context);
     final kept = feature.options.where(preferences.isOptionOn).map((option) => option.title(l));
-    return _InsetRow(
-      key: ValueKey('feature-${feature.value}-options'),
-      // an add-on left out is still what the row leads to
-      label: switch (kept.isEmpty) {
-        false => kept.join(', '),
-        true => feature.options.map((option) => option.title(l)).join(', '),
+    return ValueListenableBuilder<bool>(
+      valueListenable: _open,
+      builder: (context, open, _) {
+        return Column(
+          crossAxisAlignment: .stretch,
+          children: [
+            _InsetRow(
+              key: ValueKey('feature-${feature.value}-options'),
+              // an add-on left out is still what the row leads to
+              label: switch (kept.isEmpty) {
+                false => kept.join(', '),
+                true => feature.options.map((option) => option.title(l)).join(', '),
+              },
+              quiet: kept.isEmpty,
+              expanded: open,
+              onTap: () {
+                HapticFeedback.selectionClick();
+                _open.value = !open;
+              },
+            ),
+            // unfolded by the switch's own AnimatedSize around this row
+            if (open) Padding(padding: const .only(left: 8, right: 8, bottom: 4), child: _Options(feature)),
+          ],
+        );
       },
-      quiet: kept.isEmpty,
-      onTap: () => _open(context),
-    );
-  }
-
-  Future<void> _open(BuildContext context) {
-    final l = L.of(context);
-    HapticFeedback.selectionClick();
-    return showBrandedDialog<void>(
-      context,
-      title: Text(feature.title(l, Theme.of(context).platform)),
-      scrollable: true,
-      padding: const .only(left: 8, right: 8, bottom: 4),
-      content: _Options(feature),
-      actions: [
-        QuietButton(
-          onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
-          child: Text(l.close),
-        ),
-      ],
     );
   }
 }
@@ -696,10 +721,9 @@ class const _Options(final Feature feature) extends StatelessWidget {
             value: preferences.isOptionOn(option),
             onChanged: (checked) {
               HapticFeedback.selectionClick();
+              // leaving out the last one turns the feature off, which folds
+              // this away with the rest of what the switch unfolded
               preferences.setOption(option, on: checked ?? false, source: .settings);
-              // leaving out the last one turns the feature off, and off it
-              // has no parts to show
-              if (!preferences.isOn(feature)) Navigator.of(context, rootNavigator: true).pop();
             },
             title: Text(option.title(l)),
             controlAffinity: ListTileControlAffinity.trailing,
@@ -718,40 +742,54 @@ class const _InsetRow({
   required final String label,
   required final VoidCallback onTap,
   final bool quiet = false,
+
+  /// Set where the row unfolds what it leads to in place rather than opening
+  /// a page: its mark turns, and a screen reader hears open or closed.
+  final bool? expanded,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ThemeData(:textTheme, colorScheme: ColorScheme(:surfaceContainerHighest, :onSurfaceVariant)) = Theme.of(
       context,
     );
-    return Padding(
-      padding: const .fromLTRB(8, 0, 8, 4),
-      child: Material(
-        color: surfaceContainerHighest,
-        borderRadius: const .all(.circular(8)),
-        clipBehavior: .antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 48),
-            child: Padding(
-              padding: const .fromLTRB(12, 8, 8, 8),
-              child: Row(
-                spacing: 8,
-                children: [
-                  Expanded(
-                    child: Text(
-                      label,
-                      style: switch (quiet) {
-                        true => textTheme.bodyMedium?.copyWith(color: onSurfaceVariant),
-                        false => textTheme.bodyMedium,
-                      },
-                      maxLines: 2,
-                      overflow: .ellipsis,
+    return Semantics(
+      expanded: expanded,
+      child: Padding(
+        padding: const .fromLTRB(8, 0, 8, 4),
+        child: Material(
+          color: surfaceContainerHighest,
+          borderRadius: const .all(.circular(8)),
+          clipBehavior: .antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 48),
+              child: Padding(
+                padding: const .fromLTRB(12, 8, 8, 8),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(
+                      child: Text(
+                        label,
+                        style: switch (quiet) {
+                          true => textTheme.bodyMedium?.copyWith(color: onSurfaceVariant),
+                          false => textTheme.bodyMedium,
+                        },
+                        maxLines: 2,
+                        overflow: .ellipsis,
+                      ),
                     ),
-                  ),
-                  Icon(Icons.chevron_right_rounded, color: onSurfaceVariant),
-                ],
+                    Icon(
+                      switch (expanded) {
+                        null => Icons.chevron_right_rounded,
+                        true => Icons.expand_less_rounded,
+                        false => Icons.expand_more_rounded,
+                      },
+                      color: onSurfaceVariant,
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

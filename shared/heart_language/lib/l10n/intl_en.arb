@@ -6641,6 +6641,8 @@
   "@peopleCoaches": { "description": "Heading over the list of the user's coaches on the People page", "type": "text", "placeholders": {} },
   "peopleEmpty": "No coaches, and nobody blocked.",
   "@peopleEmpty": { "description": "Shown on the People page when the user has no coach and has blocked nobody", "type": "text", "placeholders": {} },
+  "peopleFailed": "Couldn't read your coaches.",
+  "@peopleFailed": { "description": "Shown on the People page when reading the user's coaches failed; a Retry button follows", "type": "text", "placeholders": {} },
   "featuresOnCount": "{on} of {total} on",
   "@featuresOnCount": { "description": "Under a section name in Features on a tablet: how many of the section's features are switched on", "type": "text", "placeholders": { "on": { "type": "int" }, "total": { "type": "int" } } }
 }

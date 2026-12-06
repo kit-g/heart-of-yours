@@ -344,16 +344,8 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                       title: Text(features),
                       onTap: onFeatures,
                     ),
-                    // the account's coaches and whoever it blocked (#819):
-                    // only once an invitation has asked about a coach, since
-                    // before one coaching is a feature never built here
-                    if (Preferences.watch(context).featureAnswer(.yourCoach) != .unasked)
-                      ListTile(
-                        key: AppKeys.people,
-                        leading: const Icon(Icons.group_outlined),
-                        title: Text(people),
-                        onTap: onPeople,
-                      ),
+                    // the account's coaches and whoever it blocked (#819)
+                    _PeopleRow(onPeople: onPeople),
                     _NotificationsRow(onPushSettings: onPushSettings),
                     // absent until there is a timer to list, or default rest
                     // (#174) to adjust: an entry that can only open onto an
@@ -767,6 +759,60 @@ class _ScreenChoiceRow<T extends Object> extends StatelessWidget with HasHaptic 
           };
         },
       ),
+    );
+  }
+}
+
+/// Settings' way to People (#819): there while Your coach is on, or while it
+/// is off with someone still to leave or unblock. Otherwise an entry that can
+/// only open onto an empty page is a dead end. With the switch off nothing
+/// else reads the coaches or the blocks, so the row asks for them itself, and
+/// only once an invitation has asked about a coach: never invited, coaching
+/// is a feature never built here.
+class _PeopleRow extends StatefulWidget {
+  final VoidCallback onPeople;
+
+  const new({required this.onPeople});
+
+  @override
+  State<_PeopleRow> createState() => _PeopleRowState();
+}
+
+class _PeopleRowState extends State<_PeopleRow> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      switch (Preferences.of(context).featureAnswer(.yourCoach)) {
+        case .unasked || .on:
+          // on, coaching reads them where it lives
+          return;
+        case .pending || .off:
+          final coaching = Coaching.of(context);
+          if (coaching.status == .idle || coaching.status == .failed) unawaited(coaching.load());
+          if (!coaching.blocksRead) unawaited(coaching.loadBlocks().catchError((_) {}));
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Selector2<Preferences, Coaching, bool>(
+      selector: (_, preferences, coaching) {
+        return preferences.isOn(.yourCoach) || coaching.hasCoach || coaching.blocks.isNotEmpty;
+      },
+      builder: (context, any, _) {
+        return switch (any) {
+          true => ListTile(
+            key: AppKeys.people,
+            leading: const Icon(Icons.group_outlined),
+            title: Text(L.of(context).people),
+            onTap: widget.onPeople,
+          ),
+          false => const SizedBox.shrink(),
+        };
+      },
     );
   }
 }
