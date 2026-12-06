@@ -1199,7 +1199,9 @@ void main() {
 
       final sets = exercise.toList();
       expect(sets.length, 5);
-      expect([sets[0], sets[1], sets[2], sets[4]], [same(lead), same(one), same(two), same(plain)]);
+      expect([sets[0], sets[1], sets[2]], [same(lead), same(one), same(two)]);
+      // the set behind, started again after the drop if it had to be: itself
+      expect((sets[4].id, sets[4].weight, sets[4].reps), (plain.id, plain.weight, plain.reps));
       expect(sets[3].setType, SetType.drop);
       expect((sets[3].weight, sets[3].reps, sets[3].isCompleted), (6.0, 8, false));
       expect(sets.toList()..sort(), sets, reason: 'the server orders by start');
