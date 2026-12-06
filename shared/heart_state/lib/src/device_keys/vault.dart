@@ -327,6 +327,43 @@ class _Run {
     return write('settled.$userId', jsonEncode(settled));
   }
 
+  /// Whether [userId]'s devices were ever looked at here and what was taken
+  /// for theirs kept, even if that was none: only before that is a look the
+  /// first, and what it finds there from the start.
+  Future<bool> everSettled(String userId) async => await read('settled.$userId') != null;
+
+  /// [userId]'s devices that were announced as not approved (#763), each
+  /// with when this device first saw it and, once their list stopped naming
+  /// it, when that was noticed: what the conversation goes on saying after
+  /// such a device is removed.
+  Future<Map<String, ({DateTime at, DateTime? left})>> announced(String userId) async {
+    return switch (_decode(await read('announced.$userId'))) {
+      final Map announced => {
+        for (final MapEntry(:key, :value) in announced.entries)
+          if (value case {'at': final String at})
+            if (DateTime.tryParse(at) case final DateTime at)
+              '$key': (
+                at: at,
+                left: switch (value['left']) {
+                  final String left => DateTime.tryParse(left),
+                  _ => null,
+                },
+              ),
+      },
+      _ => {},
+    };
+  }
+
+  Future<void> saveAnnounced(String userId, Map<String, ({DateTime at, DateTime? left})> announced) {
+    return write(
+      'announced.$userId',
+      jsonEncode({
+        for (final MapEntry(:key, :value) in announced.entries)
+          key: {'at': value.at.toUtc().toIso8601String(), 'left': ?value.left?.toUtc().toIso8601String()},
+      }),
+    );
+  }
+
   /// The devices this one compared a code with whose vouch didn't reach the
   /// server, each by the keys compared: tried again until it does, or until
   /// the server lists it vouched for by another.

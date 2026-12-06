@@ -553,7 +553,12 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
         comparing.userId != delivery.fromUserId) {
       // an answer to one this device no longer runs, as after a restart: the
       // other side would wait for the rest until it timed out
-      if (delivery.kind == _keyKind && !_disposed) await _cancel(run, delivery.fromUserId, delivery.fromDeviceId, id);
+      // Only among the account's own: to someone else's device that names a
+      // comparison this one doesn't run, nothing is read, kept or said (#763)
+      final own = delivery.fromUserId == run.userId;
+      if (own && delivery.kind == _keyKind && !_disposed) {
+        await _cancel(run, delivery.fromUserId, delivery.fromDeviceId, id);
+      }
       return;
     }
     switch ((delivery.kind, payload)) {
@@ -591,9 +596,19 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
     // this account, which it does for the other person of a conversation and
     // for nobody else. Anything else is dropped without a word
     final foreign = delivery.fromUserId != run.userId;
-    if (foreign && !await _lists(run, delivery.fromUserId, delivery.fromDeviceId)) {
-      _keys._report(const KeyFailure('foreign_comparison'));
-      return;
+    if (foreign) {
+      switch (await _lists(run, delivery.fromUserId, delivery.fromDeviceId)) {
+        case true:
+          break;
+        case false:
+          _keys._report(const KeyFailure('foreign_comparison'));
+          return;
+        // their list couldn't be read: nothing is wrong with the ask, and
+        // the other side hears it ended where it would wait out its time
+        case null:
+          await _cancel(run, delivery.fromUserId, delivery.fromDeviceId, id);
+          return;
+      }
     }
     // both asked each other: both keep the same one, the one with the smaller
     // id, and the other is dropped without a word
@@ -634,15 +649,21 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
   }
 
   /// Whether the server lists [deviceId] among [userId]'s devices, as it
-  /// lists them to this account. A list that can't be read lists nothing.
-  Future<bool> _lists(_Run run, String userId, String deviceId) async {
+  /// lists them to this account: by the list the queue was just read
+  /// against, which is the one that let the ask through, and read again only
+  /// when none is kept or it is older than a comparison lasts. Null when it
+  /// can't be read.
+  Future<bool?> _lists(_Run run, String userId, String deviceId) async {
+    if (run.listed[userId] case (:final at, :final devices) when _keys._now().difference(at).abs() <= _life) {
+      return devices.any((each) => each.id == deviceId);
+    }
     try {
       final devices = await _keys._serial(run, () => _keys._listed(run, userId));
       return devices.any((each) => each.id == deviceId);
     } on _Stopped {
       rethrow;
     } on Exception {
-      return false;
+      return null;
     }
   }
 
@@ -787,11 +808,13 @@ class DeviceApproval with ChangeNotifier implements ValueListenable<CodeComparis
   }
 
   /// [userId]'s devices are read again, so the one just checked shows as
-  /// checked wherever they are shown, and gets the keys from before it was
-  /// added with the next share.
+  /// checked wherever they are shown, and it gets the keys from before it
+  /// was added at once: what was said before it opens there without waiting
+  /// for the next message.
   Future<void> _checkedAfter(_Run run, String userId) async {
     try {
-      await _keys.devicesOf(userId);
+      final peer = await _keys.devicesOf(userId);
+      await _keys._shareThreadsWithPerson(run, peer);
     } on _Stopped {
       // stopped on the way: what was saved stands
     } catch (error, stacktrace) {

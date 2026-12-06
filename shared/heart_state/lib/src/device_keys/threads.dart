@@ -400,6 +400,19 @@ extension _Threads on DeviceKeys {
     }
   }
 
+  /// Hands the keys of every thread this device shared with [peer], someone
+  /// else's devices as just read, to the ones that get them and don't hold
+  /// them yet: a device just checked in person reads what was said before
+  /// it (#763). Under a fingerprint none of theirs matches, nothing is sent.
+  Future<void> _shareThreadsWithPerson(_Run run, Peer peer) async {
+    if (peer.check == .mismatch || peer.userId == run.userId) return;
+    for (final threadId in await _serial(run, run.threads)) {
+      final record = await _serial(run, () => _ThreadRecord.read(run, threadId));
+      if (!record.own.any((key) => key.shared.containsValue(peer.userId))) continue;
+      await _sharing(run, threadId, () => _shareWith(run, threadId, [peer]));
+    }
+  }
+
   /// Whether [key] reached every device of [reader]'s this device last read
   /// and shares with, proof and all: one from before proofs has yet to.
   bool _covers(_Run run, _OwnKey key, String reader) {
@@ -435,8 +448,9 @@ extension _Threads on DeviceKeys {
       // a key from before this was kept: from before the device was known
       // for what it is, and held back as it was then
       (_, null) => false,
-      // there before this device first looked
-      (null, DateTime _) => true,
+      // every device not approved has a moment it was first told of, so
+      // this is one nothing is known of: it waits
+      (null, DateTime _) => false,
       (final DateTime added, final DateTime made) => !made.isBefore(added),
     };
   }

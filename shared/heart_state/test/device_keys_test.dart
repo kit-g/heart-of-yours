@@ -3272,9 +3272,14 @@ void main() {
               each.recipientDeviceId,
         };
 
-        // the link pinned the phone; the tablet, vouched for by no one, is not
-        // held back, and is known for what it is
+        // the link pinned the phone; the tablet, vouched for by no one, is
+        // known for what it is and announced like one added: it gets nothing
+        // sealed before this device first saw it, and everything after
         await student.seal('anchored', 'hello');
+        await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
+        expect(reached(), {phone.deviceId});
+        expect(student.peer('dana')!.added.map((each) => each.id), [tablet.deviceId]);
+        await student.seal('anchored', 'again');
         await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
         expect(reached(), {phone.deviceId, tablet.deviceId});
         Map<String, bool> approved() => {for (final each in student.peer('dana')!.devices) each.id: each.approved};
@@ -4155,6 +4160,222 @@ void main() {
       final peer = coach.peer('sam')!;
       expect(peer.marks(phone.deviceId!), isFalse);
       expect(peer.marks(replacement.deviceId!), isTrue);
+    });
+
+    Map<String, bool> approvedOf(DeviceKeys keys, String userId) => {
+      for (final each in keys.peer(userId)!.devices) each.id: each.approved,
+    };
+
+    test('a device stays approved after the one that signed for it is removed, and signs for the next', () async {
+      final coach = device('dana');
+      final a = device('sam');
+      await coach.start('dana');
+      await a.start('sam');
+      await coach.devicesOf('sam');
+      final b = device('sam');
+      await b.start('sam');
+      await approve(a, b);
+      await coach.devicesChanged('sam');
+      expect(approvedOf(coach, 'sam'), {a.deviceId: true, b.deviceId: true});
+
+      // the voucher goes: the chain it was the root of must not go with it
+      server.remove(a.deviceId!);
+      await coach.devicesChanged('sam');
+      expect(approvedOf(coach, 'sam'), {b.deviceId: true});
+      expect(coach.peer('sam')!.marks(b.deviceId!), isFalse);
+
+      final c = device('sam');
+      await c.start('sam');
+      await approve(b, c);
+      await coach.devicesChanged('sam');
+      expect(approvedOf(coach, 'sam'), {b.deviceId: true, c.deviceId: true});
+      expect(coach.peer('sam')!.marks(c.deviceId!), isFalse);
+    });
+
+    test('what a look without the link took for theirs is taken back once the link is known', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final stranger = device('dana');
+      await stranger.start('dana');
+      // word of their devices arrives before the conversation, and its link,
+      // was ever opened here
+      await student.devicesChanged('dana');
+      expect(approvedOf(student, 'dana'), {coach.deviceId: true, stranger.deviceId: true});
+
+      await student.devicesOf('dana', fingerprint: await coach.fingerprint());
+
+      expect(approvedOf(student, 'dana'), {coach.deviceId: true, stranger.deviceId: false});
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue, reason: 'the link never anchored it');
+      expect(student.peer('dana')!.added.map((each) => each.id), [stranger.deviceId]);
+      // and it stays so at the next look
+      await student.devicesChanged('dana');
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue);
+    });
+
+    test('with no link, a device there at the first look is theirs only under the keys it had then', () async {
+      final coach = device('dana');
+      final phone = device('sam');
+      await coach.start('dana');
+      await phone.start('sam');
+      await coach.devicesOf('sam');
+      expect(approvedOf(coach, 'sam'), {phone.deviceId: true});
+
+      final other = Sealbox(base64.encode(List.filled(32, 7))).createAccount(oneTimeKeys: 1);
+      server.swapIdentity(phone.deviceId!, other.identityKey);
+      await coach.devicesChanged('sam');
+
+      final swapped = coach.peer('sam')!.devices.single;
+      expect((swapped.approved, swapped.addedAt != null), (false, true), reason: 'said as added, not approved');
+      expect(coach.peer('sam')!.marks(phone.deviceId!), isTrue);
+      // and it gets nothing made before the swap
+      final before = await coach.seal(thread, 'before');
+      expect(before, isNotNull);
+    });
+
+    test('a list once read empty is a look like any other: the device after it was added', () async {
+      final coach = device('dana');
+      await coach.start('dana');
+      // someone who accepted on the web: no device yet
+      await coach.devicesOf('sam');
+      expect(coach.peer('sam')!.check, PeerCheck.noDevices);
+
+      final phone = device('sam');
+      await phone.start('sam');
+      await coach.devicesChanged('sam');
+
+      final added = coach.peer('sam')!.added.single;
+      expect((added.id, added.approved), (phone.deviceId, false));
+      expect(coach.peer('sam')!.marks(phone.deviceId!), isTrue);
+    });
+
+    test('their devices all removed, then one new: it is added, not there from the start', () async {
+      final coach = device('dana');
+      final phone = device('sam');
+      await coach.start('dana');
+      await phone.start('sam');
+      await coach.devicesOf('sam');
+      server.remove(phone.deviceId!);
+      await coach.devicesChanged('sam');
+      expect(coach.peer('sam')!.devices, isEmpty);
+
+      final next = device('sam');
+      await next.start('sam');
+      await coach.devicesChanged('sam');
+
+      final added = coach.peer('sam')!.added.single;
+      expect((added.id, added.approved), (next.deviceId, false));
+    });
+
+    test('a device announced as not approved keeps its line after it is removed, until it is known no more', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      await student.devicesOf('dana', fingerprint: await coach.fingerprint());
+      final stranger = device('dana');
+      await stranger.start('dana');
+      await student.devicesChanged('dana');
+      final addedAt = student.peer('dana')!.added.single.addedAt;
+      expect(student.peer('dana')!.left, isEmpty);
+
+      server.remove(stranger.deviceId!);
+      await student.devicesChanged('dana');
+
+      final left = student.peer('dana')!.left.single;
+      expect((left.id, left.addedAt.isAtSameMomentAs(addedAt!)), (stranger.deviceId, true));
+      expect(student.peer('dana')!.added, isEmpty);
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue, reason: 'what it wrote stays marked');
+      // kept across looks
+      await student.devicesChanged('dana');
+      expect(student.peer('dana')!.left.single.leftAt.isAtSameMomentAs(left.leftAt), isTrue);
+    });
+
+    test('one approved before it left leaves no such line', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      await student.devicesOf('dana', fingerprint: await coach.fingerprint());
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await student.devicesChanged('dana');
+      await approve(coach, tablet);
+      await student.devicesChanged('dana');
+      server.remove(tablet.deviceId!);
+      await student.devicesChanged('dana');
+
+      expect(student.peer('dana')!.left, isEmpty);
+      expect(student.peer('dana')!.marks(tablet.deviceId!), isFalse);
+    });
+
+    test('checked in person, the device gets the older keys at once, with no message written', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana');
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await student.devicesChanged('dana');
+      final items = [item('m1', before, 'sam')];
+
+      await check(student, tablet, 'dana');
+      // the share after the check is not waited for by the comparison
+      await pumpEventQueue();
+      await tablet.receive();
+
+      expect(((await tablet.open(thread, items)).single as Opened).text, 'before');
+      expect(errors, isEmpty);
+    });
+
+    test(
+      'an ask from the other person is judged by the list the queue was read against, not by a second read',
+      () async {
+        final coach = device('dana');
+        final student = device('sam');
+        await coach.start('dana');
+        await student.start('sam');
+        await coach.approval.start(student.deviceId!, userId: 'sam');
+        // the queue's own read of her list goes through; any read after it fails
+        server
+          ..passes['devices'] = 1
+          ..refuseNext['devices'] = TimeoutException('no network');
+
+        await student.receive();
+
+        expect(student.approval.value?.role, ComparisonRole.responder, reason: 'the ask is shown');
+        // the answer's own read failed, which is the network's to say; the ask
+        // itself was never taken for a stranger's
+        expect(errors.whereType<KeyFailure>(), isEmpty);
+      },
+    );
+
+    test("a key for a comparison this device doesn't run, from someone else's device, gets no answer at all", () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final vault = student;
+      expect(vault.peer('dana'), isNull);
+      await coach.deliver(
+        userId: 'sam',
+        kind: 'compare_key',
+        payload: jsonEncode({'c': '${DateTime.now().toUtc().millisecondsSinceEpoch}-made-up', 'key': 'AAAA'}),
+        unchecked: true,
+      );
+      final sent = server.queue.length;
+      final calls = server.calls.length;
+
+      await student.receive();
+
+      expect(server.queue.where((each) => each.senderDeviceId == student.deviceId), isEmpty, reason: 'no cancel back');
+      expect(server.queue.length, lessThanOrEqualTo(sent));
+      expect(student.peer('dana'), isNull, reason: 'their devices were not checked, nor anything kept of them');
+      expect(server.calls.skip(calls).where((each) => each.startsWith('enqueue')), isEmpty);
+      expect(errors, isEmpty);
     });
   });
 }
