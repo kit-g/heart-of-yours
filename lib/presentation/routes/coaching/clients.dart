@@ -416,7 +416,13 @@ class _ClientTile extends StatelessWidget {
       },
       selected: opener?.selected == client.connectionId,
       leading: Avatar(remote: client.avatar, radius: 20),
-      title: Text(clientLabel(l, client), maxLines: 1, overflow: .ellipsis),
+      title: Row(
+        spacing: 6,
+        children: [
+          Flexible(child: Text(clientLabel(l, client), maxLines: 1, overflow: .ellipsis)),
+          if (client.assistant) _AssistantMark(client: client),
+        ],
+      ),
       subtitle: Column(
         crossAxisAlignment: .start,
         children: [
@@ -515,7 +521,7 @@ class _ClientRow extends StatelessWidget {
                     children: [
                       Avatar(remote: client.avatar, radius: 16),
                       const SizedBox(width: 12),
-                      Expanded(
+                      Flexible(
                         child: Text(
                           clientLabel(l, client),
                           style: textTheme.bodyLarge,
@@ -523,6 +529,11 @@ class _ClientRow extends StatelessWidget {
                           overflow: .ellipsis,
                         ),
                       ),
+                      if (client.assistant)
+                        Padding(
+                          padding: const .only(left: 6),
+                          child: _AssistantMark(client: client),
+                        ),
                     ],
                   ),
                 ),
@@ -551,6 +562,29 @@ class _ClientRow extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Beside a client who lets the coach's assistant read what the coach reads
+/// (#583). Absent for everyone else: off is how it starts, and says nothing.
+class _AssistantMark extends StatelessWidget {
+  final ClientSummary client;
+
+  const new({required this.client});
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData(:colorScheme) = Theme.of(context);
+    return Tooltip(
+      message: L.of(context).coachingClientSharesAssistant,
+      child: Icon(
+        // the app's one glyph for an AI assistant, as on Copy for AI
+        Icons.auto_awesome_outlined,
+        key: AppKeys.coachingClientAssistant(client.connectionId),
+        size: 16,
+        color: colorScheme.onSurfaceVariant,
       ),
     );
   }
