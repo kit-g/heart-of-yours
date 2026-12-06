@@ -713,6 +713,18 @@ void main() {
       expect(exercise.rest, 90);
       expect(exercise.single.target?[.reps], const TargetRange(min: 8, max: 12));
       verify(local.updateTemplate(argThat(predicate<Template>((each) => each.id == 'climb')))).called(1);
+
+      // a side planned goes with the set where the next step has sides (#624)
+      templates.lookup('climb')!.first.single.sides = .left;
+      final oneArm = Exercise.fromJson(const {
+        'id': 'one-arm',
+        'name': 'One-arm push-up',
+        'category': 'Reps Only',
+        'target': 'Chest',
+        'oneSided': true,
+      });
+      await templates.replaceExercise(['climb'], from: 'incline', to: oneArm);
+      expect(templates.lookup('climb')!.first.single.sides, SetSides.left);
     });
 
     group('duplicate (#262)', () {

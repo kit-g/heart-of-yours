@@ -109,6 +109,14 @@ void main() {
     verify(local.startExercise(state.activeWorkout!.id, replacement)).called(1);
     verify(local.storeMeasurements(replacement.first)).called(1);
 
+    // a side planned moves across where the new exercise has sides (#624)
+    final sided = WorkoutExercise(starter: ExerciseSet(squat, sides: .left));
+    state.activeWorkout!.append(sided);
+    await state.replaceExercise(sided, bench.copyWith(oneSided: true));
+    expect(state.activeWorkout!.last.single.sides, SetSides.left);
+    await state.replaceExercise(state.activeWorkout!.last, press);
+    expect(state.activeWorkout!.last.single.sides, SetSides.both, reason: 'no sides to speak of there');
+
     // a slot with a set done holds what was done
     state.markSetAsComplete(replacement, replacement.first);
     await state.replaceExercise(replacement, squat);
@@ -461,6 +469,7 @@ void main() {
         ('storeMeasurements', () => sut.storeMeasurements(set)),
         ('setSetType', () => sut.setSetType(set, .warmup)),
         ('setRpe', () => sut.setRpe(set, 8)),
+        ('setSides', () => sut.setSides(set, .left)),
         ('markSetAsComplete', () => sut.markSetAsComplete(we, set)),
         ('markSetAsIncomplete', () => sut.markSetAsIncomplete(we, set)),
         ('removeSet', () => sut.removeSet(we, set)),

@@ -36,6 +36,15 @@ abstract interface class TranscriptCopy {
   /// How an exercise's sets read — "kg × reps", "km / time" — in its units.
   String shape(Category category, {required MeasurementUnit weight, required MeasurementUnit distance});
 
+  /// How an exercise's logged weight counts toward volume, when it is not
+  /// simply itself (#624): a weight in each hand, one side at a time, or
+  /// both. Null when there is nothing to say.
+  String? counting({required bool paired, required bool oneSided});
+
+  /// The one side a set did, on an exercise done one side at a time; null
+  /// for both, which needs no word.
+  String? sides(SetSides sides);
+
   /// A set's type in words; null for a plain working set, which needs none.
   String? setType(SetType type);
 
@@ -214,17 +223,23 @@ class Transcript {
   }
 
   String _shapeOf(Exercise exercise) {
-    return copy.shape(
+    final shape = copy.shape(
       exercise.category,
       weight: exerciseUnits[exercise.id] ?? weightUnit,
       distance: exerciseUnits[exercise.id] ?? distanceUnit,
     );
+    // why a volume record is one: what the logged weight stands for
+    return switch (copy.counting(paired: exercise.implementCount > 1, oneSided: exercise.oneSided)) {
+      final String counting => '$shape; $counting',
+      null => shape,
+    };
   }
 
   /// The set's numbers in its exercise's shape, then what else it carries.
   String _set(ExerciseSet set) {
     return [
       _measures(set),
+      if (set.exercise.oneSided) ?copy.sides(set.sides),
       ?copy.setType(set.setType),
       if (set.rpe case double rpe) copy.rpe(_number.format(rpe)),
       if (records[set.id] case List<String> kinds when kinds.isNotEmpty) copy.records(kinds),

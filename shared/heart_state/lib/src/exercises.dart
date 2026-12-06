@@ -196,8 +196,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
   /// Told which own exercises a sync left under another name than the device
   /// had: a rename made on another device, or one of this device's that the
-  /// server refused (#616). Whoever holds a copy of them reads it again. Set
-  /// by the app, once the holders exist.
+  /// server refused (#616), or counting its weight another way (#624).
+  /// Whoever holds a copy of them reads it again. Set by the app, once the
+  /// holders exist.
   void Function(Set<ExerciseId> renamed)? onOwnRenamed;
 
   /// The one send of [_pending] under way ([sendPendingEdits]).
@@ -733,7 +734,13 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       final own = decided.where((each) => !edited.contains(each.id)).toList()..sort();
       final renamed = {
         for (final each in own)
-          if (_exercises[each.id] case final Exercise held when held.name != each.name) each.id,
+          // …or counted another way (#624): a copy held by a loaded workout
+          // would go on totalling by the old rule
+          if (_exercises[each.id] case final Exercise held
+              when held.name != each.name ||
+                  held.implementCount != each.implementCount ||
+                  held.oneSided != each.oneSided)
+            each.id,
       };
       _exercises.addAll(own.byId);
       await _service.storeExercises(own, userId: owner);

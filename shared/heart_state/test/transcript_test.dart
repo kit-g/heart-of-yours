@@ -62,6 +62,25 @@ class _Copy implements TranscriptCopy {
   }
 
   @override
+  String? counting({required bool paired, required bool oneSided}) {
+    return switch ((paired, oneSided)) {
+      (true, true) => 'a weight in each hand, one side at a time',
+      (true, false) => 'a weight in each hand',
+      (false, true) => 'one side at a time',
+      (false, false) => null,
+    };
+  }
+
+  @override
+  String? sides(SetSides sides) {
+    return switch (sides) {
+      .both => null,
+      .left => 'left side only',
+      .right => 'right side only',
+    };
+  }
+
+  @override
   String? setType(SetType type) {
     return switch (type) {
       .normal => null,
@@ -218,6 +237,38 @@ void main() {
         '  Note: pause at the chest\n'
         '- Plank (time)\n'
         '  1. 1:15',
+      );
+    });
+
+    test('says what a logged weight stands for, and the one side a set did (#624)', () {
+      final row = {..._exercise('row', 'Single-Arm Row', 'Dumbbell'), 'implements': 2, 'oneSided': true};
+      final press = {..._exercise('press', 'Dumbbell Press', 'Dumbbell'), 'implements': 2};
+      final workout = _workout(
+        'w1',
+        '2026-09-22T18:04:00',
+        exercises: [
+          _entry(row, [
+            {'id': 's1', 'weight': 20, 'reps': 10},
+            {'id': 's2', 'weight': 30, 'reps': 10, 'sides': 'left', 'rpe': 8},
+          ]),
+          // a side on an exercise with none to speak of is not said
+          _entry(press, [
+            {'id': 's3', 'weight': 30, 'reps': 8, 'sides': 'right'},
+          ]),
+        ],
+      );
+
+      final text = _transcript().workout(workout);
+
+      expect(
+        text,
+        endsWith(
+          '- Single-Arm Row (kg × reps; a weight in each hand, one side at a time)\n'
+          '  1. 20 × 10\n'
+          '  2. 30 × 10, left side only, RPE 8\n'
+          '- Dumbbell Press (kg × reps; a weight in each hand)\n'
+          '  1. 30 × 8',
+        ),
       );
     });
 
@@ -447,6 +498,8 @@ void main() {
         'note',
         'energyEstimate',
         'shape',
+        'counting',
+        'sides',
         'setType',
         'rpe',
         'records',
