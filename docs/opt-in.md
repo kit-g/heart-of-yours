@@ -166,6 +166,14 @@ ticket doesn't say:
   are this feature's, not Shortcuts': published only while it is on, and
   absent otherwise. The two iOS ones declared in the binary stay, as App
   Shortcuts do, and answer that it is off.
+- Planning ahead (`Feature.dayPlans`, #871) takes Past workouts' moment from
+  the other side of today: **tapping an empty day to come is the signal**. The
+  first such tap asks; yes goes on to planning that day, and after a no the tap
+  does nothing, as it did before. Off, days to come do nothing, a planned day
+  wears no ring, and the Workout tab has no "Planned for today" card. The plans
+  stay on the device, inert, and are where they were when it comes back on. A
+  plan is no workout: it counts in nothing, on or off, and only starting it on
+  its day makes one.
 - Coaching (#566) is two features, because it is two people's choices. **Coach
   people** (`Feature.coachPeople`) has no ask, as Past workouts had none before
   #618, and is the first switch that depends on the account: during the beta it shows only for an
