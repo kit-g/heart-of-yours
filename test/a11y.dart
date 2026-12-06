@@ -131,6 +131,7 @@ enum _Screen {
   coachingClientCopy,
   coachingMessages,
   coachingThread,
+  coachingThreadDevices,
   coachingNotes,
   coachingPrograms,
   coachingProgram,
@@ -1162,6 +1163,13 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.coachingThread, _Guideline.androidTapTarget, null),
   (_Screen.coachingThread, _Guideline.iosTapTarget, null),
 
+  // the other person's devices, over the conversation (#763)
+  (_Screen.coachingThreadDevices, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingThreadDevices, _Guideline.textContrastLight, null),
+  (_Screen.coachingThreadDevices, _Guideline.textContrastDark, null),
+  (_Screen.coachingThreadDevices, _Guideline.androidTapTarget, null),
+  (_Screen.coachingThreadDevices, _Guideline.iosTapTarget, null),
+
   (_Screen.coachingNotes, _Guideline.labeledTapTarget, null),
   (_Screen.coachingNotes, _Guideline.textContrastLight, null),
   (_Screen.coachingNotes, _Guideline.textContrastDark, null),
@@ -1688,6 +1696,7 @@ void a11y({required int shard}) {
       _Screen.coachingClientCopy: AppKeys.coachingClientsStack,
       _Screen.coachingMessages: AppKeys.coachingMessagesStack,
       _Screen.coachingThread: AppKeys.coachingMessagesStack,
+      _Screen.coachingThreadDevices: AppKeys.coachingMessagesStack,
       _Screen.coachingNotes: AppKeys.coachingClientsStack,
       _Screen.coachingPrograms: AppKeys.coachingProgramsStack,
       _Screen.coachingProgram: AppKeys.coachingProgramsStack,
@@ -1705,6 +1714,20 @@ void a11y({required int shard}) {
     }
     if (coaching.containsKey(screen)) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-coachPeople': 'on'});
+      // keys run, and the client has a device to list and compare with (#763)
+      if (screen == _Screen.coachingThreadDevices) {
+        when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single);
+        _stubKeys(api, {
+          'sam': CryptoDevice(
+            id: _samDevice,
+            userId: 'sam',
+            identityKey: 'sam-identity',
+            signingKey: 'sam-signing',
+            fallbackKey: 'sam-fallback',
+            createdAt: DateTime.utc(2026, 11, 2),
+          ),
+        });
+      }
       // Me with someone blocked: the list and its Unblock are swept (#818)
       if (screen == _Screen.coachingMe) {
         when(api.getBlocks(cursor: anyNamed('cursor'))).thenAnswer(
@@ -2211,42 +2234,16 @@ void a11y({required int shard}) {
         when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single);
         when(api.getConnections()).thenAnswer((_) async => []);
         when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
-        CryptoDevice? published;
-        when(
-          api.publishCryptoDevice(
-            id: anyNamed('id'),
-            identityKey: anyNamed('identityKey'),
-            signingKey: anyNamed('signingKey'),
-            fallbackKey: anyNamed('fallbackKey'),
-            vouch: anyNamed('vouch'),
-            kind: anyNamed('kind'),
-          ),
-        ).thenAnswer(
-          (invocation) async => published = CryptoDevice(
-            id: invocation.namedArguments[#id] as String,
+        _stubKeys(api, {
+          'u1': CryptoDevice(
+            id: '01a1e000-0000-7000-8000-00000000ab12',
             userId: 'u1',
-            identityKey: invocation.namedArguments[#identityKey] as String,
-            signingKey: invocation.namedArguments[#signingKey] as String,
-            fallbackKey: invocation.namedArguments[#fallbackKey] as String,
-            createdAt: DateTime.utc(2026, 10, 1),
+            identityKey: 'tablet-identity',
+            signingKey: 'tablet-signing',
+            fallbackKey: 'tablet-fallback',
+            createdAt: DateTime.utc(2026, 11, 2),
           ),
-        );
-        when(api.addOneTimeKeys(any, any)).thenAnswer((_) async => 50);
-        when(api.countOneTimeKeys(any)).thenAnswer((_) async => 50);
-        when(api.getKeyQueue(any)).thenAnswer((_) async => []);
-        when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
-          (_) async => CryptoDevices([
-            ?published,
-            CryptoDevice(
-              id: '01a1e000-0000-7000-8000-00000000ab12',
-              userId: 'u1',
-              identityKey: 'tablet-identity',
-              signingKey: 'tablet-signing',
-              fallbackKey: 'tablet-fallback',
-              createdAt: DateTime.utc(2026, 11, 2),
-            ),
-          ]),
-        );
+        });
       case _Screen.restTimers:
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [_bench]));
         when(api.getExercises()).thenAnswer((_) async => [_bench]);
@@ -2444,6 +2441,7 @@ void a11y({required int shard}) {
       keyVault: switch (screen) {
         _Screen.coachingNotes ||
         _Screen.coachingFormerClient ||
+        _Screen.coachingThreadDevices ||
         _Screen.yourDevices ||
         _Screen.yourDevicesPhone => MemoryKeyVault(),
         _ => null,
@@ -3110,6 +3108,7 @@ void a11y({required int shard}) {
           _Screen.coachingClientCopy ||
           _Screen.coachingMessages ||
           _Screen.coachingThread ||
+          _Screen.coachingThreadDevices ||
           _Screen.coachingNotes ||
           _Screen.coachingPrograms ||
           _Screen.coachingProgram ||
@@ -3150,9 +3149,18 @@ void a11y({required int shard}) {
           await tester.tapByKey(AppKeys.coachingBesideTab('notes'));
           await tester.pumpTimes();
         }
-        if (screen == _Screen.coachingThread) {
+        if (screen == _Screen.coachingThread || screen == _Screen.coachingThreadDevices) {
           await tester.tapByKey(AppKeys.inboxThread('t-sam'));
           await tester.pumpTimes();
+        }
+        if (screen == _Screen.coachingThreadDevices) {
+          await tester.tapByKey(AppKeys.threadMenu);
+          await tester.pumpTimes();
+          await tester.tapByKey(AppKeys.threadDevices);
+          await tester.pumpTimes();
+          // honest only with a device listed and its comparison offered
+          expect(find.byKey(AppKeys.messagesDevice(_samDevice)), findsOneWidget);
+          expect(find.byKey(AppKeys.compareCodes(_samDevice)), findsOneWidget);
         }
         if (screen == _Screen.coachingClientCopy) {
           await tester.tapByKey(AppKeys.coachingClientProgram);
@@ -3297,4 +3305,42 @@ void a11y({required int shard}) {
       skip: reason != null,
     );
   }
+}
+
+const _samDevice = '01a1e000-0000-7000-8000-00000000cd34';
+
+/// Device keys that publish and run, the account's own device listed with
+/// [others], each under the account it is of.
+void _stubKeys(MockApi api, Map<String, CryptoDevice> others) {
+  CryptoDevice? published;
+  when(
+    api.publishCryptoDevice(
+      id: anyNamed('id'),
+      identityKey: anyNamed('identityKey'),
+      signingKey: anyNamed('signingKey'),
+      fallbackKey: anyNamed('fallbackKey'),
+      vouch: anyNamed('vouch'),
+      kind: anyNamed('kind'),
+    ),
+  ).thenAnswer(
+    (invocation) async => published = CryptoDevice(
+      id: invocation.namedArguments[#id] as String,
+      userId: 'u1',
+      identityKey: invocation.namedArguments[#identityKey] as String,
+      signingKey: invocation.namedArguments[#signingKey] as String,
+      fallbackKey: invocation.namedArguments[#fallbackKey] as String,
+      createdAt: DateTime.utc(2026, 10, 1),
+    ),
+  );
+  when(api.addOneTimeKeys(any, any)).thenAnswer((_) async => 50);
+  when(api.countOneTimeKeys(any)).thenAnswer((_) async => 50);
+  when(api.getKeyQueue(any)).thenAnswer((_) async => []);
+  when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((invocation) async {
+    final userId = invocation.namedArguments[#userId] as String? ?? 'u1';
+    return CryptoDevices([
+      if (userId == 'u1') ?published,
+      for (final each in others.values)
+        if (each.userId == userId) each,
+    ]);
+  });
 }

@@ -578,6 +578,7 @@ abstract final class AppKeys {
   static Key messagesDeviceAdded(String id) => Key('Messages.deviceAdded.$id');
 
   static Key messagesDevice(String id) => Key('Messages.device.$id');
+  static const messagesDevicesCantStart = Key('Messages.devices.cantStart');
 
   static Key messageUnapproved(String id) => Key('Messages.unapproved.$id');
   static const messagesNoPlace = Key('Messages.noPlace');

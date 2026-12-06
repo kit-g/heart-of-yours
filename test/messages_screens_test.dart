@@ -1131,6 +1131,136 @@ void main() {
 
       expect(find.byKey(AppKeys.threadDevices), findsNothing);
     });
+
+    testWidgets('one removed since keeps its line, said as removed, and what it wrote stays marked', (tester) async {
+      keys.theirs = Peer(
+        userId: 'muffin',
+        check: .matched,
+        settled: {phone},
+        devices: [_theirDevice(phone)],
+        left: [
+          LeftDevice(id: tablet, addedAt: DateTime.utc(2026, 11, 12, 10), leftAt: DateTime.utc(2026, 11, 12, 12)),
+        ],
+      );
+      await open(tester);
+
+      expect(find.descendant(of: line, matching: find.text('Muffin added a device')), findsOneWidget);
+      expect(
+        find.descendant(of: line, matching: find.text('Not approved from any of their devices. Removed since.')),
+        findsOneWidget,
+      );
+      final at = tester.getCenter(line).dy;
+      expect(at, greaterThan(tester.getCenter(_message('Heavy, but good')).dy));
+      expect(at, lessThan(tester.getCenter(_message('Send me your address')).dy));
+      expect(find.byKey(AppKeys.messageUnapproved('i3')), findsOneWidget);
+    });
+
+    testWidgets('a deleted conversation says so, and that a device was added before what is left', (tester) async {
+      server.clearedAt = DateTime.utc(2026, 11, 12, 7, 45);
+      await messages.load();
+      keys.theirs = Peer(
+        userId: 'muffin',
+        check: .matched,
+        settled: {phone},
+        devices: [
+          _theirDevice(phone),
+          _theirDevice(tablet, addedAt: DateTime.utc(2026, 11, 12, 7, 30), approved: false),
+        ],
+      );
+      await open(tester);
+
+      expect(find.byKey(AppKeys.threadCleared), findsOneWidget, reason: "the device's line doesn't take its place");
+      expect(line, findsOneWidget);
+      // added before the deletion: above its line
+      expect(tester.getCenter(line).dy, lessThan(tester.getCenter(find.byKey(AppKeys.threadCleared)).dy));
+    });
+
+    testWidgets('their devices that could not be read are read again, and the mark comes', (tester) async {
+      // offline as the conversation opens
+      await open(tester);
+      expect(keys.theirReads, 1);
+      expect(find.byKey(AppKeys.messageUnapproved('i3')), findsNothing);
+
+      // not at every word of a change
+      keys.running();
+      await tester.pump();
+      expect(keys.theirReads, 1);
+
+      await tester.pump(const Duration(seconds: 6));
+      keys
+        ..theirs = theirs(approved: false)
+        ..running();
+      await tester.pumpAndSettle();
+
+      expect(keys.theirReads, 2);
+      expect(find.byKey(AppKeys.messageUnapproved('i3')), findsOneWidget);
+      expect(line, findsOneWidget);
+    });
+
+    testWidgets("comparing that can't start says so in the sheet, not under it", (tester) async {
+      keys
+        ..theirs = theirs(approved: false)
+        ..approval.refuses = true;
+      await open(tester);
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+      expect(find.byKey(AppKeys.messagesDevicesCantStart), findsNothing);
+
+      await tester.tap(find.byKey(AppKeys.compareCodes(tablet)));
+      await tester.pumpAndSettle();
+
+      final said = find.byKey(AppKeys.messagesDevicesCantStart);
+      expect(said, findsOneWidget);
+      expect(
+        find.ancestor(of: said, matching: find.byType(BottomSheet)),
+        findsOneWidget,
+        reason: 'inside the sheet',
+      );
+      expect(find.byType(SnackBar), findsNothing);
+
+      // and it can be tried again
+      keys.approval.refuses = false;
+      await tester.tap(find.byKey(AppKeys.compareCodes(tablet)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(keys.approval.started, [(deviceId: tablet, userId: 'muffin')]);
+    });
+
+    testWidgets('the sheet left up stops reading the queue after as long as a comparison lives', (tester) async {
+      keys.theirs = theirs(approved: false);
+      await open(tester);
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+      expect(keys.approval.expecting, 1);
+
+      await tester.pump(const Duration(minutes: 5, seconds: 1));
+
+      expect(keys.approval.expecting, 0);
+      // closing it stops nothing twice
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
+      expect(keys.approval.expecting, 0);
+    });
+
+    testWidgets('a coach who asks before the conversation was read here is named as a coach', (tester) async {
+      server.name = null;
+      connections.role = .student;
+      await coaching.load();
+      late String named;
+      await pump(
+        tester,
+        Builder(
+          builder: (context) {
+            named = personName(context, 'muffin');
+            return const SizedBox.shrink();
+          },
+        ),
+      );
+
+      final since = DateFormat.yMMMd('en').format(DateTime.utc(2026, 11, 7).toLocal());
+      expect(named, 'Coach since $since');
+      expect(named, isNot('Someone you coach'));
+    });
   });
 
   testWidgets('an unread count shows over its icon, said as unread, and nothing at none', (tester) async {
@@ -1534,11 +1664,25 @@ class _Approval with ChangeNotifier implements DeviceApproval {
   @override
   void Function() expectAsk() {
     expecting++;
-    return () => expecting--;
+    // once, as the real one: a timer and a dispose may both call it
+    var over = false;
+    return () {
+      if (over) return;
+      over = true;
+      expecting--;
+    };
   }
 
+  /// Another comparison runs: nothing starts.
+  bool refuses = false;
+
   @override
-  Future<void> start(String deviceId, {String? userId}) async {
+  Future<void> start(String deviceId, {String? userId}) {
+    if (refuses) throw StateError('another comparison is running');
+    return _start(deviceId, userId: userId);
+  }
+
+  Future<void> _start(String deviceId, {String? userId}) async {
     started.add((deviceId: deviceId, userId: userId));
     value = CodeComparison(
       id: 'comparison-1',

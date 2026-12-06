@@ -1,15 +1,24 @@
 part of 'messages.dart';
 
 /// The name of [userId], the other person of a conversation, as that
-/// conversation names them.
+/// conversation names them. Before the conversation is among the ones read,
+/// as when a coach asks to compare codes the moment it exists, they are named
+/// by the connection with them: a coach is never called a client.
 String personName(BuildContext context, String userId) {
   final thread = Messages.of(context).threads.where((each) => each.otherId == userId).firstOrNull;
-  return threadName(context, thread);
+  if (thread != null) return threadName(context, thread);
+  final coaching = Coaching.of(context);
+  // a live connection before an ended one with the same person
+  final theirs = [...coaching.coaches, ...coaching.all].where((each) => each.targetId == userId).firstOrNull;
+  return threadName(context, null, connectionId: theirs?.connectionId, fallback: theirs?.name);
 }
+
+/// How a device's line in the conversation, or its row, reads.
+typedef _Standing = ({IconData icon, String words, bool marked});
 
 /// How a device of the other person's stands (#763): what its line in the
 /// conversation and its row among their devices say.
-({IconData icon, String words, bool marked}) _standing(L l, PeerDevice device, {bool announced = false}) {
+_Standing _standing(L l, PeerDevice device, {bool announced = false}) {
   return switch ((device.checked, device.approved, announced)) {
     (true, _, _) => (icon: Icons.verified_user_rounded, words: l.messagesDeviceChecked, marked: false),
     // added since: one of their own devices signed for it
@@ -24,23 +33,23 @@ String personName(BuildContext context, String userId) {
 /// held back for it: the line is the whole announcement. Opens their
 /// devices, where a code is compared.
 class _DeviceLine extends StatelessWidget {
-  final PeerDevice device;
+  final String deviceId;
+  final _Standing standing;
   final String name;
   final VoidCallback onOpen;
 
-  const new({required this.device, required this.name, required this.onOpen});
+  const new({required this.deviceId, required this.standing, required this.name, required this.onOpen});
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    final standing = _standing(l, device, announced: true);
     final quiet = textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant);
     return Center(
       child: Tooltip(
         message: l.messagesDevices,
         child: InkWell(
-          key: AppKeys.messagesDeviceAdded(device.id),
+          key: AppKeys.messagesDeviceAdded(deviceId),
           borderRadius: .circular(8),
           onTap: onOpen,
           child: ConstrainedBox(
@@ -131,20 +140,33 @@ class _PersonDevicesState extends State<_PersonDevices> {
   /// whether or not a push says to.
   late final VoidCallback _stopExpecting;
 
+  /// For as long as a comparison lives, as on Your devices: a sheet left up
+  /// doesn't read the queue for good.
+  late final Timer _expecting;
+
+  static const _expectsFor = Duration(minutes: 5);
+
   /// A comparison is being started: a second tap starts nothing.
   bool _starting = false;
+
+  /// Comparing couldn't start: said here, where a snackbar would sit under
+  /// the sheet.
+  final _cantStart = ValueNotifier(false);
 
   @override
   void initState() {
     super.initState();
     _stopExpecting = _keys.approval.expectAsk();
+    _expecting = Timer(_expectsFor, _stopExpecting);
     // after the first frame: the read notifies, and screens watch the keys
     WidgetsBinding.instance.addPostFrameCallback((_) => _read());
   }
 
   @override
   void dispose() {
+    _expecting.cancel();
     _stopExpecting();
+    _cantStart.dispose();
     _reading.dispose();
     super.dispose();
   }
@@ -162,6 +184,7 @@ class _PersonDevicesState extends State<_PersonDevices> {
   Future<void> _compare(String deviceId) async {
     if (_starting) return;
     _starting = true;
+    _cantStart.value = false;
     try {
       final approval = _keys.approval;
       final Future<void> asking;
@@ -169,7 +192,7 @@ class _PersonDevicesState extends State<_PersonDevices> {
         asking = approval.start(deviceId, userId: widget.userId);
       } on StateError {
         // another comparison runs, or keys stopped meanwhile: nothing began
-        snack(context, L.of(context).compareCodesCantStart);
+        _cantStart.value = true;
         return;
       }
       final sheet = showCodeComparison(context, approval, approval.value!.id, person: widget.name);
@@ -204,6 +227,21 @@ class _PersonDevicesState extends State<_PersonDevices> {
               l.messagesDevicesBody(widget.name),
               textAlign: .center,
               style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+            ),
+            ValueListenableBuilder(
+              valueListenable: _cantStart,
+              builder: (context, failed, _) => switch (failed) {
+                true => Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    l.compareCodesCantStart,
+                    key: AppKeys.messagesDevicesCantStart,
+                    textAlign: .center,
+                    style: textTheme.bodyMedium?.copyWith(color: colorScheme.error),
+                  ),
+                ),
+                false => const SizedBox.shrink(),
+              },
             ),
             Flexible(
               child: ListenableBuilder(

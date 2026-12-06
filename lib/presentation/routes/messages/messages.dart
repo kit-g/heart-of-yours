@@ -252,6 +252,12 @@ class _ThreadViewState extends State<ThreadView> {
   /// So were the other person's (#763).
   bool _readTheirs = false;
 
+  /// When reading theirs last failed: tried again at the next word of a
+  /// change, not at every one.
+  DateTime? _theirsFailedAt;
+
+  static const _readsAgainAfter = Duration(seconds: 5);
+
   @override
   void initState() {
     super.initState();
@@ -302,11 +308,16 @@ class _ThreadViewState extends State<ThreadView> {
     final thread = _messages.lookup(threadId);
     final otherId = thread?.otherId;
     if (_readTheirs || thread == null || otherId == null || keys.status != .published) return;
+    if (_theirsFailedAt case final DateTime at when clock.now().difference(at) < _readsAgainAfter) return;
     _readTheirs = true;
     try {
       await keys.devicesOf(otherId, fingerprint: _messages.fingerprintFor?.call(thread));
     } catch (_) {
-      // offline, blocked, or keys stopped on the way: nothing is said
+      // offline, blocked, or keys stopped on the way: read again once
+      // something changes, or what an unapproved device wrote would show
+      // unmarked for as long as the conversation stays open
+      _readTheirs = false;
+      _theirsFailedAt = clock.now();
     }
   }
 
@@ -471,19 +482,36 @@ class _Conversation extends StatelessWidget {
       final String otherId => Provider.of<DeviceKeys?>(context)?.peer(otherId),
       null => null,
     };
-    final added = [...?peer?.added].reversed.toList();
+    // oldest first; one removed since keeps its line where it was added
+    final lines = <({String id, DateTime at, _Standing standing})>[
+      for (final each in [...?peer?.added])
+        (id: each.id, at: each.addedAt!, standing: _standing(l, each, announced: true)),
+      for (final each in [...?peer?.left])
+        (
+          id: each.id,
+          at: each.addedAt,
+          standing: (icon: Icons.gpp_maybe_outlined, words: l.messagesDeviceNotApprovedRemoved, marked: true),
+        ),
+    ]..sort((a, b) => a.at.compareTo(b.at));
     final after = {
-      for (final each in added) each.id: shown.where((message) => !message.at.isAfter(each.addedAt!)).firstOrNull?.id,
+      for (final each in lines) each.id: shown.where((message) => !message.at.isAfter(each.at)).firstOrNull?.id,
     };
     final name = threadName(context, inbox, connectionId: connectionId, listen: true);
-    _DeviceLine line(PeerDevice device) => _DeviceLine(
-      device: device,
+    _DeviceLine line(({String id, DateTime at, _Standing standing}) each) => _DeviceLine(
+      deviceId: each.id,
+      standing: each.standing,
       name: name,
       onOpen: () => switch (inbox) {
         final Thread inbox => showPersonDevices(context, inbox, name: name),
         null => null,
       },
     );
+    // added before the oldest message here: said above it, once there is
+    // nothing older to read, on the side of the deletion they were on
+    final first = lines.where((each) => after[each.id] == null);
+    final clearedAt = inbox?.clearedAt;
+    bool beforeClearing(({String id, DateTime at, _Standing standing}) each) =>
+        clearedAt != null && each.at.isBefore(clearedAt);
     return Column(
       children: [
         Expanded(
@@ -522,13 +550,8 @@ class _Conversation extends StatelessWidget {
                       ),
                       if (shown[index].id == newestLocked)
                         _LockedLine(connectionId: connectionId, thread: thread, closed: closed),
-                      for (final each in added.where((each) => after[each.id] == shown[index].id)) line(each),
+                      for (final each in lines.where((each) => after[each.id] == shown[index].id)) line(each),
                     ],
-                  ),
-                  // added before the oldest message here: said above it,
-                  // once there is nothing older to read
-                  false when !thread.hasOlder && added.any((each) => after[each.id] == null) => Column(
-                    children: [for (final each in added.where((each) => after[each.id] == null)) line(each)],
                   ),
                   false => switch (thread.hasOlder) {
                     true => Center(
@@ -537,18 +560,26 @@ class _Conversation extends StatelessWidget {
                         child: Text(l.messagesOlder),
                       ),
                     ),
-                    false => switch (cleared) {
-                      final String cleared => Padding(
-                        padding: const .symmetric(vertical: 12),
-                        child: Text(
-                          cleared,
-                          key: AppKeys.threadCleared,
-                          textAlign: .center,
-                          style: textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                        ),
-                      ),
-                      null => const SizedBox(height: 8),
-                    },
+                    // the deletion's line and the devices' both: neither
+                    // stands in for the other
+                    false => Column(
+                      children: [
+                        for (final each in first.where(beforeClearing)) line(each),
+                        switch (cleared) {
+                          final String cleared => Padding(
+                            padding: const .symmetric(vertical: 12),
+                            child: Text(
+                              cleared,
+                              key: AppKeys.threadCleared,
+                              textAlign: .center,
+                              style: textTheme.labelMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                            ),
+                          ),
+                          null => const SizedBox(height: 8),
+                        },
+                        for (final each in first.where((each) => !beforeClearing(each))) line(each),
+                      ],
+                    ),
                   },
                 },
               ),
