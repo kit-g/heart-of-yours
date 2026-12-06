@@ -391,20 +391,16 @@ class WorkoutItem extends StatelessWidget {
     );
   }
 
-  /// Weight moved: load × reps, over the lifting categories only.
+  /// Weight moved: load × reps, over the lifting categories only, each set
+  /// counted for the implements it moved and the sides it did (#624).
   ///
   /// Not `Workout.total`, which adds up each exercise's own `total` — seconds
   /// for a plank, a count for push-ups, kg × seconds for a loaded hold — and
   /// so put a 45-second hold into the volume as 1080 kg.
   static double _volume(Workout workout) {
-    return workout
-        .where(
-          (each) => switch (each.exercise.category) {
-            .barbell || .dumbbell || .machine || .weightedBodyWeight || .assistedBodyWeight => true,
-            .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => false,
-          },
-        )
-        .fold(0.0, (sum, each) => sum + _done(each).fold(0.0, (sum, set) => sum + (set.total ?? 0)));
+    // the model's rule, the one the totals in SQL and the server's follow:
+    // weight that helps (assisted work) is no volume
+    return workout.fold(0.0, (sum, each) => sum + _done(each).fold(0.0, (sum, set) => sum + (set.volume ?? 0)));
   }
 
   /// What the card counts: the working sets that were ticked, the same sets as

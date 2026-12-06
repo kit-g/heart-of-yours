@@ -66,6 +66,25 @@ the feature's data can break the API, the database, or sync:
   of the app that had the feature on. Test the switch both ways with data
   present.
 
+### The stated exception: a set's sides (#624)
+
+One-side sets is opt-in for its **control** only: the row in a set's number
+popup that picks left, both or right. The data it writes is not inert. A set
+stored as left or right counts that side once everywhere volume is read, and
+shows its `L` / `R` beside its number, whatever the switch says.
+
+The reason is objective: volume is one rule shared with the server
+(`ExerciseSet.volume`; heart-api's records, weekly volume, the assistant's
+tools). A side can reach a device that never turned the feature on, from
+another device, a coach's plan, or from before the switch went off. Counting
+it as both there would make the app disagree with the server about the same
+workout, and counting it once with nothing on the row would show a halved
+number nobody could explain. So off means: nothing offers the choice, nothing
+asks, and no new side can be set; what is already stored is counted and said.
+
+This is the only feature whose data core reads. A new one needs the same kind
+of reason, written here.
+
 ## Core vs opt-in
 
 Core is the app as of **1.9.0**, the baseline: everything that version

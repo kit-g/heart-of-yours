@@ -146,6 +146,10 @@ class ExportSnapshot {
     'duration',
     'distance',
     'notes',
+    // how the weight counts toward volume (#624), last so that every column
+    // before them keeps its place
+    'implements',
+    'sides',
   ];
 
   List<String> _csvRow(Workout workout, WorkoutExercise exercise, int index, ExerciseSet set) {
@@ -175,6 +179,9 @@ class ExportSnapshot {
       _measure(duration, (value) => value),
       _measure(distance, (value) => _distance(value, distanceUnit)),
       exercise.note ?? '',
+      '${exercise.exercise.implementCount}',
+      // the sides done, where the exercise has sides to speak of
+      if (exercise.exercise.oneSided) set.sidesValue else '',
     ];
   }
 }

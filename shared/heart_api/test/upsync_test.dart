@@ -74,6 +74,15 @@ void main() {
       expect(sentBody(), containsPair('pattern', 'horizontal_press'));
     });
 
+    test('the create carries how the weight counts (#624)', () async {
+      final exercise = custom().copyWith(implementCount: 2, oneSided: true);
+      _post(client, Router.exercises, 201, exercise.toMap());
+
+      await api.replayExercise(exercise);
+
+      expect(sentBody(), allOf(containsPair('implements', 2), containsPair('oneSided', true)));
+    });
+
     test('the create carries the instructions (#621)', () async {
       final exercise = Exercise.fromJson({...custom().toMap(), 'instructions': 'Low pulley, step out.'});
       _post(client, Router.exercises, 201, exercise.toMap());

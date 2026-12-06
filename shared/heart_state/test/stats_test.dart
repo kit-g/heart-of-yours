@@ -349,6 +349,7 @@ void main() {
           reps: 5,
           duration: null,
           distance: null,
+          multiplier: 1,
           drop: false,
           continuesEffort: false,
         ),

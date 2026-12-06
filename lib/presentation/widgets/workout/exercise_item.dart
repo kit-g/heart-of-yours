@@ -10,6 +10,7 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
   final void Function(WorkoutExercise, ExerciseSet)? onSetDone;
   final void Function(ExerciseSet, SetType)? onSetType;
   final void Function(ExerciseSet, double?)? onSetRpe;
+  final void Function(ExerciseSet, SetSides)? onSetSides;
   final void Function(ExerciseSet, SetTarget?)? onSetTarget;
   final AddWarmups? onAddWarmups;
 
@@ -53,6 +54,7 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
     this.onSetDone,
     this.onSetType,
     this.onSetRpe,
+    this.onSetSides,
     this.onSetTarget,
     this.onAddWarmups,
     this.offersWarmups = false,
@@ -307,6 +309,7 @@ class _WorkoutExerciseItem extends StatelessWidget with HasHaptic<_WorkoutExerci
                             set: set.$2,
                             onSetType: onSetType,
                             onSetRpe: onSetRpe,
+                            onSetSides: onSetSides,
                             onSetTarget: onSetTarget,
                             exercise: exercise,
                             onRemoveSet: onRemoveSet,

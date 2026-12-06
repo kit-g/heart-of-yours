@@ -9,6 +9,24 @@
 /// it.
 final discarded = RegExp(r'/\*discarded:(\w+)\*/');
 
+/// How many times volume counts a set's logged weight (#624), as
+/// `ExerciseSet.multiplier` in heart_models and `_setMultiplier` in heart-api
+/// count it: the exercise's implements, times the sides done when it is
+/// one-sided. A one-sided set did both unless it names the one, so a word a
+/// newer build wrote counts as both, as it reads. An exercise the join did not
+/// find is one implement, both sides at once. [sets] and [exercises] are the
+/// query's own aliases for the two tables.
+///
+/// Only volume reads it. The weight a record, a rep max, the estimated 1RM
+/// and the average working weight are made of stays the one logged.
+String setMultiplier({required String sets, required String exercises}) {
+  return """(coalesce($exercises.implements, 1) * CASE
+        WHEN $exercises.one_sided AND $sets.sides IN ('left', 'right') THEN 1
+        WHEN $exercises.one_sided THEN 2
+        ELSE 1
+    END)""";
+}
+
 /// Where a read of a workout's time learns that the user discarded it (#428).
 /// A discarded duration takes only the time: the workout still counts. As
 /// written it selects a plain 0; while the feature is on, whether there is such
@@ -77,6 +95,8 @@ WITH
             'instructions', exercises.instructions,
             'own', exercises.own,
             'archived', exercises.archived,
+            'implements', exercises.implements,
+            'oneSided', exercises.one_sided,
             'muscles', json(coalesce(exercises.muscles, '{}'))
         ) AS exercise_json
     FROM workout_exercises
@@ -127,7 +147,8 @@ SELECT
                             'set_type', _sets.set_type,
                             'rpe', _sets.rpe,
                             'completed_at', _sets.completed_at,
-                            'target', json(_sets.target)
+                            'target', json(_sets.target),
+                            'sides', _sets.sides
                         )
                     )
                     FROM _sets
@@ -170,6 +191,8 @@ WITH
             'instructions', exercises.instructions,
             'own', exercises.own,
             'archived', exercises.archived,
+            'implements', exercises.implements,
+            'oneSided', exercises.one_sided,
             'muscles', json(coalesce(exercises.muscles, '{}'))
         ) AS exercise_json
     FROM workout_exercises
@@ -220,7 +243,8 @@ SELECT
                             'set_type', _sets.set_type,
                             'rpe', _sets.rpe,
                             'completed_at', _sets.completed_at,
-                            'target', json(_sets.target)
+                            'target', json(_sets.target),
+                            'sides', _sets.sides
                         )
                     )
                     FROM _sets
@@ -261,6 +285,8 @@ WITH
             'instructions', exercises.instructions,
             'own', exercises.own,
             'archived', exercises.archived,
+            'implements', exercises.implements,
+            'oneSided', exercises.one_sided,
             'muscles', json(coalesce(exercises.muscles, '{}'))
         ) AS exercise_json
     FROM workout_exercises
@@ -311,7 +337,8 @@ SELECT
                             'set_type', _sets.set_type,
                             'rpe', _sets.rpe,
                             'completed_at', _sets.completed_at,
-                            'target', json(_sets.target)
+                            'target', json(_sets.target),
+                            'sides', _sets.sides
                         )
                     )
                     FROM _sets
@@ -404,6 +431,8 @@ WITH
             'instructions', exercises.instructions,
             'own', exercises.own,
             'archived', exercises.archived,
+            'implements', exercises.implements,
+            'oneSided', exercises.one_sided,
             'muscles', json(coalesce(exercises.muscles, '{}'))
         ) AS exercise_json
     FROM template_exercises
@@ -494,6 +523,8 @@ WITH
             'instructions', exercises.instructions,
             'own', exercises.own,
             'archived', exercises.archived,
+            'implements', exercises.implements,
+            'oneSided', exercises.one_sided,
             'muscles', json(coalesce(exercises.muscles, '{}'))
         ) AS exercise_json
     FROM template_exercises
@@ -549,7 +580,8 @@ WHERE we.exercise_id = ?
 /// keeps the sets stored before types existed, whose column is null. A drop
 /// is marked rather than left out: it holds no record (#614), but its load and
 /// its session are the lifetime totals' all the same.
-const recordSets = '''
+final recordSets =
+    '''
 SELECT
     sets.weight,
     sets.reps,
@@ -557,10 +589,12 @@ SELECT
     sets.distance,
     workouts.id AS workout_id,
     workouts.start AS start,
-    sets.set_type IS 'drop' AS is_drop
+    sets.set_type IS 'drop' AS is_drop,
+    ${setMultiplier(sets: 'sets', exercises: 'e')} AS multiplier
 FROM sets
 INNER JOIN workout_exercises we ON sets.exercise_id = we.id
 INNER JOIN workouts ON we.workout_id = workouts.id
+LEFT JOIN exercises e ON e.id = we.exercise_id
 WHERE workouts.user_id = ?
   AND we.exercise_id = ?
   AND sets.completed
@@ -572,7 +606,8 @@ ORDER BY workouts.start, workouts.id;
 /// [recordSets] as of one workout: its own sets and every earlier
 /// workout's, so the records it set stay its own after a later session beats
 /// them.
-const recordSetsAsOf = '''
+final recordSetsAsOf =
+    '''
 SELECT
     sets.weight,
     sets.reps,
@@ -580,10 +615,12 @@ SELECT
     sets.distance,
     workouts.id AS workout_id,
     workouts.start AS start,
-    sets.set_type IS 'drop' AS is_drop
+    sets.set_type IS 'drop' AS is_drop,
+    ${setMultiplier(sets: 'sets', exercises: 'e')} AS multiplier
 FROM sets
 INNER JOIN workout_exercises we ON sets.exercise_id = we.id
 INNER JOIN workouts ON we.workout_id = workouts.id
+LEFT JOIN exercises e ON e.id = we.exercise_id
 WHERE workouts.user_id = ?
   AND we.exercise_id = ?
   AND sets.completed
@@ -596,7 +633,8 @@ ORDER BY workouts.start, workouts.id;
 /// [recordSets] over every workout but one: the past a workout in progress
 /// is measured against (#160). Its own sets stay out, so a set ticked before
 /// the app restarted is not counted as something the session has to beat.
-const recordSetsWithout = '''
+final recordSetsWithout =
+    '''
 SELECT
     sets.weight,
     sets.reps,
@@ -604,10 +642,12 @@ SELECT
     sets.distance,
     workouts.id AS workout_id,
     workouts.start AS start,
-    sets.set_type IS 'drop' AS is_drop
+    sets.set_type IS 'drop' AS is_drop,
+    ${setMultiplier(sets: 'sets', exercises: 'e')} AS multiplier
 FROM sets
 INNER JOIN workout_exercises we ON sets.exercise_id = we.id
 INNER JOIN workouts ON we.workout_id = workouts.id
+LEFT JOIN exercises e ON e.id = we.exercise_id
 WHERE workouts.user_id = ?
   AND we.exercise_id = ?
   AND workouts.id IS NOT ?
@@ -619,7 +659,8 @@ ORDER BY workouts.start, workouts.id;
 
 /// [recordSets] from one moment on: the sets a best of the year is the best
 /// of (#550). The moment is a UTC instant in ISO 8601, as `start` is stored.
-const recordSetsSince = '''
+final recordSetsSince =
+    '''
 SELECT
     sets.weight,
     sets.reps,
@@ -627,10 +668,12 @@ SELECT
     sets.distance,
     workouts.id AS workout_id,
     workouts.start AS start,
-    sets.set_type IS 'drop' AS is_drop
+    sets.set_type IS 'drop' AS is_drop,
+    ${setMultiplier(sets: 'sets', exercises: 'e')} AS multiplier
 FROM sets
 INNER JOIN workout_exercises we ON sets.exercise_id = we.id
 INNER JOIN workouts ON we.workout_id = workouts.id
+LEFT JOIN exercises e ON e.id = we.exercise_id
 WHERE workouts.user_id = ?
   AND we.exercise_id = ?
   AND workouts.start >= ?
@@ -888,7 +931,7 @@ ORDER BY start, id
 /// started in a window, from its first time up to the window's end, with what
 /// the exercise is: a recap's sets, and the history its records beat (#154).
 /// Ordered as [recordSets] is, so the shared records fold reads the same.
-const recapSets =
+final recapSets =
     '''
 SELECT
     w.id AS workout_id,
@@ -903,6 +946,7 @@ SELECT
     s.duration AS duration,
     s.distance AS distance,
     s.set_type AS set_type,
+    ${setMultiplier(sets: 's', exercises: 'e')} AS multiplier,
     $_continuesEffort AS continues_effort
 FROM workouts w
 INNER JOIN workout_exercises we ON we.workout_id = w.id
@@ -952,14 +996,15 @@ WHERE "end" IS NOT NULL
 /// summed across every exercise in it.
 ///
 /// Warm-ups count toward neither, as in every other chart. Volume is weight
-/// times reps, and an assisted exercise's weight is the help it gave rather
-/// than a load lifted, so it adds none. The `LEFT JOIN`s keep a workout with
+/// times reps, times the implements and the sides done ([setMultiplier],
+/// #624), and an assisted exercise's weight is the help it gave rather than a
+/// load lifted, so it adds none. The `LEFT JOIN`s keep a workout with
 /// no working sets at all: it still took time, which the duration chart shows.
 ///
 /// `/*discarded:s*/` sits inside the join, after the warm-up clause, where the
 /// rest of the counts carry it: a set the user marks as a bad entry (#428)
 /// drops out of both totals once that marker is honoured.
-const trainingTotals =
+final trainingTotals =
     '''
 SELECT
     w.start AS start,
@@ -972,7 +1017,7 @@ SELECT
         sum(
             CASE e.category
                 WHEN 'Assisted Body Weight' THEN 0
-                ELSE coalesce(s.weight, 0) * coalesce(s.reps, 0)
+                ELSE coalesce(s.weight, 0) * coalesce(s.reps, 0) * ${setMultiplier(sets: 's', exercises: 'e')}
             END
         ),
         0

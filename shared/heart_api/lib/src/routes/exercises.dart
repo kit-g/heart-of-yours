@@ -44,6 +44,9 @@ mixin _ExerciseRoutes on Requests implements RemoteExerciseService {
           // the server keeps it, so a reinstall or a second device sees it
           // too (#616); the device's own copy no longer has to carry it alone
           'pattern': ?exercise.movement.groups.firstOrNull,
+          // how its weight counts toward volume (#624)
+          'implements': exercise.implementCount,
+          'oneSided': exercise.oneSided,
         },
       ),
     );
@@ -72,6 +75,10 @@ mixin _ExerciseRoutes on Requests implements RemoteExerciseService {
           'archived': exercise.isArchived,
           // always sent: null is "none", and clears one the server holds (#616)
           'pattern': exercise.movement.groups.firstOrNull,
+          // how its weight counts toward volume (#624); left out, the server
+          // would keep what it holds
+          'implements': exercise.implementCount,
+          'oneSided': exercise.oneSided,
         },
       );
       return Exercise.fromJson(json);

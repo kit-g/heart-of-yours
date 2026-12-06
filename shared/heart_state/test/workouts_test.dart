@@ -109,6 +109,14 @@ void main() {
     verify(local.startExercise(state.activeWorkout!.id, replacement)).called(1);
     verify(local.storeMeasurements(replacement.first)).called(1);
 
+    // a side planned moves across where the new exercise has sides (#624)
+    final sided = WorkoutExercise(starter: ExerciseSet(squat, sides: .left));
+    state.activeWorkout!.append(sided);
+    await state.replaceExercise(sided, bench.copyWith(oneSided: true));
+    expect(state.activeWorkout!.last.single.sides, SetSides.left);
+    await state.replaceExercise(state.activeWorkout!.last, press);
+    expect(state.activeWorkout!.last.single.sides, SetSides.both, reason: 'no sides to speak of there');
+
     // a slot with a set done holds what was done
     state.markSetAsComplete(replacement, replacement.first);
     await state.replaceExercise(replacement, squat);
@@ -461,6 +469,7 @@ void main() {
         ('storeMeasurements', () => sut.storeMeasurements(set)),
         ('setSetType', () => sut.setSetType(set, .warmup)),
         ('setRpe', () => sut.setRpe(set, 8)),
+        ('setSides', () => sut.setSides(set, .left)),
         ('markSetAsComplete', () => sut.markSetAsComplete(we, set)),
         ('markSetAsIncomplete', () => sut.markSetAsIncomplete(we, set)),
         ('removeSet', () => sut.removeSet(we, set)),
@@ -656,6 +665,24 @@ void main() {
 
       await sut.setRpe(set, null);
       expect(set.rpe, isNull);
+      verify(local.storeMeasurements(set)).called(2);
+    });
+
+    test('setSides says which sides a set did, stored each time, and a save carries the word (#624)', () async {
+      await sut.startWorkout(source: .blank, name: 'Back');
+      await sut.startExercise(bench.copyWith(oneSided: true));
+      final set = sut.activeWorkout!.first.first..setMeasurements(weight: 20, reps: 10);
+      expect((set.multiplier, set.toMap().containsKey('sides')), (2, false), reason: 'both, and nothing said yet');
+
+      final probe = ListenerProbe()..attach(sut);
+      await sut.setSides(set, .left);
+      expect((set.sides, set.multiplier, set.volume), (SetSides.left, 1, 200));
+      expect(set.toMap(), containsPair('sides', 'left'));
+      expect(probe.notifications, 1);
+
+      await sut.setSides(set, .both);
+      expect((set.sides, set.volume), (SetSides.both, 400));
+      expect(set.toMap(), containsPair('sides', 'both'), reason: 'said, so a side the server holds is taken back');
       verify(local.storeMeasurements(set)).called(2);
     });
 

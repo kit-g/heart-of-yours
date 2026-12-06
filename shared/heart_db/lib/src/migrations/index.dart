@@ -219,4 +219,13 @@ const _migrations = <int, List<String>>{
     addTemplateSource,
     addTemplateSyncEnabled,
   ],
+  39: [
+    addExerciseImplements,
+    addExerciseOneSided,
+    addSetSides,
+    // the library was read into rows with no place for the two exercise
+    // columns, and its stamp says the file has not changed since: without
+    // this the library's own marks would wait for its next edit to arrive
+    invalidateCatalogStamp,
+  ],
 };

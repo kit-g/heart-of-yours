@@ -13,9 +13,9 @@ mixin _Workouts on _LocalDatabase implements GalleryService, WorkoutService {
     return jsonEncode(pauses.map((pause) => pause.toMap()).toList());
   }
 
-  /// [set]'s row. `toRow` predates set types, RPE, the tick's time and
-  /// targets, and leaves them out, so every write of a set goes through here
-  /// to keep them (#151, #134, #173).
+  /// [set]'s row. `toRow` predates set types, RPE, the tick's time, targets
+  /// and sides, and leaves them out, so every write of a set goes through
+  /// here to keep them (#151, #134, #173, #624).
   ///
   /// [kept] is the target the mirror already holds for it, written when [set]
   /// says nothing about one — a server copy, which carries none.
@@ -29,6 +29,18 @@ mixin _Workouts on _LocalDatabase implements GalleryService, WorkoutService {
         true => _encodeTarget(set),
         false => kept,
       },
+      'sides': _sides(set),
+    };
+  }
+
+  /// Both sides have no word, as on the server and in every row from before
+  /// sides existed: one shape for "both", not two. The word the set carries,
+  /// not its parsed sides: a word a newer build added reads here as both, and
+  /// storing that would rewrite it as both on the next save (#624).
+  static String? _sides(ExerciseSet set) {
+    return switch (set.sidesValue) {
+      final word when word == SetSides.both.value => null,
+      final word => word,
     };
   }
 

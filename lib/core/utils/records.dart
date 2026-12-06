@@ -133,6 +133,7 @@ Map? _foldToday(Workout workout, Exercise exercise, Map? prior) {
           distance: set.distance,
           workoutId: workout.id,
           at: at,
+          multiplier: set.multiplier,
         ),
       );
   return [..._holders(prior), ...today].toPersonalRecords(exercise.category);
@@ -153,6 +154,8 @@ List<RecordSet> _holders(Map? records) {
         distance: (record['distance'] as num?)?.toDouble(),
         workoutId: '${record['workoutId']}',
         at: '${record['at']}',
+        // a best volume says what it counted the weight by, when not once (#624)
+        multiplier: (record['multiplier'] as num?)?.toInt() ?? 1,
       ),
   ];
 }
@@ -167,7 +170,10 @@ bool _holds(ExerciseSet set, Map record) {
   return same(record['weight'], set.weight) &&
       same(record['reps'], set.reps) &&
       same(record['duration'], set.duration) &&
-      same(record['distance'], set.distance);
+      same(record['distance'], set.distance) &&
+      // a best volume counted the weight this many times: of two sets with
+      // the same numbers, the one done on both sides holds it (#624)
+      same(record['multiplier'], set.multiplier);
 }
 
 /// Unit-aware rendering of record values, shared by the records tab and the

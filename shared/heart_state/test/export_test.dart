@@ -486,23 +486,73 @@ void main() {
 
       expect(
         lines.first,
-        'workout_id,start,end,exercise_id,exercise_name,set_index,weight,unit,reps,duration,distance,notes',
+        'workout_id,start,end,exercise_id,exercise_name,set_index,weight,unit,reps,duration,distance,notes,implements,sides',
       );
       expect(lines, hasLength(1 + 5), reason: 'five sets across the two finished workouts; the running one has none');
       // global weight unit is imperial: 60 kg reads as pounds
       expect(
         lines[1],
-        'w1,2026-03-01T10:00:00.000Z,2026-03-01T11:00:00.000Z,ex-bench,Bench Press (Barbell),1,132.28,lb,8,,,',
+        'w1,2026-03-01T10:00:00.000Z,2026-03-01T11:00:00.000Z,ex-bench,Bench Press (Barbell),1,132.28,lb,8,,,,1,',
       );
-      expect(lines[2], contains(',2,137.79,lb,6,,,'));
+      expect(lines[2], contains(',2,137.79,lb,6,,,,1,'));
       // the custom exercise: quoted name, no measurement but reps, the note along
       expect(
         lines[3],
-        'w1,2026-03-01T10:00:00.000Z,2026-03-01T11:00:00.000Z,ex-custom,"Muffin, ""special"" pull-up",1,,,10,,,one hand at a time',
+        'w1,2026-03-01T10:00:00.000Z,2026-03-01T11:00:00.000Z,ex-custom,"Muffin, ""special"" pull-up",1,,,10,,,one hand at a time,1,',
       );
       // the run has its own override: kilometres read as miles
-      expect(lines[4], 'w2,2026-03-03T07:30:00.000Z,2026-03-03T08:00:00.000Z,ex-run,Run,1,,mi,,1500,3.11,');
-      expect(lines[5], 'w2,2026-03-03T07:30:00.000Z,2026-03-03T08:00:00.000Z,ex-plank,Plank,1,,,,60,,');
+      expect(lines[4], 'w2,2026-03-03T07:30:00.000Z,2026-03-03T08:00:00.000Z,ex-run,Run,1,,mi,,1500,3.11,,1,');
+      expect(lines[5], 'w2,2026-03-03T07:30:00.000Z,2026-03-03T08:00:00.000Z,ex-plank,Plank,1,,,,60,,,1,');
+    });
+
+    test('a row says how its weight counts: the implements, and the side of a one-sided set (#624)', () {
+      final rows = Workout.fromJson({
+        'id': 'w8',
+        'start': '2026-03-05T10:00:00.000Z',
+        'end': '2026-03-05T10:30:00.000Z',
+        'exercises': [
+          {
+            'id': 'we-8',
+            'order': 0,
+            'exercise': {
+              ..._exercise('ex-row', 'Single-Arm Row', category: 'Dumbbell', target: 'Back'),
+              'oneSided': true,
+            },
+            'sets': [
+              {'id': 's8a', 'weight': 20, 'reps': 10, 'completed': 1, 'sides': 'left'},
+              {'id': 's8b', 'weight': 20, 'reps': 10, 'completed': 1},
+            ],
+          },
+          {
+            'id': 'we-7',
+            'order': 1,
+            'exercise': {
+              ..._exercise('ex-press', 'Bench Press (Dumbbell)', category: 'Dumbbell', target: 'Chest'),
+              'implements': 2,
+            },
+            // a side on an exercise with none counts for nothing, and is not said
+            'sets': [
+              {'id': 's7', 'weight': 30, 'reps': 8, 'completed': 1, 'sides': 'left'},
+            ],
+          },
+        ],
+      });
+      final snapshot = ExportSnapshot(
+        workouts: [rows],
+        templates: const [],
+        folders: const [],
+        exercises: const [],
+        goals: const [],
+        weightUnit: .metric,
+        distanceUnit: .metric,
+        exerciseUnits: const {},
+      );
+
+      final lines = const LineSplitter().convert(snapshot.toCsv());
+
+      expect(lines[1], endsWith(',1,20,kg,10,,,,1,left'));
+      expect(lines[2], endsWith(',2,20,kg,10,,,,1,both'));
+      expect(lines[3], endsWith(',1,30,kg,8,,,,2,'));
     });
 
     test('a carry holds a weight and a distance, and its row names both units', () {
@@ -536,7 +586,7 @@ void main() {
 
       expect(
         lines[1],
-        'w9,2026-03-05T10:00:00.000Z,2026-03-05T10:30:00.000Z,ex-walk,Farmer\'s Walk,1,40,kg/km,,,0.05,',
+        'w9,2026-03-05T10:00:00.000Z,2026-03-05T10:30:00.000Z,ex-walk,Farmer\'s Walk,1,40,kg/km,,,0.05,,1,',
       );
     });
 
@@ -556,7 +606,7 @@ void main() {
 
       expect(
         snapshot.toCsv(),
-        'workout_id,start,end,exercise_id,exercise_name,set_index,weight,unit,reps,duration,distance,notes\n',
+        'workout_id,start,end,exercise_id,exercise_name,set_index,weight,unit,reps,duration,distance,notes,implements,sides\n',
       );
     });
   });

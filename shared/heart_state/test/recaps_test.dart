@@ -312,6 +312,7 @@ void main() {
               reps: set.reps,
               duration: set.duration,
               distance: set.distance,
+              multiplier: 1,
               workoutId: set.workoutId,
               at: set.start.toUtc().toIso8601String(),
             ),
@@ -471,6 +472,7 @@ class _Exercise {
       reps: reps,
       duration: duration,
       distance: distance,
+      multiplier: 1,
       drop: drop,
       continuesEffort: continuesEffort,
     );

@@ -320,6 +320,24 @@ void main() {
         expect(probe.notifications, 2);
       });
 
+      test('setSides plans a set for one side, and the save sends it (#624)', () async {
+        when(
+          local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+        ).thenAnswer((_) async => Template.empty(id: 'e1', order: 1));
+        await templates.add(ex('Push Up'));
+        final set = templates.editable!.first.first;
+        probe.notifications = 0;
+
+        templates.setSides(set, .right);
+        expect(set.sides, SetSides.right);
+        expect(probe.notifications, 1);
+        expect(
+          templates.editable!.first.toMap(),
+          containsPair('sets', [containsPair('sides', 'right')]),
+          reason: 'what the save sends',
+        );
+      });
+
       test('setSetType retypes a set and notifies (#151)', () async {
         when(
           local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
@@ -695,6 +713,18 @@ void main() {
       expect(exercise.rest, 90);
       expect(exercise.single.target?[.reps], const TargetRange(min: 8, max: 12));
       verify(local.updateTemplate(argThat(predicate<Template>((each) => each.id == 'climb')))).called(1);
+
+      // a side planned goes with the set where the next step has sides (#624)
+      templates.lookup('climb')!.first.single.sides = .left;
+      final oneArm = Exercise.fromJson(const {
+        'id': 'one-arm',
+        'name': 'One-arm push-up',
+        'category': 'Reps Only',
+        'target': 'Chest',
+        'oneSided': true,
+      });
+      await templates.replaceExercise(['climb'], from: 'incline', to: oneArm);
+      expect(templates.lookup('climb')!.first.single.sides, SetSides.left);
     });
 
     group('duplicate (#262)', () {

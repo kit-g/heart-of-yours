@@ -111,6 +111,13 @@ mixin TemplateDrafting on ChangeNotifier {
     notifyListeners();
   }
 
+  /// Plans [set] in the template being edited for both sides, or for the left
+  /// or the right alone (#624); saved with the rest of it.
+  void setSides(ExerciseSet set, SetSides sides) {
+    set.sides = sides;
+    notifyListeners();
+  }
+
   /// Aims [set] in the template being edited at [target], or at nothing when
   /// it is null (#173); saved with the rest of it. A set added after it copies
   /// it, as it copies the values.

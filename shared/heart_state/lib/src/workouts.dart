@@ -912,7 +912,12 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     final workout = activeWorkout;
     if (workout == null || !workout.contains(slot) || slot.isStarted) return;
     final sets = [
-      for (final set in slot) ExerciseSet(exercise, setType: set.setType, target: set.target),
+      for (final set in slot)
+        // a side planned is kept where the new exercise has sides to speak of
+        switch (ExerciseSet(exercise, setType: set.setType, target: set.target)) {
+          final moved when exercise.oneSided && set.sides != .both => moved..sides = set.sides,
+          final moved => moved,
+        },
     ];
     final replacement = WorkoutExercise(starter: sets.first)
       ..note = _noteFor?.call(exercise.id)
@@ -1182,6 +1187,15 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// as one the user never touched.
   Future<void> setSetType(ExerciseSet set, SetType type) {
     set.setType = type;
+    return _heard(_localService.storeMeasurements(set));
+  }
+
+  /// Says which sides [set] did, on an exercise done one side at a time
+  /// (#624): both, or the left or the right alone, which its volume then
+  /// counts once. What was lifted, never why. Like a type, not a measurement
+  /// edit ([markEdited]).
+  Future<void> setSides(ExerciseSet set, SetSides sides) {
+    set.sides = sides;
     return _heard(_localService.storeMeasurements(set));
   }
 
@@ -1716,7 +1730,17 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         exercise.exercise.id,
         exercise.note,
         for (final set in exercise)
-          [set.id, set.weight, set.reps, set.duration, set.distance, set.isCompleted, set.setTypeValue, set.rpe],
+          [
+            set.id,
+            set.weight,
+            set.reps,
+            set.duration,
+            set.distance,
+            set.isCompleted,
+            set.setTypeValue,
+            set.rpe,
+            set.sidesValue,
+          ],
       ],
     ].join('|');
   }
