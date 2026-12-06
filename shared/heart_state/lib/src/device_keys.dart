@@ -652,9 +652,16 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   /// last read: in use, waiting or removed lately. Null for one that never
   /// said, and for one the list doesn't hold.
   DeviceKind? kindOf(String deviceId) {
-    final listing = _run?.ownListing;
-    if (listing == null) return null;
-    final listed = [listing.devices, listing.waiting, listing.removed].expand((each) => each);
+    final run = _run;
+    if (run == null) return null;
+    final listing = run.ownListing;
+    final listed = [
+      ...?listing?.devices,
+      ...?listing?.waiting,
+      ...?listing?.removed,
+      // someone else's, as last read (#763)
+      for (final peer in run.peers.values) ...peer.devices.map((each) => each.device),
+    ];
     return listed.where((each) => each.id == deviceId).firstOrNull?.kind;
   }
 
@@ -708,7 +715,10 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   /// (all of them by default), each in its own pairwise session, and sends
   /// them in one request. The account's own id sends to its other devices.
   ///
-  /// Refuses with [KeyMismatch] when their devices don't match [fingerprint].
+  /// Refuses with [KeyMismatch] when their devices don't match [fingerprint],
+  /// unless it is sent [unchecked]: what carries nothing to keep from a
+  /// stranger, as the steps of comparing a code, which is how a device that
+  /// matched nothing comes to be checked (#763).
   /// Answers the devices it reached: one left out of a claim, or whose keys
   /// changed since the list, waits for the next send. An item the server
   /// refused throws its [ServerRefusal], once the others went.
@@ -718,6 +728,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     required String payload,
     String? fingerprint,
     bool Function(PeerDevice device)? to,
+    bool unchecked = false,
   }) async {
     final run = _run;
     if (run == null) throw KeysNotPublished(.off);
@@ -728,7 +739,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       final listed = await _listed(run, userId);
       final peer = await _check(run, userId, listed, fingerprint: fingerprint);
       _keep(run, peer);
-      final items = await _sealTo(run, device, peer, kind: kind, payload: payload, to: to);
+      final items = await _sealTo(run, device, peer, kind: kind, payload: payload, to: to, unchecked: unchecked);
       final answers = await _enqueue(run, device, items);
       _changed(run);
       if (_refusalIn(answers) case final ServerRefusal refusal) throw refusal;
@@ -757,9 +768,10 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     required String kind,
     required String payload,
     bool Function(PeerDevice device)? to,
+    bool unchecked = false,
   }) async {
     final userId = peer.userId;
-    if (peer.check == .mismatch) throw KeyMismatch(userId);
+    if (peer.check == .mismatch && !unchecked) throw KeyMismatch(userId);
     final listed = {...?run.peers[userId]?.devices.map((each) => each.id)};
     final targets = peer.devices
         .where((each) => each.id != device.id && listed.contains(each.id) && (to?.call(each) ?? true))

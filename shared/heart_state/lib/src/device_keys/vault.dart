@@ -49,6 +49,12 @@ class _Run {
   /// with the queue, or for a thread key's proof.
   final listed = <String, ({DateTime at, List<CryptoDevice> devices})>{};
 
+  /// The fingerprint each person's devices were last checked against, by
+  /// whose they are: a check that comes without one, as when word of their
+  /// devices arrives or after a code compared in person (#763), goes by it,
+  /// where it would otherwise take every device listed for theirs.
+  final fingerprints = <String, String>{};
+
   /// When someone's list last couldn't be read for a proof, by whose it is.
   final unlistedAt = <String, DateTime>{};
 
@@ -114,6 +120,7 @@ class _Run {
     unreachedAt.clear();
     listed.clear();
     unlistedAt.clear();
+    fingerprints.clear();
     ownTrustedAt = null;
     refusedAt.clear();
     owing.clear();
@@ -273,6 +280,51 @@ class _Run {
 
   Future<void> saveCompared(String deviceId, String keys) async {
     await write('compared', jsonEncode({...await compared(), deviceId: keys}));
+  }
+
+  /// [userId]'s devices this one compared a code with in person (#763), each
+  /// by the keys compared: someone else's, where [compared] holds the
+  /// account's own.
+  Future<Map<String, String>> comparedWith(String userId) async {
+    return switch (_decode(await read('compared.$userId'))) {
+      final Map compared => {
+        for (final MapEntry(:key, :value) in compared.entries)
+          if (value case final String keys) '$key': keys,
+      },
+      _ => {},
+    };
+  }
+
+  Future<void> saveComparedWith(String userId, String deviceId, String keys) async {
+    await write('compared.$userId', jsonEncode({...await comparedWith(userId), deviceId: keys}));
+  }
+
+  /// The fingerprint [userId]'s invitation link carried, as last given to a
+  /// check of their devices (#763). It decides only which devices are taken
+  /// for theirs without a mark, never whether anything is sent: that goes by
+  /// the fingerprint a check is given.
+  Future<String?> linked(String userId) => read('linked.$userId');
+
+  Future<void> saveLinked(String userId, String fingerprint) async {
+    if (await linked(userId) != fingerprint) await write('linked.$userId', fingerprint);
+  }
+
+  /// [userId]'s devices this one ever had reason to take for theirs (#763),
+  /// each by the keys it had then: approved by one of their own, checked in
+  /// person, or there from the start. Kept when a device goes, so what it
+  /// wrote isn't marked after.
+  Future<Map<String, String>> settled(String userId) async {
+    return switch (_decode(await read('settled.$userId'))) {
+      final Map settled => {
+        for (final MapEntry(:key, :value) in settled.entries)
+          if (value case final String keys) '$key': keys,
+      },
+      _ => {},
+    };
+  }
+
+  Future<void> saveSettled(String userId, Map<String, String> settled) {
+    return write('settled.$userId', jsonEncode(settled));
   }
 
   /// The devices this one compared a code with whose vouch didn't reach the

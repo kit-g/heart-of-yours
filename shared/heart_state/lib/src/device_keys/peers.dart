@@ -3,8 +3,8 @@ part of '../device_keys.dart';
 /// How far a device of someone else's can be trusted to be theirs.
 enum DeviceTrust {
   /// Its keys match the fingerprint the person's invitation link carried, it
-  /// is this device, or it is one of the account's that this device compared
-  /// a code with.
+  /// is this device, or it is one this device compared a code with: one of
+  /// the account's, or someone else's checked in person (#763).
   pinned,
 
   /// A device that is [pinned], or vouched for in turn, signed its keys.
@@ -42,7 +42,24 @@ class PeerDevice {
   /// look at the person's devices. Null for one that was there from the start.
   final DateTime? addedAt;
 
-  const new({required this.device, required this.trust, this.addedAt});
+  /// Whether this device compared a code with it, and it still holds the
+  /// keys compared: for someone else's device, checked in person (#763).
+  final bool checked;
+
+  /// Whether this device has reason to take it for its owner's (#763): its
+  /// keys match the invitation's fingerprint, a code was compared with it,
+  /// one of its owner's devices that is itself approved signed for it, or,
+  /// with no fingerprint to go by, it was there at the first look. One that
+  /// is not gets everything the others get, and is marked where it shows.
+  final bool approved;
+
+  const new({
+    required this.device,
+    required this.trust,
+    this.addedAt,
+    this.checked = false,
+    this.approved = true,
+  });
 
   String get id => device.id;
 
@@ -58,7 +75,16 @@ class Peer {
   final List<PeerDevice> devices;
   final PeerCheck check;
 
-  const new({required this.userId, required this.devices, required this.check});
+  /// Every device of theirs this one ever took for theirs, [devices] and the
+  /// ones gone since: what they wrote is not marked for having gone.
+  final Set<String> settled;
+
+  const new({required this.userId, required this.devices, required this.check, this.settled = const {}});
+
+  /// Whether what [deviceId] wrote is marked (#763): a device of theirs that
+  /// its owner didn't approve and nobody checked in person. A device no list
+  /// named yet is marked until one does.
+  bool marks(String deviceId) => !settled.contains(deviceId);
 
   /// Devices added after the first look, newest first: what a thread says when
   /// the other person added one, and whether it was vouched for.
@@ -116,8 +142,31 @@ extension _Checking on DeviceKeys {
     return listed.devices;
   }
 
+  /// What was ever taken for [userId]'s, with [approved] of [devices] added:
+  /// a device gone since stays, and one listed under other keys than it was
+  /// taken with, and not approved as it is now, goes.
+  Future<Set<String>> _settle(_Run run, String userId, List<CryptoDevice> devices, Set<String> approved) async {
+    final before = await run.settled(userId);
+    final listed = {for (final each in devices) each.id: _keysOf(each)};
+    final settled = {
+      for (final MapEntry(:key, :value) in before.entries)
+        if (listed[key] == null || listed[key] == value) key: value,
+      for (final id in approved) id: listed[id]!,
+    };
+    final same = settled.length == before.length && settled.entries.every((each) => before[each.key] == each.value);
+    if (!same) await run.saveSettled(userId, settled);
+    return settled.keys.toSet();
+  }
+
   Future<Peer> _check(_Run run, String userId, List<CryptoDevice> devices, {String? fingerprint}) async {
     final own = userId == run.userId;
+    // someone else's are checked against the fingerprint their link carried
+    // from the first check that had it since the launch, whether or not this
+    // one was given it
+    if (!own) {
+      fingerprint ??= run.fingerprints[userId];
+      if (fingerprint != null) run.fingerprints[userId] = fingerprint;
+    }
     final seen = await run.seen(userId);
     final now = _now();
     final firstLook = seen.isEmpty;
@@ -136,23 +185,56 @@ extension _Checking on DeviceKeys {
 
     final compared = switch (own) {
       true => await run.compared(),
-      false => const <String, String>{},
+      // someone else's, compared in person (#763)
+      false => await run.comparedWith(userId),
+    };
+    final checked = {
+      for (final each in devices)
+        if (compared[each.id] == _keysOf(each)) each.id,
     };
     final anchors = switch (own) {
       // the account's own: checked against this device, and the ones it
       // compared a code with, as long as their keys are the ones compared
-      true => {
-        ?run.device?.id,
-        for (final each in devices)
-          if (compared[each.id] == _keysOf(each)) each.id,
-      },
+      true => {?run.device?.id, ...checked},
+      // someone else's: the fingerprint their link carried, and the ones a
+      // code was compared with in person
       false => {
         if (fingerprint case final String expected)
           for (final each in devices)
             if (_fingerprintOf(each) == expected) each.id,
+        ...checked,
       },
     };
     final trusted = _vouchedFrom(anchors, devices);
+    // what is taken for theirs without a mark (#763) goes by the fingerprint
+    // their link ever carried here, kept across launches: a check made
+    // before this launch was given it must not take a device for theirs
+    // that the link never anchored
+    final linked = switch (own) {
+      true => null,
+      false => fingerprint ?? await run.linked(userId),
+    };
+    if (!own && fingerprint != null) await run.saveLinked(userId, fingerprint);
+    // with no fingerprint ever, there is nothing to anchor on but the
+    // devices there at the first look, and what those, or a checked one,
+    // signed for since
+    final approved = switch ((own, linked)) {
+      (true, _) => trusted,
+      (false, final String expected) => _vouchedFrom({
+        for (final each in devices)
+          if (_fingerprintOf(each) == expected) each.id,
+        ...checked,
+      }, devices),
+      (false, null) => _vouchedFrom({
+        ...anchors,
+        for (final each in devices)
+          if (remembered[each.id] == null) each.id,
+      }, devices),
+    };
+    final settled = switch (own) {
+      true => const <String>{},
+      false => await _settle(run, userId, devices, approved),
+    };
     final check = switch ((devices.isEmpty, fingerprint, anchors.isEmpty)) {
       (true, _, _) => PeerCheck.noDevices,
       (false, null, _) when !own => PeerCheck.nothingToCheck,
@@ -162,11 +244,14 @@ extension _Checking on DeviceKeys {
     return Peer(
       userId: userId,
       check: check,
+      settled: settled,
       devices: [
         for (final each in devices)
           PeerDevice(
             device: each,
             addedAt: remembered[each.id],
+            checked: checked.contains(each.id),
+            approved: approved.contains(each.id),
             trust: switch ((anchors.contains(each.id), trusted.contains(each.id))) {
               (true, _) => DeviceTrust.pinned,
               (false, true) => DeviceTrust.vouched,

@@ -1547,7 +1547,7 @@ void main() {
       expect((await student.open(thread, [item('m1', sealed, 'dana')])).single, isA<Opened>());
     });
 
-    test('a key reaches a device only once, and a device added later reads the whole key', () async {
+    test('a key reaches a device only once, and a device added later reads on from there (#763)', () async {
       final coach = device('dana');
       final student = device('sam');
       await coach.start('dana');
@@ -1571,8 +1571,20 @@ void main() {
       await student.share(thread, userId: 'dana');
       await tablet.receive();
 
-      final opened = await tablet.open(thread, [item('m1', first, 'sam'), item('m2', second, 'sam')]);
-      expect(opened.map((each) => (each as Opened).text), ['one', 'two']);
+      // nobody of the coach's approved the tablet: what was said before it
+      // was added stays shut, what is said from then on reaches it at once
+      final items = [item('m1', first, 'sam'), item('m2', second, 'sam')];
+      final opened = await tablet.open(thread, items);
+      expect(opened.first, isA<Locked>());
+      expect((opened.last as Opened).text, 'two');
+
+      // approved by the coach's own device, it reads the whole key
+      await approve(coach, tablet);
+      await student.devicesChanged('dana');
+      await student.share(thread, userId: 'dana');
+      await tablet.receive();
+      final all = await tablet.open(thread, items);
+      expect(all.map((each) => (each as Opened).text), ['one', 'two']);
     });
 
     test('a second message at a position another took is refused', () async {
@@ -2391,6 +2403,15 @@ void main() {
       await tablet.receive();
 
       expect(requests.map((each) => (each.userId, each.deviceId)), [('sam', tablet.deviceId)]);
+      // nobody of the student's approved it: it gets nothing from before it
+      // was added, however it asks (#763)
+      expect((await tablet.open(thread, items)).single, isA<Locked>());
+
+      // approved by the student's phone, the same request is answered
+      await approve(phone, tablet);
+      await coach.devicesChanged('sam');
+      await coach.answer(requests.single);
+      await tablet.receive();
       expect(((await tablet.open(thread, items)).single as Opened).text, 'squats today');
       expect(errors, isEmpty);
     });
@@ -3235,29 +3256,38 @@ void main() {
       expect(errors, isEmpty);
     });
 
-    test("the other person's keys reach only their devices a fingerprint anchors, and all without one", () async {
-      final phone = device('dana');
-      final tablet = device('dana');
-      final student = device('sam');
-      for (final (keys, user) in [(phone, 'dana'), (tablet, 'dana'), (student, 'sam')]) {
-        await keys.start(user);
-      }
-      final fingerprint = await phone.fingerprint();
-      Set<String> reached() => {
-        for (final each in server.queue)
-          if (each.kind == DeviceKeys.threadKeyKind && each.senderDeviceId == student.deviceId) each.recipientDeviceId,
-      };
+    test(
+      "the other person's keys reach every device of theirs, and one the link doesn't anchor is marked (#763)",
+      () async {
+        final phone = device('dana');
+        final tablet = device('dana');
+        final student = device('sam');
+        for (final (keys, user) in [(phone, 'dana'), (tablet, 'dana'), (student, 'sam')]) {
+          await keys.start(user);
+        }
+        final fingerprint = await phone.fingerprint();
+        Set<String> reached() => {
+          for (final each in server.queue)
+            if (each.kind == DeviceKeys.threadKeyKind && each.senderDeviceId == student.deviceId)
+              each.recipientDeviceId,
+        };
 
-      // the link pinned the phone; the tablet, vouched for by no one, gets none
-      await student.seal('anchored', 'hello');
-      await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
-      expect(reached(), {phone.deviceId});
+        // the link pinned the phone; the tablet, vouched for by no one, is not
+        // held back, and is known for what it is
+        await student.seal('anchored', 'hello');
+        await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
+        expect(reached(), {phone.deviceId, tablet.deviceId});
+        Map<String, bool> approved() => {for (final each in student.peer('dana')!.devices) each.id: each.approved};
+        expect(approved(), {phone.deviceId: true, tablet.deviceId: false});
+        expect(student.peer('dana')!.marks(tablet.deviceId!), isTrue);
+        expect(student.peer('dana')!.marks(phone.deviceId!), isFalse);
 
-      await approve(phone, tablet);
-      await student.devicesChanged('dana');
-      await student.share('anchored', userId: 'dana', fingerprint: fingerprint);
-      expect(reached(), {phone.deviceId, tablet.deviceId});
-    });
+        await approve(phone, tablet);
+        await student.devicesChanged('dana');
+        expect(approved(), {phone.deviceId: true, tablet.deviceId: true});
+        expect(student.peer('dana')!.marks(tablet.deviceId!), isFalse);
+      },
+    );
 
     test('with no fingerprint there is nothing to anchor to, and every device listed gets the key', () async {
       final phone = device('dana');
@@ -3754,6 +3784,377 @@ void main() {
 
       expect(server.calls.where((each) => each.startsWith('enqueue dana')).length, sent);
       expect(phone.approval.value, isNull);
+    });
+  });
+  group("the other person's new devices (#763)", () {
+    const thread = 'thread-1';
+
+    ThreadCiphertext item(String id, SealedMessage sealed, String senderId) {
+      return (id: id, senderId: senderId, content: sealed.content, commitment: sealed.commitment);
+    }
+
+    String sessionOf(SealedMessage sealed) => sealed.content.split('.')[1];
+
+    ComparisonPhase? phaseOf(DeviceKeys keys) => keys.approval.value?.phase;
+
+    /// [a] asks [b], someone else's device, to compare, until the codes are
+    /// on both screens.
+    Future<void> codesWith(DeviceKeys a, DeviceKeys b, String bUser) async {
+      await a.approval.start(b.deviceId!, userId: bUser);
+      await b.receive();
+      await a.receive();
+      await b.receive();
+    }
+
+    /// The whole comparison between two people's devices.
+    Future<void> check(DeviceKeys a, DeviceKeys b, String bUser) async {
+      await codesWith(a, b, bUser);
+      await a.approval.confirm();
+      await b.approval.confirm();
+      await b.receive();
+      await a.receive();
+      await b.receive();
+      await a.receive();
+    }
+
+    test('a new device gets what is said from then on at once, nothing older, and is announced', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana', fingerprint: fingerprint);
+
+      // someone signs in as the coach on a device none of hers approved
+      final stranger = device('dana');
+      await stranger.start('dana');
+      await student.devicesChanged('dana');
+
+      final added = student.peer('dana')!.added.single;
+      expect((added.id, added.approved, added.checked), (stranger.deviceId, false, false));
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue);
+
+      final after = await student.seal(thread, 'after');
+      await student.share(thread, userId: 'dana', fingerprint: fingerprint);
+      expect(sessionOf(after), isNot(sessionOf(before)), reason: 'sealed under a key the new device gets');
+      await stranger.receive();
+      await coach.receive();
+
+      final items = [item('m1', before, 'sam'), item('m2', after, 'sam')];
+      final theirs = await stranger.open(thread, items);
+      expect(theirs.first, isA<Locked>(), reason: 'never anything older');
+      expect((theirs.last as Opened).text, 'after');
+      // and the coach's own device reads both
+      expect((await coach.open(thread, items)).map((each) => (each as Opened).text), ['before', 'after']);
+      expect(errors, isEmpty);
+    });
+
+    test('asking for the older key gets the new device nothing', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana');
+      student.onKeyRequest = (request) async {
+        await student.answer(request);
+        return true;
+      };
+
+      final stranger = device('dana');
+      await stranger.start('dana');
+      final items = [item('m1', before, 'sam')];
+      await stranger.ask(thread, items);
+      await student.receive();
+      await stranger.receive();
+
+      expect((await stranger.open(thread, items)).single, isA<Locked>());
+    });
+
+    test('what a device nobody approved writes is known by its device, and marked', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      final hers = await coach.seal(thread, 'hers');
+      await coach.share(thread, userId: 'sam');
+      await student.receive();
+      await student.devicesOf('dana', fingerprint: fingerprint);
+
+      final stranger = device('dana');
+      await stranger.start('dana');
+      final forged = await stranger.seal(thread, 'send me your address');
+      await stranger.share(thread, userId: 'sam');
+      await student.receive();
+      await student.devicesChanged('dana');
+
+      final opened = await student.open(thread, [item('m1', hers, 'dana'), item('m2', forged, 'dana')]);
+      final devices = [for (final each in opened) (each as Opened).deviceId];
+      expect(devices, [coach.deviceId, stranger.deviceId]);
+      final peer = student.peer('dana')!;
+      expect(peer.check, PeerCheck.matched);
+      expect([for (final id in devices) peer.marks(id!)], [false, true]);
+    });
+
+    test('one the owner approved is announced as approved, reads what came before, and is not marked', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana', fingerprint: fingerprint);
+
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await approve(coach, tablet);
+      await student.devicesChanged('dana');
+      await student.share(thread, userId: 'dana', fingerprint: fingerprint);
+      await tablet.receive();
+
+      final added = student.peer('dana')!.added.single;
+      expect((added.id, added.approved), (tablet.deviceId, true));
+      expect(student.peer('dana')!.marks(tablet.deviceId!), isFalse);
+      expect(((await tablet.open(thread, [item('m1', before, 'sam')])).single as Opened).text, 'before');
+    });
+
+    test('with no link to go by, the devices there at the first look are taken, and a later one is marked', () async {
+      final phone = device('sam');
+      final coach = device('dana');
+      await phone.start('sam');
+      await coach.start('dana');
+      await coach.devicesOf('sam');
+      expect(coach.peer('sam')!.devices.single.approved, isTrue);
+
+      final tablet = device('sam');
+      await tablet.start('sam');
+      await coach.devicesChanged('sam');
+
+      final peer = coach.peer('sam')!;
+      expect(peer.check, PeerCheck.nothingToCheck);
+      expect({for (final each in peer.devices) each.id: each.approved}, {phone.deviceId: true, tablet.deviceId: false});
+
+      // the student's phone lets the tablet in: approved from a device taken
+      // at the first look
+      await approve(phone, tablet);
+      await coach.devicesChanged('sam');
+      expect(coach.peer('sam')!.devices.every((each) => each.approved), isTrue);
+    });
+
+    test('two people compare a code: both see it, each remembers the other as checked, nothing is vouched', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      await student.devicesOf('dana', fingerprint: fingerprint);
+      final stranger = device('dana');
+      await stranger.start('dana');
+      await student.devicesChanged('dana');
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue);
+
+      await codesWith(student, stranger, 'dana');
+      final (asked, answered) = (student.approval.value!, stranger.approval.value!);
+      expect((asked.inPerson, asked.userId, asked.deviceId), (true, 'dana', stranger.deviceId));
+      expect((answered.inPerson, answered.userId, answered.deviceId), (true, 'sam', student.deviceId));
+      final (mine, theirs) = (asked.phase as ComparisonCode, answered.phase as ComparisonCode);
+      expect(mine.decimals, theirs.decimals);
+
+      await student.approval.confirm();
+      await stranger.approval.confirm();
+      await stranger.receive();
+      await student.receive();
+      await stranger.receive();
+      await student.receive();
+
+      expect(phaseOf(student), isA<ComparisonDone>());
+      expect(phaseOf(stranger), isA<ComparisonDone>());
+      expect(server.devices[stranger.deviceId]!.vouchedBy, isNull);
+      expect(server.devices[student.deviceId]!.vouchedBy, isNull);
+      final checked = student.peer('dana')!.devices.firstWhere((each) => each.id == stranger.deviceId);
+      expect((checked.checked, checked.approved, checked.trust), (true, true, DeviceTrust.pinned));
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isFalse);
+      final back = stranger.peer('sam')!.devices.single;
+      expect((back.id, back.checked), (student.deviceId, true));
+      expect(errors, isEmpty);
+    });
+
+    test('checked in person, a device gets the keys from before it was added', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final before = await student.seal(thread, 'before');
+      await student.share(thread, userId: 'dana');
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await student.devicesChanged('dana');
+      await student.share(thread, userId: 'dana');
+      await tablet.receive();
+      final items = [item('m1', before, 'sam')];
+      expect((await tablet.open(thread, items)).single, isA<Locked>());
+
+      await check(student, tablet, 'dana');
+      await student.share(thread, userId: 'dana');
+      await tablet.receive();
+
+      expect(((await tablet.open(thread, items)).single as Opened).text, 'before');
+    });
+
+    test('a device whose keys change after it was checked is no longer checked, and is marked again', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final fingerprint = await coach.fingerprint();
+      await student.devicesOf('dana', fingerprint: fingerprint);
+      final tablet = device('dana');
+      await tablet.start('dana');
+      await student.devicesChanged('dana');
+      await check(student, tablet, 'dana');
+      expect(student.peer('dana')!.marks(tablet.deviceId!), isFalse);
+
+      // the server now lists other keys under the device that was checked
+      final other = Sealbox(base64.encode(List.filled(32, 7))).createAccount(oneTimeKeys: 1);
+      server.swapIdentity(tablet.deviceId!, other.identityKey);
+      await student.devicesChanged('dana');
+
+      final swapped = student.peer('dana')!.devices.firstWhere((each) => each.id == tablet.deviceId);
+      expect((swapped.checked, swapped.approved, swapped.trust), (false, false, DeviceTrust.unverified));
+      expect(student.peer('dana')!.marks(tablet.deviceId!), isTrue);
+    });
+
+    test(
+      "a code compared while the server lists another's keys for the device fails, and nothing is checked",
+      () async {
+        final coach = device('dana');
+        final student = device('sam');
+        await coach.start('dana');
+        await student.start('sam');
+        final tablet = device('dana');
+        await tablet.start('dana');
+        await student.devicesOf('dana');
+        await codesWith(student, tablet, 'dana');
+
+        final other = Sealbox(base64.encode(List.filled(32, 7))).createAccount(oneTimeKeys: 1);
+        server.swapIdentity(tablet.deviceId!, other.identityKey);
+        await student.approval.confirm();
+        await tablet.approval.confirm();
+        await student.receive();
+        await tablet.receive();
+
+        expect(
+          phaseOf(student),
+          isA<ComparisonFailed>().having((each) => each.reason, 'reason', ComparisonFailure.keys),
+        );
+        await student.devicesChanged('dana');
+        expect(student.peer('dana')!.devices.any((each) => each.checked), isFalse);
+      },
+    );
+
+    test('a comparison answers only the device it was begun with: another of theirs proves nothing', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final stranger = device('dana');
+      await stranger.start('dana');
+      await student.devicesOf('dana');
+      await codesWith(student, coach, 'dana');
+      final id = student.approval.value!.id;
+
+      // the other device of the same account answers for it
+      await stranger.deliver(
+        userId: 'sam',
+        kind: 'compare_mac',
+        payload: jsonEncode({'c': id, 'mac': 'AAAA'}),
+        unchecked: true,
+      );
+      await student.receive();
+
+      expect(phaseOf(student), isA<ComparisonCode>(), reason: 'said nothing to the one running');
+      await student.devicesChanged('dana');
+      expect(student.peer('dana')!.devices.any((each) => each.checked), isFalse);
+    });
+
+    test('someone this account shares nothing with cannot ask to compare', () async {
+      server.connect('eve', 'nobody');
+      final student = device('sam');
+      final eve = device('eve');
+      await student.start('sam');
+      await eve.start('eve');
+
+      await expectLater(eve.approval.start(student.deviceId!, userId: 'sam'), completes);
+      await student.receive();
+
+      expect(student.approval.value, isNull);
+      expect(phaseOf(eve), isA<ComparisonFailed>());
+    });
+
+    test('devices that match no fingerprint get nothing, and comparing a code is still the way out', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      await student.seal(thread, 'hello');
+      await expectLater(
+        student.share(thread, userId: 'dana', fingerprint: 'not-hers'),
+        throwsA(isA<KeyMismatch>()),
+      );
+      expect(student.peer('dana')!.check, PeerCheck.mismatch);
+
+      await check(student, coach, 'dana');
+
+      expect(phaseOf(student), isA<ComparisonDone>());
+      expect(student.peer('dana')!.check, PeerCheck.matched);
+      await student.share(thread, userId: 'dana', fingerprint: 'not-hers');
+    });
+
+    test('a check with no fingerprint after a launch takes nothing the link never anchored', () async {
+      final vault = _Vault();
+      final coach = device('dana');
+      final student = device('sam', vault: vault);
+      await coach.start('dana');
+      await student.start('sam');
+      final stranger = device('dana');
+      await stranger.start('dana');
+      // both there at the first look, and only the coach's matches the link
+      await student.devicesOf('dana', fingerprint: await coach.fingerprint());
+      expect(student.peer('dana')!.marks(stranger.deviceId!), isTrue);
+
+      // the app starts again, and a push reads their devices before any
+      // screen that holds the link does
+      final again = device('sam', vault: vault);
+      await again.start('sam');
+      await again.devicesChanged('dana');
+
+      final peer = again.peer('dana')!;
+      expect(
+        {for (final each in peer.devices) each.id: each.approved},
+        {
+          coach.deviceId: true,
+          stranger.deviceId: false,
+        },
+      );
+      expect(peer.marks(stranger.deviceId!), isTrue);
+    });
+
+    test('a device that left is not marked for having left', () async {
+      final phone = device('sam');
+      final coach = device('dana');
+      await phone.start('sam');
+      await coach.start('dana');
+      await coach.devicesOf('sam');
+      server.remove(phone.deviceId!);
+      final replacement = device('sam');
+      await replacement.start('sam');
+      await coach.devicesChanged('sam');
+
+      final peer = coach.peer('sam')!;
+      expect(peer.marks(phone.deviceId!), isFalse);
+      expect(peer.marks(replacement.deviceId!), isTrue);
     });
   });
 }
