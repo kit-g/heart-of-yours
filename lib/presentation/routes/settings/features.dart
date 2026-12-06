@@ -46,7 +46,7 @@ enum _FeatureGroup {
       .liveRecords ||
       .setSides => workout,
       .muscleMap || .recaps || .copyForAi || .weeklySets || .entryReview || .pastWorkouts => profile,
-      .shortcuts || .programs || .notToday || .sampleTemplates || .exercisesTab || .previousInTemplate => navigation,
+      .shortcuts || .programs || .dayPlans || .notToday || .sampleTemplates || .exercisesTab || .previousInTemplate => navigation,
       .coachPeople || .yourCoach => people,
     };
   }
@@ -203,6 +203,7 @@ class _FeaturesPageState extends State<FeaturesPage> {
               .pauseWorkout ||
               .shortcuts ||
               .programs ||
+              .dayPlans ||
               .previousInTemplate ||
               .notToday ||
               .plateCalculator ||
@@ -414,6 +415,7 @@ class _FeaturesPageState extends State<FeaturesPage> {
       .pauseWorkout ||
       .shortcuts ||
       .programs ||
+      .dayPlans ||
       .previousInTemplate ||
       .notToday ||
       .plateCalculator ||
