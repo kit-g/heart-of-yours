@@ -149,6 +149,29 @@ extension on BuildContext {
     pushNamed(_templateEditorName, queryParameters: {'newTemplate': 'false'});
   }
 
+  /// The editor on the plan [DayPlans] is drafting (#871), over History:
+  /// saving or leaving it comes back to the calendar it was opened from. A
+  /// plain page rather than a route of its own, since a plan has no address to
+  /// come back to — it lives in what [DayPlans] holds.
+  void pushPlanEditor({required bool isNew}) {
+    final l = L.of(this);
+    Navigator.of(this, rootNavigator: true).push(
+      MaterialPageRoute<void>(
+        builder: (context) => TemplateEditor(
+          isNewTemplate: isNew,
+          drafts: DayPlans.of(context),
+          words: (
+            title: switch (isNew) {
+              true => l.planNew,
+              false => l.planEdit,
+            },
+            hint: l.planName,
+          ),
+        ),
+      ),
+    );
+  }
+
   void goToProgram(String programId) {
     return goNamed(_programName, pathParameters: {'programId': programId});
   }

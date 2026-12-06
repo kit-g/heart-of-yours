@@ -19,6 +19,12 @@ part of 'history.dart';
 /// same months and days, under a header that names the month and goes to
 /// another. Nothing is later than the current month.
 ///
+/// A day to come can hold a plan (#871): ringed, it opens the plan; empty, it
+/// plans one, from a template or from scratch. Planning is opt-in
+/// ([Feature.dayPlans]); the first tap of a day to come while it was never
+/// asked about is its one ask. Off, days to come do nothing, plans or not. A
+/// plan whose day went by unstarted stays where it was, ringed.
+///
 /// Under History's muscle-group filter (#610) only the workouts [shows] lets
 /// through mark a day. A day whose workouts it all leaves out reads as plain
 /// and does nothing: it is not empty, so it never offers to log as if it were.
@@ -71,6 +77,16 @@ class HistoryCalendar extends StatefulWidget {
   /// Makes a workout from a source: started now, or logged [on] a past day.
   final void Function(DaySource source, {DateTime? on})? onMakeFrom;
 
+  /// The days planned (#871), by date: shown while planning is on.
+  final Map<DateTime, DayPlan> plans;
+
+  /// Opens a planned day's plan (#871).
+  final void Function(DayPlan plan)? onOpenPlan;
+
+  /// Plans a workout for a day to come (#871): from one of the lifter's
+  /// templates, or built from scratch.
+  final void Function(DateTime day, {required bool fromTemplate})? onPlan;
+
   const new({
     super.key,
     required this.byMonth,
@@ -87,6 +103,9 @@ class HistoryCalendar extends StatefulWidget {
     this.onStartWorkout,
     this.sources = const {},
     this.onMakeFrom,
+    this.plans = const {},
+    this.onOpenPlan,
+    this.onPlan,
   });
 
   @override
@@ -243,12 +262,29 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
     );
   }
 
+  /// The first tap of a day to come while planning was never asked about
+  /// (#871): the ask. On yes the day goes on to planning.
+  Future<bool> _askToPlan() {
+    final L(:dayPlansOfferTitle, :dayPlansOfferBody) = L.of(context);
+    return askInSheet(
+      context,
+      .dayPlans,
+      icon: Feature.dayPlans.icon,
+      title: dayPlansOfferTitle,
+      body: dayPlansOfferBody,
+      offerKey: AppKeys.dayPlansOffer,
+      acceptKey: AppKeys.dayPlansAccept,
+      declineKey: AppKeys.dayPlansDecline,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final workouts = Workouts.watch(context);
     final preferences = Preferences.watch(context);
     final byMonth = widget.byMonth;
     final logs = preferences.isOn(.pastWorkouts);
+    final planning = preferences.isOn(.dayPlans) && widget.onPlan != null;
     final actions = (
       open: widget.onTapWorkout,
       log: widget.onLogOn,
@@ -271,6 +307,20 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
         (true, null) => DateUtils.dateOnly(clock.now()),
         (false, _) => null,
       },
+      // off, a plan is not there to open: the calendar is as it was before
+      // plans were built
+      openPlan: switch (preferences.isOn(.dayPlans)) {
+        true => widget.onOpenPlan,
+        false => null,
+      },
+      // whatever the switch says: a yes to the ask plans the day it was asked on
+      plan: widget.onPlan,
+      planning: planning,
+      askToPlan: switch ((widget.onPlan, !planning && preferences.shouldOffer(.dayPlans))) {
+        (void Function(DateTime, {required bool fromTemplate}) _, true) => _askToPlan,
+        _ => null,
+      },
+      plansFromTemplate: widget.sources.contains(DaySource.template),
     );
 
     return ValueListenableBuilder<DateTime>(
@@ -337,6 +387,13 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
         },
         // trained, but none of it under the filter
         hidden: sessions.map(_dayOf).toSet().difference(days.keys.toSet()),
+        plans: switch (actions.openPlan) {
+          Function _ => {
+            for (final MapEntry(key: date, value: plan) in widget.plans.entries)
+              if (date.year == month.year && date.month == month.month) date.day: plan,
+          },
+          null => const {},
+        },
         firstWeekday: firstWeekday,
         selectedId: widget.selectedId,
         actions: actions,
@@ -474,6 +531,9 @@ class _CalendarMonth extends StatelessWidget {
 
   /// Days trained whose workouts the filter all leaves out (#610).
   final Set<int> hidden;
+
+  /// The month's planned days (#871), by day of the month.
+  final Map<int, DayPlan> plans;
   final int firstWeekday;
   final String? selectedId;
   final _DayActions actions;
@@ -489,6 +549,7 @@ class _CalendarMonth extends StatelessWidget {
     required this.days,
     this.families = const {},
     this.hidden = const {},
+    this.plans = const {},
     required this.firstWeekday,
     required this.actions,
     required this.today,
@@ -530,6 +591,7 @@ class _CalendarMonth extends StatelessWidget {
                       sessions: days[day] ?? const [],
                       families: families[day] ?? const [],
                       filteredOut: hidden.contains(day),
+                      plan: plans[day],
                       when: switch (date.compareTo(today)) {
                         < 0 => .past,
                         0 => .today,
@@ -579,7 +641,12 @@ const _dotsADay = 3;
 ///   is logged on a day past, so it is there where starting or logging is;
 /// - [loadedFrom]: while older history is still to come, the first day known
 ///   whole. A day before it may hold workouts not fetched yet, so it never
-///   offers logging as if it were empty.
+///   offers logging as if it were empty;
+/// - [openPlan]: open a day's plan (#871), while planning is on;
+/// - [plan]: plan a day to come, from a template when [plansFromTemplate];
+///   offered while [planning] is on, or after a yes to [askToPlan];
+/// - [askToPlan]: the one ask for planning, while it was never asked about —
+///   offered only by an empty day to come, which plans on a yes.
 typedef _DayActions = ({
   void Function(Workout)? open,
   void Function(DateTime day)? log,
@@ -589,6 +656,11 @@ typedef _DayActions = ({
   Set<DaySource> sources,
   void Function(DaySource source, {DateTime? on})? makeFrom,
   DateTime? loadedFrom,
+  void Function(DayPlan plan)? openPlan,
+  void Function(DateTime day, {required bool fromTemplate})? plan,
+  bool planning,
+  Future<bool> Function()? askToPlan,
+  bool plansFromTemplate,
 });
 
 /// Where a day falls, against today.
@@ -619,7 +691,10 @@ enum _Extra { start, log, fromTemplate, fromWorkout }
 /// - an empty past day logs a workout on it, or asks first (see [_DayActions]):
 ///   straight away, unless there is something to make it from (#737), which
 ///   opens the list too;
-/// - a future day does nothing: planned days are #430's.
+/// - a planned day with nothing else on it opens its plan (#871); one with
+///   workouts lists the plan among them;
+/// - an empty day to come plans one, or asks first, while planning is on or
+///   still to be asked about; otherwise it does nothing.
 class _CalendarDay extends StatelessWidget {
   final DateTime date;
 
@@ -643,6 +718,9 @@ class _CalendarDay extends StatelessWidget {
   final _DayActions actions;
   final Widget child;
 
+  /// What is planned for the day (#871), while plans are shown.
+  final DayPlan? plan;
+
   const new({
     required this.date,
     required this.label,
@@ -653,6 +731,7 @@ class _CalendarDay extends StatelessWidget {
     required this.actions,
     required this.child,
     this.selectedId,
+    this.plan,
   });
 
   /// Whether the day is known whole: false for one before the oldest page
@@ -682,6 +761,30 @@ class _CalendarDay extends StatelessWidget {
       if (takesLog) .log,
       if (!starts) ...sources,
     ];
+  }
+
+  /// An empty day to come being planned (#871): from a template or from
+  /// scratch, picked from a short list; from scratch at once when there is no
+  /// template to plan from.
+  Future<void> _plan(BuildContext context) async {
+    final plan = actions.plan;
+    if (plan == null) return;
+    if (!actions.plansFromTemplate) return plan(date, fromTemplate: false);
+    final l = L.of(context);
+    final picked = await showMenu<bool>(
+      context: context,
+      position: menuOver(context, context.findRenderObject()! as RenderBox),
+      constraints: const BoxConstraints(minWidth: 200, maxWidth: 280),
+      items: [
+        PopupMenuItem(key: AppKeys.calendarPlanFromTemplate, value: true, child: Text(l.planFromTemplate)),
+        PopupMenuItem(key: AppKeys.calendarPlanFromScratch, value: false, child: Text(l.planFromScratch)),
+      ],
+    );
+    if (picked != null) plan(date, fromTemplate: picked);
+  }
+
+  Future<void> _askThenPlan(BuildContext context, Future<bool> Function() ask) async {
+    if (await ask() && context.mounted) await _plan(context);
   }
 
   /// An empty past day taking a log: at once, or from a list of the ways to.
@@ -746,7 +849,27 @@ class _CalendarDay extends StatelessWidget {
       constraints: const BoxConstraints(minWidth: 200, maxWidth: 280),
       items: [
         for (final workout in listed.reversed) item(workout, entry(workout), checked: workout.id == selectedId),
-        if (listed.isNotEmpty && extras.isNotEmpty) const PopupMenuDivider(),
+        if (plan case final DayPlan plan)
+          item(
+            plan,
+            Column(
+              crossAxisAlignment: .start,
+              mainAxisSize: .min,
+              children: [
+                Text(
+                  plan.template.name ?? l.defaultWorkoutName(),
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                  style: textTheme.bodyLarge,
+                ),
+                Text(
+                  l.plannedOn(DateFormat.MMMd(l.localeName).format(plan.day)),
+                  style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+        if ((listed.isNotEmpty || plan != null) && extras.isNotEmpty) const PopupMenuDivider(),
         for (final extra in extras)
           item(
             extra,
@@ -769,6 +892,8 @@ class _CalendarDay extends StatelessWidget {
     switch (picked) {
       case Workout workout:
         open?.call(workout);
+      case DayPlan plan:
+        actions.openPlan?.call(plan);
       case _Extra.start:
         actions.start?.call();
       case _Extra.log:
@@ -800,15 +925,22 @@ class _CalendarDay extends StatelessWidget {
     final extras = _extras(logs: actions.logs);
     final open = actions.open;
     // one choice of what the day says and does
+    final openPlan = actions.openPlan;
+    final planned = plan;
     final (String spoken, VoidCallback? onTap) = switch ((sessions, extras)) {
-      ([final Workout only], []) when open != null => (l.calendarDayEdit(day), () => open(only)),
-      ([_, ...], _) when open != null || extras.isNotEmpty => (
+      ([final Workout only], []) when open != null && planned == null => (l.calendarDayEdit(day), () => open(only)),
+      ([_, ...], _) when open != null || extras.isNotEmpty || planned != null => (
         l.calendarDayWorkouts(day, sessions.length),
         () => _choose(context, extras),
       ),
       ([_, ...], _) => (l.calendarDayWorkouts(day, sessions.length), null),
       // trained, but nothing the filter lets through: plain, today too
       ([], _) when filteredOut => (day, null),
+      // a plan alone on its day, gone by or to come: the plan
+      ([], _) when planned != null && openPlan != null => (
+        l.calendarDayPlanned(day, planned.template.name ?? l.defaultWorkoutName()),
+        () => openPlan(planned),
+      ),
       ([], _) => switch (when) {
         .past when !_known => (day, null),
         .past => switch ((actions.logs, actions.askToLog)) {
@@ -817,7 +949,12 @@ class _CalendarDay extends StatelessWidget {
           (false, null) => (day, null),
         },
         .today when extras.isNotEmpty => (day, () => _choose(context, extras)),
-        .today || .future => (day, null),
+        .future => switch ((actions.planning, actions.askToPlan)) {
+          (true, _) => (l.calendarDayPlan(day), () => _plan(context)),
+          (false, final ask?) => (l.calendarDayPlan(day), () => _askThenPlan(context, ask)),
+          (false, null) => (day, null),
+        },
+        .today => (day, null),
       },
     };
 
@@ -855,6 +992,7 @@ class _CalendarDay extends StatelessWidget {
         onTap: onTap,
         child: Center(
           child: switch (sessions) {
+            [] when planned != null => PlannedRing(child: child),
             [] => child,
             _ => Stack(
               clipBehavior: .none,

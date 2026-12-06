@@ -32,6 +32,20 @@ abstract final class AppKeys {
 
   /// A calendar day's list (#618): start a workout today, log one on the day.
   static const calendarStart = Key('History.calendar.start');
+  static const calendarPlanFromTemplate = Key('History.calendar.planFromTemplate');
+  static const calendarPlanFromScratch = Key('History.calendar.planFromScratch');
+  static const dayPlansOffer = ValueKey('dayPlansOffer');
+  static const dayPlansAccept = ValueKey('dayPlansAccept');
+  static const dayPlansDecline = ValueKey('dayPlansDecline');
+  static const dayPlanSheet = Key('DayPlan.sheet');
+  static const dayPlanEdit = Key('DayPlan.edit');
+  static const dayPlanMenu = Key('DayPlan.menu');
+  static const dayPlanMove = Key('DayPlan.move');
+  static const dayPlanRemove = Key('DayPlan.remove');
+  static const dayPlanStart = Key('DayPlan.start');
+  static const plannedToday = Key('Workout.plannedToday');
+  static const plannedTodayStart = Key('Workout.plannedToday.start');
+  static const plannedTodayMove = Key('Workout.plannedToday.move');
   static const calendarLog = Key('History.calendar.log');
 
   /// And what either is made from (#737): the ways in, the lists they open,

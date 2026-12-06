@@ -27,6 +27,10 @@ class HistoryPage extends StatefulWidget {
   /// pane is showing. Null in compact, where the detail covers the list anyway.
   final String? selectedId;
 
+  /// Opens the editor on the plan [DayPlans] is drafting (#871): a new one,
+  /// or one already made. Without it, the calendar plans nothing.
+  final void Function({required bool isNew})? onEditPlan;
+
   const new({
     super.key,
     required this.onNewWorkout,
@@ -41,6 +45,7 @@ class HistoryPage extends StatefulWidget {
     this.detail,
     this.onTapImage,
     this.selectedId,
+    this.onEditPlan,
   });
 
   @override
@@ -546,6 +551,16 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                           if (byMonth.values.any((month) => month.any(_fills))) .workout,
                         },
                         onMakeFrom: _makeFrom,
+                        // read only while shown: off, the page is as it was before plans
+                        plans: switch (preferences.isOn(.dayPlans)) {
+                          true => {for (final plan in DayPlans.watch(context).plans) plan.day: plan},
+                          false => const {},
+                        },
+                        onOpenPlan: _openPlan,
+                        onPlan: switch (widget.onEditPlan) {
+                          Function _ => _plan,
+                          null => null,
+                        },
                       ),
                     ),
                   );
@@ -615,6 +630,35 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
         floatingActionButton: WorkoutTimerFloatingButton(onPressed: widget.onOpenActiveWorkout),
         floatingActionButtonLocation: .endFloat,
       ),
+    );
+  }
+
+  /// Plans [day] (#871): one of the lifter's templates as it stands, or a
+  /// plan built in the editor.
+  Future<void> _plan(DateTime day, {required bool fromTemplate}) async {
+    final plans = DayPlans.of(context);
+    if (!fromTemplate) {
+      plans.draft(day);
+      return widget.onEditPlan?.call(isNew: true);
+    }
+    final template = await _pickTemplate(context);
+    if (template != null) await plans.planFrom(template, day);
+  }
+
+  /// A planned day's sheet (#871).
+  Future<void> _openPlan(DayPlan plan) {
+    return showDayPlanSheet(
+      context,
+      plan,
+      today: DateUtils.dateOnly(clock.now()),
+      onEdit: switch (widget.onEditPlan) {
+        final edit? => () {
+          DayPlans.of(context).edit(plan);
+          edit(isNew: false);
+        },
+        null => null,
+      },
+      onStarted: widget.onNewWorkout,
     );
   }
 

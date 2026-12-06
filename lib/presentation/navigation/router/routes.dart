@@ -446,6 +446,7 @@ RouteBase _historyRoute() {
               context.goToActiveWorkout();
             },
             onTapImage: context.goToGallery,
+            onEditPlan: context.pushPlanEditor,
             detail: switch ((workoutId, reviewing || logging)) {
               (String(), _) || (_, true) => child, // workout selected, or the list
               (null, false) => null,
@@ -482,6 +483,7 @@ RouteBase _historyRoute() {
                 context.goToActiveWorkout();
               },
               onTapImage: context.goToGallery,
+              onEditPlan: context.pushPlanEditor,
             ),
           };
         },
