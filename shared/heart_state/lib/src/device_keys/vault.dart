@@ -45,6 +45,17 @@ class _Run {
   /// whose they are.
   final unreachedAt = <String, DateTime>{};
 
+  /// Someone's devices as a list last named them, unchecked, and when: read
+  /// with the queue, or for a thread key's proof.
+  final listed = <String, ({DateTime at, List<CryptoDevice> devices})>{};
+
+  /// When someone's list last couldn't be read for a proof, by whose it is.
+  final unlistedAt = <String, DateTime>{};
+
+  /// When a device of the account's own last came to be trusted: what was
+  /// asked of them before that is asked again.
+  DateTime? ownTrustedAt;
+
   /// When the queue last refused a note key for a device, by device.
   final refusedAt = <String, DateTime>{};
 
@@ -101,6 +112,9 @@ class _Run {
     ownListing = null;
     sharedAt.clear();
     unreachedAt.clear();
+    listed.clear();
+    unlistedAt.clear();
+    ownTrustedAt = null;
     refusedAt.clear();
     owing.clear();
     arrived = false;
