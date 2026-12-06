@@ -5679,7 +5679,7 @@
   "@invitationShareGoals": {"description": "An optional share: the user's goals (#553)", "type": "text", "placeholders": {}},
   "yourCoachShareAssistant": "Your coach's AI assistant",
   "@yourCoachShareAssistant": {"description": "An optional share on a coach's card in Settings: lets the coach's AI assistant read what the coach reads (#583)", "type": "text", "placeholders": {}},
-  "yourCoachShareAssistantHint": "It can read what your coach already sees. Never your messages or notes.",
+  "yourCoachShareAssistantHint": "It reads what your coach already sees, workout notes included. Never your messages.",
   "@yourCoachShareAssistantHint": {"description": "Under the AI assistant share, what turning it on means (#583)", "type": "text", "placeholders": {}},
   "coachingClientSharesAssistant": "Shares with your AI assistant",
   "@coachingClientSharesAssistant": {"description": "Tooltip on the mark beside a client who lets the coach's AI assistant read their training (#583)", "type": "text", "placeholders": {}},
