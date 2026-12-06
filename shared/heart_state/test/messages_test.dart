@@ -129,6 +129,15 @@ void main() {
       expect(cipher.answers, isEmpty);
     });
 
+    test("over or not, the account's own device is answered: what was said there is its to read (#756)", () async {
+      server.threads = [Thread(id: threadId, otherId: coach, otherName: 'Whiskers')];
+      await messages.load();
+
+      expect(await cipher.request(threadId, me), isTrue);
+
+      expect(cipher.answers, ['t1 tablet null']);
+    });
+
     test('a second request from the same device within a minute is the first one', () async {
       await messages.load();
 

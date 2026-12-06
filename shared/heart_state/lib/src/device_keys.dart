@@ -159,6 +159,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
        _now = now ?? DateTime.now {
     _handlers[threadKeyKind] = _takeThreadKey;
     _handlers[threadKeyRequestKind] = _takeKeyRequest;
+    _handlers[threadKeyForwardKind] = _takeForwardedKey;
     _handlers[noteKeyKind] = _takeNoteKey;
     for (final kind in DeviceApproval._kinds) {
       _handlers[kind] = approval._take;
@@ -207,6 +208,22 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   /// What a request for thread keys travels as, to the devices that made
   /// them (#556).
   static const threadKeyRequestKind = 'thread_key_request';
+
+  /// What a thread's key travels as when a device that holds it, and didn't
+  /// make it, passes it on to another of the account's own (#756). A kind of
+  /// its own: a build from before it leaves it alone.
+  static const threadKeyForwardKind = 'thread_key_forward';
+
+  /// What a device signs to say it made a thread's key: the proof that
+  /// travels with the key when another device passes it on (#756).
+  static String threadKeyMessage({
+    required String threadId,
+    required String sessionId,
+    required String userId,
+    required String deviceId,
+  }) {
+    return ['heart-of.me/thread-key/v1', threadId, sessionId, userId, deviceId].join('\n');
+  }
 
   final _threadKeys = StreamController<String>.broadcast();
 
@@ -841,11 +858,17 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       for (final each in run.peers[peer.userId]?.devices ?? const <PeerDevice>[])
         if (each.trusted) each.id,
     };
+    final first = !run.peers.containsKey(peer.userId);
     run.peers[peer.userId] = peer;
     final trustedNow = peer.devices.any((each) => each.trusted && !before.contains(each.id));
+    final own = peer.userId == run.userId;
     // someone's device newly trusted may answer a request none could before
     if (trustedNow) run.unreachedAt.clear();
-    if (peer.userId == run.userId && trustedNow) _redispatch(run);
+    // and one of the account's own is asked at once for what the others were
+    if (own && trustedNow) run.ownTrustedAt = _now();
+    // a key passed on that waited for the other person's devices to be
+    // checked can be judged now
+    if ((own && trustedNow) || (!own && first)) _redispatch(run);
   }
 
   /// Whether this device compared a code with [deviceId] and its vouch hasn't

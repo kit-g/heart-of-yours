@@ -137,6 +137,9 @@ extension _Arrivals on DeviceKeys {
       false => senders[from] = await _senderDevices(run, from, report),
     };
     if (listed == null) return _Later();
+    // kept for what the delivery's handler checks against it: a thread key's
+    // proof is its sender device's, under the signing key named here
+    run.listed[from] = (at: _now(), devices: listed);
     final sender = listed.where((each) => each.id == senderId).firstOrNull;
     if (sender == null) {
       report(const KeyFailure('unknown_sender'));
