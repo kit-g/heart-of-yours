@@ -94,9 +94,14 @@ class _SidesEntryState extends State<_SidesEntry> {
                   children: {
                     for (final sides in const [SetSides.left, SetSides.both, SetSides.right]) sides: segment(sides),
                   },
+                  // the side it already is changes nothing, on either
+                  // platform: Android's buttons report that tap, and a word
+                  // this build cannot read would be written over by it
                   onValueChanged: (sides) => switch (sides) {
-                    final SetSides sides => Navigator.of(context).pop(_SidesChoice(sides)),
-                    null => null,
+                    final SetSides sides when sides != widget.set.sides => Navigator.of(
+                      context,
+                    ).pop(_SidesChoice(sides)),
+                    SetSides _ || null => null,
                   },
                 ),
               ),
@@ -152,14 +157,15 @@ Future<bool> _askForSides(BuildContext context) {
   );
 }
 
-/// The one side [set] did, when the row should say so: on an exercise done
-/// one side at a time, while the feature is on. Null for both sides, which
-/// needs no mark.
-SetSides? _markedSide(BuildContext context, ExerciseSet set) {
-  if (!set.exercise.oneSided || !Preferences.watch(context).isOn(_sidesFeature)) return null;
+/// The one side [set] did, on an exercise done one side at a time. Null for
+/// both sides, which needs no mark. Said whatever the feature's switch: the
+/// set counts once either way (`docs/opt-in.md`, the stated exception), and a
+/// halved number with nothing beside it would be a wrong one.
+SetSides? _markedSide(ExerciseSet set) {
+  if (!set.exercise.oneSided) return null;
   return switch (set.sides) {
     .both => null,
-    final SetSides side => side,
+    .left || .right => set.sides,
   };
 }
 

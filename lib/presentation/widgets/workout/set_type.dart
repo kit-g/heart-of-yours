@@ -90,24 +90,29 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
     };
 
     // the one side the set did, said quietly beside its number (#624)
-    final side = _markedSide(context, widget.set);
+    final side = _markedSide(widget.set);
     final face = SizedBox(
       width: _setColumnWidth,
       height: _fixedButtonHeight,
       child: Center(
         child: switch (side) {
-          final SetSides side => Row(
-            mainAxisSize: .min,
-            crossAxisAlignment: .start,
-            spacing: 2,
-            children: [
-              label,
-              Text(
-                side.letters(l),
-                key: WorkoutDetailKeys.setSideMark(widget.set.id),
-                style: textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant, fontWeight: .w700),
-              ),
-            ],
+          // scaled down before it runs out of the column: two digits and a
+          // letter at a large text size
+          final SetSides side => FittedBox(
+            fit: .scaleDown,
+            child: Row(
+              mainAxisSize: .min,
+              crossAxisAlignment: .start,
+              spacing: 2,
+              children: [
+                label,
+                Text(
+                  side.letters(l),
+                  key: WorkoutDetailKeys.setSideMark(widget.set.id),
+                  style: textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant, fontWeight: .w700),
+                ),
+              ],
+            ),
           ),
           null => label,
         },

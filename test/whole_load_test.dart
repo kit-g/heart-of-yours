@@ -116,6 +116,23 @@ void main() {
     expect(find.text('1580 kg'), findsOneWidget);
   });
 
+  test('weight that helps is no volume, on a card or in a day, as in the totals', () {
+    final assisted = Exercise(
+      name: 'Assisted Pull-up',
+      category: .assistedBodyWeight,
+      target: .back,
+      implementCount: 2,
+    );
+    final workout = Workout(name: 'Pull')..start = DateTime(2026, 12, 5, 8);
+    final entry = workout.add(assisted);
+    entry
+      ..remove(entry.first)
+      ..add(_done(assisted, 30, 8));
+    workout.finish(DateTime(2026, 12, 5, 9));
+
+    expect(trainingDays([workout], since: DateTime(2026, 12, 1))[DateTime(2026, 12, 5)]?.volume, 0);
+  });
+
   group('an own exercise says how its weight counts', () {
     late MockExerciseService local;
     late Exercises exercises;
@@ -195,6 +212,36 @@ void main() {
 
       final made = stored().single;
       expect((made.implementCount, made.oneSided), (2, true));
+    });
+
+    testWidgets('an answer given under a category that then has no such question is not sent', (tester) async {
+      await pumpDialog(tester);
+      await tester.enterText(find.byKey(AppKeys.newExerciseName), 'Muffin Dip');
+      await chip(tester, 'Arms');
+      await chip(tester, 'Dumbbell');
+      await flip(tester, AppKeys.newExerciseWeightInEachHand);
+      await flip(tester, AppKeys.newExerciseOneSided);
+      await chip(tester, 'Assisted Body Weight');
+      expect(find.byKey(AppKeys.newExerciseWeightInEachHand), findsNothing);
+
+      save(tester).onPressed!();
+      await tester.pumpAndSettle();
+
+      final made = stored().single;
+      expect((made.implementCount, made.oneSided), (1, false));
+    });
+
+    testWidgets('a count the switch cannot say is kept until the switch is flipped', (tester) async {
+      final mine = Exercise(name: 'Muffin Carry', category: .dumbbell, target: .arms, isMine: true, implementCount: 3);
+      await pumpDialog(tester, editable: mine);
+      expect(save(tester).onPressed, isNull, reason: 'three is not a change to two');
+
+      await flip(tester, AppKeys.newExerciseOneSided);
+      save(tester).onPressed!();
+      await tester.pumpAndSettle();
+
+      final edited = stored().single;
+      expect((edited.implementCount, edited.oneSided), (3, true));
     });
 
     testWidgets('where no weight is lifted for reps, the two are not asked', (tester) async {
@@ -349,6 +396,14 @@ void main() {
       expect(tester.widget<Text>(mark).data, 'L');
       expect(find.bySemanticsLabel(RegExp('Left side only')), findsOneWidget);
 
+      // the side it already is: nothing written, on either platform
+      await openNumber(tester, _row);
+      await tester.tap(option(.left));
+      await tester.pumpAndSettle();
+      verifyNever(db.storeMeasurements(set));
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+
       // back to both, and the mark is gone
       await openNumber(tester, _row);
       await tester.tap(option(.both));
@@ -374,7 +429,7 @@ void main() {
       expect(option(.left), findsNothing);
     });
 
-    testWidgets('off, a set marked elsewhere shows nothing of it, counts the same, and on shows it again', (
+    testWidgets('off, a set marked elsewhere still says its side, counts the same, and offers no choice', (
       tester,
     ) async {
       final template = of(_row);
@@ -389,7 +444,8 @@ void main() {
 
       // the plan's side came through, and is the set's whatever the switch says
       expect((set.sides, set.multiplier), (SetSides.right, 1));
-      expect(mark, findsNothing);
+      // …and said, so the number it counts for is never unexplained
+      expect(tester.widget<Text>(mark).data, 'R');
       await openNumber(tester, _row);
       expect(find.byKey(WorkoutDetailKeys.setSidesOffer), findsNothing);
       expect(option(.right), findsNothing);

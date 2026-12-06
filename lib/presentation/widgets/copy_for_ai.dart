@@ -572,6 +572,25 @@ class _Copy implements TranscriptCopy {
   }
 
   @override
+  String? counting({required bool paired, required bool oneSided}) {
+    return switch ((paired, oneSided)) {
+      (true, true) => '${l.exerciseWeightInEachHand}, ${l.exerciseOneSideAtATime}',
+      (true, false) => l.exerciseWeightInEachHand,
+      (false, true) => l.exerciseOneSideAtATime,
+      (false, false) => null,
+    };
+  }
+
+  @override
+  String? sides(SetSides sides) {
+    return switch (sides) {
+      .both => null,
+      .left => l.setSidesLeft,
+      .right => l.setSidesRight,
+    };
+  }
+
+  @override
   String? setType(SetType type) {
     return switch (type) {
       .normal => null,

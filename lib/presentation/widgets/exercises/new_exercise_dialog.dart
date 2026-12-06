@@ -210,7 +210,18 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                               final retagged = !sameRoles(r, initialRoles);
                               final typed = n.text.trim();
                               final written = _written(instructionsController.text);
-                              final implementCount = paired.value ? 2 : 1;
+                              // a category that counts no volume has neither
+                              // switch, so it carries neither answer; a count
+                              // the switch cannot say (three, from elsewhere)
+                              // stays until the switch is flipped
+                              final counted = _countsVolume(c);
+                              final implementCount = switch ((counted, paired.value, editable?.implementCount)) {
+                                (false, _, _) => 1,
+                                (true, true, final int held) when held > 1 => held,
+                                (true, true, _) => 2,
+                                (true, false, _) => 1,
+                              };
+                              final sided = counted && oneSided.value;
                               final enough = switch (editable) {
                                 Exercise e =>
                                   t != null &&
@@ -222,7 +233,7 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                           e.category != c ||
                                           e.movement.groups.firstOrNull != p ||
                                           e.implementCount != implementCount ||
-                                          e.oneSided != oneSided.value ||
+                                          e.oneSided != sided ||
                                           (written != _written(e.instructions) &&
                                               !_removesFromAccount(context, e, written)) ||
                                           retagged),
@@ -256,7 +267,7 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                             tags: taggingOf(r),
                                             instructions: written,
                                             implementCount: implementCount,
-                                            oneSided: oneSided.value,
+                                            oneSided: sided,
                                           );
                                           await Exercises.of(context).makeExercise(exercise);
                                           saved = exercise;
@@ -274,7 +285,7 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                             // untouched, the tagging stays exactly as it was
                                             tags: retagged ? taggingOf(r) : null,
                                             implementCount: implementCount,
-                                            oneSided: oneSided.value,
+                                            oneSided: sided,
                                           );
                                           await Exercises.of(context).editExercise(edited);
                                           saved = edited;
