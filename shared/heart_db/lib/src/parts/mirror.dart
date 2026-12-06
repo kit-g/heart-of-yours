@@ -72,6 +72,49 @@ mixin _Mirror on _LocalDatabase {
     await _db.delete(_syncs, where: 'table_name = ?', whereArgs: [historyBackfillKey(userId)]);
   }
 
+  /// The `syncs` key under which a workout's delete waits for the server
+  /// (#801). Per uid, as the mark is; the id ends the key.
+  static String _owedDeleteKey(String userId, [String workoutId = '']) => 'workout_delete:$userId:$workoutId';
+
+  /// Ids of [userId]'s finished workouts the server has not confirmed: a
+  /// finish or an edit that could not be sent. The session in progress is not
+  /// one of them; it is never sent before it ends.
+  Future<Set<String>> unsentWorkouts(String userId) async {
+    final rows = await _db.query(
+      _workouts,
+      columns: ['id'],
+      where: 'user_id = ? AND synced = 0 AND "end" IS NOT NULL',
+      whereArgs: [userId],
+    );
+    return {for (final row in rows) row['id'] as String};
+  }
+
+  /// [workoutId] is gone from this store and the server could not be told.
+  Future<void> oweWorkoutDelete(String workoutId, String userId) async {
+    await _db.insert(
+      _syncs,
+      {'table_name': _owedDeleteKey(userId, workoutId), 'synced_at': DateTime.now().toUtc().toIso8601String()},
+      conflictAlgorithm: .replace,
+    );
+  }
+
+  Future<void> settleWorkoutDelete(String workoutId, String userId) async {
+    await _db.delete(_syncs, where: 'table_name = ?', whereArgs: [_owedDeleteKey(userId, workoutId)]);
+  }
+
+  /// Ids of [userId]'s workouts whose delete the server is still owed.
+  Future<Set<String>> owedWorkoutDeletes(String userId) async {
+    final prefix = _owedDeleteKey(userId);
+    final rows = await _db.query(
+      _syncs,
+      columns: ['table_name'],
+      // substr, not LIKE: a uid is not a pattern
+      where: 'substr(table_name, 1, ?) = ?',
+      whereArgs: [prefix.length, prefix],
+    );
+    return {for (final row in rows) (row['table_name'] as String).substring(prefix.length)};
+  }
+
   /// What this device holds for [userId], collection by collection.
   Future<AccountSummary> mirrorSummary(String userId) async {
     // one statement, one round trip: a scalar subquery per column, in the

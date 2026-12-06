@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+
+import 'test_utils.dart';
 
 /// The store's side, in memory: how many workouts it holds, and whether it has
 /// been marked whole.
@@ -72,12 +76,22 @@ class _Pager {
 void main() {
   const user = 'u1';
 
-  Backfill build(_Store store, _Account account, _Pager pager, {RemoteAccess? access, VoidCallback? rewind}) {
+  Backfill build(
+    _Store store,
+    _Account account,
+    _Pager pager, {
+    RemoteAccess? access,
+    VoidCallback? rewind,
+    Future<bool> Function()? settle,
+    Analytics? analytics,
+  }) {
     return Backfill(
       local: store,
       remote: account,
       nextPage: pager.next,
-      rewind: rewind,
+      rewind: rewind ?? () {},
+      settle: settle,
+      analytics: analytics,
       access: access ?? (RemoteAccess()..account = true),
     );
   }
@@ -332,21 +346,21 @@ void main() {
       expect(pager.fetched, 0);
     });
 
-    test('asked at most once in ten minutes, and again at once when the count could not be read', () async {
+    test('asked at most once a minute, and again at once when the count could not be read', () async {
       final store = _Store(held: 60)..marked.add(user);
       final account = _Account(60);
       final backfill = build(store, account, _Pager(store));
 
       await backfill.recheck(user, now: at);
-      await backfill.recheck(user, now: at.add(const Duration(minutes: 9)));
+      await backfill.recheck(user, now: at.add(const Duration(seconds: 59)));
       expect(account.calls, 1);
-      await backfill.recheck(user, now: at.add(const Duration(minutes: 10)));
+      await backfill.recheck(user, now: at.add(const Duration(minutes: 1)));
       expect(account.calls, 2);
 
       final unreachable = _Account(null);
       final offline = build(store, unreachable, _Pager(store));
       await offline.recheck(user, now: at);
-      await offline.recheck(user, now: at.add(const Duration(minutes: 1)));
+      await offline.recheck(user, now: at.add(const Duration(seconds: 1)));
       expect(unreachable.calls, 2);
       expect(store.marked, contains(user), reason: 'an unread count is no reason to doubt the mirror');
     });
@@ -372,15 +386,192 @@ void main() {
       expect((paged, account.calls), (false, 0));
     });
 
-    test('a page that cannot be fetched ends it without a Retry row, and the next launch pages in the open', () async {
+    test(
+      'a page that cannot be fetched ends it without a Retry row; the mark stands and the next return tries again',
+      () async {
+        final store = _Store(held: 60)..marked.add(user);
+        final account = _Account(61);
+        final pager = _Pager(store, pages: 3, failsOn: 1);
+        final backfill = build(store, account, pager);
+
+        expect(await backfill.recheck(user, now: at), isFalse);
+
+        expect(backfill.status, BackfillStatus.idle);
+        expect(store.marked, contains(user), reason: 'the mirror is as whole as it was');
+        expect(backfill.isWhole, isFalse, reason: 'never run under the mark in this test');
+
+        // back again a second later: not held off by the throttle
+        store.held = 60;
+        await backfill.recheck(user, now: at.add(const Duration(seconds: 1)));
+        expect(account.calls, 2);
+        expect(pager.fetched, greaterThan(1));
+      },
+    );
+
+    test('a device known whole stays whole through a catch-up, failed or not', () async {
       final store = _Store(held: 60)..marked.add(user);
       final backfill = build(store, _Account(61), _Pager(store, pages: 3, failsOn: 1));
+      await backfill.run(user);
+      expect(backfill.isWhole, isTrue);
 
       await backfill.recheck(user, now: at);
 
+      expect(backfill.isWhole, isTrue);
+      expect(store.marked, contains(user));
+    });
+
+    test('what the device owes goes first, and while anything is owed no count is compared', () async {
+      // an edit the server has not heard of: the mirror counts 59 synced rows
+      // of the account's 60, which is not an account that gained a workout
+      final store = _Store(held: 59)..marked.add(user);
+      final account = _Account(60);
+      final pager = _Pager(store, pages: 3);
+      var asked = 0;
+      var owed = true;
+      final backfill = build(
+        store,
+        account,
+        pager,
+        settle: () async {
+          asked++;
+          return !owed;
+        },
+      );
+
+      expect(await backfill.recheck(user, now: at), isFalse);
+      expect((asked, account.calls, pager.fetched), (1, 0, 0), reason: 'paging would put the old copy back');
+      expect(store.marked, contains(user));
+
+      // sent by the next return: the row is synced and the counts agree
+      owed = false;
+      store.held = 60;
+      expect(await backfill.recheck(user, now: at.add(const Duration(seconds: 1))), isFalse);
+      expect((asked, account.calls, pager.fetched), (2, 1, 0));
+    });
+
+    test('the count is read once for a catch-up', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final account = _Account(61);
+
+      await build(store, account, _Pager(store, pages: 3)).recheck(user, now: at);
+
+      expect(account.calls, 1);
+    });
+
+    test('a walk to the end that still came up short is not walked again for the same numbers', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final account = _Account(100);
+      final fetched = <int>[];
+      final backfill = Backfill(
+        local: store,
+        remote: account,
+        nextPage: pages(store, [0, 0], fetched),
+        rewind: () {},
+        access: RemoteAccess()..account = true,
+      );
+
+      await backfill.recheck(user, now: at);
+      expect(fetched, hasLength(2));
+      expect(store.marked, contains(user));
+
+      await backfill.recheck(user, now: at.add(const Duration(minutes: 5)));
+      expect(fetched, hasLength(2));
+      expect(account.calls, 2);
+    });
+
+    test('a run asked for in the open follows a catch-up, it does not join it', () async {
+      // an import landed while the app was away: recheck sees it first and
+      // pages quietly; the import's resync then wants its row and its Retry
+      final store = _Store(held: 60)..marked.add(user);
+      final gate = Completer<void>();
+      var fetched = 0;
+      late final Backfill backfill;
+      backfill = Backfill(
+        local: store,
+        remote: _Account(100),
+        nextPage: () async {
+          final call = ++fetched;
+          if (call == 1) await gate.future;
+          // the quiet walk loses its second page
+          if (call == 2) throw Exception('unreachable');
+          store.held += 20;
+          return (stored: 20, more: store.held < 100);
+        },
+        rewind: () {},
+        access: RemoteAccess()..account = true,
+      );
+      final statuses = <BackfillStatus>[];
+      backfill.addListener(() => statuses.add(backfill.status));
+
+      final quiet = backfill.recheck(user, now: at);
+      await pumpEventQueue();
+      expect(fetched, 1);
+      final open = backfill.resync(user);
+      await pumpEventQueue();
+      expect(statuses, everyElement(BackfillStatus.idle));
+
+      gate.complete();
+      await quiet;
+      await open;
+
+      expect(statuses, contains(BackfillStatus.running), reason: 'the run the import asked for shows its row');
+      expect(store.held, 100);
+      expect(store.marked, contains(user));
+    });
+
+    test('a catch-up sends no backfill event', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final reported = ReportedAnalytics();
+      final analytics = Analytics(service: reported);
+
+      await build(store, _Account(61), _Pager(store, pages: 3), analytics: analytics).recheck(user, now: at);
+
+      expect(reported.names, isNot(contains('history_backfilled')));
+      // …where the restore it was made for still does
+      final fresh = _Store(held: 20);
+      await build(fresh, _Account(60), _Pager(fresh, pages: 2), analytics: analytics).run(user);
+      expect(reported.names, contains('history_backfilled'));
+    });
+
+    test('a catch-up the session left behind does not end the next session\'s run', () async {
+      final store = _Store(held: 60)..marked.add(user);
+      final gate = Completer<void>();
+      final second = Completer<void>();
+      var fetched = 0;
+      final backfill = Backfill(
+        local: store,
+        remote: _Account(100),
+        nextPage: () async {
+          final call = ++fetched;
+          if (call == 1) await gate.future;
+          if (call == 2) await second.future;
+          store.held += 20;
+          return (stored: 20, more: store.held < 100);
+        },
+        rewind: () {},
+        access: RemoteAccess()..account = true,
+      );
+
+      final left = backfill.recheck(user, now: at);
+      await pumpEventQueue();
+      backfill.onSignOut();
+      // the next account, unmarked, starts its own run in the open
+      final next = backfill.run('u2');
+      await pumpEventQueue();
+      expect(backfill.status, BackfillStatus.running);
+
+      gate.complete();
+      await left;
+      // still the one in flight: a second caller joins it rather than starting another
+      final before = fetched;
+      final joined = backfill.run('u2');
+      await pumpEventQueue();
+      expect(fetched, before, reason: 'no second run beside the first');
+      second.complete();
+      await (next, joined).wait;
+
+      expect(store.marked, contains('u2'));
       expect(backfill.status, BackfillStatus.idle);
-      expect(store.marked, isNot(contains(user)));
-      expect(backfill.isWhole, isFalse);
     });
   });
 

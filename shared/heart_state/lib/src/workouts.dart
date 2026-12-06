@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import 'analytics.dart';
 import 'backfill.dart';
+import 'owed_workouts.dart';
 import 'remote.dart';
 import 'set_stopwatch.dart';
 import 'supersets.dart';
@@ -52,6 +53,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// and the route that takes it (#566). Absent in tests that don't need them.
   final LocalWorkoutPlanService? _localPlans;
   final RemoteWorkoutPlanService? _remotePlans;
+
+  /// What the store knows this device still owes the server (#801): unsent
+  /// edits, and deletes the server could not be told of. Absent in tests that
+  /// owe nothing, where a page is taken as it comes.
+  final LocalOwedWorkoutService? _owed;
   final _progress = SplayTreeSet<WorkoutImage>(_compareImages);
 
   /// Ids of sets in the active workout the user has typed a measurement into.
@@ -78,6 +84,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     this._noteFor,
     this._localPlans,
     this._remotePlans,
+    this._owed,
     this.analytics,
     RemoteAccess? remote,
   }) : _localService = service,
@@ -107,6 +114,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     userId = null;
     historyInitialized = false;
     _historyCursor = null;
+    _historyWalk++;
     _hasMoreHistory = true;
     _loadingMoreHistory = false;
     _historyPageError = false;
@@ -765,6 +773,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         }
       }
       if (pending.isNotEmpty) _historyWritten();
+      await _sendOwedDeletes(id);
       // the workouts just sent, and any earlier one whose plan never made it
       await sendWorkoutPlans();
     }
@@ -879,13 +888,55 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// Gone here already; the server's copy is asked to follow. One the server
   /// no longer has is gone either way, and any other failure is reported
   /// rather than thrown at the screen that deleted it.
+  ///
+  /// A delete the server could not be told of is owed (#801): noted in the
+  /// store, kept out of every page that still lists the workout, and sent
+  /// again with [syncPendingWorkouts].
   Future<void> _deleteWorkout(String workoutId) async {
     if (!_remote.allowed) return;
     try {
       await _remoteService.deleteWorkout(workoutId);
     } catch (error, stacktrace) {
-      if (!_remote.isGone(error)) onError?.call(error, stacktrace: stacktrace);
+      if (_remote.isGone(error)) return;
+      onError?.call(error, stacktrace: stacktrace);
+      if (userId case String id) await _owed?.oweWorkoutDelete(workoutId, id);
     }
+  }
+
+  /// Sends the deletes the server is still owed. One it no longer has the
+  /// workout for is settled like one that landed.
+  Future<void> _sendOwedDeletes(String id) async {
+    final owed = _owed;
+    if (owed == null) return;
+    for (final workoutId in await owed.owedWorkoutDeletes(id)) {
+      try {
+        await _remoteService.deleteWorkout(workoutId);
+      } catch (error, stacktrace) {
+        if (!_remote.isGone(error)) {
+          onError?.call(error, stacktrace: stacktrace);
+          continue;
+        }
+      }
+      await owed.settleWorkoutDelete(workoutId, id);
+    }
+  }
+
+  /// Sends everything this device owes the server about its workouts, and
+  /// answers whether nothing is owed any more: the question a count of the
+  /// two sides waits on (see [Backfill.recheck]).
+  Future<bool> settlePending() async {
+    final id = userId;
+    if (id == null || !_remote.allowed) return false;
+    await syncPendingWorkouts();
+    if (userId != id) return false;
+    return switch (_owed) {
+      final LocalOwedWorkoutService owed =>
+        (await owed.unsentWorkouts(id)).isEmpty && (await owed.owedWorkoutDeletes(id)).isEmpty,
+      // nothing to ask but the store's own rows
+      null => !(await _localService.getWorkoutHistory(id) ?? const <Workout>[]).any(
+        (workout) => workout.isCompleted && !workout.synced,
+      ),
+    };
   }
 
   Future<void> deleteWorkout(String workoutId) async {
@@ -1334,8 +1385,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       await _step(() async {
         final workouts = await _getRemoteHistory(id);
         if (workouts != null && userId == id) {
-          await _localService.storeWorkoutHistory(workouts, id);
-          _absorb(workouts);
+          await _take(workouts, id);
           await _dropDeletedElsewhere(workouts);
           _advanceHistory(workouts);
           _historyRevision++;
@@ -1372,31 +1422,37 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// Reads the newest page of history from the server over what is held, as
   /// [initHistory]'s remote step does, and nothing else: coming back to the
   /// app, where a workout logged elsewhere, by their coach (#560) or by an
-  /// assistant they connected (#801), may be waiting. At most once every ten minutes, counted from the last read
-  /// that landed, and one at a time. Paging carries on from where it was.
-  Future<void> refreshHistory({DateTime? now}) async {
+  /// assistant they connected (#801), may be waiting. At most once in
+  /// [freshFor], counted from the last read that landed, and one at a time.
+  /// Paging carries on from where it was.
+  ///
+  /// Answers whether the history gained or lost a workout by it: what reads
+  /// the mirror need not read again for a page that only confirmed it.
+  Future<bool> refreshHistory({DateTime? now, Duration freshFor = const Duration(minutes: 1)}) async {
     final at = now ?? DateTime.now();
     final last = _refreshedAt;
-    if (last != null && at.difference(last) < const Duration(minutes: 10)) return;
+    if (last != null && at.difference(last) < freshFor) return false;
     final id = userId;
-    if (id == null || !_remote.allowed) return;
+    if (id == null || !_remote.allowed) return false;
     // taken now, so a second resume meanwhile doesn't read it again
     _refreshedAt = at;
     final workouts = await _getRemoteHistory(id);
-    if (userId != id) return;
+    if (userId != id) return false;
     if (workouts == null) {
       // not read: the next time back tries again
       _refreshedAt = last;
-      return;
+      return false;
     }
+    final held = _workouts.keys.toSet();
     await _step(() async {
-      await _localService.storeWorkoutHistory(workouts, id);
-      _absorb(workouts);
+      await _take(workouts, id);
       await _dropDeletedElsewhere(workouts);
       _historyWritten();
     });
     // a page may list a workout without its detail
     await (_healing ??= _healStrippedHistory(id).whenComplete(() => _healing = null));
+    final after = _workouts.keys.toSet();
+    return userId == id && (after.length != held.length || !after.containsAll(held));
   }
 
   DateTime? _refreshedAt;
@@ -1564,15 +1620,17 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _historyPageError = false;
       notifyListeners();
 
+      final walk = _historyWalk;
       final workouts = await _getRemoteHistory(id, since: _historyCursor);
       // the last session's page (#671)
       if (userId != id) return;
       // A null return means the fetch threw (a valid page is a possibly-empty
       // list) — surface it so the tail can offer a retry.
       if (workouts != null) {
-        await _localService.storeWorkoutHistory(workouts, id);
-        _absorb(workouts);
-        _advanceHistory(workouts);
+        await _take(workouts, id);
+        // asked for before the walk started over: its rows are good, its
+        // place in the walk is not
+        if (walk == _historyWalk) _advanceHistory(workouts);
         _historyRevision++;
       } else {
         _historyPageError = true;
@@ -1598,14 +1656,16 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (!_hasMoreHistory || !_remote.allowed) return (stored: 0, more: false);
 
     if (userId case String id) {
+      final walk = _historyWalk;
       final page = await _getRemoteHistory(id, since: _historyCursor);
       // the last session's page (#671); Backfill stops on its own uid check
       if (userId != id) return (stored: 0, more: false);
       if (page == null) throw const HistoryUnavailable();
 
-      await _localService.storeWorkoutHistory(page, id);
-      _absorb(page);
-      _advanceHistory(page);
+      await _take(page, id);
+      // the walk started over while this page was out: the next one asked
+      // for is the top's, not this one's
+      if (walk == _historyWalk) _advanceHistory(page);
       _historyWritten();
       return (stored: page.length, more: _hasMoreHistory);
     }
@@ -1619,9 +1679,34 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   void rewindHistory() {
     if (!_remote.allowed) return;
     _historyCursor = null;
+    // a page already asked for lands, and leaves the walk where this put it
+    _historyWalk++;
     _hasMoreHistory = true;
     _historyPageError = false;
     notifyListeners();
+  }
+
+  /// Which walk down the history the cursor belongs to: moved whenever paging
+  /// starts over, so that a page fetched for the walk before cannot move it.
+  int _historyWalk = 0;
+
+  /// Stores and absorbs a [page] of the server's history, less what this
+  /// device still owes the server about it (#801): a finished workout whose
+  /// edit has not been sent keeps its row, which is the newer of the two, and
+  /// one deleted here whose delete has not been sent stays deleted. The
+  /// store's write marks its rows synced, so taking either would also strike
+  /// it off what [syncPendingWorkouts] sends.
+  Future<void> _take(Iterable<Workout> page, String id) async {
+    final owed = switch (_owed) {
+      final LocalOwedWorkoutService owed => {
+        ...await owed.unsentWorkouts(id),
+        ...await owed.owedWorkoutDeletes(id),
+      },
+      null => const <String>{},
+    };
+    final taken = owed.isEmpty ? page : page.where((workout) => !owed.contains(workout.id)).toList();
+    await _localService.storeWorkoutHistory(taken, id);
+    _absorb(taken);
   }
 
   /// Updates paging state from a freshly fetched [page]. `hasMore` is

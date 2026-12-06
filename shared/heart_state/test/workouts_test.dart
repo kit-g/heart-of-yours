@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_models/heart_models.dart' as models;
 import 'package:heart_state/src/analytics.dart';
+import 'package:heart_state/src/owed_workouts.dart';
 import 'package:heart_state/src/remote.dart';
 import 'package:heart_state/src/workouts.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1257,7 +1258,7 @@ void main() {
       expect(sut.lookup(w1.id), w1);
     });
 
-    test('coming back reads the newest page, at most once in ten minutes, and paging carries on (#560)', () async {
+    test('coming back reads the newest page, at most once a minute, and paging carries on (#560)', () async {
       final w1 = Workout(name: 'w1');
       final w2 = Workout(name: 'w2');
       whenFirstPage([w1], more: true);
@@ -1269,8 +1270,8 @@ void main() {
       whenFirstPage([logged, w1], more: true);
       final at = DateTime.utc(2026, 11, 14, 9);
 
-      await sut.refreshHistory(now: at);
-      await sut.refreshHistory(now: at.add(const Duration(minutes: 9)));
+      expect(await sut.refreshHistory(now: at), isTrue, reason: 'a workout landed');
+      expect(await sut.refreshHistory(now: at.add(const Duration(seconds: 59))), isFalse);
 
       expect(sut.lookup(logged.id), logged);
       verify(local.storeWorkoutHistory([logged, w1], 'u1')).called(1);
@@ -1285,7 +1286,7 @@ void main() {
       await sut.loadMoreHistory();
       expect(sut.lookup(w2.id), w2, reason: 'the next page is the one after the first, as before');
 
-      await sut.refreshHistory(now: at.add(const Duration(minutes: 10)));
+      final again = await sut.refreshHistory(now: at.add(const Duration(minutes: 1)));
       verify(
         remote.getWorkouts(
           'u1',
@@ -1293,6 +1294,145 @@ void main() {
           since: argThat(isNull, named: 'since'),
         ),
       ).called(1);
+      expect(again, isFalse, reason: 'the page only confirmed what is held');
+    });
+
+    group('what the device still owes the server (#801)', () {
+      late _Owed owed;
+      late Workouts sut;
+      late List<Object?> errors;
+
+      Workout on(String id, {String name = 'as the server has it', bool synced = true}) {
+        return Workout.fromJson({
+          'id': id,
+          'name': name,
+          'start': '2026-09-01T10:00:00.000Z',
+          'end': '2026-09-01T11:00:00.000Z',
+          'exercises': [],
+          'synced': synced ? 1 : 0,
+        });
+      }
+
+      setUp(() {
+        owed = _Owed();
+        errors = [];
+        // the mocks are the file's: counted from here
+        clearInteractions(local);
+        clearInteractions(remote);
+        sut = Workouts(
+          service: local,
+          remoteService: remote,
+          owed: owed,
+          remote: RemoteAccess(failures: testFailures),
+          onError: (error, {stacktrace}) => errors.add(error),
+        )..userId = 'u1';
+      });
+
+      test('a page never lands over an edit the server has not heard of', () async {
+        // edited offline: the row is unsynced, and the server lists the old copy
+        final edited = on('02', name: 'edited here', synced: false);
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [edited]);
+        owed.unsent.add('02');
+        final stale = on('02');
+        final other = on('03');
+        whenFirstPage([other, stale], more: false);
+        // the push is refused again, so the edit is still owed after launch
+        when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+
+        await sut.initHistory();
+
+        verify(local.storeWorkoutHistory([other], 'u1')).called(1);
+        verifyNever(local.storeWorkoutHistory(argThat(contains(stale)), any));
+        expect(sut.lookup('02')?.name, 'edited here');
+
+        await sut.refreshHistory(now: DateTime.utc(2026, 12, 1));
+        sut.rewindHistory();
+        await sut.backfillPage();
+        verifyNever(local.storeWorkoutHistory(argThat(contains(stale)), any));
+        expect(sut.lookup('02')?.name, 'edited here');
+      });
+
+      test('a delete the server could not be told of is owed, kept out of every page, and sent again', () async {
+        final doomed = on('02');
+        final other = on('03');
+        whenFirstPage([other, doomed], more: false);
+        await sut.initHistory();
+        when(remote.deleteWorkout('02')).thenThrow(Exception('offline'));
+
+        await sut.deleteWorkout('02');
+
+        expect(owed.deletes, {'02'});
+        // the server still lists it: it does not come back
+        clearInteractions(local);
+        await sut.refreshHistory(now: DateTime.utc(2026, 12, 1));
+        expect(sut.lookup('02'), isNull);
+        verifyNever(local.storeWorkoutHistory(argThat(contains(doomed)), any));
+        expect(await sut.settlePending(), isFalse, reason: 'still owed: no count is compared');
+
+        // reachable again
+        when(remote.deleteWorkout('02')).thenAnswer((_) async => true);
+        expect(await sut.settlePending(), isTrue);
+        expect(owed.deletes, isEmpty);
+      });
+
+      test('a delete of a workout the server no longer has owes nothing', () async {
+        when(remote.deleteWorkout('02')).thenThrow(const ServerFailed(404));
+
+        await sut.deleteWorkout('02');
+
+        expect(owed.deletes, isEmpty);
+        expect(errors, isEmpty);
+      });
+
+      test('nothing is settled while an edit cannot be sent', () async {
+        final edited = on('02', synced: false);
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [edited]);
+        owed.unsent.add('02');
+        when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+
+        expect(await sut.settlePending(), isFalse);
+
+        when(remote.saveWorkout(any)).thenAnswer((_) async {
+          owed.unsent.remove('02');
+          return on('02');
+        });
+        expect(await sut.settlePending(), isTrue);
+      });
+    });
+
+    test('a page asked for before the walk started over does not move it (#801)', () async {
+      final w1 = Workout(name: 'w1');
+      final w2 = Workout(name: 'w2');
+      final w3 = Workout(name: 'w3');
+      whenFirstPage([w1], more: true);
+      await sut.initHistory();
+      // History asks for the second page, slowly
+      final slow = Completer<Iterable<Workout>>();
+      when(
+        remote.getWorkouts('u1', pageSize: anyNamed('pageSize'), since: w1.id),
+      ).thenAnswer((_) => slow.future);
+      final asked = sut.loadMoreHistory();
+      await pumpEventQueue();
+
+      sut.rewindHistory();
+      slow.complete(models.Page(items: [w2], hasMore: true));
+      await asked;
+
+      expect(sut.lookup(w2.id), w2, reason: 'its rows are good');
+      // the walk is at the top, where the rewind put it: the page fetched
+      // next is the first, not the one after w2
+      whenFirstPage([w1], more: true);
+      whenPageAfter(w2.id, [w3], more: false);
+      clearInteractions(remote);
+      await sut.backfillPage();
+      verify(
+        remote.getWorkouts(
+          'u1',
+          pageSize: anyNamed('pageSize'),
+          since: argThat(isNull, named: 'since'),
+        ),
+      ).called(1);
+      verifyNever(remote.getWorkouts('u1', pageSize: anyNamed('pageSize'), since: w2.id));
     });
 
     test('a workout logged elsewhere for a day long past is found by paging again from the top (#801)', () async {
@@ -2154,4 +2294,22 @@ void main() {
       expect(c.superset, isNull);
     });
   });
+}
+
+/// What the store knows the device still owes, in memory.
+class _Owed implements LocalOwedWorkoutService {
+  final unsent = <String>{};
+  final deletes = <String>{};
+
+  @override
+  Future<Set<String>> unsentWorkouts(String userId) async => {...unsent};
+
+  @override
+  Future<void> oweWorkoutDelete(String workoutId, String userId) async => deletes.add(workoutId);
+
+  @override
+  Future<void> settleWorkoutDelete(String workoutId, String userId) async => deletes.remove(workoutId);
+
+  @override
+  Future<Set<String>> owedWorkoutDeletes(String userId) async => {...deletes};
 }
