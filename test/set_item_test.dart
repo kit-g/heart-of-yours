@@ -1074,4 +1074,164 @@ void main() {
       expect(set.rpe, 7);
     });
   });
+
+  /// Drop sets as one effort (#614): drops hang off their set by a rail, one
+  /// long press ticks the lot, and "Add drop" lives in the set's popup.
+  group('drop sets', () {
+    final raise = Exercise(name: 'Lateral Raise', category: .dumbbell, target: .core);
+
+    /// A set with two drops, then a plain set, all with a load to tick.
+    Workout dropped() {
+      final workout = Workout(name: 'W')..add(raise);
+      workout.first.first.setMeasurements(weight: 12, reps: 10);
+      workout.first
+        ..add(ExerciseSet(raise, weight: 8, reps: 8, setType: .drop))
+        ..add(ExerciseSet(raise, weight: 6, reps: 8, setType: .drop))
+        ..add(ExerciseSet(raise, weight: 12, reps: 10));
+      return workout;
+    }
+
+    Finder tick(ExerciseSet set) => find.descendant(of: find.byKey(rowKeyFor(set)), matching: find.byIcon(Icons.done));
+
+    setUp(() {
+      when(db.addSet(any, any)).thenAnswer((_) async {});
+    });
+
+    testWidgets('a drop hangs off its set by a rail and shows no letter', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      await tester.pumpTimes();
+      final [lead, one, two, plain] = Workouts.of(context).activeWorkout!.first.toList();
+
+      for (final set in [lead, one, two]) {
+        expect(find.byKey(WorkoutDetailKeys.dropRail(set.id)), findsOneWidget);
+      }
+      expect(find.byKey(WorkoutDetailKeys.dropRail(plain.id)), findsNothing);
+      expect(find.text('D'), findsNothing);
+      // the set after the drops is the second set, not the fourth
+      expect(find.descendant(of: find.byKey(rowKeyFor(plain)), matching: find.text('2')), findsOneWidget);
+    });
+
+    testWidgets('a long press on any tick of the effort ticks it whole, and again unticks it', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      await tester.pumpTimes();
+      final [lead, one, two, plain] = Workouts.of(context).activeWorkout!.first.toList();
+
+      await tester.longPress(tick(one));
+      await tester.pumpTimes();
+      expect([lead, one, two].map((set) => set.isCompleted), everyElement(isTrue));
+      expect(plain.isCompleted, isFalse, reason: 'the next set is not part of it');
+
+      await tester.longPress(tick(lead));
+      await tester.pumpTimes();
+      expect([lead, one, two].map((set) => set.isCompleted), everyElement(isFalse));
+    });
+
+    testWidgets('a tap still ticks one drop alone', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      await tester.pumpTimes();
+      final [lead, one, two, _] = Workouts.of(context).activeWorkout!.first.toList();
+
+      await tester.tap(tick(one));
+      await tester.pumpTimes();
+      expect((lead.isCompleted, one.isCompleted, two.isCompleted), (false, true, false));
+    });
+
+    testWidgets('rest starts once, after the last drop is ticked', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      when(
+        db.setRestTimer(
+          exerciseName: anyNamed('exerciseName'),
+          userId: anyNamed('userId'),
+          seconds: anyNamed('seconds'),
+        ),
+      ).thenAnswer((_) async {});
+      await (Timers.of(context)..userId = 'u1').setRestTimer(raise.id, 90);
+      await tester.pumpTimes();
+      final [lead, one, two, _] = Workouts.of(context).activeWorkout!.first.toList();
+      final alarms = Alarms.of(context);
+
+      await tester.tap(tick(lead));
+      await tester.pumpTimes();
+      await tester.tap(tick(one));
+      await tester.pumpTimes();
+      expect(alarms.activeExerciseTotal, isNot(90), reason: 'straight into the next drop');
+
+      await tester.tap(tick(two));
+      await tester.pumpTimes();
+      expect(alarms.activeExerciseTotal, 90);
+      alarms.stopActiveExerciseTimer();
+      await tester.pumpTimes();
+    });
+
+    testWidgets('a set with no drops has no long press to announce', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      await tester.pumpTimes();
+      final [lead, _, _, plain] = Workouts.of(context).activeWorkout!.first.toList();
+      expect(
+        find.descendant(
+          of: find.byKey(rowKeyFor(lead)),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.properties.hintOverrides?.onLongPressHint == 'Tick the whole drop set',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(rowKeyFor(plain)),
+          matching: find.byWidgetPredicate((widget) => widget is Semantics && widget.properties.onLongPress != null),
+        ),
+        findsNothing,
+      );
+    });
+
+    testWidgets('"Add drop" puts a drop after the last one, before the next set', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      await tester.pumpTimes();
+      final exercise = Workouts.of(context).activeWorkout!.first;
+      final [lead, one, two, plain] = exercise.toList();
+
+      await tester.tapByKey(WorkoutDetailKeys.setTypeFor(raise.id, 1));
+      await tester.pumpTimes();
+      await tester.tapByKey(WorkoutDetailKeys.addDrop);
+      await tester.pumpTimes();
+
+      final sets = exercise.toList();
+      expect(sets.length, 5);
+      expect([sets[0], sets[1], sets[2]], [same(lead), same(one), same(two)]);
+      // the set behind, started again after the drop if it had to be: itself
+      expect((sets[4].id, sets[4].weight, sets[4].reps), (plain.id, plain.weight, plain.reps));
+      expect(sets[3].setType, SetType.drop);
+      expect((sets[3].weight, sets[3].reps, sets[3].isCompleted), (6.0, 8, false));
+      expect(sets.toList()..sort(), sets, reason: 'the server orders by start');
+      expect(find.byKey(WorkoutDetailKeys.dropRail(sets[3].id)), findsOneWidget);
+    });
+
+    testWidgets('removing a set removes its drops; removing a drop removes it alone', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      await tester.pumpTimes();
+      final exercise = Workouts.of(context).activeWorkout!.first;
+      final [lead, one, two, plain] = exercise.toList();
+
+      await tester.fling(find.byKey(rowKeyFor(two)), const Offset(-600, 0), 1200);
+      await tester.pumpTimes(10);
+      expect(exercise.toList(), [same(lead), same(one), same(plain)]);
+
+      await tester.fling(find.byKey(rowKeyFor(lead)), const Offset(-600, 0), 1200);
+      await tester.pumpTimes(10);
+      expect(exercise.toList(), [same(plain)]);
+    });
+
+    testWidgets('a warm-up has no "Add drop"', (tester) async {
+      final workout = dropped();
+      workout.first.first.setType = .warmup;
+      await startWorkoutOn(tester, workout);
+      await tester.pumpTimes();
+
+      await tester.tapByKey(WorkoutDetailKeys.setTypeFor(raise.id, 1));
+      await tester.pumpTimes();
+      expect(find.byKey(WorkoutDetailKeys.addDrop), findsNothing);
+    });
+  });
 }

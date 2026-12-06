@@ -160,6 +160,7 @@ void main() {
     // the warm-up, then two efforts: the first of them three sets ticked
     expect(find.text('Bench Press ×3'), findsOneWidget);
     expect(find.text('${100 * 8 + 80 * 6 + 60 * 20 + 100 * 6} kg'), findsOneWidget);
-    expect(find.text('100 kg x 8'), findsOneWidget);
+    // the best set, a working one, with the drops ticked after it
+    expect(find.text('100 kg x 8 → 80 x 6 → 60 x 20'), findsOneWidget);
   });
 }

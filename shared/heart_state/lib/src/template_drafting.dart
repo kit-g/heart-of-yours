@@ -1,6 +1,7 @@
 import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'drop_sets.dart';
 import 'supersets.dart';
 
 /// [template]'s exercises as fresh objects under fresh ids: every set with its
@@ -97,6 +98,12 @@ mixin TemplateDrafting on ChangeNotifier {
       null => ExerciseSet(exercise.exercise),
     };
     exercise.add(set);
+    notifyListeners();
+  }
+
+  /// Plans a drop after [set]'s effort (#614); saved with the rest.
+  void addDrop(WorkoutExercise exercise, ExerciseSet set) {
+    addDropTo(exercise, set);
     notifyListeners();
   }
 

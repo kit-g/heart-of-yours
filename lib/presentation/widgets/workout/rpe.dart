@@ -10,6 +10,11 @@ sealed class _SetChoice {
   const new();
 }
 
+/// "Add drop" (#614): another drop after the set's effort.
+final class _DropAdded extends _SetChoice {
+  const new();
+}
+
 final class _TypeChoice extends _SetChoice {
   final SetType type;
 

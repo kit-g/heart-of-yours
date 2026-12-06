@@ -709,13 +709,18 @@ Future<void> _showStartTemplateDialog(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${exercise.length} x ${exercise.exercise.name}',
+                          // a set and its drops are one set (#614)
+                          '${exercise.efforts.length} x ${exercise.exercise.name}',
                           style: textTheme.titleSmall,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          exercise.exercise.target.label(L.of(context)),
+                          switch (exercise.dropCount) {
+                            0 => exercise.exercise.target.label(L.of(context)),
+                            final drops =>
+                              '${exercise.exercise.target.label(L.of(context))} · ${L.of(context).dropsCount(drops)}',
+                          },
                           style: textTheme.bodyMedium,
                           overflow: TextOverflow.ellipsis,
                           maxLines: 1,

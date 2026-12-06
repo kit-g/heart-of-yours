@@ -135,6 +135,11 @@ class PrimaryButton extends StatelessWidget {
   /// the button labels the node above it instead.
   final String? tooltip;
 
+  /// A second action on a press and hold, offered to a screen reader on the
+  /// button's own node with [onLongPressHint] as what it does.
+  final VoidCallback? onLongPress;
+  final String? onLongPressHint;
+
   const new shrunk({
     super.key,
     required this.child,
@@ -147,6 +152,8 @@ class PrimaryButton extends StatelessWidget {
     this.splashColor,
     this.hitHeight,
     this.tooltip,
+    this.onLongPress,
+    this.onLongPressHint,
   }) : wide = false;
 
   const new wide({
@@ -161,6 +168,8 @@ class PrimaryButton extends StatelessWidget {
     this.splashColor,
     this.hitHeight,
     this.tooltip,
+    this.onLongPress,
+    this.onLongPressHint,
   }) : wide = true;
 
   @override
@@ -194,9 +203,17 @@ class PrimaryButton extends StatelessWidget {
         ),
       ),
     );
-    final button = switch (tooltip) {
-      final String message => Tooltip(message: message, child: drawn),
+    final held = switch (onLongPress) {
+      final VoidCallback onLongPress => GestureDetector(
+        onLongPress: onLongPress,
+        excludeFromSemantics: true,
+        child: drawn,
+      ),
       null => drawn,
+    };
+    final button = switch (tooltip) {
+      final String message => Tooltip(message: message, child: held),
+      null => held,
     };
     // a node of its own with a button's role: the ink alone announces a tap
     // and its label, not that this is a button, or whether it is enabled.
@@ -205,6 +222,8 @@ class PrimaryButton extends StatelessWidget {
       button: true,
       container: true,
       enabled: onPressed != null,
+      onLongPress: onLongPress,
+      onLongPressHint: onLongPressHint,
       child: switch (hitHeight) {
         final double height => GestureDetector(
           behavior: .opaque,
