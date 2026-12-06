@@ -37,3 +37,24 @@ class LocalMirror implements LocalMirrorService {
   @override
   Future<void> clearHistoryBackfilled(String userId) => _db.clearHistoryBackfilled(userId);
 }
+
+/// Presents [LocalDatabase] as where [Workouts] reads what this device still
+/// owes the server about its workouts (#801). Pure delegation, as
+/// [LocalMirror] is.
+class LocalOwedWorkouts implements LocalOwedWorkoutService {
+  final LocalDatabase _db;
+
+  const new(this._db);
+
+  @override
+  Future<Set<String>> unsentWorkouts(String userId) => _db.unsentWorkouts(userId);
+
+  @override
+  Future<void> oweWorkoutDelete(String workoutId, String userId) => _db.oweWorkoutDelete(workoutId, userId);
+
+  @override
+  Future<void> settleWorkoutDelete(String workoutId, String userId) => _db.settleWorkoutDelete(workoutId, userId);
+
+  @override
+  Future<Set<String>> owedWorkoutDeletes(String userId) => _db.owedWorkoutDeletes(userId);
+}

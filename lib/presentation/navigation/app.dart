@@ -220,6 +220,8 @@ class HeartApp extends StatelessWidget {
             // the workout is on the server (#566)
             localPlans: LocalWorkoutPlans(db),
             remotePlans: RemoteWorkoutPlans(api),
+            // edits and deletes the server has not heard of (#801)
+            owed: LocalOwedWorkouts(db),
             remoteService: api,
             remote: RemoteAccess.of(context),
             analytics: analytics,
@@ -564,6 +566,7 @@ class HeartApp extends StatelessWidget {
             remote: RemoteAccountSummary(api),
             nextPage: Workouts.of(context).backfillPage,
             rewind: Workouts.of(context).rewindHistory,
+            settle: Workouts.of(context).settlePending,
             access: RemoteAccess.of(context),
             analytics: analytics,
             onError: reportToSentry,
@@ -1536,14 +1539,17 @@ Future<void> _catchUp(
   Backfill backfill,
   PreviousExercises previous,
   Stats stats, {
-  required Future<void> after,
+  required Future<bool> after,
   void Function(dynamic error, {dynamic stacktrace})? onError,
 }) async {
-  final before = workouts.historyRevision;
   try {
-    await after;
-    if (workouts.userId case String uid) await backfill.recheck(uid);
-    if (workouts.historyRevision == before) return;
+    final landed = await after;
+    final grew = switch (workouts.userId) {
+      final String uid => await backfill.recheck(uid),
+      null => false,
+    };
+    // a page that only confirmed what is held moves nothing they read
+    if (!landed && !grew) return;
     previous.init();
     stats.init();
   } catch (error, stacktrace) {
