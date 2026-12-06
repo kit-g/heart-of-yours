@@ -21,6 +21,7 @@ import 'package:heart/presentation/routes/messages/messages.dart' show coachLabe
 import 'package:heart/presentation/routes/exercises/exercises.dart';
 import 'package:heart/presentation/widgets/appbar_textfield.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
+import 'package:heart/presentation/widgets/cheer.dart';
 import 'package:heart/presentation/widgets/copy_for_ai.dart';
 import 'package:heart/presentation/widgets/date_picker.dart';
 import 'package:heart/presentation/widgets/entry_review.dart';

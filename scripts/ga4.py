@@ -108,6 +108,7 @@ EVENT_DIMENSIONS = {
     'with_messages': 'Report carried messages',
     'also_blocked': 'Report also blocked',
     'edited': 'Note edited',
+    'target': 'Reaction target',
 }
 
 # User properties are user-scoped dimensions; GA4 draws no other distinction.

@@ -538,6 +538,10 @@ final class HeartRouter {
     return config.goNamed(_workoutName);
   }
 
+  void goToHistory() {
+    return config.goNamed(_historyName);
+  }
+
   /// Takes the active workout's sheet down, if it is up, onto the workouts
   /// tab: the workout it showed is gone from under it, with the session it
   /// belonged to (#671).

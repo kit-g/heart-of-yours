@@ -25,6 +25,7 @@ class RemoteThreads implements RemoteThreadService {
     required String content,
     required String commitment,
     required DateTime at,
+    String kind = 'message',
     String? subjectType,
     String? subjectId,
   }) {
@@ -34,6 +35,7 @@ class RemoteThreads implements RemoteThreadService {
       content: content,
       commitment: commitment,
       at: at,
+      kind: kind,
       subjectType: subjectType,
       subjectId: subjectId,
     );
@@ -90,4 +92,27 @@ class LocalThreads implements LocalThreadService {
 
   @override
   Future<void> deleteThreadItems(String userId, Iterable<String> itemIds) => _db.deleteThreadItems(userId, itemIds);
+}
+
+/// Presents [Api] as the [RemoteReactionService] [WorkoutReactions] wants
+/// (#580), for the same reason.
+class RemoteReactions implements RemoteReactionService {
+  final Api _api;
+
+  const new(this._api);
+
+  @override
+  Future<Reactions> getReactions(ReactionTarget targetType, String targetId, {int? limit}) {
+    return _api.getReactions(targetType, targetId, limit: limit);
+  }
+
+  @override
+  Future<Reaction> setReaction(ReactionTarget targetType, String targetId, {required String kind, DateTime? at}) {
+    return _api.setReaction(targetType, targetId, kind: kind, at: at);
+  }
+
+  @override
+  Future<void> removeReaction(ReactionTarget targetType, String targetId) {
+    return _api.removeReaction(targetType, targetId);
+  }
 }

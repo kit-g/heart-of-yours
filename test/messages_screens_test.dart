@@ -628,6 +628,74 @@ void main() {
     expect(find.text('Copied to clipboard'), findsOneWidget);
   });
 
+  group('reactions (#580)', () {
+    testWidgets('a long press cheers what the other person wrote, beside the bubble, and takes it back', (
+      tester,
+    ) async {
+      server.items = [
+        _item('i1', 'Did all five', sender: 'muffin', cursor: 'c1'),
+        _item('i2', 'Mine', sender: 'whiskers', cursor: 'c2'),
+      ];
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+      final before = tester.getRect(_message('Did all five'));
+      final next = tester.getRect(_message('Mine'));
+
+      // one's own words are not one's to cheer
+      await tester.longPress(_message('Mine'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(AppKeys.messageCheer), findsNothing);
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+
+      await tester.longPress(_message('Did all five'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cheer'), findsOneWidget);
+      await tester.tap(find.byKey(AppKeys.messageCheer));
+      await tester.pumpAndSettle();
+
+      expect(server.posted, ['sealed:cheer']);
+      expect(server.subjects, ['message i1']);
+      expect(find.byKey(AppKeys.messageCheered('i1')), findsOneWidget);
+      expect(find.byTooltip('You cheered this'), findsOneWidget);
+      expect(tester.getRect(_message('Did all five')), before, reason: 'the mark takes the room beside the bubble');
+      expect(tester.getRect(_message('Mine')), next);
+      expect(recorded.of('reaction_left').single, {'target': 'message'});
+
+      await tester.longPress(_message('Did all five'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Take back your cheer'));
+      await tester.pumpAndSettle();
+
+      expect(server.posted.last, 'sealed:');
+      expect(find.byKey(AppKeys.messageCheered('i1')), findsNothing);
+    });
+
+    testWidgets('one the other person left shows on the message, named, and is no message itself', (tester) async {
+      server.items = [
+        _item('i1', 'Skip the warm-up', sender: 'whiskers', cursor: 'c1'),
+        _item('r1', 'cheer', sender: 'muffin', cursor: 'c2', kind: 'reaction', subjectType: 'message', subjectId: 'i1'),
+      ];
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+
+      expect(_message('cheer'), findsNothing);
+      expect(find.byKey(AppKeys.messageCheered('i1')), findsOneWidget);
+      expect(find.byTooltip('Muffin cheered this'), findsOneWidget);
+    });
+
+    testWidgets('a conversation that takes nothing more offers no cheer', (tester) async {
+      server.items = [_item('i1', 'Did all five', sender: 'muffin', cursor: 'c1')];
+      connections.status = .severed;
+      await coaching.load();
+      await pump(tester, const ThreadPage(connectionId: 'c-muffin'));
+
+      await tester.longPress(_message('Did all five'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Copy'), findsOneWidget);
+      expect(find.byKey(AppKeys.messageCheer), findsNothing);
+    });
+  });
+
   testWidgets('a day of messages opens under its heading', (tester) async {
     final now = DateTime.now();
     server.items = [
@@ -1289,6 +1357,7 @@ ThreadItem _item(
   required String sender,
   String? cursor,
   DateTime? at,
+  String kind = 'message',
   String? subjectType,
   String? subjectId,
 }) {
@@ -1297,7 +1366,7 @@ ThreadItem _item(
     id: id,
     threadId: 't1',
     senderId: sender,
-    kind: 'message',
+    kind: kind,
     subjectType: subjectType,
     subjectId: subjectId,
     content: 'sealed:$text',
@@ -1414,6 +1483,7 @@ class _Server implements RemoteThreadService {
     required String content,
     required String commitment,
     required DateTime at,
+    String kind = 'message',
     String? subjectType,
     String? subjectId,
   }) async {
@@ -1426,7 +1496,7 @@ class _Server implements RemoteThreadService {
       id: id,
       threadId: threadId,
       senderId: 'whiskers',
-      kind: 'message',
+      kind: kind,
       subjectType: subjectType,
       subjectId: subjectId,
       content: content,

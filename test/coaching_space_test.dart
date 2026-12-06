@@ -1180,6 +1180,59 @@ void main() {
       expect(find.descendant(of: squat, matching: find.text('198.4 lbs x 5')), findsOneWidget);
     });
 
+    testWidgets('a workout takes a cheer, shown at once, and gives it back (#580)', (tester) async {
+      withSam();
+      when(api.setReaction(any, any, kind: anyNamed('kind'), at: anyNamed('at'))).thenAnswer(
+        (invocation) async => Reaction(
+          id: 'r1',
+          authorId: 'muffin',
+          kind: 'cheer',
+          targetType: .workout,
+          targetId: 'w1',
+          createdAt: DateTime.utc(2026, 11, 20),
+        ),
+      );
+      when(api.removeReaction(any, any)).thenAnswer((_) async {});
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingClientWorkout('w1'));
+      await tester.pumpTimes();
+      verify(api.getReactions(ReactionTarget.workout, 'w1', limit: anyNamed('limit'))).called(1);
+      final button = find.byKey(AppKeys.cheer('w1'));
+      final before = tester.getRect(button);
+      expect(find.byTooltip('Cheer'), findsOneWidget);
+
+      await tester.tap(button);
+      await tester.pumpTimes();
+
+      verify(api.setReaction(ReactionTarget.workout, 'w1', kind: 'cheer', at: anyNamed('at'))).called(1);
+      expect(find.byTooltip('Take back your cheer'), findsOneWidget);
+      expect(tester.getRect(button), before, reason: 'cheered or not, nothing beside it moves');
+
+      await tester.tap(button);
+      await tester.pumpTimes();
+
+      verify(api.removeReaction(ReactionTarget.workout, 'w1')).called(1);
+      expect(find.byTooltip('Cheer'), findsOneWidget);
+    });
+
+    testWidgets('a cheer the server refuses is put back, and says so (#580)', (tester) async {
+      withSam();
+      when(api.setReaction(any, any, kind: anyNamed('kind'), at: anyNamed('at'))).thenThrow(StateError('refused'));
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.coachingClientWorkout('w1'));
+      await tester.pumpTimes();
+
+      await tester.tapByKey(AppKeys.cheer('w1'));
+      await tester.pumpTimes();
+
+      expect(find.text("That didn't go through. Try again."), findsOneWidget);
+      expect(find.byTooltip('Cheer'), findsOneWidget);
+    });
+
     testWidgets('from a workout, a message about it, or about one set of it, in words the coach knows', (tester) async {
       withSam();
       final thread = Thread(id: 't-sam', connectionId: 'c-sam', otherId: 'sam', otherName: 'Sam');

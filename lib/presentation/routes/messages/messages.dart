@@ -17,6 +17,7 @@ import 'package:heart/presentation/navigation/pushes.dart' show askForPushes, pu
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/widgets/beta.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
+import 'package:heart/presentation/widgets/cheer.dart';
 import 'package:heart/presentation/widgets/compare_codes.dart';
 import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
@@ -547,6 +548,9 @@ class _Conversation extends StatelessWidget {
                         place: places[shown.length - 1 - index],
                         connectionId: connectionId,
                         onOpenWorkout: onOpenWorkout,
+                        // a conversation that takes nothing more takes no
+                        // reaction either
+                        canReact: !closed,
                         unapproved: switch ((shown[index].mine, shown[index].deviceId, peer)) {
                           (false, final String deviceId, final Peer peer) => peer.marks(deviceId),
                           _ => false,
@@ -874,12 +878,16 @@ class _Bubble extends StatelessWidget {
   /// Sent from a device its owner didn't approve and nobody checked (#763).
   final bool unapproved;
 
+  /// Whether the conversation still takes a reaction to it (#580).
+  final bool canReact;
+
   const new({
     required this.message,
     required this.place,
     required this.connectionId,
     this.onOpenWorkout,
     this.unapproved = false,
+    this.canReact = false,
   });
 
   @override
@@ -976,9 +984,10 @@ class _Bubble extends StatelessWidget {
         },
         children: [
           LayoutBuilder(
-            builder: (context, constraints) => ConstrainedBox(
+            builder: (context, constraints) => _Cheered(
+              message: message,
               // a bubble a hand can follow: never across the whole pane
-              constraints: BoxConstraints(maxWidth: math.min(480, constraints.maxWidth * .8)),
+              maxWidth: math.min(480, constraints.maxWidth * .8),
               child: GestureDetector(
                 onLongPressStart: switch (message.opened) {
                   Opened(:final text) => (details) => _menu(context, details.globalPosition, text),
@@ -1030,10 +1039,27 @@ class _Bubble extends StatelessWidget {
   Future<void> _menu(BuildContext context, Offset at, String text) async {
     final l = L.of(context);
     final messenger = ScaffoldMessenger.maybeOf(context);
+    final messages = Messages.of(context);
     final picked = await showMenu<_MessageAction>(
       context: context,
       position: menuAt(context, at),
       items: [
+        // the other person's words, in a conversation that still takes
+        // something (#580): one's own are not one's to cheer
+        if (canReact && !message.mine)
+          PopupMenuItem(
+            key: AppKeys.messageCheer,
+            value: .cheer,
+            child: Row(
+              spacing: 6,
+              children: [
+                ...switch (message.reactions.mine) {
+                  null => [const Icon(cheerIcon), Flexible(child: Text(l.reactionCheer))],
+                  _ => [const Icon(cheeredIcon), Flexible(child: Text(l.reactionCheerTakeBack))],
+                },
+              ],
+            ),
+          ),
         PopupMenuItem(
           value: .copy,
           child: Row(
@@ -1060,6 +1086,16 @@ class _Bubble extends StatelessWidget {
       ],
     );
     switch (picked) {
+      case .cheer:
+        try {
+          await messages.react(message.item.threadId, message.id, switch (message.reactions.mine) {
+            null => WorkoutReactions.cheer,
+            _ => null,
+          });
+        } catch (_) {
+          // not sealed, so not kept: nothing shows, and this says why
+          messenger?.snack(l.reactionFailed);
+        }
       case .copy:
         // needs nothing of the bubble, which may have gone meanwhile
         await Clipboard.setData(ClipboardData(text: text));
@@ -1076,7 +1112,64 @@ class _Bubble extends StatelessWidget {
 }
 
 /// What a long press on a message offers.
-enum _MessageAction { copy, report }
+enum _MessageAction { cheer, copy, report }
+
+/// A bubble, with the cheer it got beside it (#580): in the room a bubble
+/// always leaves on its far side, at its foot, so one that arrives moves
+/// neither the bubble nor the line under it.
+class _Cheered extends StatelessWidget {
+  final Message message;
+  final double maxWidth;
+  final Widget child;
+
+  const new({required this.message, required this.maxWidth, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final colorScheme = Theme.of(context).colorScheme;
+    final bubble = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: maxWidth),
+      child: child,
+    );
+    final (:mine, :theirs) = message.reactions;
+    if (mine == null && theirs == null) return bubble;
+    final said = [
+      if (mine != null) l.reactionCheeredByYou,
+      if (theirs != null)
+        switch (Messages.of(context).lookup(message.item.threadId)) {
+          final Thread thread => l.reactionCheeredBy(threadName(context, thread)),
+          null => l.reactionCheers(1),
+        },
+    ].join(', ');
+    final mark = Tooltip(
+      message: said,
+      child: Padding(
+        key: AppKeys.messageCheered(message.id),
+        padding: const .only(bottom: 4),
+        child: Icon(
+          cheeredIcon,
+          size: 16,
+          // one's own in the accent, as a set one ticked; theirs quiet
+          color: switch (mine) {
+            null => colorScheme.onSurfaceVariant,
+            _ => colorScheme.primary,
+          },
+          semanticLabel: said,
+        ),
+      ),
+    );
+    return Row(
+      mainAxisSize: .min,
+      crossAxisAlignment: .end,
+      spacing: 4,
+      children: switch (message.mine) {
+        true => [mark, Flexible(child: bubble)],
+        false => [Flexible(child: bubble), mark],
+      },
+    );
+  }
+}
 
 class _Composer extends StatelessWidget {
   final String connectionId;

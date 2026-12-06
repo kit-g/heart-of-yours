@@ -56,6 +56,10 @@ void stubStartup(MockLocalDatabase db, MockApi api) {
   when(api.getExercises()).thenAnswer((_) async => <Exercise>[]);
   when(api.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
   when(api.getWorkoutGallery(cursor: anyNamed('cursor'))).thenAnswer((_) async => ProgressGalleryResponse.fromJson({}));
+  // nobody reacted to anything (#580): asked only with a coaching switch on
+  when(
+    api.getReactions(any, any, limit: anyNamed('limit')),
+  ).thenAnswer((_) async => const Reactions(reactions: [], counts: {}));
 }
 
 /// The device's half of [stubStartup]: an empty mirror that reads without

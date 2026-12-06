@@ -78,6 +78,8 @@ class _WorkoutReviewPageState extends State<WorkoutReviewPage> {
                 null => '',
               }),
               actions: [
+                // a cheer on it (#580): whoever can read the workout may
+                if (snapshot.data case final WorkoutReview review) CheerButton(workoutId: review.workout.id),
                 if ((snapshot.data, _messageAbout) case (final WorkoutReview review, final message?))
                   IconButton(
                     key: AppKeys.reviewMessage,

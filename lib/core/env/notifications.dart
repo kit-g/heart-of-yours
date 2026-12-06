@@ -1120,6 +1120,7 @@ Future<void> cancelAllNotifications() {
 /// renamed once shipped: Android keeps what the person set on a channel by
 /// its id.
 const _commentsChannel = 'comments';
+const _reactionsChannel = 'reactions';
 const _messagesChannel = 'messages';
 const _coachingChannel = 'coaching';
 
@@ -1144,12 +1145,19 @@ final pushTaps = ValueNotifier<Push?>(null);
 Future<void> createPushChannels({
   required TargetPlatform platform,
   required String comments,
+  required String reactions,
   required String messages,
   required String coaching,
 }) async {
   if (platform != .android) return;
   final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-  for (final (id, name) in [(_commentsChannel, comments), (_messagesChannel, messages), (_coachingChannel, coaching)]) {
+  final channels = [
+    (_commentsChannel, comments),
+    (_reactionsChannel, reactions),
+    (_messagesChannel, messages),
+    (_coachingChannel, coaching),
+  ];
+  for (final (id, name) in channels) {
     await _guarded(() async => android?.createNotificationChannel(AndroidNotificationChannel(id, name)));
   }
 }
@@ -1160,7 +1168,7 @@ Future<void> createPushChannels({
 Future<void> deletePushChannels(TargetPlatform platform) async {
   if (platform != .android) return;
   final android = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-  for (final id in [_commentsChannel, _messagesChannel, _coachingChannel]) {
+  for (final id in [_commentsChannel, _reactionsChannel, _messagesChannel, _coachingChannel]) {
     await _guarded(() async => android?.deleteNotificationChannel(channelId: id));
   }
 }
@@ -1169,6 +1177,7 @@ Future<void> deletePushChannels(TargetPlatform platform) async {
 String _pushChannel(Push push) {
   return switch (push.known) {
     .commentCreated => _commentsChannel,
+    .reactionCreated => _reactionsChannel,
     .coachingMessage => _messagesChannel,
     .invitationAccepted || .programReceived || .workoutDigest => _coachingChannel,
     // a silent one has no channel of its own: what the app says of it goes
