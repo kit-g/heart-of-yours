@@ -51,16 +51,26 @@ class _CheerButtonState extends State<CheerButton> {
     final cheer = WorkoutReactions.watch(context).on(widget.workoutId);
     final cheered = cheer?.mine != null;
     final others = cheer?.fromOthers ?? 0;
-    return IconButton(
-      key: AppKeys.cheer(widget.workoutId),
-      tooltip: switch (cheered) {
-        true => l.reactionCheerTakeBack,
-        false => l.reactionCheer,
-      },
-      isSelected: cheered,
-      onPressed: _toggle,
-      selectedIcon: Badge.count(count: others, isLabelVisible: others > 0, child: const Icon(cheeredIcon)),
-      icon: Badge.count(count: others, isLabelVisible: others > 0, child: const Icon(cheerIcon)),
+    final action = cheered ? l.reactionCheerTakeBack : l.reactionCheer;
+    // the count is read with what the button does: the badge alone is not
+    final said = switch (others) {
+      0 => action,
+      _ => '$action, ${l.reactionCheers(others)}',
+    };
+    return Semantics(
+      label: said,
+      button: true,
+      selected: cheered,
+      excludeSemantics: true,
+      onTap: _toggle,
+      child: IconButton(
+        key: AppKeys.cheer(widget.workoutId),
+        tooltip: action,
+        isSelected: cheered,
+        onPressed: _toggle,
+        selectedIcon: Badge.count(count: others, isLabelVisible: others > 0, child: const Icon(cheeredIcon)),
+        icon: Badge.count(count: others, isLabelVisible: others > 0, child: const Icon(cheerIcon)),
+      ),
     );
   }
 }
@@ -77,9 +87,6 @@ class CheerMark extends StatefulWidget {
   final double size;
 
   const new({super.key, required this.workout, this.size = 18});
-
-  /// How far back a card asks.
-  static const asksFor = Duration(days: 30);
 
   @override
   State<CheerMark> createState() => _CheerMarkState();
@@ -100,7 +107,7 @@ class _CheerMarkState extends State<CheerMark> {
 
   void _ask() {
     final Workout(:id, :start) = widget.workout;
-    if (clock.now().difference(start) > CheerMark.asksFor) return;
+    if (clock.now().difference(start) > _asksFor) return;
     unawaited(WorkoutReactions.of(context).load(id));
   }
 
@@ -114,18 +121,21 @@ class _CheerMarkState extends State<CheerMark> {
       [final name] when others == 1 => l.reactionCheeredBy(name),
       _ => l.reactionCheers(others),
     };
-    return Tooltip(
-      message: said,
-      child: Padding(
-        key: AppKeys.cheered(widget.workout.id),
-        padding: const .symmetric(horizontal: 4),
-        child: Icon(
-          cheeredIcon,
-          size: widget.size,
-          color: Theme.of(context).colorScheme.primary,
-          semanticLabel: said,
+    // said once: the tooltip shows it, the label reads it
+    return Semantics(
+      label: said,
+      child: Tooltip(
+        message: said,
+        excludeFromSemantics: true,
+        child: Padding(
+          key: AppKeys.cheered(widget.workout.id),
+          padding: const .symmetric(horizontal: 4),
+          child: Icon(cheeredIcon, size: widget.size, color: Theme.of(context).colorScheme.primary),
         ),
       ),
     );
   }
 }
+
+/// How far back a card asks for a workout's cheers.
+const _asksFor = Duration(days: 30);

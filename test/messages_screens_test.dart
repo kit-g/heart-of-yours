@@ -656,7 +656,7 @@ void main() {
       expect(server.posted, ['sealed:cheer']);
       expect(server.subjects, ['message i1']);
       expect(find.byKey(AppKeys.messageCheered('i1')), findsOneWidget);
-      expect(find.byTooltip('You cheered this'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('You cheered this')), findsOneWidget);
       expect(tester.getRect(_message('Did all five')), before, reason: 'the mark takes the room beside the bubble');
       expect(tester.getRect(_message('Mine')), next);
       expect(recorded.of('reaction_left').single, {'target': 'message'});
@@ -679,7 +679,7 @@ void main() {
 
       expect(_message('cheer'), findsNothing);
       expect(find.byKey(AppKeys.messageCheered('i1')), findsOneWidget);
-      expect(find.byTooltip('Muffin cheered this'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Muffin cheered this')), findsOneWidget);
     });
 
     testWidgets('a conversation that takes nothing more offers no cheer', (tester) async {

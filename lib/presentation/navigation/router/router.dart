@@ -538,8 +538,9 @@ final class HeartRouter {
     return config.goNamed(_workoutName);
   }
 
+  /// History, through the guard every way away from an unsaved log takes.
   void goToHistory() {
-    return config.goNamed(_historyName);
+    leavingUnsavedLog(() => config.goNamed(_historyName));
   }
 
   /// Takes the active workout's sheet down, if it is up, onto the workouts

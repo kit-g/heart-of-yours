@@ -91,7 +91,9 @@ void main() {
       await pump(tester);
 
       expect(find.byKey(AppKeys.cheered(dayA.id)), findsOneWidget);
-      expect(find.byTooltip('Alex cheered this'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('Alex cheered this')), findsOneWidget);
+      // heard once, not once from the tooltip and again from the glyph
+      expect(find.bySemanticsLabel(RegExp(r'Alex cheered this[\s\S]*Alex cheered this')), findsNothing);
     });
   });
 
@@ -106,7 +108,7 @@ void main() {
       await WorkoutReactions.of(tester.element(find.byType(Navigator).first)).load(dayA.id, again: true);
       await tester.pumpTimes();
 
-      expect(find.byTooltip('2 cheers'), findsOneWidget);
+      expect(find.bySemanticsLabel(RegExp('2 cheers')), findsOneWidget);
     });
   });
 

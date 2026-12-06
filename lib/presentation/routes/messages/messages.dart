@@ -446,6 +446,9 @@ class _Conversation extends StatelessWidget {
     final messages = Messages.watch(context);
     final thread = messages.thread(threadId);
     final closed = thread.closed || _ended(_connectionOf(context, connectionId, listen: true));
+    // a device with no place among the account's sends nothing, a reaction
+    // included: what it left would only wait
+    final noPlace = _noPlace(context.select<DeviceKeys?, DeviceKeysStatus?>((keys) => keys?.status)) != null;
     // a deletion leaves a line where the messages before it were
     final cleared = switch (messages.lookup(threadId)) {
       Thread(clearedAt: DateTime(), :final clearedBy) && final inbox =>
@@ -549,9 +552,9 @@ class _Conversation extends StatelessWidget {
                         place: places[shown.length - 1 - index],
                         connectionId: connectionId,
                         onOpenWorkout: onOpenWorkout,
-                        // a conversation that takes nothing more takes no
-                        // reaction either
-                        canReact: !closed,
+                        // a conversation that takes nothing more, or a device
+                        // that can send nothing, takes no reaction either
+                        canReact: !closed && !noPlace,
                         unapproved: switch ((shown[index].mine, shown[index].deviceId, peer)) {
                           (false, final String deviceId, final Peer peer) => peer.marks(deviceId),
                           _ => false,
@@ -1101,30 +1104,36 @@ class _Cheered extends StatelessWidget {
       constraints: BoxConstraints(maxWidth: maxWidth),
       child: child,
     );
-    final (:mine, :theirs) = message.reactions;
+    final (:mine, :theirs, :waiting) = message.reactions;
     if (mine == null && theirs == null) return bubble;
     final said = [
       if (mine != null) l.reactionCheeredByYou,
+      if (mine != null && waiting) l.messagesWaiting,
       if (theirs != null)
         switch (Messages.of(context).lookup(message.item.threadId)) {
           final Thread thread => l.reactionCheeredBy(threadName(context, thread)),
           null => l.reactionCheers(1),
         },
     ].join(', ');
-    final mark = Tooltip(
-      message: said,
-      child: Padding(
-        key: AppKeys.messageCheered(message.id),
-        padding: const .only(bottom: 4),
-        child: Icon(
-          cheeredIcon,
-          size: 16,
-          // one's own in the accent, as a set one ticked; theirs quiet
-          color: switch (mine) {
-            null => colorScheme.onSurfaceVariant,
-            _ => colorScheme.primary,
-          },
-          semanticLabel: said,
+    // said once: the tooltip shows it, the label reads it
+    final mark = Semantics(
+      label: said,
+      child: Tooltip(
+        message: said,
+        excludeFromSemantics: true,
+        child: Padding(
+          key: AppKeys.messageCheered(message.id),
+          padding: const .only(bottom: 4),
+          child: Icon(
+            cheeredIcon,
+            size: 16,
+            // one's own in the accent, as a set one ticked, once sent;
+            // theirs, and one still waiting, quiet
+            color: switch ((mine, waiting)) {
+              (String(), false) => colorScheme.primary,
+              _ => colorScheme.onSurfaceVariant,
+            },
+          ),
         ),
       ),
     );

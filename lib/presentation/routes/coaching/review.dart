@@ -47,15 +47,18 @@ class _WorkoutReviewPageState extends State<WorkoutReviewPage> {
     super.dispose();
   }
 
+  /// Whether the client is still coached: someone no longer is can't be
+  /// written to or cheered.
+  bool get _coached => switch (Roster.watch(context).client(widget.connectionId)?.status) {
+    'active' || 'paused' => true,
+    _ => false,
+  };
+
   /// The conversation, with the next message about [subject] (#556).
   /// None for someone no longer coached: their conversation takes nothing.
   void Function(MessageSubject subject)? get _messageAbout {
     final open = widget.onMessage;
-    final coached = switch (Roster.watch(context).client(widget.connectionId)?.status) {
-      'active' || 'paused' => true,
-      _ => false,
-    };
-    if (open == null || !coached) return null;
+    if (open == null || !_coached) return null;
     return (subject) {
       Messages.of(context).writeAbout(widget.connectionId, subject);
       open();
@@ -78,8 +81,10 @@ class _WorkoutReviewPageState extends State<WorkoutReviewPage> {
                 null => '',
               }),
               actions: [
-                // a cheer on it (#580): whoever can read the workout may
-                if (snapshot.data case final WorkoutReview review) CheerButton(workoutId: review.workout.id),
+                // a cheer on it (#580), for a client still coached and only
+                // with the server in reach: one that can't go isn't offered
+                if (snapshot.data case final WorkoutReview review when _coached && RemoteAccess.of(context).allowed)
+                  CheerButton(workoutId: review.workout.id),
                 if ((snapshot.data, _messageAbout) case (final WorkoutReview review, final message?))
                   IconButton(
                     key: AppKeys.reviewMessage,
