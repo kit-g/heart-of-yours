@@ -975,6 +975,164 @@ void main() {
     });
   });
 
+  group("the other person's devices (#763)", () {
+    late _Keys keys;
+    const phone = '00000000-0000-7000-8000-000000a1b2c3';
+    const tablet = '00000000-0000-7000-8000-000000d4e5f6';
+    final line = find.byKey(AppKeys.messagesDeviceAdded(tablet));
+
+    setUp(() {
+      keys = _Keys();
+      preferences.setFeature(.yourCoach, on: true);
+      server.items = [
+        _item('i1', 'Squats?', sender: 'whiskers', cursor: 'c1', at: DateTime.utc(2026, 11, 12, 8)),
+        _item('i2', 'Heavy, but good', sender: 'muffin', cursor: 'c2', at: DateTime.utc(2026, 11, 12, 9)),
+        _item('i3', 'Send me your address', sender: 'muffin', cursor: 'c3', at: DateTime.utc(2026, 11, 12, 11)),
+      ];
+      cipher.sentFrom.addAll({'i2': phone, 'i3': tablet});
+    });
+
+    Peer theirs({required bool approved, bool checked = false}) {
+      return Peer(
+        userId: 'muffin',
+        check: .matched,
+        settled: {phone, if (approved || checked) tablet},
+        devices: [
+          _theirDevice(phone),
+          _theirDevice(
+            tablet,
+            addedAt: DateTime.utc(2026, 11, 12, 10),
+            approved: approved || checked,
+            checked: checked,
+          ),
+        ],
+      );
+    }
+
+    Future<void> open(WidgetTester tester, {Size size = const Size(400, 800)}) async {
+      await pump(
+        tester,
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider<DeviceKeys>.value(value: keys),
+            ChangeNotifierProvider<Auth>.value(value: _Auth()),
+          ],
+          child: const ThreadPage(connectionId: 'c-muffin'),
+        ),
+        size: size,
+      );
+    }
+
+    testWidgets('one nobody approved is announced where it was added, and what it wrote is marked', (tester) async {
+      final handle = tester.ensureSemantics();
+      keys.theirs = theirs(approved: false);
+      await open(tester);
+
+      expect(keys.theirReads, 1, reason: 'read once the conversation is open');
+      expect(find.descendant(of: line, matching: find.text('Muffin added a device')), findsOneWidget);
+      expect(find.descendant(of: line, matching: find.text('Not approved from any of their devices')), findsOneWidget);
+      // after the last message from before it, above the first one since
+      final at = tester.getCenter(line).dy;
+      expect(at, greaterThan(tester.getCenter(_message('Heavy, but good')).dy));
+      expect(at, lessThan(tester.getCenter(_message('Send me your address')).dy));
+      // nothing is held back: the message is there, and marked
+      expect(find.byKey(AppKeys.messageUnapproved('i3')), findsOneWidget);
+      expect(find.byKey(AppKeys.messageUnapproved('i2')), findsNothing);
+      expect(find.byKey(AppKeys.messageUnapproved('i1')), findsNothing);
+      expect(find.byTooltip("Sent from a device that wasn't approved or checked"), findsOneWidget);
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('one their own device approved says so, and nothing is marked', (tester) async {
+      keys.theirs = theirs(approved: true);
+      await open(tester);
+
+      expect(find.descendant(of: line, matching: find.text('Approved from one of their devices')), findsOneWidget);
+      expect(find.byKey(AppKeys.messageUnapproved('i3')), findsNothing);
+    });
+
+    testWidgets('checked in person, it says so, and its messages lose the mark', (tester) async {
+      keys.theirs = theirs(approved: false);
+      await open(tester);
+      expect(find.byKey(AppKeys.messageUnapproved('i3')), findsOneWidget);
+
+      keys
+        ..theirs = theirs(approved: false, checked: true)
+        ..running();
+      await tester.pumpAndSettle();
+
+      expect(find.descendant(of: line, matching: find.text('Checked in person')), findsOneWidget);
+      expect(find.byKey(AppKeys.messageUnapproved('i3')), findsNothing);
+    });
+
+    testWidgets('with their devices unread nothing is announced and nothing marked', (tester) async {
+      await open(tester);
+
+      expect(line, findsNothing);
+      expect(find.byKey(AppKeys.messageUnapproved('i3')), findsNothing);
+      expect(_message('Send me your address'), findsOneWidget);
+    });
+
+    testWidgets('the line opens their devices, where a code is compared with the one picked', (tester) async {
+      keys.theirs = theirs(approved: false);
+      await open(tester);
+
+      await tester.tap(line);
+      await tester.pumpAndSettle();
+
+      expect(find.text('When you meet Muffin, compare codes to check that a device is really theirs.'), findsOneWidget);
+      expect(keys.approval.expecting, 1, reason: 'the other person may ask while this is up');
+      final row = find.byKey(AppKeys.messagesDevice(tablet));
+      expect(find.descendant(of: row, matching: find.text('Device D4E5F6')), findsOneWidget);
+      expect(find.descendant(of: row, matching: find.text('Not approved from any of their devices')), findsOneWidget);
+      expect(
+        find.descendant(of: find.byKey(AppKeys.messagesDevice(phone)), matching: find.text('Approved')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(AppKeys.compareCodes(tablet)));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(keys.approval.started, [(deviceId: tablet, userId: 'muffin')]);
+      expect(find.text('Waiting for the other device…'), findsOneWidget);
+
+      keys.approval.finish();
+      await tester.pumpAndSettle();
+      expect(find.text('Done. This device is checked.'), findsOneWidget);
+    });
+
+    testWidgets('the menu leads there too, a checked device offers no comparison, and it fits a small phone', (
+      tester,
+    ) async {
+      keys.theirs = theirs(approved: false, checked: true);
+      await open(tester, size: const Size(320, 568));
+
+      await tester.tap(find.byKey(AppKeys.threadMenu));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(AppKeys.threadDevices));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(AppKeys.messagesDevices), findsOneWidget);
+      expect(find.byKey(AppKeys.compareCodes(tablet)), findsNothing);
+      expect(find.byKey(AppKeys.compareCodes(phone)), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets("with no keys running the menu doesn't offer their devices", (tester) async {
+      keys.status = .off;
+      await open(tester);
+
+      await tester.tap(find.byKey(AppKeys.threadMenu));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(AppKeys.threadDevices), findsNothing);
+    });
+  });
+
   testWidgets('an unread count shows over its icon, said as unread, and nothing at none', (tester) async {
     final handle = tester.ensureSemantics();
     await pump(tester, const UnreadBadge(count: 2, child: Icon(Icons.forum_outlined)));
@@ -1244,6 +1402,9 @@ class _Cipher implements ThreadCipher {
 
   bool sealFails = false;
 
+  /// The device each message was sealed on, by message, where its key said.
+  final sentFrom = <String, String>{};
+
   @override
   Stream<String> get threadKeys => const Stream.empty();
 
@@ -1273,7 +1434,11 @@ class _Cipher implements ThreadCipher {
           'sealed:locked' => const Locked(),
           // its maker is a device no list holds: nobody passes it on (#756)
           'sealed:unpassable' => const Locked(awaited: false),
-          final String content => Opened(text: content.substring('sealed:'.length), frankingKey: 'f'),
+          final String content => Opened(
+            text: content.substring('sealed:'.length),
+            frankingKey: 'f',
+            deviceId: sentFrom[each.id],
+          ),
         },
     ];
   }
@@ -1306,8 +1471,16 @@ class _Keys with ChangeNotifier implements DeviceKeys {
     notifyListeners();
   }
 
+  /// The other person's devices as last read, once they were.
+  Peer? theirs;
+  int theirReads = 0;
+
+  @override
+  final _Approval approval = _Approval();
+
   @override
   Peer? peer(String userId) {
+    if (userId != 'whiskers') return theirReads > 0 ? theirs : null;
     if (!read) return null;
     return Peer(
       userId: userId,
@@ -1334,6 +1507,11 @@ class _Keys with ChangeNotifier implements DeviceKeys {
 
   @override
   Future<Peer> devicesOf(String userId, {String? fingerprint}) async {
+    if (userId != 'whiskers') {
+      theirReads++;
+      notifyListeners();
+      return theirs ?? (throw const SocketException('offline'));
+    }
     reads++;
     if (fails) throw const SocketException('offline');
     read = true;
@@ -1343,6 +1521,79 @@ class _Keys with ChangeNotifier implements DeviceKeys {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+/// Comparing a code, as far as a screen starts it.
+class _Approval with ChangeNotifier implements DeviceApproval {
+  final started = <({String deviceId, String? userId})>[];
+  int expecting = 0;
+
+  @override
+  CodeComparison? value;
+
+  @override
+  void Function() expectAsk() {
+    expecting++;
+    return () => expecting--;
+  }
+
+  @override
+  Future<void> start(String deviceId, {String? userId}) async {
+    started.add((deviceId: deviceId, userId: userId));
+    value = CodeComparison(
+      id: 'comparison-1',
+      deviceId: deviceId,
+      userId: userId,
+      inPerson: true,
+      role: .initiator,
+      phase: const ComparisonWaiting(),
+    );
+    notifyListeners();
+  }
+
+  /// Both sides said the codes match.
+  void finish() {
+    final running = value!;
+    value = CodeComparison(
+      id: running.id,
+      deviceId: running.deviceId,
+      userId: running.userId,
+      inPerson: true,
+      role: running.role,
+      phase: const ComparisonDone(),
+    );
+    notifyListeners();
+  }
+
+  @override
+  void dismiss({String? id}) {}
+
+  @override
+  Future<void> deny({String? id}) async {
+    value = null;
+    notifyListeners();
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+PeerDevice _theirDevice(String id, {DateTime? addedAt, bool approved = true, bool checked = false}) {
+  return PeerDevice(
+    device: CryptoDevice(
+      id: id,
+      userId: 'muffin',
+      identityKey: 'i-$id',
+      signingKey: 's-$id',
+      fallbackKey: 'f-$id',
+      vouchedBy: approved && addedAt != null ? 'a1b2c3-phone' : null,
+      createdAt: DateTime.utc(2026, 11, 2),
+    ),
+    trust: approved ? .pinned : .unverified,
+    addedAt: addedAt,
+    approved: approved,
+    checked: checked,
+  );
 }
 
 class _Auth with ChangeNotifier implements Auth {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:heart/core/utils/lifecycle.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
+import 'package:heart/presentation/routes/messages/messages.dart' show personName;
 import 'package:heart/presentation/widgets/compare_codes.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,7 +17,8 @@ import 'package:material_ui/material_ui.dart';
 /// the server, reads what arrived and restocks single-use keys.
 ///
 /// Another of the account's devices asking to compare a code with this one
-/// (#555) opens the comparison over whatever is on screen.
+/// (#555) opens the comparison over whatever is on screen. So does the other
+/// person of a conversation asking to, when the two meet (#763).
 class DeviceKeysPresenter extends StatefulWidget {
   final Widget child;
 
@@ -158,14 +160,18 @@ class _DeviceKeysPresenterState extends State<DeviceKeysPresenter> {
       }
       return;
     }
-    final asked = switch (approval.value) {
-      CodeComparison(role: .responder, running: true, :final id) => id,
-      _ => null,
+    final (asked, person) = switch (approval.value) {
+      CodeComparison(role: .responder, running: true, :final id, inPerson: true, :final String userId) => (
+        id,
+        personName(context, userId),
+      ),
+      CodeComparison(role: .responder, running: true, :final id) => (id, null),
+      _ => (null, null),
     };
     final root = HeartRouter.maybeOf(context)?.rootContext;
     if (asked == null || asked == _shown || root == null || !root.mounted) return;
     _shown = asked;
-    unawaited(showCodeComparison(root, approval, asked));
+    unawaited(showCodeComparison(root, approval, asked, person: person));
   }
 
   void _onReturn() {
