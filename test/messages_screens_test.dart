@@ -296,13 +296,24 @@ void main() {
       await tester.pumpWidget(const SizedBox());
       store.items.clear();
       await open(tester, from: ['whiskers']);
-      expectSaid("You wrote some messages on a device you no longer use. They can't be opened here.");
+      // nothing left that held them: not shown, and nothing said (#756)
+      expect(line, findsNothing);
+      expect(_message('Locked message'), findsNothing);
+    });
+
+    testWidgets("one's own with no device left are left out, and the other person's stay with their line (#756)", (
+      tester,
+    ) async {
+      await open(tester, from: ['whiskers', 'muffin', 'whiskers']);
+
+      expect(_message('Locked message'), findsOneWidget);
+      expectSaid('Some messages will open when Muffin next opens Heart.');
     });
 
     testWidgets("of one's own wait for the other device once it let this one in", (tester) async {
       keys.others = {'tablet': .pinned};
       await open(tester, from: ['whiskers']);
-      expectSaid('Some of your messages will open when your other device is next online.');
+      expectSaid('Some messages will open when your other device is next online.');
     });
 
     testWidgets('of a person with no name are said without one', (tester) async {
@@ -356,10 +367,18 @@ void main() {
       expect(find.text('Coach since $since'), findsWidgets);
     });
 
-    testWidgets('in a conversation that is over never open', (tester) async {
+    testWidgets("in a conversation that is over open from the account's own device, and never with none (#756)", (
+      tester,
+    ) async {
       connections.status = .severed;
       await coaching.load();
       keys.others = {'tablet': .pinned};
+      await open(tester);
+      expectSaid('Some messages will open when your other device is next online.');
+
+      await tester.pumpWidget(const SizedBox());
+      store.items.clear();
+      keys.others = {};
       await open(tester);
       expectSaid("Some messages can't be opened any more.");
     });
@@ -436,14 +455,17 @@ void main() {
       );
     });
 
-    testWidgets("over, with only the other person's locked, a full account isn't the reason (#750)", (tester) async {
+    testWidgets("over, with only the other person's locked, a place still opens them (#750, #756)", (tester) async {
       connections.status = .severed;
       await coaching.load();
       keys
         ..status = .full
         ..others = {'tablet': .pinned};
       await open(tester);
-      expectSaid("Some messages can't be opened any more.");
+      expect(
+        find.textContaining("This device can't send or open messages yet: your account has as many devices"),
+        findsOneWidget,
+      );
     });
 
     testWidgets('where no keys are kept open on a phone', (tester) async {

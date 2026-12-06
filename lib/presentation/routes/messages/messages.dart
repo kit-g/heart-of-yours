@@ -413,11 +413,20 @@ class _Conversation extends StatelessWidget {
         clearedBy == messages.userId ? l.messagesClearedByYou : l.messagesClearedBy(threadName(context, inbox)),
       _ => null,
     };
+    // what the account wrote on a device that is gone, with none of its own
+    // left to hold the keys, never opens: not shown, and nothing said (#756)
+    final gone =
+        _lockedReason(context, connectionId: connectionId, thread: thread, closed: closed, mine: true, theirs: false) ==
+        .gone;
+    final kept = switch (gone) {
+      true => [...thread.messages.where((each) => !(each.mine && each.opened is Locked))],
+      false => thread.messages,
+    };
     // newest at the bottom, where the eye and the box are
-    final shown = thread.messages.reversed.toList();
-    final newestLocked = thread.locked.lastOrNull?.id;
+    final shown = kept.reversed.toList();
+    final newestLocked = thread.locked.where((each) => !(gone && each.mine)).lastOrNull?.id;
     final places = const MessageRuns().of([
-      for (final each in thread.messages) (at: each.at, mine: each.mine),
+      for (final each in kept) (at: each.at, mine: each.mine),
     ]);
     return Column(
       children: [
@@ -492,6 +501,38 @@ class _Conversation extends StatelessWidget {
   }
 }
 
+/// What opens [thread]'s locked messages, [mine] and [theirs] saying whose
+/// are asked about, as this device and the account's others stand.
+LockedReason? _lockedReason(
+  BuildContext context, {
+  required String connectionId,
+  required MessageThread thread,
+  required bool closed,
+  required bool mine,
+  required bool theirs,
+}) {
+  final messages = Messages.watch(context);
+  final keys = Provider.of<DeviceKeys?>(context);
+  final connection = _connectionOf(context, connectionId, listen: true);
+  final inbox = messages.lookup(thread.threadId);
+  return lockedReason(
+    supported: keys?.supported ?? false,
+    full: keys?.status == .waiting || keys?.status == .full,
+    removed: keys?.status == .removed,
+    mine: mine && thread.locked.any((each) => each.mine),
+    theirs: theirs && thread.locked.any((each) => !each.mine),
+    // a student's device holds their coach's fingerprint: it is the coach's
+    // devices that are checked
+    checked: connection?.role == .coach,
+    closed: closed || (inbox != null && inbox.connectionId == null),
+    own: switch (messages.userId) {
+      final String userId => keys?.peer(userId),
+      null => null,
+    },
+    deviceId: keys?.deviceId,
+  );
+}
+
 /// What opens the messages this device has no key for, after the newest of
 /// them: with the way to Your devices and its link, to open on the device that
 /// approves this one, where that is what helps. Nothing until it is known.
@@ -510,25 +551,17 @@ class _LockedLine extends StatelessWidget {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final messages = Messages.watch(context);
     final keys = Provider.of<DeviceKeys?>(context);
-    final connection = _connectionOf(context, connectionId, listen: true);
     final inbox = messages.lookup(thread.threadId);
-    final reason = lockedReason(
-      supported: keys?.supported ?? false,
-      full: keys?.status == .waiting || keys?.status == .full,
-      removed: keys?.status == .removed,
+    final reason = _lockedReason(
+      context,
+      connectionId: connectionId,
+      thread: thread,
+      closed: closed,
       mine: thread.locked.any((each) => each.mine),
       theirs: thread.locked.any((each) => !each.mine),
-      // a student's device holds their coach's fingerprint: it is the coach's
-      // devices that are checked
-      checked: connection?.role == .coach,
-      closed: closed || (inbox != null && inbox.connectionId == null),
-      own: switch (messages.userId) {
-        final String userId => keys?.peer(userId),
-        null => null,
-      },
-      deviceId: keys?.deviceId,
     );
-    if (reason == null) return const SizedBox.shrink();
+    // gone: those messages aren't shown, so there is nothing to say it beside
+    if (reason == null || reason == .gone) return const SizedBox.shrink();
     // said once, where the box would be: see [_NoPlace]
     if (!closed && _noPlace(keys?.status) != null && (reason == .full || reason == .removed)) {
       return const SizedBox.shrink();
@@ -543,8 +576,7 @@ class _LockedLine extends StatelessWidget {
         null => l.messagesLockedOthersUnnamed,
       },
       .ownLater => l.messagesLockedLater,
-      .ended => l.messagesLockedEnded,
-      .gone => l.messagesLockedGone,
+      .ended || .gone => l.messagesLockedEnded,
     };
     return Padding(
       key: AppKeys.messagesLockedLine,
