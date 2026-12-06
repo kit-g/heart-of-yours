@@ -24,6 +24,7 @@ abstract interface class RemoteThreadService {
     required String content,
     required String commitment,
     required DateTime at,
+    String kind = 'message',
     String? subjectType,
     String? subjectId,
   });
@@ -157,6 +158,20 @@ final class MessageSubject {
   int get hashCode => Object.hash(type, id);
 }
 
+/// What a thread holds besides messages (#580): a reaction to one of them,
+/// an item of its own, sealed like a message, that names the message as its
+/// subject. Its sealed words are the reaction's word, or nothing for one
+/// taken back.
+const _messageKind = 'message';
+const _reactionKind = 'reaction';
+const _messageSubject = 'message';
+
+/// The reactions one message has: the word each person left last, if any.
+/// One per person per message is this device's to keep (the server can't read
+/// a sealed word), so the latest of each person's stands. The vocabulary is
+/// open: a word this build has never heard of is a reaction all the same.
+typedef MessageReactions = ({String? mine, String? theirs});
+
 /// One message as the app shows it.
 class Message {
   final ThreadItem item;
@@ -168,7 +183,15 @@ class Message {
 
   final MessageDelivery delivery;
 
-  const new({required this.item, required this.opened, required this.mine, required this.delivery});
+  final MessageReactions reactions;
+
+  const new({
+    required this.item,
+    required this.opened,
+    required this.mine,
+    required this.delivery,
+    this.reactions = (mine: null, theirs: null),
+  });
 
   String get id => item.id;
 
@@ -866,7 +889,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       id: _newId(),
       threadId: threadId,
       senderId: userId,
-      kind: 'message',
+      kind: _messageKind,
       subjectType: about?.type.wire,
       subjectId: about?.id,
       content: sealed.content,
@@ -889,6 +912,36 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       await _timed(userId, threadId, at);
     }
     _drafts.remove(threadId);
+    await _show(threadId);
+    await flush(threadId);
+  }
+
+  /// Leaves [word] as this person's reaction to [messageId] of [threadId],
+  /// over one they left before, or takes it back with null (#580). Sealed
+  /// and kept here at once like a message, then sent: one left offline waits
+  /// on the device. Throws when it can't be sealed, and nothing is kept then.
+  Future<void> react(String threadId, String messageId, String? word) async {
+    final userId = _userId;
+    if (userId == null) throw StateError('no account');
+    final sealed = await _cipher.seal(threadId, word ?? '');
+    final at = _now().toUtc();
+    final item = ThreadItem(
+      id: _newId(),
+      threadId: threadId,
+      senderId: userId,
+      kind: _reactionKind,
+      subjectType: _messageSubject,
+      subjectId: messageId,
+      content: sealed.content,
+      commitment: sealed.commitment,
+      tag: '',
+      tagKey: '',
+      at: at,
+      createdAt: at,
+    );
+    await _local.storeThreadItems(userId, [(item: item, position: null, pending: true)]);
+    if (word != null) analytics?.reactionLeft(on: .message);
+    if (userId != _userId) return;
     await _show(threadId);
     await flush(threadId);
   }
@@ -922,6 +975,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
           content: item.content,
           commitment: item.commitment,
           at: item.at,
+          kind: item.kind,
           subjectType: item.subjectType,
           subjectId: item.subjectId,
         );
@@ -1111,10 +1165,29 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       ]);
       if (userId != _userId) return;
       final closed = thread(threadId).closed;
+      // in stored order, so each person's latest word for a message stands;
+      // one that didn't open says nothing either way
+      final reactions = <String, MessageReactions>{};
+      for (final (index, (:item, position: _, :pending)) in stored.indexed) {
+        if (item.kind != _reactionKind) continue;
+        if (cleared != null && !pending && !item.createdAt.isAfter(cleared)) continue;
+        if ((item.subjectId, opened[index]) case (final String messageId, Opened(:final text))) {
+          final word = switch (text) {
+            '' => null,
+            _ => text,
+          };
+          final (:mine, :theirs) = reactions[messageId] ?? (mine: null, theirs: null);
+          reactions[messageId] = switch (item.senderId == userId) {
+            true => (mine: word, theirs: theirs),
+            false => (mine: mine, theirs: word),
+          };
+        }
+      }
       final messages = [
         for (final (index, (:item, position: _, :pending)) in stored.indexed)
-          // what came before a deletion is gone for both
-          if (cleared == null || pending || item.createdAt.isAfter(cleared))
+          // what came before a deletion is gone for both; a reaction shows
+          // on its message, never as one
+          if (item.kind != _reactionKind && (cleared == null || pending || item.createdAt.isAfter(cleared)))
             Message(
               item: item,
               opened: opened[index],
@@ -1124,6 +1197,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
                 (true, true) => .closed,
                 (true, false) => .waiting,
               },
+              reactions: reactions[item.id] ?? (mine: null, theirs: null),
             ),
       ];
       _view(threadId, messages: messages, status: status);

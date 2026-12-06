@@ -22,6 +22,7 @@ import 'preferences.dart';
 import 'previous.dart';
 import 'programs.dart';
 import 'pushes.dart';
+import 'reactions.dart';
 import 'roster.dart';
 import 'stats.dart';
 import 'templates.dart';
@@ -128,6 +129,7 @@ List<({void Function()? clear, void Function(String?)? key})> _sessionState(Buil
     (clear: HistoryFilter.of(context).onSignOut, key: null),
     (clear: Pushes.of(context).onSignOut, key: null),
     (clear: Roster.of(context).onSignOut, key: null),
+    (clear: WorkoutReactions.of(context).onSignOut, key: null),
     (clear: Upsync.of(context).onSignOut, key: null),
   ];
 }

@@ -344,6 +344,7 @@ const _clientReviewed = 'client_reviewed';
 const _workoutLoggedFor = 'workout_logged_for';
 const _messageSent = 'message_sent';
 const _conversationDeleted = 'conversation_deleted';
+const _reactionLeft = 'reaction_left';
 const _personReported = 'person_reported';
 const _coachNoteSaved = 'coach_note_saved';
 const _coachNoteDeleted = 'coach_note_deleted';
@@ -386,6 +387,7 @@ const _clients = 'clients';
 const _withMessages = 'with_messages';
 const _alsoBlocked = 'also_blocked';
 const _edited = 'edited';
+const _target = 'target';
 
 const _accountStateProperty = 'account_state';
 const _authProviderProperty = 'auth_provider';
@@ -840,6 +842,10 @@ class Analytics {
   /// A conversation deleted for both people (#556).
   void conversationDeleted({ConnectionRole? role}) => _log(_conversationDeleted, {_role: ?role?.name});
 
+  /// A reaction left (#580), on a workout or on a message. Never which word,
+  /// nor one taken back.
+  void reactionLeft({required ReactionSubject on}) => _log(_reactionLeft, {_target: on.name});
+
   /// Someone reported (#556): why, as the tag picked, whether their messages
   /// went with it, and whether a block followed.
   void personReported({required ReportReason reason, required bool withMessages, required bool alsoBlocked}) {
@@ -877,3 +883,6 @@ class Analytics {
     return Provider.of<Analytics>(context, listen: false);
   }
 }
+
+/// What a reaction is left on (#580), as [Analytics.reactionLeft] names it.
+enum ReactionSubject { workout, message }

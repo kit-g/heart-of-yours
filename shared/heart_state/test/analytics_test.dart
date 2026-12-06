@@ -149,6 +149,14 @@ void main() {
         expect(parametersOf('coach_note_deleted'), isEmpty);
       });
 
+      test('a reaction says what it was left on, never which word (#580)', () {
+        sut.reactionLeft(on: .workout);
+        expect(parametersOf('reaction_left'), {'target': 'workout'});
+
+        sut.reactionLeft(on: .message);
+        expect(parametersOf('reaction_left'), {'target': 'message'});
+      });
+
       test('a message and a deletion carry the side when it is known, and nothing in its place when not', () {
         sut.messageSent(role: .coach);
         expect(parametersOf('message_sent'), {'role': 'coach'});
