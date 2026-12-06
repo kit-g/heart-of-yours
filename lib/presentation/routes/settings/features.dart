@@ -46,7 +46,13 @@ enum _FeatureGroup {
       .liveRecords ||
       .setSides => workout,
       .muscleMap || .recaps || .copyForAi || .weeklySets || .entryReview || .pastWorkouts => profile,
-      .shortcuts || .programs || .dayPlans || .notToday || .sampleTemplates || .exercisesTab || .previousInTemplate => navigation,
+      .shortcuts ||
+      .programs ||
+      .dayPlans ||
+      .notToday ||
+      .sampleTemplates ||
+      .exercisesTab ||
+      .previousInTemplate => navigation,
       .coachPeople || .yourCoach => people,
     };
   }
