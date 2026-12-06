@@ -151,7 +151,29 @@ void main() {
         expect(sut.matching(today, 0), {'weight': 40, 'reps': 10, 'set_type': 'warmup'});
         expect(sut.matching(today, 1), isNull);
         expect(sut.matching(today, 2), {'weight': 100, 'reps': 5});
-        expect(sut.matching(today, 3), {'weight': 105, 'reps': 3, 'set_type': 'failure'});
+        // a drop is matched with drops only (#614), and last time had none
+        expect(sut.matching(today, 3), isNull);
+      });
+
+      test('a drop added mid-list moves no other row along (#614)', () async {
+        sut = PreviousExercises(
+          service: _FakePreviousService(
+            response: {
+              'squat': [
+                {'weight': 100, 'reps': 8},
+                {'weight': 90, 'reps': 8},
+                {'weight': 80, 'reps': 8},
+              ],
+            },
+          ),
+        )..userId = 'user-1';
+        await sut.init();
+        final today = sets([.normal, .drop, .normal, .normal]);
+
+        expect(sut.matching(today, 0)?['weight'], 100);
+        expect(sut.matching(today, 1), isNull);
+        expect(sut.matching(today, 2)?['weight'], 90);
+        expect(sut.matching(today, 3)?['weight'], 80);
       });
 
       test('a session without warm-ups still lines its sets up with last working ones', () {

@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:heart/core/utils/visual.dart' show lineExtent;
 import 'package:heart/presentation/widgets/responsive/columns.dart';
 import 'package:heart_models/heart_models.dart';
+import 'package:heart_state/heart_state.dart' show DropEffortRows;
 import 'package:material_ui/material_ui.dart';
 
 /// The corners of a template's card, and of what sits among the cards.
@@ -101,7 +102,8 @@ class TemplateCard extends StatelessWidget {
                             Expanded(
                               child: Text(exercise.exercise.name, style: style, maxLines: 1, overflow: .ellipsis),
                             ),
-                            Text('${exercise.length}x', style: style),
+                            // a set and its drops are one set (#614)
+                            Text('${exercise.efforts.length}x', style: style),
                           ],
                         ),
                       if (template.length > _maxPerCard) Text('...', style: style),

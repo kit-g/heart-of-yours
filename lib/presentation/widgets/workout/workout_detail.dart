@@ -106,6 +106,10 @@ class WorkoutDetail extends StatefulWidget {
   final void Function(WorkoutExercise, ExerciseSet) onRemoveSet;
   final void Function(WorkoutExercise, ExerciseSet)? onSetDone;
 
+  /// Adds a drop to the effort a set is part of (#614), from the set's popup.
+  /// Without it the popup has no such row.
+  final void Function(WorkoutExercise, ExerciseSet)? onAddDrop;
+
   /// Marks a set as a warm-up, drop or failure set, or a plain one again
   /// (#151). Without it the set numbers are not buttons.
   final void Function(ExerciseSet, SetType)? onSetType;
@@ -179,6 +183,7 @@ class WorkoutDetail extends StatefulWidget {
     required this.onAddSet,
     this.onNoteChanged,
     required this.onRemoveSet,
+    this.onAddDrop,
     this.onSetDone,
     this.onSetType,
     this.onSetRpe,
@@ -481,6 +486,7 @@ class _WorkoutDetailState extends State<WorkoutDetail> with HasHaptic<WorkoutDet
                                 currentlyHoveredItem: _currentlyHoveredExercise,
                                 onAddSet: widget.onAddSet,
                                 onRemoveSet: widget.onRemoveSet,
+                                onAddDrop: widget.onAddDrop,
                                 onSetDone: widget.onSetDone,
                                 onSetType: widget.onSetType,
                                 onSetRpe: widget.onSetRpe,
@@ -1267,6 +1273,7 @@ class _ActiveWorkoutSheetState extends State<ActiveWorkoutSheet> {
                             onAddSet: workouts.addSet,
                             onNoteChanged: workouts.setNote,
                             onRemoveSet: workouts.removeSet,
+                            onAddDrop: (exercise, set) => _addActiveDrop(context, exercise, set),
                             onSetType: workouts.setSetType,
                             onSetRpe: workouts.setRpe,
                             onSetSides: workouts.setSides,

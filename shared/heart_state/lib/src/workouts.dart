@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 
 import 'analytics.dart';
 import 'backfill.dart';
+import 'drop_sets.dart';
 import 'owed_workouts.dart';
 import 'remote.dart';
 import 'set_stopwatch.dart';
@@ -1053,6 +1054,27 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     return _heard(_localService.addSet(exercise, set));
   }
 
+  /// Adds a drop to the effort [set] is part of (#614): after its last drop,
+  /// with that one's load to retype, and unticked.
+  Future<void> addDrop(WorkoutExercise exercise, ExerciseSet set) async {
+    final workout = activeWorkout;
+    if (workout == null || !workout.contains(exercise)) return;
+    if (addDropTo(exercise, set) case (:final drop, :final after)) {
+      // the store hears before the listeners do: they read it back (#842)
+      await _heard(_rewrite(exercise, [drop], after));
+    }
+  }
+
+  /// Writes [added] to [exercise], then each of [after] again behind them:
+  /// the device reads an exercise's sets back in the order they were written.
+  Future<void> _rewrite(WorkoutExercise exercise, List<ExerciseSet> added, List<ExerciseSet> after) async {
+    final writes = [
+      for (final set in added) _localService.addSet(exercise, set),
+      for (final set in after) ...[_localService.removeSet(set), _localService.addSet(exercise, set)],
+    ];
+    await Future.wait(writes);
+  }
+
   /// Puts [sets] before every other set of [exercise] as warm-ups (#158): the
   /// ramp to its first working set. Afterwards each is a warm-up like one
   /// marked by hand, to edit or remove.
@@ -1079,15 +1101,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     ];
     after.forEach(exercise.remove);
     [...warmups, ...after].forEach(exercise.add);
-    notifyListeners();
-
-    for (final set in warmups) {
-      await _localService.addSet(exercise, set);
-    }
-    for (final set in after) {
-      await _localService.removeSet(set);
-      await _localService.addSet(exercise, set);
-    }
+    await _heard(_rewrite(exercise, warmups, after));
   }
 
   Future<void>? removeSet(WorkoutExercise exercise, ExerciseSet set) {
