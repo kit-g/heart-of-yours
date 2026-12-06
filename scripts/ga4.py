@@ -93,6 +93,7 @@ EVENT_DIMENSIONS = {
     'feature': 'Feature',
     'purpose': 'Token purpose',
     'expiry': 'Token expiry',
+    'reads_clients': 'Token reads clients',
     'from_custom': 'From a custom exercise',
     'to_custom': 'Onto a custom exercise',
     'action': 'Program action',

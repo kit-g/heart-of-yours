@@ -167,6 +167,8 @@ final _liveToken = ApiToken(
   id: 'tok-live',
   name: 'My sheet',
   purpose: .spreadsheet,
+  // also reads a coach's clients, so the row's mark is swept (#654)
+  scopes: const ['read', 'read:coaching'],
   hint: '-hbo',
   createdAt: DateTime.utc(2026, 10, 5),
   expiresAt: DateTime.utc(2027, 10, 5),
@@ -1702,6 +1704,23 @@ void a11y({required int shard}) {
       when(api.previewInvitation('t1')).thenAnswer(
         (_) async => InvitationPreview.fromJson({'inviterName': 'Alex', 'good': true}),
       );
+    }
+    // a new token as someone who coaches, so the switch that lets it read
+    // their clients is swept (#654)
+    if (screen == _Screen.newApiToken) {
+      SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-coachPeople': 'on'});
+      when(api.registerAccount(any)).thenAnswer((invocation) async {
+        final user = invocation.positionalArguments.single as User;
+        return User(
+          id: user.id,
+          email: user.email,
+          displayName: user.displayName,
+          settings: user.settings,
+          entitlements: const ['coach'],
+        );
+      });
+      when(api.getConnections()).thenAnswer((_) async => []);
+      when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
     }
     if (coaching.containsKey(screen)) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-coachPeople': 'on'});
