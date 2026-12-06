@@ -303,6 +303,20 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   /// Where the recovery key stands on this device, as last read (#764).
   RecoveryStatus get recovery => _run?.recovery ?? .unknown;
 
+  /// Whether this device made the recovery key it holds and the person hasn't
+  /// said they saved it: it is shown again, wherever the app was when it
+  /// stopped showing it, until [recoveryKeySaved].
+  bool get recoveryUnsaved => _run?.recoveryUnsaved ?? false;
+
+  /// The recovery key made here that the person hasn't said they saved, to
+  /// show them; null once they have, and on a device that didn't make it.
+  /// Never logged, and never part of anything thrown.
+  Future<String?> unsavedRecoveryKey() => _unsavedKey();
+
+  /// The person said they saved the key [unsavedRecoveryKey] showed: from
+  /// here no device shows it again.
+  Future<void> recoveryKeySaved() => _keySaved();
+
   /// Reads where the recovery key stands: whether the account keeps a
   /// backup, and whether this device holds its key. Throws [RecoveryRefused]
   /// when the server can't be asked.
@@ -667,7 +681,9 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     // kept before anything else: a seal that comes before the next read of
     // the devices finds it gone, even after a relaunch
     await run.saveSeen(run.userId, {...await run.seen(run.userId)}..remove(deviceId));
-    await run.ownDeviceWent();
+    await run.ownDeviceWent(_now());
+    // said where the recovery key is shown without waiting for the next sync
+    if (run.recovery == .on) run.recovery = .exposed;
     await run.forgetSessions(deviceId);
     if (run.peers[run.userId] case final Peer own) {
       run.peers[run.userId] = Peer(
@@ -931,6 +947,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
     if ((own && trustedNow) || (!own && first)) {
       _redispatch(run);
       // and so can what a backup holds of theirs
+      run.backupRetry = true;
       _backupSoon(run);
     }
   }

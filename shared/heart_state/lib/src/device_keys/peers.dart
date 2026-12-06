@@ -330,7 +330,7 @@ extension _Checking on DeviceKeys {
     };
     await run.saveSeen(userId, remembered);
     // one of the account's own gone since the last look
-    if (own && seen.keys.any((id) => !remembered.containsKey(id))) await run.ownDeviceWent();
+    if (own && seen.keys.any((id) => !remembered.containsKey(id))) await run.ownDeviceWent(_now());
 
     final settled = switch (own) {
       true => const <String>{},

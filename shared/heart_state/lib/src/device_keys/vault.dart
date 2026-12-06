@@ -80,6 +80,14 @@ class _Run {
   /// Where the recovery key stands, once read (#764).
   RecoveryStatus? recovery;
 
+  /// This device made the recovery key it holds, and the person hasn't said
+  /// they saved it: it is shown until they do.
+  bool recoveryUnsaved = false;
+
+  /// What a backup holds that waited for someone's devices may be judged
+  /// now: the next sync reads it again.
+  bool backupRetry = false;
+
   /// The backup's turn, apart from every other step.
   Future<void> backupTail = Future.value();
 
@@ -141,6 +149,8 @@ class _Run {
     arrived = false;
     received = false;
     recovery = null;
+    recoveryUnsaved = false;
+    backupRetry = false;
     _readers = null;
     status = .removed;
   }
@@ -163,10 +173,11 @@ class _Run {
   /// note seals under one made here.
   ///
   /// It took the recovery key with it too, if this device holds one: nothing
-  /// more goes into the backup until that key is replaced (#764).
-  Future<void> ownDeviceWent() async {
+  /// more goes into the backup until that key is replaced (#764). [at] is
+  /// when this device came to know, which a key made later is told from.
+  Future<void> ownDeviceWent(DateTime at) async {
     await write('notes.rekey', '1');
-    await write('backup.exposed', '1');
+    await write('backup.exposed', '${at.millisecondsSinceEpoch}');
   }
 
   /// The next note seals under a key made here, whoever went or didn't.
@@ -175,20 +186,40 @@ class _Run {
   /// Whether a device of the account's went since the recovery key was made.
   Future<bool> backupExposed() async => await read('backup.exposed') != null;
 
-  /// The recovery key is a new one, or gone: no device that went held it.
-  Future<void> backupReplaced() => forget('backup.exposed');
+  /// A recovery key made at [madeAt] is the one held now: the mark a device
+  /// left by going stands unless the key was made after this device knew.
+  /// One made before it may be the very key that device took, however late
+  /// it comes.
+  Future<void> backupKeyMade(int madeAt) async {
+    final wentAt = switch (await read('backup.exposed')) {
+      final String at => int.tryParse(at) ?? 0,
+      null => null,
+    };
+    if (wentAt != null && madeAt >= wentAt) await forget('backup.exposed');
+  }
 
-  /// The devices still to hear that the backup was turned off.
-  Future<Set<String>> backupOffFor() async {
+  /// No recovery key is held any more: nothing is left for a device to have
+  /// taken.
+  Future<void> backupGone() => forget('backup.exposed');
+
+  /// The devices still to hear that the backup was turned off, and when it
+  /// was: a key made later is another backup's.
+  Future<({Set<String> ids, int at})> backupOff() async {
     return switch (_decode(await read('backup.off'))) {
-      {'ids': final List ids} => {for (final each in ids) '$each'},
-      _ => {},
+      {'ids': final List ids} && final map => (
+        ids: {for (final each in ids) '$each'},
+        at: switch (map['at']) {
+          final int at => at,
+          _ => 0,
+        },
+      ),
+      _ => (ids: <String>{}, at: 0),
     };
   }
 
-  Future<void> saveBackupOffFor(Set<String> ids) async {
+  Future<void> saveBackupOff(Set<String> ids, int at) async {
     if (ids.isEmpty) return forget('backup.off');
-    await write('backup.off', jsonEncode({'ids': ids.toList()}));
+    await write('backup.off', jsonEncode({'ids': ids.toList(), 'at': at}));
   }
 
   Set<String>? _readers;
