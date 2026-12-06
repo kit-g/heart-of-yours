@@ -429,6 +429,95 @@ void main() {
       ]);
     });
 
+    // Whoever hears of a set reads the store back, and the store answers in
+    // the order it is asked: told before the write, they read the set as it
+    // was (#842).
+    test('a set changed is with the store before anyone hears of it', () async {
+      await sut.startWorkout(source: .blank, name: 'Chest');
+      await sut.startExercise(bench);
+      final we = sut.activeWorkout!.first;
+      await sut.addSet(we);
+      final set = we.first;
+
+      final order = <String>[];
+      when(local.storeMeasurements(any)).thenAnswer((_) async => order.add('stored'));
+      when(local.markSetAsComplete(any)).thenAnswer((_) async => order.add('stored'));
+      when(local.markSetAsIncomplete(any)).thenAnswer((_) async => order.add('stored'));
+      when(local.removeSet(any)).thenAnswer((_) async => order.add('stored'));
+      when(local.addSet(any, any)).thenAnswer((_) async => order.add('stored'));
+      when(local.removeExercise(any)).thenAnswer((_) async => order.add('stored'));
+      when(local.startExercise(any, any)).thenAnswer((_) async => order.add('stored'));
+      addTearDown(() {
+        when(local.addSet(any, any)).thenAnswer((_) async {});
+        when(local.removeExercise(any)).thenAnswer((_) async {});
+        when(local.startExercise(any, any)).thenAnswer((_) async {});
+      });
+      void heard() => order.add('heard');
+      sut.addListener(heard);
+      addTearDown(() => sut.removeListener(heard));
+
+      for (final (name, change) in <(String, Future<void>? Function())>[
+        ('editSet', () => sut.editSet(set, weight: 100, reps: 5)),
+        ('storeMeasurements', () => sut.storeMeasurements(set)),
+        ('setSetType', () => sut.setSetType(set, .warmup)),
+        ('setRpe', () => sut.setRpe(set, 8)),
+        ('markSetAsComplete', () => sut.markSetAsComplete(we, set)),
+        ('markSetAsIncomplete', () => sut.markSetAsIncomplete(we, set)),
+        ('removeSet', () => sut.removeSet(we, set)),
+        ('addSet', () => sut.addSet(we)),
+        ('removeExercise', () => sut.removeExercise(we)),
+        ('startExercise', () => sut.startExercise(bench)),
+      ]) {
+        order.clear();
+        await change();
+        expect(order, ['stored', 'heard'], reason: name);
+      }
+    });
+
+    // "Next" is counted from the set last ticked: gone from the workout, it
+    // is nowhere to count from, and looking for it there threw.
+    test('the set last ticked is forgotten once it, its exercise or its workout is gone', () async {
+      Future<(WorkoutExercise, ExerciseSet)> ticked() async {
+        await sut.startExercise(bench);
+        final we = sut.activeWorkout!.last;
+        await sut.addSet(we);
+        await sut.markSetAsComplete(we, we.first);
+        expect(sut.nextIncomplete?.$2, we.last);
+        return (we, we.first);
+      }
+
+      await sut.startWorkout(source: .blank, name: 'Chest');
+      final (first, set) = await ticked();
+      await sut.removeSet(first, set);
+      expect(sut.latestMarkedSet, isNull);
+      expect(sut.nextIncomplete, isNull);
+
+      final (second, _) = await ticked();
+      await sut.removeExercise(second);
+      expect(sut.latestMarkedSet, isNull);
+      expect(sut.nextIncomplete, isNull);
+
+      await ticked();
+      await sut.cancelActiveWorkout();
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      expect(sut.latestMarkedSet, isNull, reason: 'a tick of the workout before is not one of this');
+      expect(sut.nextIncomplete, isNull);
+    });
+
+    test('a set the store refuses outright to remove is still gone from the workout', () async {
+      await sut.startWorkout(source: .blank, name: 'Chest');
+      await sut.startExercise(bench);
+      final we = sut.activeWorkout!.first;
+      final set = we.first;
+      when(local.removeSet(any)).thenThrow(StateError('closed'));
+      addTearDown(() => when(local.removeSet(any)).thenAnswer((_) async {}));
+
+      // a row swiped away is gone from the list whatever the store says: one
+      // still listed after its dismissal is an error of its own
+      expect(() => sut.removeSet(we, set), throwsStateError);
+      expect(we.contains(set), isFalse);
+    });
+
     test('removeSet removes and calls service', () async {
       await sut.startWorkout(source: .blank, name: 'Chest');
       await sut.startExercise(bench);
