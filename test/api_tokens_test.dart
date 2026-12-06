@@ -399,12 +399,27 @@ void main() {
     testWidgets('a permission this build has no words for still shows, once', (tester) async {
       when(api.listConnectedApps()).thenAnswer(
         (_) async => [
-          app('later', name: 'Later', scopes: ['read', 'write:workouts', 'write:programs']),
+          app('later', name: 'Later', scopes: ['read', 'write:goals', 'write:programs']),
         ],
       );
       await pumpToTokens(tester);
 
       expect(find.textContaining('Read your training · Other access\n'), findsOneWidget);
+    });
+
+    testWidgets('an assistant that may log workouts says so (#801)', (tester) async {
+      when(api.listConnectedApps()).thenAnswer(
+        (_) async => [
+          app('logger', name: 'Assistant', scopes: ['read', 'write:templates', 'write:workouts']),
+        ],
+      );
+      await pumpToTokens(tester);
+
+      expect(
+        find.textContaining('Read your training · Create and change templates · Log workouts you’ve done\n'),
+        findsOneWidget,
+      );
+      expect(find.byKey(AppKeys.disconnectApp('logger')), findsOneWidget);
     });
 
     testWidgets('disconnect asks first, then revokes the whole grant and drops the row', (tester) async {
