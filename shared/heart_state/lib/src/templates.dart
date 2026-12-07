@@ -600,27 +600,47 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   }
 
   /// Reads the templates [ids] from the server over the ones held, and no
-  /// others: a program's sessions, when a push named the program (#567). One
+  /// others: a program's sessions, when a push named the program (#567), or
+  /// a program's card holds fewer than it names. One
   /// that fails to read keeps what was held, and the rest still land.
-  Future<void> pull(Iterable<String> ids) async {
+  ///
+  /// Answers the ids the server has none of, which are no failure and are
+  /// not reported: a session deleted since the program named it (#878). Null
+  /// when nothing was asked: no account, or no server to ask.
+  Future<Set<String>?> pull(Iterable<String> ids) async {
     final id = userId;
-    if (id == null || !_remote.allowed) return;
+    if (id == null || !_remote.allowed) return null;
     final asked = _saves;
     final answers = await Future.wait(
       ids.map((each) async {
         try {
-          return await _filingService.getTemplate(each);
+          return (each, await _filingService.getTemplate(each));
         } catch (e, s) {
+          if (_remote.isGone(e)) return (each, null);
           onError?.call(e, stacktrace: s);
           return null;
         }
       }),
     );
-    final read = answers.nonNulls.toList();
-    if (read.isEmpty || userId != id) return;
+    final gone = {
+      for (final (each, template) in answers.nonNulls)
+        if (template == null) each,
+    };
+    final read = [
+      for (final (_, template) in answers.nonNulls) ?template,
+    ];
+    if (read.isEmpty || userId != id) return gone;
     // through the same settling as any read: a session changed here while the
     // server was out of reach is not written over unseen (#448)
     await _step(() => _take(read, id, whole: true, asked: asked));
+    return gone;
+  }
+
+  /// Waits for the list's read of the server in flight, if one is: what a
+  /// caller about to ask for single templates waits on first, as the list may
+  /// bring them (#878).
+  Future<void> settled() async {
+    if (_reading case (_, final Future<void> read, _)) await read;
   }
 
   /// Reads the user's own templates from the mirror again, replacing what is
