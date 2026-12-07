@@ -168,6 +168,11 @@ mixin _Upsync on _LocalDatabase {
           'UPDATE OR REPLACE $_charts SET data = replace(data, ?, ?) WHERE user_id = ? AND data LIKE ?',
           ['"$from"', '"$to"', userId, '%"$from"%'],
         );
+        // a plan (#871) keeps what it will start as in a JSON blob, the same way
+        batch.rawUpdate(
+          'UPDATE $_dayPlans SET template = replace(template, ?, ?) WHERE user_id = ? AND template LIKE ?',
+          ['"$from"', '"$to"', userId, '%"$from"%'],
+        );
         batch.delete(_exercises, where: 'id = ? AND user_id = ?', whereArgs: [from, userId]);
         await batch.commit(noResult: true);
         await _Programs._rekeyRules(txn, userId, from: from, to: to);

@@ -101,4 +101,13 @@ void main() {
 
     expect((await local.getDayPlans(userId)).map((each) => each.id), ['p1']);
   });
+
+  test('an exercise merged into the account\'s own is the one a plan names after (#871)', () async {
+    await local.storeDayPlans([plan('p1', DateTime(2026, 12, 10))], userId);
+
+    await local.mergeExercise(userId, from: 'bench', to: 'server-bench');
+
+    final read = (await local.getDayPlans(userId)).single;
+    expect(read.template.single.exercise.id, 'server-bench');
+  });
 }
