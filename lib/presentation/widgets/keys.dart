@@ -350,6 +350,8 @@ abstract final class AppKeys {
   static Key programBand(String? programId) => Key('Programs.band.$programId');
   static Key programBandWeeks(String? programId) => Key('Programs.band.weeks.$programId');
   static Key programBandCount(String? programId) => Key('Programs.band.count.$programId');
+  static const programSessionsReading = Key('Programs.band.sessionsReading');
+  static const programSessionsRetry = Key('Programs.band.sessionsRetry');
   static Key partOfProgram(String? programId) => Key('Programs.partOf.$programId');
   static const programInProgress = Key('Programs.inProgress');
   static Key workoutRecords(String workoutId) => Key('History.records.$workoutId');

@@ -367,6 +367,12 @@ class _ProgramBand extends StatelessWidget {
     required this.onStart,
   });
 
+  /// The sessions [program] names that this device holds no template for.
+  List<String> get _missing {
+    final held = {for (final session in sessions) session.id};
+    return program.sessions.where((id) => !held.contains(id)).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final copy = L.of(context);
@@ -399,6 +405,10 @@ class _ProgramBand extends StatelessWidget {
       onTap: onOpen,
       children: [
         ?_coachChanges(context, program),
+        // a session the program names and the device does not hold: read for
+        // at once, and said while it is, rather than a card with no way in
+        if (_missing case final missing when missing.isNotEmpty && !finished)
+          _MissingSessions(key: ValueKey(missing.join()), ids: missing),
         if (!finished && sessions.isNotEmpty)
           Wrap(
             spacing: 6,
@@ -505,6 +515,66 @@ String _status(BuildContext context, Program program, ProgramPosition position) 
       null => null,
     },
   );
+}
+
+/// Sessions a program names and this device does not hold (a coach's copy
+/// whose templates have not been read here): asked for once on sight, said
+/// while they are, and offered again with Retry when they still did not come.
+/// Without it the card would show a program with no session and no Start.
+class _MissingSessions extends StatefulWidget {
+  final List<String> ids;
+
+  const new({super.key, required this.ids});
+
+  @override
+  State<_MissingSessions> createState() => _MissingSessionsState();
+}
+
+class _MissingSessionsState extends State<_MissingSessions> {
+  /// Whether the last read left them missing: then Retry, else "reading".
+  final _failed = ValueNotifier(false);
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  @override
+  void dispose() {
+    _failed.dispose();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    _failed.value = false;
+    await Templates.of(context).pull(widget.ids);
+    // the ones that arrived take this widget off the card; still here, they
+    // did not
+    if (mounted) _failed.value = true;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = L.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final style = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
+    return ValueListenableBuilder(
+      valueListenable: _failed,
+      builder: (context, failed, _) {
+        return switch (failed) {
+          false => Text(copy.programSessionsReading, key: AppKeys.programSessionsReading, style: style),
+          true => Row(
+            spacing: 8,
+            children: [
+              Expanded(child: Text(copy.programSessionsMissing, style: style)),
+              QuietButton(key: AppKeys.programSessionsRetry, onPressed: _read, child: Text(copy.retry)),
+            ],
+          ),
+        };
+      },
+    );
+  }
 }
 
 /// "Not today" (#312): sets [session] aside at once, with an Undo beside it.

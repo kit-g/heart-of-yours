@@ -210,6 +210,42 @@ void main() {
       // once on the band's strip, once as a card in the folder
       expect(find.text('Push'), findsNWidgets(2));
     });
+
+    testWidgets('sessions the device does not hold are read at once, then started', (tester) async {
+      answer(.on);
+      withProgram();
+      // the program arrived; its sessions did not (a coach's copy past the
+      // first page of templates)
+      when(db.getTemplates(userId)).thenAnswer((_) async => <Template>[]);
+      when(api.getTemplate('t1')).thenAnswer((_) async => template('t1', 0, 'Push', programId: 'p1'));
+      when(api.getTemplate('t2')).thenAnswer((_) async => template('t2', 1, 'Pull', programId: 'p1'));
+      await openWorkoutTab(tester);
+      await tester.pumpTimes();
+
+      verify(api.getTemplate('t1')).called(1);
+      expect(find.byKey(AppKeys.programSessionsReading), findsNothing);
+      expect(find.byKey(AppKeys.programStart('p1')), findsOneWidget);
+    });
+
+    testWidgets('sessions that cannot be read say so, with Retry, never a card with no way in', (tester) async {
+      answer(.on);
+      withProgram();
+      when(db.getTemplates(userId)).thenAnswer((_) async => <Template>[]);
+      when(api.getTemplate(any)).thenThrow(Exception('offline'));
+      await openWorkoutTab(tester);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.programSessionsRetry), findsOneWidget);
+      expect(find.text("This program's sessions didn't load."), findsOneWidget);
+
+      when(api.getTemplate('t1')).thenAnswer((_) async => template('t1', 0, 'Push', programId: 'p1'));
+      when(api.getTemplate('t2')).thenAnswer((_) async => template('t2', 1, 'Pull', programId: 'p1'));
+      await tester.tapByKey(AppKeys.programSessionsRetry);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.programSessionsRetry), findsNothing);
+      expect(find.byKey(AppKeys.programStart('p1')), findsOneWidget);
+    });
   });
 
   group('a program a coach sent (#557)', () {
