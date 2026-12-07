@@ -63,6 +63,7 @@ void main() {
         client: client,
         method: 'GET',
         path: Router.templates,
+        query: {'limit': 100},
         statusCode: 200,
         body: {'templates': templates},
       );
@@ -73,11 +74,40 @@ void main() {
       expect(result.first.name, contains('template'));
     });
 
+    test('getTemplates reads every page: sessions past the first are not left behind', () async {
+      Map<String, dynamic> session(String id, int order) => {'id': id, 'name': id, 'order': order, 'programId': 'p1'};
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100},
+        statusCode: 200,
+        body: {
+          'templates': [session('a', 0), session('b', 1)],
+          'cursor': 'next',
+        },
+      );
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100, 'cursor': 'next'},
+        statusCode: 200,
+        body: {
+          'templates': [session('c', 2)],
+        },
+      );
+
+      final result = (await api.getTemplates())!.map((each) => each.id);
+      expect(result, ['a', 'b', 'c']);
+    });
+
     test('getTemplates throws an answer it cannot read, never answering none', () async {
       respond(
         client: client,
         method: 'GET',
         path: Router.templates,
+        query: {'limit': 100},
         statusCode: 200,
         body: {'unexpected': []},
       );

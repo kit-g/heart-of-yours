@@ -143,6 +143,7 @@ void main() {
           client: client,
           method: 'GET',
           path: Router.templates,
+          query: {'limit': 100},
           statusCode: 200,
           body: {
             'templates': [

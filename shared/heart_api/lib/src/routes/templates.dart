@@ -1,5 +1,8 @@
 part of '../api.dart';
 
+/// The most the server sends on one page of templates.
+const _templatePage = 100;
+
 /// Templates and their folders, and sharing a folder.
 mixin _TemplateRoutes on Requests, _ExerciseNaming implements ApiTemplateFolderService, RemoteTemplateService {
   /// True once deleted; a failure is thrown.
@@ -9,10 +12,27 @@ mixin _TemplateRoutes on Requests, _ExerciseNaming implements ApiTemplateFolderS
     return true;
   }
 
-  /// A failure is thrown, never answered as no templates.
+  /// Every page of the account's templates, a program's sessions among them.
+  /// The list is paged, thirty to a page unless asked for more: a first page
+  /// alone left everything after it off the device, so a program whose
+  /// sessions sorted past it showed none. A failure on any page is thrown,
+  /// never answered as fewer templates.
   @override
   Future<Iterable<Template>?> getTemplates() async {
-    final (templates, _) = _listIn(await get(Router.templates), 'templates', from: Router.templates);
+    final templates = [];
+    String? cursor;
+    do {
+      final (page, json) = _listIn(
+        await get(Router.templates, query: {'limit': '$_templatePage', ...?_cursor(cursor)}),
+        'templates',
+        from: Router.templates,
+      );
+      templates.addAll(page);
+      cursor = switch (json['cursor']) {
+        final String next when next.isNotEmpty && page.isNotEmpty => next,
+        _ => null,
+      };
+    } while (cursor != null);
     return _readable(_namedAll(templates, counts: true), Template.fromJson);
   }
 
