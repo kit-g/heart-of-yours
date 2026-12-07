@@ -48,11 +48,18 @@ void main() {
     });
 
     test('one this build has never heard of is kept, unknown', () {
-      final push = Push.of({'topic': 'reaction.created', 'workoutId': 'w1'});
+      final push = Push.of({'topic': 'workout.shared', 'workoutId': 'w1'});
 
-      expect(push?.topic, 'reaction.created');
+      expect(push?.topic, 'workout.shared');
       expect(push?.known, isNull);
-      expect(push?.toMap(), {'topic': 'reaction.created', 'workoutId': 'w1'});
+      expect(push?.toMap(), {'topic': 'workout.shared', 'workoutId': 'w1'});
+    });
+
+    test('a reaction names what it is on, never the word (#580)', () {
+      final push = Push.of({'topic': 'reaction.created', 'targetType': 'workout', 'targetId': 'w1'});
+
+      expect(push?.known, PushTopic.reactionCreated);
+      expect((push?.targetType, push?.targetId), ('workout', 'w1'));
     });
   });
 

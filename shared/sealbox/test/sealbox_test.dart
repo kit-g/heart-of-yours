@@ -171,6 +171,15 @@ void main() {
     expect(checks('see you never'), isFalse);
   });
 
+  test('no words at all are franked and opened like any others: a reaction taken back', () {
+    final franked = Sealbox.frank('');
+    final thread = box.newThread();
+    final sealed = box.sealToThread(thread.outbound, franked.inner);
+    final read = box.openFromThread(box.joinThread(thread.sessionKey).inbound, sealed.ciphertext);
+
+    expect(Sealbox.openFranked(inner: read.plaintext, commitment: franked.commitment).plaintext, isEmpty);
+  });
+
   test('state sealed under one storage key will not open under another', () {
     final account = box.createAccount(oneTimeKeys: 1).account;
     final other = Sealbox(base64.encode(List.filled(32, 1)));

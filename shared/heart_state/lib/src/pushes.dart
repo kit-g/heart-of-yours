@@ -37,6 +37,10 @@ enum PushTopic {
   /// and `targetId`, never the words.
   commentCreated('comment.created'),
 
+  /// Someone reacted to something of the account's (#580), once per person
+  /// per workout. Carries `targetType` and `targetId`, never the word.
+  reactionCreated('reaction.created'),
+
   /// A message arrived in `threadId`.
   coachingMessage('coaching.message'),
 
@@ -110,6 +114,11 @@ class Push {
   String? get userId => data['userId'];
 
   String? get deviceId => data['deviceId'];
+
+  /// What a comment or a reaction is on, by the server's word for it.
+  String? get targetType => data['targetType'];
+
+  String? get targetId => data['targetId'];
 
   Map<String, String> toMap() => {'topic': topic, ...data};
 }

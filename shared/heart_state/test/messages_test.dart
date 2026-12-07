@@ -731,6 +731,183 @@ void main() {
     });
   });
 
+  group('reactions to a message (#580)', () {
+    test('one shows on its message, never as a message of its own', () async {
+      server.items = [
+        _item('well done', sender: me, cursor: 'c1'),
+        _reaction('r1', 'cheer', on: 'item-well done', cursor: 'c2'),
+      ];
+      await messages.load();
+
+      await messages.open(threadId);
+
+      final shown = messages.thread(threadId).messages;
+      expect(shown.map((each) => each.text), ['well done']);
+      expect(shown.single.reactions, (mine: null, theirs: 'cheer', waiting: false));
+    });
+
+    test('each person keeps one: their latest word stands, and none takes it back', () async {
+      server.items = [
+        _item('a', cursor: 'c1'),
+        _item('b', cursor: 'c2'),
+        _reaction('r1', 'cheer', on: 'item-a', sender: me, cursor: 'c3'),
+        // a word this build has never heard of is a reaction all the same
+        _reaction('r2', 'salute', on: 'item-a', sender: me, cursor: 'c4'),
+        _reaction('r3', 'cheer', on: 'item-b', sender: me, cursor: 'c5'),
+        _reaction('r4', '', on: 'item-b', sender: me, cursor: 'c6'),
+      ];
+      await messages.load();
+
+      await messages.open(threadId);
+
+      final [a, b] = messages.thread(threadId).messages;
+      expect(a.reactions, (mine: 'salute', theirs: null, waiting: false));
+      expect(b.reactions, (mine: null, theirs: null, waiting: false));
+    });
+
+    test('one that does not open says nothing', () async {
+      server.items = [
+        _item('a', sender: me, cursor: 'c1'),
+        _reaction('r1', 'cheer', on: 'item-a', cursor: 'c2'),
+      ];
+      cipher.missing.add('cheer');
+      await messages.load();
+
+      await messages.open(threadId);
+
+      final shown = messages.thread(threadId).messages.single;
+      expect(shown.reactions, (mine: null, theirs: null, waiting: false));
+      expect(messages.thread(threadId).locked, isEmpty, reason: 'no locked message to explain');
+    });
+
+    test('leaving one seals the word and sends it as a reaction about the message', () async {
+      server.items = [_item('a', cursor: 'c1')];
+      await messages.load();
+      await messages.open(threadId);
+
+      await messages.react(threadId, 'item-a', 'cheer');
+
+      expect(server.kinds, ['reaction']);
+      expect(server.posted.single, (id: 'mine-0', content: 'sealed:cheer', subjectId: 'item-a'));
+      final shown = messages.thread(threadId).messages.single;
+      expect(shown.reactions, (mine: 'cheer', theirs: null, waiting: false));
+    });
+
+    test('taking it back sends one with no word', () async {
+      server.items = [_item('a', cursor: 'c1')];
+      await messages.load();
+      await messages.open(threadId);
+      await messages.react(threadId, 'item-a', 'cheer');
+
+      await messages.react(threadId, 'item-a', null);
+
+      expect(server.posted.last.content, 'sealed:');
+      expect(messages.thread(threadId).messages.single.reactions, (mine: null, theirs: null, waiting: false));
+    });
+
+    test('one left offline shows at once and waits on the device', () async {
+      server.items = [_item('a', cursor: 'c1')];
+      await messages.load();
+      await messages.open(threadId);
+      access.account = false;
+
+      await messages.react(threadId, 'item-a', 'cheer');
+
+      expect(server.posted, isEmpty);
+      final (:mine, theirs: _, :waiting) = messages.thread(threadId).messages.single.reactions;
+      expect((mine, waiting), ('cheer', true), reason: 'shown, and said to be not sent yet');
+      expect(store.items[me]!.where((each) => each.pending).single.item.kind, 'reaction');
+    });
+
+    test('a kind this build does not know shows nowhere, least of all as a message', () async {
+      server.items = [
+        _item('a', cursor: 'c1'),
+        ThreadItem(
+          id: 'poll-1',
+          threadId: 't1',
+          senderId: 'whiskers',
+          kind: 'poll',
+          content: 'sealed:b',
+          commitment: 'c',
+          tag: 'tag',
+          tagKey: 'k',
+          at: DateTime.utc(2026, 11, 12, 8),
+          createdAt: DateTime.utc(2026, 11, 12, 8),
+          cursor: 'c2',
+        ),
+      ];
+      await messages.load();
+
+      await messages.open(threadId);
+
+      expect(messages.thread(threadId).messages.map((each) => each.text), ['a']);
+    });
+
+    test('a locked one is asked for, and opens when its key comes', () async {
+      server.items = [
+        _item('a', sender: me, cursor: 'c1'),
+        _reaction('r1', 'cheer', on: 'item-a', cursor: 'c2'),
+      ];
+      cipher.missing.add('cheer');
+      await messages.load();
+
+      await messages.open(threadId);
+      await pumpEventQueue();
+      expect(cipher.asks.single, contains('r1'));
+
+      cipher.missing.clear();
+      cipher.arrive(threadId);
+      await pumpEventQueue();
+
+      expect(messages.thread(threadId).messages.single.reactions.theirs, 'cheer');
+    });
+
+    test('one the server refuses is dropped, and what waited behind it goes', () async {
+      server.items = [_item('a', cursor: 'c1')];
+      await messages.load();
+      await messages.open(threadId);
+      access.account = false;
+      await messages.react(threadId, 'item-a', 'cheer');
+      await messages.send(threadId, 'after');
+      access.account = true;
+      server.refuseKind = (
+        kind: 'reaction',
+        refusal: refusedAs({'error': 'bad request', 'code': 'invalid_subject'}, status: 400),
+      );
+
+      await messages.flush(threadId);
+      await pumpEventQueue();
+
+      expect(store.items[me]!.where((each) => each.pending), isEmpty);
+      expect(server.kinds, ['reaction', 'message']);
+      expect(messages.thread(threadId).messages.last.delivery, MessageDelivery.sent);
+      expect(messages.thread(threadId).messages.first.reactions.mine, isNull);
+    });
+
+    test('one sent does not move the conversation up the inbox', () async {
+      server.items = [_item('a', cursor: 'c1')];
+      await messages.load();
+      await messages.open(threadId);
+      server.clock = DateTime.utc(2026, 11, 20);
+
+      await messages.react(threadId, 'item-a', 'cheer');
+
+      expect(messages.lookup(threadId)?.lastAt, DateTime.utc(2026, 11, 12));
+    });
+
+    test('one that could not be sealed is not kept', () async {
+      server.items = [_item('a', cursor: 'c1')];
+      await messages.load();
+      await messages.open(threadId);
+      cipher.sealFails = StateError('device keys are off');
+
+      await expectLater(messages.react(threadId, 'item-a', 'cheer'), throwsStateError);
+
+      expect(messages.thread(threadId).messages.single.reactions.mine, isNull);
+      expect(server.posted, isEmpty);
+    });
+  });
+
   group('sending', () {
     test('shares the key first, then sends, under the id it was written with', () async {
       await messages.load();
@@ -1171,6 +1348,27 @@ ThreadItem _mine(String id, String text, {String? cursor}) {
   );
 }
 
+/// A reaction to message [on], as the thread holds one (#580): an item of its
+/// own, whose sealed words are the reaction's word.
+ThreadItem _reaction(String id, String word, {required String on, String sender = 'whiskers', String? cursor}) {
+  final at = DateTime.utc(2026, 11, 12, 8, 30);
+  return ThreadItem(
+    id: id,
+    threadId: 't1',
+    senderId: sender,
+    kind: 'reaction',
+    subjectType: 'message',
+    subjectId: on,
+    content: 'sealed:$word',
+    commitment: 'c',
+    tag: 'tag',
+    tagKey: 'k',
+    at: at,
+    createdAt: at,
+    cursor: cursor,
+  );
+}
+
 /// What a request that never reached the server throws.
 class _Unreachable implements Exception {
   const new();
@@ -1183,9 +1381,15 @@ class _Server implements RemoteThreadService {
   List<Thread> threads = [];
   List<ThreadItem> items = [];
   final posted = <({String id, String content, String? subjectId})>[];
+
+  /// The kind each post came as, in order.
+  final kinds = <String>[];
   int pageSize = 50;
   Object? failNextPost;
   ServerRefusal? refusePost;
+
+  /// Refuses every post of one kind.
+  ({String kind, ServerRefusal refusal})? refuseKind;
 
   /// The server's own time for what it takes, when not the device's.
   DateTime? clock;
@@ -1221,22 +1425,25 @@ class _Server implements RemoteThreadService {
     required String content,
     required String commitment,
     required DateTime at,
+    String kind = 'message',
     String? subjectType,
     String? subjectId,
   }) async {
     calls.add('post $threadId $id');
     await holdPost?.future;
     posted.add((id: id, content: content, subjectId: subjectId));
+    kinds.add(kind);
     if (failNextPost case final Object failure) {
       failNextPost = null;
       throw failure;
     }
     if (refusePost case final ServerRefusal refusal) throw refusal;
+    if (refuseKind case (kind: final String refused, :final refusal) when refused == kind) throw refusal;
     return ThreadItem(
       id: id,
       threadId: threadId,
       senderId: 'muffin',
-      kind: 'message',
+      kind: kind,
       subjectType: subjectType,
       subjectId: subjectId,
       content: content,

@@ -53,7 +53,12 @@ abstract interface class PushClient {
 
   /// Makes the channels the server's pushes name, in the person's language
   /// (Android; nothing elsewhere).
-  Future<void> createChannels({required String comments, required String messages, required String coaching});
+  Future<void> createChannels({
+    required String comments,
+    required String reactions,
+    required String messages,
+    required String coaching,
+  });
 
   /// Takes the channels down again.
   Future<void> deleteChannels();
@@ -107,8 +112,19 @@ class FirebasePushClient implements PushClient {
   static bool _handlerSet = false;
 
   @override
-  Future<void> createChannels({required String comments, required String messages, required String coaching}) {
-    return createPushChannels(platform: platform, comments: comments, messages: messages, coaching: coaching);
+  Future<void> createChannels({
+    required String comments,
+    required String reactions,
+    required String messages,
+    required String coaching,
+  }) {
+    return createPushChannels(
+      platform: platform,
+      comments: comments,
+      reactions: reactions,
+      messages: messages,
+      coaching: coaching,
+    );
   }
 
   @override

@@ -47,6 +47,7 @@ export 'src/program_reads.dart' show ProgramReadFailed;
 export 'src/programs.dart';
 export 'src/picker_grouping.dart';
 export 'src/pushes.dart';
+export 'src/reactions.dart';
 export 'src/recaps.dart';
 export 'src/remote.dart';
 export 'src/rest_defaults.dart';

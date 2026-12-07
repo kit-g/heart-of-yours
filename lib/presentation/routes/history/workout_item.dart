@@ -31,6 +31,10 @@ class WorkoutItem extends StatelessWidget {
   /// card reads its own.
   final WorkoutGroups? trained;
 
+  /// Whether the card says who cheered the workout (#580): History's does,
+  /// with Your coach on and a coach to cheer it.
+  final bool showsCheers;
+
   const new({
     super.key,
     required this.workout,
@@ -45,6 +49,7 @@ class WorkoutItem extends StatelessWidget {
     this.showsRecords = false,
     this.compact = false,
     this.trained,
+    this.showsCheers = false,
   });
 
   @override
@@ -342,6 +347,10 @@ class WorkoutItem extends StatelessWidget {
     final l = L.of(context);
     return Row(
       children: [
+        // who cheered it (#580). First, so one that arrives after the card
+        // was drawn moves none of the badges beside it
+        if (showsCheers && Preferences.watch(context).isOn(.yourCoach) && Coaching.watch(context).hasCoach)
+          CheerMark(workout: workout),
         // a day records fell: how many, as of that workout
         _RecordCount(workout: workout),
         // something in it looks off, and is not decided (#428)

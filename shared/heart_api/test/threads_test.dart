@@ -101,6 +101,31 @@ void main() {
     await expectLater(api.getThreads(), throwsA(anything));
   });
 
+  test('postThreadItem sends a reaction as one, about its message (#580)', () async {
+    respond(client: client, method: 'POST', path: Router.threadItems(_threadId), statusCode: 201, body: _item());
+
+    await api.postThreadItem(
+      _threadId,
+      id: _itemId,
+      content: 'b3BhcXVl',
+      commitment: 'Y29tbWl0',
+      at: DateTime.utc(2026, 11, 7, 21, 5, 35),
+      kind: 'reaction',
+      subjectType: 'message',
+      subjectId: _itemId,
+    );
+
+    final sent = verify(
+      client.post(
+        Uri.https('api.example.com', Router.threadItems(_threadId)),
+        headers: anyNamed('headers'),
+        body: captureAnyNamed('body'),
+      ),
+    ).captured.single;
+    expect(jsonDecode(sent as String), containsPair('kind', 'reaction'));
+    expect(jsonDecode(sent), containsPair('subjectType', 'message'));
+  });
+
   test('postThreadItem sends a message with its commitment, and reads back the server\'s tag', () async {
     respond(client: client, method: 'POST', path: Router.threadItems(_threadId), statusCode: 201, body: _item());
 

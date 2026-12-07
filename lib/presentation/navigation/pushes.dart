@@ -5,6 +5,7 @@ import 'package:heart/core/env/push.dart';
 import 'package:heart/core/env/sentry.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/presentation/routes/messages/messages.dart' show coachNameOf, threadName;
+import 'package:heart/presentation/widgets/cheer.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/push_note.dart';
 import 'package:heart_models/heart_models.dart' show Program, Thread;
@@ -260,9 +261,10 @@ class _PushPresenterState extends State<PushPresenter> {
   Future<void> _start(PushClient client) async {
     _running = true;
     _session++;
-    final L(:pushKindComments, :pushKindMessages, :pushKindCoaching) = L.of(context);
+    final L(:pushKindComments, :pushKindReactions, :pushKindMessages, :pushKindCoaching) = L.of(context);
     await client.createChannels(
       comments: pushKindComments,
+      reactions: pushKindReactions,
       messages: pushKindMessages,
       coaching: pushKindCoaching,
     );
@@ -460,6 +462,9 @@ class _PushPresenterState extends State<PushPresenter> {
         return titled(Icons.fitness_center_rounded);
       case .commentCreated:
         return titled(Icons.chat_bubble_outline_rounded);
+      case .reactionCreated:
+        // who reacted is in the server's words alone
+        return titled(cheerIcon);
       case null:
         // one this build has never heard of: the server words it
         return titled(Icons.notifications_none_rounded);
@@ -521,6 +526,12 @@ class _PushPresenterState extends State<PushPresenter> {
         if (push.threadId case final String threadId) await Messages.of(context).arrived(threadId);
       case .threadCleared:
         if (push.threadId case final String threadId) await Messages.of(context).cleared(threadId);
+      case .reactionCreated:
+        // the workout's reactions again, where History shows them (#580):
+        // one on an exercise, a set or a photo has nowhere in this build
+        if ((push.targetType, push.targetId) case ('workout', final String workoutId)) {
+          await WorkoutReactions.of(context).load(workoutId, again: true);
+        }
       // nothing to fetch: the tap opens where the news is read
       case .workoutDigest || .commentCreated || null:
         break;
@@ -568,7 +579,10 @@ class _PushPresenterState extends State<PushPresenter> {
             router.goToProgram(programId);
           }
         }
-      case .invitationAccepted || .workoutDigest || .programReceived || .programChanged:
+      // a reaction is read on its workout, in History, with Your coach on
+      case .reactionCreated when preferences.isOn(.yourCoach):
+        router.goToHistory();
+      case .invitationAccepted || .workoutDigest || .programReceived || .programChanged || .reactionCreated:
       // nowhere to read these yet: comments have no screen in the app
       case .commentCreated || .threadCleared || .devicesChanged || .queueWaiting || null:
         break;

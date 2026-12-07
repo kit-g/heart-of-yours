@@ -52,8 +52,13 @@ class FakePushClient implements PushClient {
   }
 
   @override
-  Future<void> createChannels({required String comments, required String messages, required String coaching}) async {
-    calls.add('channels $comments $messages $coaching');
+  Future<void> createChannels({
+    required String comments,
+    required String reactions,
+    required String messages,
+    required String coaching,
+  }) async {
+    calls.add('channels $comments $reactions $messages $coaching');
     await channelsMade?.future;
   }
 

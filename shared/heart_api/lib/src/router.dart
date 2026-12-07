@@ -43,6 +43,10 @@ abstract final class Router {
 
   static String note(String noteId) => '$notes/$noteId';
 
+  /// One thing's reactions (#580): [targetType] is the server's word for a
+  /// workout, an exercise in it, a set or a photo.
+  static String reactions(String targetType, String targetId) => 'v1/reactions/$targetType/$targetId';
+
   /// A push topic's setting. Topics are the server's words, dotted
   /// (`coaching.message`), and one is held to that shape before it reaches a
   /// path, as an invitation's token is.
