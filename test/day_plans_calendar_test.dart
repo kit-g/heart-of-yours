@@ -37,6 +37,10 @@ class _Workouts extends Workouts {
 
   @override
   Map<String, List<Workout>> get byMonth => const {};
+
+  // the whole history is here: a day gone by is known empty, and takes a log
+  @override
+  bool get hasMoreHistory => false;
 }
 
 void main() {
@@ -64,6 +68,8 @@ void main() {
     void Function(DateTime day, {required bool fromTemplate})? onPlan,
     void Function(DayPlan plan)? onOpenPlan,
     Set<DaySource> sources = const {},
+    Map<String, List<Workout>> byMonth = const {},
+    void Function(DateTime day)? onLogOn,
   }) async {
     tester.view.physicalSize = const Size(390, 844);
     tester.view.devicePixelRatio = 1;
@@ -87,7 +93,8 @@ void main() {
           home: Scaffold(
             body: Builder(
               builder: (context) => HistoryCalendar(
-                byMonth: const {},
+                byMonth: byMonth,
+                onLogOn: onLogOn,
                 onTapWorkout: (_) {},
                 sources: sources,
                 plans: {for (final plan in DayPlans.watch(context).plans) plan.day: plan},
@@ -209,6 +216,69 @@ void main() {
       final l = L.of(tester.element(find.byKey(AppKeys.dayPlanSheet)));
       expect(find.text(l.plannedToday), findsOneWidget);
       expect(find.byKey(AppKeys.dayPlanStart), findsOneWidget);
+    });
+  });
+
+  group('where a plan sits among the rest (#871)', () {
+    testPlans('a missed plan on a day that takes a log lists the plan beside logging', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final opened = <DayPlan>[];
+      final logged = <DateTime>[];
+      await pump(
+        tester,
+        stored: {...on, 'feature-pastWorkouts': 'on'},
+        plans: [planOn(DateTime(2026, 11, 12))],
+        onOpenPlan: opened.add,
+        onLogOn: logged.add,
+        onPlan: (_, {required fromTemplate}) {},
+      );
+      await tester.tap(find.bySemanticsLabel('${said(12)}, planned: Push Day'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(AppKeys.calendarLog), findsOneWidget);
+      await tester.tap(find.byKey(AppKeys.calendarLog));
+      await tester.pumpAndSettle();
+      expect(logged, [DateTime(2026, 11, 12)]);
+      expect(opened, isEmpty);
+      semantics.dispose();
+    });
+
+    testPlans('a day trained that still holds its plan wears the ring and says the plan', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final trained = Workout(name: 'Session')..start = DateTime(2026, 11, 18, 9);
+      await pump(
+        tester,
+        stored: on,
+        plans: [planOn(DateTime(2026, 11, 18))],
+        byMonth: {
+          '2026-11': [trained],
+        },
+        onPlan: (_, {required fromTemplate}) {},
+      );
+      expect(find.byType(PlannedRing), findsOneWidget);
+      expect(find.bySemanticsLabel('${said(18)}, 1 workout, planned: Push Day'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testPlans('a plan moved into a later month is there below the current one', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pump(tester, stored: on, plans: [planOn(DateTime(2027, 1, 8))], onPlan: (_, {required fromTemplate}) {});
+      // the calendar still opens on November
+      expect(find.bySemanticsLabel('${said(24)}, plan a workout'), findsOneWidget);
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -1600));
+      await tester.pumpAndSettle();
+      final january = DateFormat.yMMMMEEEEd('en').format(DateTime(2027, 1, 8));
+      expect(find.bySemanticsLabel('$january, planned: Push Day'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testPlans('with planning on, the next month is there to plan in', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await pump(tester, stored: on, onPlan: (_, {required fromTemplate}) {});
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+      await tester.pumpAndSettle();
+      final december = DateFormat.yMMMMEEEEd('en').format(DateTime(2026, 12, 31));
+      expect(find.bySemanticsLabel('$december, plan a workout'), findsOneWidget);
+      semantics.dispose();
     });
   });
 }

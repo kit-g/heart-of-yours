@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:feedback/feedback.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -382,6 +383,7 @@ class HeartApp extends StatelessWidget {
             local: LocalDayPlans(db),
             analytics: analytics,
             onError: reportToSentry,
+            now: () => clock.now(),
           ),
         ),
         // Suspicious entries (#428): kept and synced whatever the switch says;
@@ -716,6 +718,7 @@ class HeartApp extends StatelessWidget {
             exercises: db,
             goals: LocalGoals(db),
             programs: LocalPrograms(db),
+            plans: LocalDayPlans(db),
           ),
         ),
         // its other half (#329): Heart's own JSON export read back into the
@@ -728,6 +731,7 @@ class HeartApp extends StatelessWidget {
             exercises: db,
             goals: LocalGoals(db),
             programs: LocalPrograms(db),
+            plans: LocalDayPlans(db),
             ratedSets: db.getRatedSetCount,
           ),
         ),

@@ -17,7 +17,8 @@ part of 'history.dart';
 ///
 /// [paged], it shows one month at a time instead, swiped sideways (#739): the
 /// same months and days, under a header that names the month and goes to
-/// another. Nothing is later than the current month.
+/// another. Nothing is later than the current month, but for the months a
+/// plan can go in (#871): the next one while planning, and any a plan is in.
 ///
 /// A day to come can hold a plan (#871): ringed, it opens the plan; empty, it
 /// plans one, from a template or from scratch. Planning is opt-in
@@ -309,10 +310,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
       },
       // off, a plan is not there to open: the calendar is as it was before
       // plans were built
-      openPlan: switch (preferences.isOn(.dayPlans)) {
-        true => widget.onOpenPlan,
-        false => null,
-      },
+      openPlan: preferences.isOn(.dayPlans) ? widget.onOpenPlan : null,
       // whatever the switch says: a yes to the ask plans the day it was asked on
       plan: widget.onPlan,
       planning: planning,
@@ -347,6 +345,16 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
       _ => newest,
     };
     final count = (newest.year - oldest.year) * 12 + newest.month - oldest.month + 1;
+    // months to come (#871): the next one while planning is on, so the
+    // month's last day still has days to come after it, and as far as the
+    // latest plan, wherever a move put it. Not while planning is still to be
+    // asked about: the calendar is as it was until the yes
+    final furthest = [
+      if (actions.plan != null && actions.planning) DateTime(newest.year, newest.month + 1),
+      if (actions.openPlan != null)
+        for (final day in widget.plans.keys) DateTime(day.year, day.month),
+    ].fold(newest, (latest, month) => month.isAfter(latest) ? month : latest);
+    final ahead = (furthest.year - newest.year) * 12 + furthest.month - newest.month;
     final locale = L.of(context).localeName;
     // the user's first day (#339), counted the way Material's calendars do:
     // 0 is Sunday, so a DateTime weekday maps over by its remainder
@@ -439,7 +447,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
           // as many as there is room for, and never more than there are
           // months to put in them: a first month alone is centred, as it was
           false => math.min(
-            count,
+            count + ahead,
             columnsFor(constraints.maxWidth, maxExtent: calendarWidth, minExtent: _monthMinWidth),
           ),
         };
@@ -472,8 +480,9 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
                   child: switch (widget.paged) {
                     true => _MonthPages(
                       pages: widget.pages ?? _ownPages,
-                      newest: newest,
-                      count: count,
+                      newest: furthest,
+                      count: count + ahead,
+                      ahead: ahead,
                       today: today,
                       // older ones are still to come: a page after the oldest
                       // month brings them
@@ -483,29 +492,57 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
                       tail: tail,
                       month: month,
                     ),
-                    false => ListView.builder(
+                    // the current month at the foot, where the calendar opens;
+                    // months to come below it, a scroll further down (#871)
+                    false => CustomScrollView(
                       controller: widget.controller ?? _ownController,
                       reverse: true,
-                      // clear of the active workout's button, over the current month
-                      padding: const .only(bottom: 72),
-                      itemCount: lines + 1,
-                      itemBuilder: (context, index) {
-                        if (index >= lines - 1) _loadOlder(workouts);
-                        if (index == lines) return tail();
-                        return Row(
-                          crossAxisAlignment: .start,
-                          // months back from the newest, the oldest of the line first
-                          children: List.generate(columns, (place) {
-                            final back = (index + 1) * columns - 1 - place;
-                            return Expanded(
-                              child: switch (back < count) {
-                                true => month(DateTime(newest.year, newest.month - back)),
-                                false => const SizedBox.shrink(),
-                              },
-                            );
-                          }),
-                        );
-                      },
+                      center: ahead > 0 ? _present : null,
+                      slivers: [
+                        if (ahead > 0)
+                          SliverPadding(
+                            padding: const .only(bottom: 72),
+                            sliver: SliverList.builder(
+                              itemCount: (ahead / columns).ceil(),
+                              itemBuilder: (context, index) => Row(
+                                crossAxisAlignment: .start,
+                                // months on from the current one, the nearest of the line first
+                                children: List.generate(columns, (place) {
+                                  final on = index * columns + place + 1;
+                                  return Expanded(
+                                    child: on <= ahead
+                                        ? month(DateTime(newest.year, newest.month + on))
+                                        : const SizedBox.shrink(),
+                                  );
+                                }),
+                              ),
+                            ),
+                          ),
+                        SliverPadding(
+                          key: _present,
+                          // clear of the active workout's button, over the current month
+                          padding: const .only(bottom: 72),
+                          sliver: SliverList.builder(
+                            itemCount: lines + 1,
+                            itemBuilder: (context, index) {
+                              if (index >= lines - 1) _loadOlder(workouts);
+                              if (index == lines) return tail();
+                              return Row(
+                                crossAxisAlignment: .start,
+                                // months back from the newest, the oldest of the line first
+                                children: List.generate(columns, (place) {
+                                  final back = (index + 1) * columns - 1 - place;
+                                  return Expanded(
+                                    child: back < count
+                                        ? month(DateTime(newest.year, newest.month - back))
+                                        : const SizedBox.shrink(),
+                                  );
+                                }),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
                     ),
                   },
                 ),
@@ -517,6 +554,10 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
     );
   }
 }
+
+/// The sliver of months up to the current one: the scroll's centre where
+/// months to come sit below it (#871).
+const _present = ValueKey('calendar-present');
 
 /// The narrowest a month gets where several share a line (#787): seven days,
 /// each a tap target wide, and the month's own 4pt either side.
@@ -927,19 +968,30 @@ class _CalendarDay extends StatelessWidget {
     // one choice of what the day says and does
     final openPlan = actions.openPlan;
     final planned = plan;
+    final planName = planned?.template.name ?? l.defaultWorkoutName();
+    // a trained day says its plan too, where it shows one
+    String trained(int count) => switch (planned) {
+      DayPlan _ => l.calendarDayPlanned(l.calendarDayWorkouts(day, count), planName),
+      null => l.calendarDayWorkouts(day, count),
+    };
     final (String spoken, VoidCallback? onTap) = switch ((sessions, extras)) {
       ([final Workout only], []) when open != null && planned == null => (l.calendarDayEdit(day), () => open(only)),
       ([_, ...], _) when open != null || extras.isNotEmpty || planned != null => (
-        l.calendarDayWorkouts(day, sessions.length),
+        trained(sessions.length),
         () => _choose(context, extras),
       ),
-      ([_, ...], _) => (l.calendarDayWorkouts(day, sessions.length), null),
+      ([_, ...], _) => (trained(sessions.length), null),
       // trained, but nothing the filter lets through: plain, today too
       ([], _) when filteredOut => (day, null),
-      // a plan alone on its day, gone by or to come: the plan
-      ([], _) when planned != null && openPlan != null => (
-        l.calendarDayPlanned(day, planned.template.name ?? l.defaultWorkoutName()),
+      // a plan on an otherwise empty day, gone by or to come: the plan, or,
+      // where the day offers more (a log, a start), the list with it in it
+      ([], []) when planned != null && openPlan != null => (
+        l.calendarDayPlanned(day, planName),
         () => openPlan(planned),
+      ),
+      ([], _) when planned != null && openPlan != null => (
+        l.calendarDayPlanned(day, planName),
+        () => _choose(context, extras),
       ),
       ([], _) => switch (when) {
         .past when !_known => (day, null),
@@ -1006,7 +1058,8 @@ class _CalendarDay extends StatelessWidget {
                     shape: .circle,
                     border: selected ? .all(color: primary, width: 2) : null,
                   ),
-                  child: child,
+                  // a plan still there on a day trained (#871): ringed as well
+                  child: planned != null ? PlannedRing(child: child) : child,
                 ),
                 // what it trained, by colour, under the number (#617)
                 if (families.isNotEmpty)

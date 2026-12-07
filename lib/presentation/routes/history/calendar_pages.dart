@@ -8,11 +8,16 @@ part of 'history.dart';
 class _MonthPages extends StatefulWidget {
   final PageController pages;
 
-  /// The current month: page 0, and the last there is to swipe to.
+  /// The latest month there is: page 0, and the last there is to swipe to.
+  /// The current one, but for months to come a plan can go in (#871).
   final DateTime newest;
 
   /// How many months there are, from [newest] back to the oldest known.
   final int count;
+
+  /// How many of them are to come (#871): the current month's page, which
+  /// the calendar opens on.
+  final int ahead;
   final DateTime today;
 
   /// Whether older history is still to come: then a page after the oldest
@@ -29,6 +34,7 @@ class _MonthPages extends StatefulWidget {
     required this.pages,
     required this.newest,
     required this.count,
+    this.ahead = 0,
     required this.today,
     required this.more,
     required this.onOldest,
@@ -43,7 +49,14 @@ class _MonthPages extends StatefulWidget {
 
 class _MonthPagesState extends State<_MonthPages> {
   /// The page shown, or the one most of it is.
-  final _page = ValueNotifier(0);
+  late final _page = ValueNotifier(widget.ahead);
+
+  @override
+  void initState() {
+    super.initState();
+    // opened on the current month, not on one to come
+    if (widget.ahead > 0) _jumpAfterFrame(widget.ahead);
+  }
 
   static const _turn = Duration(milliseconds: 250);
 
@@ -59,10 +72,16 @@ class _MonthPagesState extends State<_MonthPages> {
   void didUpdateWidget(covariant _MonthPages oldWidget) {
     super.didUpdateWidget(oldWidget);
     final moved = _monthsBetween(oldWidget.newest, widget.newest);
-    // a month began with the page open: stay on an earlier one being looked
-    // at, and go on being on the current one
-    if (moved != 0 && _page.value > 0) _page.value = math.min(_page.value + moved, widget.count - 1);
-    if (moved != 0) _jumpAfterFrame(_page.value);
+    if (moved != 0 || oldWidget.ahead != widget.ahead) {
+      // the months shifted under the page (a month began, a plan went further
+      // ahead): stay on the month being looked at, and go on being on the
+      // current one, wherever its page is now
+      final shown = DateTime(oldWidget.newest.year, oldWidget.newest.month - _page.value);
+      final current = _page.value == oldWidget.ahead;
+      final target = current ? DateTime(widget.newest.year, widget.newest.month - widget.ahead) : shown;
+      _page.value = _monthsBetween(target, widget.newest).clamp(0, widget.count - 1);
+      _jumpAfterFrame(_page.value);
+    }
     if (_seeking case final DateTime month) _seek(month);
   }
 

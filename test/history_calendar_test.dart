@@ -549,7 +549,7 @@ void main() {
       ..rows[key(current)] = [workout(current, 5)]
       ..rows[key(before)] = [workout(before, 5)];
     await pump(tester, workouts);
-    await tester.drag(find.byType(ListView), const Offset(0, 300));
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 300));
     await tester.pumpAndSettle();
     expect(find.text(DateFormat.yMMM('en').format(previous)), findsOneWidget);
     expect(find.byKey(ValueKey(key(DateTime(now.year, now.month - 3)))), findsNothing);
@@ -1314,7 +1314,7 @@ void main() {
   for (final size in [const Size(390, 844), const Size(834, 1194), const Size(1194, 834)]) {
     testCalendar('calendar is capped and fits $size', (tester) async {
       await pump(tester, _Workouts(), size: size);
-      final months = find.descendant(of: find.byType(HistoryCalendar), matching: find.byType(ListView));
+      final months = find.descendant(of: find.byType(HistoryCalendar), matching: find.byType(CustomScrollView));
       // one month to show, so one column of it however wide the page: the
       // grid (#787) has no more columns than months (history_grid_test)
       expect(find.descendant(of: find.byType(HistoryCalendar), matching: find.text('M')), findsOneWidget);

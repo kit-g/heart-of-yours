@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:clock/clock.dart';
+import 'package:heart/core/utils/shown_programs.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/date_picker.dart';
@@ -33,10 +35,9 @@ class DayPlanCard extends StatelessWidget {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final muted = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
-    final when = switch (plan.day == DateUtils.dateOnly(today)) {
-      true => l.plannedToday,
-      false => l.plannedOn(DateFormat.MMMMEEEEd(l.localeName).format(plan.day)),
-    };
+    final when = plan.day == DateUtils.dateOnly(today)
+        ? l.plannedToday
+        : l.plannedOn(DateFormat.MMMMEEEEd(l.localeName).format(plan.day));
     final exercises = plan.template.where((exercise) => exercise.isNotEmpty).toList();
     return Container(
       decoration: BoxDecoration(
@@ -88,17 +89,23 @@ class DayPlanCard extends StatelessWidget {
 }
 
 /// A day for [plan] to move to: any from today on, a year ahead at most.
+///
+/// A plan whose day went by cannot swap with one on the day picked — that
+/// one would land on a day gone by — so the move is refused, and said so.
 Future<void> movePlan(BuildContext context, DayPlan plan) async {
   final plans = DayPlans.of(context);
-  final today = DateUtils.dateOnly(DateTime.now());
+  final messenger = ScaffoldMessenger.of(context);
+  final l = L.of(context);
+  final today = DateUtils.dateOnly(clock.now());
   final day = await showAdaptiveDatePicker(
     context,
-    title: L.of(context).planMove,
+    title: l.planMove,
     initialDate: plan.day.isBefore(today) ? today : plan.day,
     firstDate: today,
     lastDate: DateTime(today.year + 1, today.month, today.day),
   );
-  if (day != null) await plans.move(plan, day);
+  if (day == null) return;
+  if (!await plans.move(plan, day)) messenger.snack(l.planMoveTaken(DateFormat.MMMMd(l.localeName).format(day)));
 }
 
 /// Starts [plan] as a workout, over the one going if the user agrees, and
@@ -108,16 +115,19 @@ Future<bool> startDayPlan(BuildContext context, DayPlan plan) async {
   final workouts = Workouts.of(context);
   final started = await startWorkoutOverActive(
     context,
-    () => startPlanned(
-      context,
-      workouts,
-      plan.template,
-      // what it was planned from is how it starts: a template's, or a blank
-      source: switch (plan.templateId) {
-        String _ => .template,
-        null => .blank,
-      },
-    ),
+    () => switch (plan.templateId) {
+      // what it was planned from is how it starts: a program's session as
+      // its program has it now, or a template's
+      String _ => startPlanned(
+        context,
+        workouts,
+        plan.template,
+        source: programIdShown(context, plan.template.programId) ? .program : .template,
+      ),
+      // built on the day itself: a workout of its own, naming no template
+      // (the draft's id was only the editor's)
+      null => workouts.startWorkout(source: .blank, template: plan.template.toWorkout().copy(), applyPinnedNotes: true),
+    },
   );
   if (started) await plans.started(plan);
   return started;
@@ -172,18 +182,17 @@ Future<void> showDayPlanSheet(
                 },
               ),
             ],
-            footer: switch (plan.day == DateUtils.dateOnly(today)) {
-              true => PrimaryButton.wide(
-                key: AppKeys.dayPlanStart,
-                margin: .zero,
-                onPressed: () async {
-                  navigator.pop();
-                  if (await startDayPlan(context, plan)) onStarted();
-                },
-                child: Text(l.startWorkout),
-              ),
-              false => null,
-            },
+            footer: plan.day == DateUtils.dateOnly(today)
+                ? PrimaryButton.wide(
+                    key: AppKeys.dayPlanStart,
+                    margin: .zero,
+                    onPressed: () async {
+                      navigator.pop();
+                      if (await startDayPlan(context, plan)) onStarted();
+                    },
+                    child: Text(l.startWorkout),
+                  )
+                : null,
           ),
         ),
       );
@@ -235,6 +244,57 @@ class _PlanMenu extends StatelessWidget {
 }
 
 enum _PlanAction { move, remove }
+
+/// Today on the user's clock, for what turns on it (#871): moves at midnight
+/// and on coming back to the app, not only on a build.
+class TodayBuilder extends StatefulWidget {
+  final Widget Function(BuildContext context, DateTime today) builder;
+
+  const new({super.key, required this.builder});
+
+  @override
+  State<TodayBuilder> createState() => _TodayBuilderState();
+}
+
+class _TodayBuilderState extends State<TodayBuilder> {
+  final _today = ValueNotifier(DateUtils.dateOnly(clock.now()));
+  Timer? _midnight;
+  late final AppLifecycleListener _lifecycle;
+
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _turn);
+    _schedule();
+  }
+
+  @override
+  void dispose() {
+    _midnight?.cancel();
+    _lifecycle.dispose();
+    _today.dispose();
+    super.dispose();
+  }
+
+  void _turn() {
+    _today.value = DateUtils.dateOnly(clock.now());
+    _schedule();
+  }
+
+  void _schedule() {
+    _midnight?.cancel();
+    final now = clock.now();
+    _midnight = Timer(DateTime(now.year, now.month, now.day + 1).difference(now), _turn);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<DateTime>(
+      valueListenable: _today,
+      builder: (context, today, _) => widget.builder(context, today),
+    );
+  }
+}
 
 /// The ring a planned day wears on History's calendar (#871): dashed, in the
 /// accent's ink, so it reads as not done yet beside a trained day's fill.

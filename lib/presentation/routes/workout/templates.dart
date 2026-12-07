@@ -1446,11 +1446,12 @@ class _PlannedToday extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final today = DateUtils.dateOnly(DateTime.now());
-    final plan = switch (Preferences.watch(context).isOn(.dayPlans)) {
-      true => DayPlans.watch(context).on(today),
-      false => null,
-    };
+    // the day it is moves at midnight and on coming back: the card with it
+    return TodayBuilder(builder: _card);
+  }
+
+  Widget _card(BuildContext context, DateTime today) {
+    final plan = Preferences.watch(context).isOn(.dayPlans) ? DayPlans.watch(context).on(today) : null;
     if (plan == null) return const SliverToBoxAdapter();
     final l = L.of(context);
     return SliverToBoxAdapter(

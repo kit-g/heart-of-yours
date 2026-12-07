@@ -161,10 +161,7 @@ extension on BuildContext {
           isNewTemplate: isNew,
           drafts: DayPlans.of(context),
           words: (
-            title: switch (isNew) {
-              true => l.planNew,
-              false => l.planEdit,
-            },
+            title: isNew ? l.planNew : l.planEdit,
             hint: l.planName,
           ),
         ),
