@@ -485,6 +485,14 @@ void main() {
     expect(coaching.all.single.status, ConnectionStatus.blocked);
   });
 
+  test('blocks are read only once a read comes back, and forgotten on sign-out (#819)', () async {
+    expect(coaching.blocksRead, isFalse, reason: 'an empty list before a read says nothing');
+    await coaching.loadBlocks();
+    expect(coaching.blocksRead, isTrue);
+    coaching.onSignOut();
+    expect(coaching.blocksRead, isFalse);
+  });
+
   test('a block is lifted from the connection it ended, which stays ended (#818)', () async {
     server.connections.add(_connection('alex', .student));
     await coaching.load();

@@ -195,6 +195,7 @@ abstract final class AppKeys {
 
   /// People (#819): its row in Settings.
   static const people = Key('Settings.people');
+  static const peopleRetry = Key('People.retry');
 
   /// The export page's two actions, one per format.
   static const exportJson = Key('Export.json');

@@ -19,7 +19,11 @@ class _YourCoachesState extends State<_YourCoaches> with WidgetsBindingObserver 
     // read here too: with the switch off nothing else reads them, and leaving
     // a coach mustn't need coaching turned back on
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && Coaching.of(context).status == .idle) Coaching.of(context).load();
+      if (!mounted) return;
+      final coaching = Coaching.of(context);
+      // a read that failed earlier (offline at launch) is asked again here,
+      // where its absence would leave the page empty
+      if (coaching.status == .idle || coaching.status == .failed) coaching.load();
     });
   }
 

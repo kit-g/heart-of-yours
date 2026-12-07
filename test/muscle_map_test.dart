@@ -419,17 +419,22 @@ void main() {
           .expanded;
       expect(expanded(), isTrue, reason: 'a switch that unfolds says it is expanded');
       await tester.tap(parts);
-      await tester.pumpTimes(2);
+      // past the unfolding: one frame to start it, one past its end
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
       expect(option, findsOneWidget);
+      expect(find.byType(Dialog), findsNothing, reason: 'they unfold in place, with no dialog to dismiss');
 
       for (final value in ['figures', 'breakdown', 'workout', 'template']) {
-        await tester.tap(byKey(ValueKey('feature-muscleMap-$value')));
+        final each = find.byKey(ValueKey('feature-muscleMap-$value'));
+        await tester.ensureVisible(each);
+        await tester.tap(each);
         await tester.pumpTimes();
       }
       expect(preferences.isOn(Feature.muscleMap), isTrue, reason: 'one part is still kept');
 
-      await tester.tap(option);
-      // past the dialog's way out
+      await tester.ensureVisible(find.byKey(const ValueKey('feature-muscleMap-heatmap')));
+      await tester.tap(find.byKey(const ValueKey('feature-muscleMap-heatmap')));
       await tester.pumpTimes();
       expect(preferences.isOn(Feature.muscleMap), isFalse);
       expect(option, findsNothing, reason: 'off, it has no parts to show');
