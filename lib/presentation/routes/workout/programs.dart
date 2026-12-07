@@ -367,6 +367,12 @@ class _ProgramBand extends StatelessWidget {
     required this.onStart,
   });
 
+  /// The sessions [program] names that this device holds no template for.
+  List<String> get _missing {
+    final held = {for (final session in sessions) session.id};
+    return program.sessions.where((id) => !held.contains(id)).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final copy = L.of(context);
@@ -399,6 +405,10 @@ class _ProgramBand extends StatelessWidget {
       onTap: onOpen,
       children: [
         ?_coachChanges(context, program),
+        // a session the program names and the device does not hold: read for
+        // at once, and said while it is, rather than a card with no way in
+        if (_missing case final missing when missing.isNotEmpty && !finished)
+          _MissingSessions(key: ValueKey(program.id), programId: program.id, ids: missing),
         if (!finished && sessions.isNotEmpty)
           Wrap(
             spacing: 6,
@@ -505,6 +515,108 @@ String _status(BuildContext context, Program program, ProgramPosition position) 
       null => null,
     },
   );
+}
+
+/// Sessions a program names and this device does not hold (a coach's copy
+/// whose templates have not been read here): asked for once on sight, said
+/// while they are, and offered again with Retry when they still did not come.
+/// Without it the card would show a program with no session and no Start.
+///
+/// A session the server has none of (deleted since the program named it) is
+/// no failure and is left out; with no server to ask, nothing is said, as
+/// Retry could do nothing.
+class _MissingSessions extends StatefulWidget {
+  final String? programId;
+  final List<String> ids;
+
+  const new({super.key, required this.programId, required this.ids});
+
+  @override
+  State<_MissingSessions> createState() => _MissingSessionsState();
+}
+
+/// Where the read of a program's missing sessions stands.
+enum _SessionsRead { reading, failed, quiet }
+
+class _MissingSessionsState extends State<_MissingSessions> {
+  final _state = ValueNotifier(_SessionsRead.reading);
+
+  /// The ids the server said it has none of.
+  final _gone = <String>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _read();
+  }
+
+  @override
+  void didUpdateWidget(_MissingSessions old) {
+    super.didUpdateWidget(old);
+    // fewer missing is the read landing; one newly missing is asked for
+    if (widget.ids.any((id) => !old.ids.contains(id))) _read();
+  }
+
+  @override
+  void dispose() {
+    _state.dispose();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    _state.value = .reading;
+    final templates = Templates.of(context);
+    // the list's own read may be bringing them: asked for one by one only
+    // after it
+    await templates.settled();
+    if (!mounted) return;
+    final asked = widget.ids.where((id) => templates.lookup(id) == null && !_gone.contains(id)).toList();
+    if (asked.isEmpty) {
+      _state.value = .quiet;
+      return;
+    }
+    final gone = await templates.pull(asked);
+    if (!mounted) return;
+    _gone.addAll(gone ?? const {});
+    final still = widget.ids.any((id) => templates.lookup(id) == null && !_gone.contains(id));
+    _state.value = switch ((gone, still)) {
+      // nothing was asked: no server to ask, so nothing to retry
+      (null, _) => .quiet,
+      (_, true) => .failed,
+      (_, false) => .quiet,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = L.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final style = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
+    return ValueListenableBuilder(
+      valueListenable: _state,
+      builder: (context, state, _) {
+        return switch (state) {
+          .reading => Text(
+            copy.programSessionsReading,
+            key: AppKeys.programSessionsReading(widget.programId),
+            style: style,
+          ),
+          .failed => Row(
+            spacing: 8,
+            children: [
+              Expanded(child: Text(copy.programSessionsMissing, style: style)),
+              QuietButton(
+                key: AppKeys.programSessionsRetry(widget.programId),
+                onPressed: _read,
+                child: Text(copy.retry),
+              ),
+            ],
+          ),
+          .quiet => const SizedBox.shrink(),
+        };
+      },
+    );
+  }
 }
 
 /// "Not today" (#312): sets [session] aside at once, with an Undo beside it.

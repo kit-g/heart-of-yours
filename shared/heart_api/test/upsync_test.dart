@@ -313,7 +313,7 @@ void main() {
 
   group('the anonymous-account tripwire', () {
     test('a 403 anonymous_account on any verb is its own exception', () async {
-      final uri = Uri.https('api.example.com', Router.templates);
+      final uri = Uri.https('api.example.com', Router.templates, {'limit': '100'});
       when(client.get(uri, headers: anyNamed('headers'))).thenAnswer(
         (_) async => _Response(
           jsonEncode({'error': 'forbidden', 'code': 'anonymous_account'}),

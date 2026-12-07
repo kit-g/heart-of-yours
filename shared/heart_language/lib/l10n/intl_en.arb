@@ -6656,5 +6656,9 @@
   "peopleFailed": "Couldn't read your coaches.",
   "@peopleFailed": { "description": "Shown on the People page when reading the user's coaches failed; a Retry button follows", "type": "text", "placeholders": {} },
   "featuresOnCount": "{on} of {total} on",
-  "@featuresOnCount": { "description": "Under a section name in Features on a tablet: how many of the section's features are switched on", "type": "text", "placeholders": { "on": { "type": "int" }, "total": { "type": "int" } } }
+  "@featuresOnCount": { "description": "Under a section name in Features on a tablet: how many of the section's features are switched on", "type": "text", "placeholders": { "on": { "type": "int" }, "total": { "type": "int" } } },
+  "programSessionsReading": "Reading this program's sessions…",
+  "@programSessionsReading": { "description": "On a program's card on the Workout tab while the device reads sessions of the program it does not hold yet", "type": "text", "placeholders": {} },
+  "programSessionsMissing": "This program's sessions didn't load.",
+  "@programSessionsMissing": { "description": "On a program's card on the Workout tab when sessions of the program could not be read; a Retry button follows", "type": "text", "placeholders": {} }
 }

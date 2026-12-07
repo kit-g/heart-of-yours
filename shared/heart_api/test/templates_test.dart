@@ -63,6 +63,7 @@ void main() {
         client: client,
         method: 'GET',
         path: Router.templates,
+        query: {'limit': 100},
         statusCode: 200,
         body: {'templates': templates},
       );
@@ -73,11 +74,102 @@ void main() {
       expect(result.first.name, contains('template'));
     });
 
+    test('getTemplates reads every page: sessions past the first are not left behind', () async {
+      Map<String, dynamic> session(String id, int order) => {'id': id, 'name': id, 'order': order, 'programId': 'p1'};
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100},
+        statusCode: 200,
+        body: {
+          'templates': [session('a', 0), session('b', 1)],
+          'cursor': 'next',
+        },
+      );
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100, 'cursor': 'next'},
+        statusCode: 200,
+        body: {
+          'templates': [session('c', 2)],
+        },
+      );
+
+      final result = (await api.getTemplates())!.map((each) => each.id);
+      expect(result, ['a', 'b', 'c']);
+    });
+
+    test('getTemplates keeps a template on two pages once, as the later page has it', () async {
+      Map<String, dynamic> session(String id, int order) => {'id': id, 'name': '$id at $order', 'order': order};
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100},
+        statusCode: 200,
+        body: {
+          'templates': [session('a', 0), session('b', 1)],
+          'cursor': 'next',
+        },
+      );
+      // b was moved between the two reads, and comes back on the second page
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100, 'cursor': 'next'},
+        statusCode: 200,
+        body: {
+          'templates': [session('c', 2), session('b', 3)],
+        },
+      );
+
+      final result = (await api.getTemplates())!.toList();
+      expect(result.map((each) => each.id), ['a', 'b', 'c']);
+      expect(result.firstWhere((each) => each.id == 'b').name, 'b at 3');
+    });
+
+    test('getTemplates stops at a cursor that does not move on', () async {
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100},
+        statusCode: 200,
+        body: {
+          'templates': [
+            {'id': 'a', 'name': 'a', 'order': 0},
+          ],
+          'cursor': 'same',
+        },
+      );
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100, 'cursor': 'same'},
+        statusCode: 200,
+        body: {
+          'templates': [
+            {'id': 'b', 'name': 'b', 'order': 1},
+          ],
+          'cursor': 'same',
+        },
+      );
+
+      final result = (await api.getTemplates())!.map((each) => each.id);
+      expect(result, ['a', 'b']);
+    });
+
     test('getTemplates throws an answer it cannot read, never answering none', () async {
       respond(
         client: client,
         method: 'GET',
         path: Router.templates,
+        query: {'limit': 100},
         statusCode: 200,
         body: {'unexpected': []},
       );

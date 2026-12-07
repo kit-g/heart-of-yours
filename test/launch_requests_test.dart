@@ -36,7 +36,7 @@ const _opening = [
   'GET /v1/programs/history',
   'GET /v1/skips?limit=100',
   'GET /v1/template-folders',
-  'GET /v1/templates',
+  'GET /v1/templates?limit=100',
 ];
 
 /// What waits for those.

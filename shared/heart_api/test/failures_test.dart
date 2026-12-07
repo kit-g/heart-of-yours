@@ -28,8 +28,8 @@ void main() {
   });
 
   /// [path] answering a GET with [body] exactly as written, JSON or not.
-  void raw(String path, int statusCode, String body) {
-    final uri = Uri.https('api.example.com', path);
+  void raw(String path, int statusCode, String body, {Map<String, String>? query}) {
+    final uri = Uri.https('api.example.com', path, query);
     when(client.get(uri, headers: anyNamed('headers'))).thenAnswer(
       (_) async => StubResponse(body, statusCode, request: http.Request('GET', uri)),
     );
@@ -50,7 +50,7 @@ void main() {
         {'code': 'upgrade_required'},
       ]);
 
-      raw(Router.templates, 426, '');
+      raw(Router.templates, 426, '', query: {'limit': '100'});
       await expectLater(api.getTemplates(), throwsA(isA<UpgradeRequired>()));
       expect(upgrades, hasLength(2));
     });
@@ -74,6 +74,7 @@ void main() {
         client: client,
         method: 'GET',
         path: Router.templates,
+        query: {'limit': 100},
         statusCode: 403,
         body: {'error': 'forbidden', 'code': 'anonymous_account'},
       );
@@ -107,7 +108,14 @@ void main() {
     });
 
     test('is never asked again by the default retry policy', () async {
-      respond(client: client, method: 'GET', path: Router.templates, statusCode: 404, body: {'code': 'not_found'});
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.templates,
+        query: {'limit': 100},
+        statusCode: 404,
+        body: {'code': 'not_found'},
+      );
       final refusal = await api.getTemplates().then<Object>((_) => fail('answered'), onError: (Object e) => e);
       expect(retryableByDefault(refusal as Exception), isFalse);
     });
@@ -117,6 +125,7 @@ void main() {
         client: client,
         method: 'GET',
         path: Router.templates,
+        query: {'limit': 100},
         statusCode: 429,
         body: {'code': 'rate_limited', 'retryAfter': 30},
       );
@@ -132,6 +141,7 @@ void main() {
         client: client,
         method: 'GET',
         path: Router.templates,
+        query: {'limit': 100},
         statusCode: 500,
         body: {'code': 'server_error', 'reason': 'Muffin sent this'},
       );
@@ -154,6 +164,7 @@ void main() {
           client: client,
           method: 'GET',
           path: Router.templates,
+          query: {'limit': 100},
           statusCode: status,
           body: {'message': 'Request Entity Too Large'},
         );
@@ -171,12 +182,13 @@ void main() {
         client: client,
         method: 'GET',
         path: Router.templates,
+        query: {'limit': 100},
         statusCode: 429,
         body: {'message': 'Too Many Requests'},
       );
       await expectLater(api.getTemplates(), throwsA(isA<NetworkException>()));
 
-      raw(Router.templates, 502, '<html><body>Bad Gateway</body></html>');
+      raw(Router.templates, 502, '<html><body>Bad Gateway</body></html>', query: {'limit': '100'});
       await expectLater(
         api.getTemplates(),
         throwsA(isA<NetworkException>().having((e) => e.statusCode, 'status', 502)),
@@ -184,7 +196,7 @@ void main() {
     });
 
     test('a 2xx that cannot be read is an UnreadableAnswer: a NetworkException, and a FormatException', () async {
-      raw(Router.templates, 200, '[1, 2, 3]');
+      raw(Router.templates, 200, '[1, 2, 3]', query: {'limit': '100'});
       final failure = await api.getTemplates().then<Object>((_) => fail('answered'), onError: (Object e) => e);
       expect(failure, isA<UnreadableAnswer>());
       expect(failure, isA<FormatException>());

@@ -112,6 +112,42 @@ void main() {
         final stored = verify(local.storeTemplates(captureAny, userId: 'u1')).captured.single as Iterable<Template>;
         expect(stored.map((each) => each.id), ['s1']);
       });
+
+      test('one the server has none of is answered gone, and is no failure to report (#878)', () async {
+        Object? reported;
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          onError: (e, {stacktrace}) => reported = e,
+        )..userId = 'u1';
+        when(filing.getTemplate('s2')).thenThrow(refusedAs({'code': 'not_found'}));
+
+        final gone = await templates.pull(['s2']);
+
+        expect(gone, {'s2'});
+        expect(reported, isNull);
+        expect(templates.lookup('s2'), isNull);
+      });
+
+      test('with no server to ask, nothing is asked and the answer says so (#878)', () async {
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          remote: RemoteAccess(allowed: false),
+        )..userId = 'u1';
+        clearInteractions(filing);
+
+        expect(await templates.pull(['s1']), isNull);
+        verifyZeroInteractions(filing);
+      });
     });
 
     group('init', () {

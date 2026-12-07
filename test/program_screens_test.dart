@@ -210,6 +210,60 @@ void main() {
       // once on the band's strip, once as a card in the folder
       expect(find.text('Push'), findsNWidgets(2));
     });
+
+    testWidgets('sessions the device does not hold are read at once, then started', (tester) async {
+      answer(.on);
+      withProgram();
+      // the program arrived; its sessions did not (a coach's copy past the
+      // first page of templates)
+      when(db.getTemplates(userId)).thenAnswer((_) async => <Template>[]);
+      when(api.getTemplate('t1')).thenAnswer((_) async => template('t1', 0, 'Push', programId: 'p1'));
+      when(api.getTemplate('t2')).thenAnswer((_) async => template('t2', 1, 'Pull', programId: 'p1'));
+      await openWorkoutTab(tester);
+      await tester.pumpTimes();
+
+      verify(api.getTemplate('t1')).called(1);
+      expect(find.byKey(AppKeys.programSessionsReading('p1')), findsNothing);
+      expect(find.byKey(AppKeys.programStart('p1')), findsOneWidget);
+    });
+
+    testWidgets('sessions that cannot be read say so, with Retry, never a card with no way in', (tester) async {
+      answer(.on);
+      withProgram();
+      when(db.getTemplates(userId)).thenAnswer((_) async => <Template>[]);
+      when(api.getTemplate(any)).thenThrow(Exception('offline'));
+      await openWorkoutTab(tester);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.programSessionsRetry('p1')), findsOneWidget);
+      expect(find.text("This program's sessions didn't load."), findsOneWidget);
+
+      when(api.getTemplate('t1')).thenAnswer((_) async => template('t1', 0, 'Push', programId: 'p1'));
+      when(api.getTemplate('t2')).thenAnswer((_) async => template('t2', 1, 'Pull', programId: 'p1'));
+      await tester.tapByKey(AppKeys.programSessionsRetry('p1'));
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.programSessionsRetry('p1')), findsNothing);
+      expect(find.byKey(AppKeys.programStart('p1')), findsOneWidget);
+    });
+
+    testWidgets('a session the server has none of is no failure: no Retry, and the rest start', (tester) async {
+      answer(.on);
+      withProgram();
+      // t2 was deleted since the program named it
+      when(db.getTemplates(userId)).thenAnswer((_) async => [template('t1', 0, 'Push', programId: 'p1')]);
+      when(api.getTemplate('t2')).thenThrow(
+        const ServerRefusal(status: 404, code: 'not_found', method: 'GET', route: '/v1/templates/t2'),
+      );
+      await openWorkoutTab(tester);
+      await tester.pumpTimes();
+
+      verify(api.getTemplate('t2')).called(1);
+      expect(find.byKey(AppKeys.programSessionsRetry('p1')), findsNothing);
+      expect(find.byKey(AppKeys.programSessionsReading('p1')), findsNothing);
+      expect(find.text("This program's sessions didn't load."), findsNothing);
+      expect(find.byKey(AppKeys.programStart('p1')), findsOneWidget);
+    });
   });
 
   group('a program a coach sent (#557)', () {

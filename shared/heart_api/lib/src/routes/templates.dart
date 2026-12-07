@@ -1,5 +1,11 @@
 part of '../api.dart';
 
+/// The most the server sends on one page of templates.
+const _templatePage = 100;
+
+/// The most pages of templates read in one go: ten thousand templates.
+const _templatePagesAtMost = 100;
+
 /// Templates and their folders, and sharing a folder.
 mixin _TemplateRoutes on Requests, _ExerciseNaming implements ApiTemplateFolderService, RemoteTemplateService {
   /// True once deleted; a failure is thrown.
@@ -9,11 +15,49 @@ mixin _TemplateRoutes on Requests, _ExerciseNaming implements ApiTemplateFolderS
     return true;
   }
 
-  /// A failure is thrown, never answered as no templates.
+  /// Every page of the account's templates, a program's sessions among them.
+  /// The list is paged, thirty to a page unless asked for more: a first page
+  /// alone left everything after it off the device, so a program whose
+  /// sessions sorted past it showed none. A failure on any page is thrown,
+  /// never answered as fewer templates.
+  ///
+  /// The pages are read without a snapshot: a template whose order changed
+  /// between two of them can come back on both, and is kept once, as the
+  /// later page has it.
   @override
   Future<Iterable<Template>?> getTemplates() async {
-    final (templates, _) = _listIn(await get(Router.templates), 'templates', from: Router.templates);
-    return _readable(_namedAll(templates, counts: true), Template.fromJson);
+    final pages = await _templatePages().toList();
+    final byId = {
+      for (final page in pages)
+        // one with no id is never the same as another: [_readable] decides
+        for (final json in page)
+          switch (json) {
+            {'id': final String id} => id,
+            _ => Object(),
+          }: json,
+    };
+    return _readable(_namedAll(byId.values.toList(), counts: true), Template.fromJson);
+  }
+
+  /// The list's pages in turn, until one has no cursor onward. A cursor that
+  /// does not move on, or more pages than any account holds, ends it: a
+  /// launch that asks for the same page forever never finishes.
+  Stream<List> _templatePages() async* {
+    String? cursor;
+    for (var count = 0; count < _templatePagesAtMost; count++) {
+      final (page, json) = _listIn(
+        await get(Router.templates, query: {'limit': '$_templatePage', ...?_cursor(cursor)}),
+        'templates',
+        from: Router.templates,
+      );
+      yield page;
+      switch (json['cursor']) {
+        case final String next when next.isNotEmpty && page.isNotEmpty && next != cursor:
+          cursor = next;
+        default:
+          return;
+      }
+    }
   }
 
   /// One of the account's templates: a session of a program a push named
