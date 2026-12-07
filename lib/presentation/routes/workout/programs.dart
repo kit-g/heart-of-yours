@@ -408,7 +408,7 @@ class _ProgramBand extends StatelessWidget {
         // a session the program names and the device does not hold: read for
         // at once, and said while it is, rather than a card with no way in
         if (_missing case final missing when missing.isNotEmpty && !finished)
-          _MissingSessions(key: ValueKey(missing.join()), ids: missing),
+          _MissingSessions(key: ValueKey(program.id), programId: program.id, ids: missing),
         if (!finished && sessions.isNotEmpty)
           Wrap(
             spacing: 6,
@@ -521,18 +521,28 @@ String _status(BuildContext context, Program program, ProgramPosition position) 
 /// whose templates have not been read here): asked for once on sight, said
 /// while they are, and offered again with Retry when they still did not come.
 /// Without it the card would show a program with no session and no Start.
+///
+/// A session the server has none of (deleted since the program named it) is
+/// no failure and is left out; with no server to ask, nothing is said, as
+/// Retry could do nothing.
 class _MissingSessions extends StatefulWidget {
+  final String? programId;
   final List<String> ids;
 
-  const new({super.key, required this.ids});
+  const new({super.key, required this.programId, required this.ids});
 
   @override
   State<_MissingSessions> createState() => _MissingSessionsState();
 }
 
+/// Where the read of a program's missing sessions stands.
+enum _SessionsRead { reading, failed, quiet }
+
 class _MissingSessionsState extends State<_MissingSessions> {
-  /// Whether the last read left them missing: then Retry, else "reading".
-  final _failed = ValueNotifier(false);
+  final _state = ValueNotifier(_SessionsRead.reading);
+
+  /// The ids the server said it has none of.
+  final _gone = <String>{};
 
   @override
   void initState() {
@@ -541,17 +551,40 @@ class _MissingSessionsState extends State<_MissingSessions> {
   }
 
   @override
+  void didUpdateWidget(_MissingSessions old) {
+    super.didUpdateWidget(old);
+    // fewer missing is the read landing; one newly missing is asked for
+    if (widget.ids.any((id) => !old.ids.contains(id))) _read();
+  }
+
+  @override
   void dispose() {
-    _failed.dispose();
+    _state.dispose();
     super.dispose();
   }
 
   Future<void> _read() async {
-    _failed.value = false;
-    await Templates.of(context).pull(widget.ids);
-    // the ones that arrived take this widget off the card; still here, they
-    // did not
-    if (mounted) _failed.value = true;
+    _state.value = .reading;
+    final templates = Templates.of(context);
+    // the list's own read may be bringing them: asked for one by one only
+    // after it
+    await templates.settled();
+    if (!mounted) return;
+    final asked = widget.ids.where((id) => templates.lookup(id) == null && !_gone.contains(id)).toList();
+    if (asked.isEmpty) {
+      _state.value = .quiet;
+      return;
+    }
+    final gone = await templates.pull(asked);
+    if (!mounted) return;
+    _gone.addAll(gone ?? const {});
+    final still = widget.ids.any((id) => templates.lookup(id) == null && !_gone.contains(id));
+    _state.value = switch ((gone, still)) {
+      // nothing was asked: no server to ask, so nothing to retry
+      (null, _) => .quiet,
+      (_, true) => .failed,
+      (_, false) => .quiet,
+    };
   }
 
   @override
@@ -560,17 +593,26 @@ class _MissingSessionsState extends State<_MissingSessions> {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final style = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
     return ValueListenableBuilder(
-      valueListenable: _failed,
-      builder: (context, failed, _) {
-        return switch (failed) {
-          false => Text(copy.programSessionsReading, key: AppKeys.programSessionsReading, style: style),
-          true => Row(
+      valueListenable: _state,
+      builder: (context, state, _) {
+        return switch (state) {
+          .reading => Text(
+            copy.programSessionsReading,
+            key: AppKeys.programSessionsReading(widget.programId),
+            style: style,
+          ),
+          .failed => Row(
             spacing: 8,
             children: [
               Expanded(child: Text(copy.programSessionsMissing, style: style)),
-              QuietButton(key: AppKeys.programSessionsRetry, onPressed: _read, child: Text(copy.retry)),
+              QuietButton(
+                key: AppKeys.programSessionsRetry(widget.programId),
+                onPressed: _read,
+                child: Text(copy.retry),
+              ),
             ],
           ),
+          .quiet => const SizedBox.shrink(),
         };
       },
     );
