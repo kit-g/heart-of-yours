@@ -5,6 +5,7 @@ import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'day_plans.dart';
 import 'programs.dart';
 import 'templates.dart';
 
@@ -21,7 +22,10 @@ import 'templates.dart';
 ///
 /// `4`: `skips`, the days set aside with "Not today" (#312). Never the health
 /// snapshot recorded beside one.
-const exportSchemaVersion = 4;
+///
+/// `5`: `plans`, the days planned (#871): each its `day` as a date, the
+/// template it starts as, and the one it was planned from.
+const exportSchemaVersion = 5;
 
 /// What the local store holds for one user, read once and written as many
 /// times as asked.
@@ -67,6 +71,9 @@ class ExportSnapshot {
   /// "Not today" (#312), oldest first.
   final List<TrainingSkip> skips;
 
+  /// The days planned (#871), earliest first.
+  final List<DayPlan> plans;
+
   new({
     required Iterable<Workout> workouts,
     required Iterable<Template> templates,
@@ -80,7 +87,9 @@ class ExportSnapshot {
     Iterable<ProgramAction> programActions = const [],
     Iterable<ProgramBase> programBases = const [],
     Iterable<TrainingSkip> skips = const [],
+    Iterable<DayPlan> plans = const [],
   }) : programs = programs.toList(),
+       plans = plans.toList()..sort((one, two) => one.day.compareTo(two.day)),
        skips = skips.toList(),
        programActions = programActions.toList(),
        programBases = programBases.toList(),
@@ -113,6 +122,7 @@ class ExportSnapshot {
       'programActions': programActions.map((each) => each.toMap()).toList(),
       'programBases': programBases.map((each) => each.toMap()).toList(),
       'skips': skips.map((each) => each.toMap()).toList(),
+      'plans': plans.map(_planJson).toList(),
     };
     return const JsonEncoder.withIndent('  ').convert(envelope);
   }
@@ -194,6 +204,7 @@ class DataExport {
   final ExerciseService _exercises;
   final GoalService _goals;
   final LocalProgramService? _programs;
+  final LocalDayPlanService? _plans;
 
   const new({
     required this._workouts,
@@ -202,6 +213,7 @@ class DataExport {
     required this._exercises,
     required this._goals,
     this._programs,
+    this._plans,
   });
 
   static DataExport of(BuildContext context) {
@@ -235,6 +247,7 @@ class DataExport {
       programActions: await _programs?.getProgramActions(userId) ?? const [],
       programBases: await _programs?.getProgramBases(userId) ?? const [],
       skips: await _programs?.getSkips(userId) ?? const [],
+      plans: await _plans?.getDayPlans(userId) ?? const [],
     );
   }
 }
@@ -257,6 +270,25 @@ int _byName(Exercise a, Exercise b) {
 Map<String, dynamic> _workoutJson(Workout workout) {
   final map = workout.toMap()..remove('calories');
   return map..['exercises'] = _exercisesJson(map['exercises'] as List);
+}
+
+/// A plan (#871): its day as the date it is, with no time or zone, and what
+/// it starts as in a template's own shape.
+Map<String, dynamic> _planJson(DayPlan plan) {
+  return {
+    'id': plan.id,
+    'day': _planDayOf(plan.day),
+    'templateId': ?plan.templateId,
+    'template': _templateJson(plan.template),
+    'updatedAt': plan.updatedAt.toUtc().toIso8601String(),
+  };
+}
+
+/// [day] as a plan's file and store write it: `yyyy-MM-dd`.
+String _planDayOf(DateTime day) {
+  return '${day.year.toString().padLeft(4, '0')}-'
+      '${day.month.toString().padLeft(2, '0')}-'
+      '${day.day.toString().padLeft(2, '0')}';
 }
 
 Map<String, dynamic> _templateJson(Template template) {

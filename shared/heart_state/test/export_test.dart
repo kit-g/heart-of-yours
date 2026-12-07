@@ -403,6 +403,7 @@ void main() {
         'programActions',
         'programBases',
         'skips',
+        'plans',
       ]);
       for (final key in [
         'workouts',
@@ -414,6 +415,7 @@ void main() {
         'programActions',
         'programBases',
         'skips',
+        'plans',
       ]) {
         expect(envelope[key], isEmpty);
       }
@@ -466,9 +468,9 @@ void main() {
       final json = await envelope();
 
       // a reader written against v1 would find a string where an object was;
-      // v3 added the programs (#346), v4 the skips (#312)
-      expect(json['schemaVersion'], 4);
-      expect(exportSchemaVersion, 4);
+      // v3 added the programs (#346), v4 the skips (#312), v5 the plans (#871)
+      expect(json['schemaVersion'], 5);
+      expect(exportSchemaVersion, 5);
     });
   });
 

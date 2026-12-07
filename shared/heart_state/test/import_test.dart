@@ -524,6 +524,83 @@ void main() {
       expect(store.workouts['w1']?.programId, isNull);
     });
   });
+
+  group('a planned day in the file (#871)', () {
+    final at = DateTime.utc(2026, 3, 1);
+
+    DayPlan plan(String id, DateTime day) {
+      final template = Template.empty(id: 'plan-$id', order: 0)
+        ..name = 'Push Day'
+        ..add(_bench);
+      return DayPlan(id: id, day: day, template: template, templateId: null, updatedAt: at);
+    }
+
+    String file(List<DayPlan> plans) {
+      final snapshot = _snapshot();
+      return ExportSnapshot(
+        workouts: snapshot.workouts,
+        templates: snapshot.templates,
+        folders: snapshot.folders,
+        exercises: snapshot.exercises,
+        weightUnit: .metric,
+        distanceUnit: .metric,
+        exerciseUnits: snapshot.exerciseUnits,
+        goals: snapshot.goals,
+        plans: plans,
+      ).toJson(exportedAt: DateTime.utc(2026, 3, 2));
+    }
+
+    test('comes back on its day, naming the exercise as it is called here', () async {
+      wire(_Store(catalog: [_bench, _run]));
+      final plans = _Plans();
+      final sut = DataImport(
+        workouts: workouts,
+        templates: templates,
+        folders: folders,
+        exercises: exercises,
+        goals: goals,
+        plans: plans,
+      );
+
+      await sut.import(file([plan('d1', DateTime(2026, 3, 10))]), _user);
+
+      final [kept] = plans.plans;
+      expect((kept.id, kept.day, kept.template.name), ('d1', DateTime(2026, 3, 10), 'Push Day'));
+      expect(kept.template.single.exercise.id, _bench.id);
+
+      // and a second time, nothing
+      await sut.import(file([plan('d1', DateTime(2026, 3, 10))]), _user);
+      expect(plans.plans, hasLength(1));
+    });
+
+    test('a day this store has planned keeps its own plan', () async {
+      wire(_Store(catalog: [_bench, _run]));
+      final plans = _Plans()..plans.add(plan('here', DateTime(2026, 3, 10)));
+      final sut = DataImport(
+        workouts: workouts,
+        templates: templates,
+        folders: folders,
+        exercises: exercises,
+        goals: goals,
+        plans: plans,
+      );
+
+      await sut.import(file([plan('d1', DateTime(2026, 3, 10)), plan('d2', DateTime(2026, 3, 11))]), _user);
+
+      expect(plans.plans.map((each) => each.id), ['here', 'd2']);
+    });
+  });
+}
+
+/// Planned days, in memory.
+class _Plans extends Fake implements LocalDayPlanService {
+  final plans = <DayPlan>[];
+
+  @override
+  Future<List<DayPlan>> getDayPlans(String userId) async => [...plans];
+
+  @override
+  Future<void> storeDayPlans(Iterable<DayPlan> plans, String userId) async => this.plans.addAll(plans);
 }
 
 /// Programs, in memory: what [DataImport] reads and writes of them.

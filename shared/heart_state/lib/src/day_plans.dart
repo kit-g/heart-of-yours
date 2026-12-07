@@ -99,6 +99,14 @@ class DayPlans with ChangeNotifier, TemplateDrafting implements SignOutStateSent
   /// The plan the editor is on; null while it writes a new one.
   DayPlan? _editing;
 
+  /// Bumped by every write, so a read of the store that began before one
+  /// knows it is out of date by the time it lands ([init]).
+  int _writes = 0;
+
+  /// Plans taken away this session: a read that began before one went still
+  /// holds it, and must not bring it back.
+  final _gone = <String>{};
+
   static DayPlans of(BuildContext context) => Provider.of<DayPlans>(context, listen: false);
 
   static DayPlans watch(BuildContext context) => Provider.of<DayPlans>(context, listen: true);
@@ -118,6 +126,7 @@ class DayPlans with ChangeNotifier, TemplateDrafting implements SignOutStateSent
   @override
   void onSignOut() {
     userId = null;
+    _gone.clear();
     editable = null;
     _draftDay = null;
     _editing = null;
@@ -125,28 +134,66 @@ class DayPlans with ChangeNotifier, TemplateDrafting implements SignOutStateSent
     notifyListeners();
   }
 
+  /// Reads the store. Runs again mid-session (the upsync's replay ends with
+  /// it), so it merges: a plan written or taken away while the store was being
+  /// read stays as this session left it.
+  ///
+  /// One plan a day: where the store holds two on a day (an account's plans
+  /// rekeyed onto an anonymous session's), the one written last stays and the
+  /// other is taken away, as a removal the store keeps.
   Future<void> init() async {
     final id = userId;
     if (id == null) return;
+    final writes = _writes;
     try {
       final stored = await _local.getDayPlans(id);
       // the session ended, or another began, while the store was read
       if (userId != id) return;
-      _plans
-        ..clear()
-        ..addEntries(stored.map((plan) => MapEntry(plan.id, plan)));
+      final read = {for (final plan in stored) plan.id: plan};
+      switch (_writes == writes) {
+        // nothing written since the read began: the store is the truth
+        case true:
+          _plans
+            ..clear()
+            ..addAll(read);
+        // keep what this session wrote; add only what it never had
+        case false:
+          for (final MapEntry(key: id, value: plan) in read.entries) {
+            if (!_plans.containsKey(id) && !_gone.contains(id)) _plans[id] = plan;
+          }
+      }
+      final doubled = _doubled();
+      for (final plan in doubled) {
+        _plans.remove(plan.id);
+      }
       notifyListeners();
+      for (final plan in doubled) {
+        await _local.removeDayPlan(plan.id, at: _now());
+      }
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
     }
   }
 
+  /// The plans that share a day with one written after them.
+  List<DayPlan> _doubled() {
+    final byDay = <DateTime, List<DayPlan>>{};
+    for (final plan in _plans.values) {
+      byDay.putIfAbsent(plan.day, () => []).add(plan);
+    }
+    return byDay.values
+        .where((plans) => plans.length > 1)
+        .expand((plans) => (plans..sort((one, two) => two.updatedAt.compareTo(one.updatedAt))).skip(1))
+        .toList();
+  }
+
   /// Plans [template] for [day]: a copy, whole, under the template's own id,
   /// so on its day it starts as that template does — a program's session as
   /// the program has it then.
-  Future<DayPlan?> planFrom(Template template, DateTime day) {
-    analytics?.dayPlanned(from: .template);
-    return _keep(
+  ///
+  /// A day already planned is planned again: this takes its place.
+  Future<DayPlan?> planFrom(Template template, DateTime day) async {
+    final kept = await _keep(
       DayPlan(
         id: uuidV7(),
         day: day,
@@ -155,6 +202,8 @@ class DayPlans with ChangeNotifier, TemplateDrafting implements SignOutStateSent
         updatedAt: _now(),
       ),
     );
+    if (kept != null) analytics?.dayPlanned(from: .template);
+    return kept;
   }
 
   /// Opens a blank draft for [day], for the editor to fill.
@@ -189,8 +238,10 @@ class DayPlans with ChangeNotifier, TemplateDrafting implements SignOutStateSent
       case (final DayPlan plan, _):
         await _keep(plan.holding(written, at: _now()));
       case (null, final DateTime day):
-        analytics?.dayPlanned(from: .empty);
-        await _keep(DayPlan(id: uuidV7(), day: day, template: written, templateId: null, updatedAt: _now()));
+        final kept = await _keep(
+          DayPlan(id: uuidV7(), day: day, template: written, templateId: null, updatedAt: _now()),
+        );
+        if (kept != null) analytics?.dayPlanned(from: .empty);
       case (null, null):
         break;
     }
@@ -205,20 +256,28 @@ class DayPlans with ChangeNotifier, TemplateDrafting implements SignOutStateSent
   }
 
   /// Moves [plan] to [day]. A plan already there takes the day this one
-  /// leaves: nothing planned is lost to a move.
-  Future<void> move(DayPlan plan, DateTime day) async {
+  /// leaves, while that day is still to come: nothing planned is lost to a
+  /// move. A plan whose day went by gives the other no day it could start on,
+  /// so then the move is refused. Completes with whether it moved.
+  Future<bool> move(DayPlan plan, DateTime day) async {
     final to = DateUtils.dateOnly(day);
-    if (to == plan.day) return;
+    if (to == plan.day) return true;
+    final other = on(to);
+    final today = DateUtils.dateOnly(_now());
+    if (other != null && plan.day.isBefore(today)) return false;
     final at = _now();
     await _keepAll([
       plan.on(to, at: at),
-      if (on(to) case final DayPlan other) other.on(plan.day, at: at),
+      ?other?.on(plan.day, at: at),
     ]);
+    return true;
   }
 
   /// Takes [plan] off its day.
   Future<void> unplan(DayPlan plan) async {
     if (_plans.remove(plan.id) == null) return;
+    _writes++;
+    _gone.add(plan.id);
     notifyListeners();
     try {
       await _local.removeDayPlan(plan.id, at: _now());
@@ -233,7 +292,12 @@ class DayPlans with ChangeNotifier, TemplateDrafting implements SignOutStateSent
     return unplan(plan);
   }
 
+  /// Keeps [plan], over whatever else held its day: one plan a day.
   Future<DayPlan?> _keep(DayPlan plan) async {
+    final id = userId;
+    if (id == null) return null;
+    final displaced = on(plan.day);
+    if (displaced != null && displaced.id != plan.id) await unplan(displaced);
     await _keepAll([plan]);
     return _plans[plan.id];
   }
@@ -241,6 +305,7 @@ class DayPlans with ChangeNotifier, TemplateDrafting implements SignOutStateSent
   Future<void> _keepAll(List<DayPlan> plans) async {
     final id = userId;
     if (id == null) return;
+    _writes++;
     _plans.addEntries(plans.map((plan) => MapEntry(plan.id, plan)));
     notifyListeners();
     try {

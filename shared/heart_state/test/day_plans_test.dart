@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -21,6 +23,21 @@ class _Store implements LocalDayPlanService {
     for (final plans in stored.values) {
       plans.remove(id);
     }
+  }
+}
+
+/// A store whose read waits until [answer] is called: what it hands back is
+/// what it held when the read began.
+class _SlowStore extends _Store {
+  final _gate = Completer<void>();
+
+  void answer() => _gate.complete();
+
+  @override
+  Future<List<DayPlan>> getDayPlans(String userId) async {
+    final held = [...?stored[userId]?.values];
+    await _gate.future;
+    return held;
   }
 }
 
@@ -176,5 +193,69 @@ void main() {
     await reading;
 
     expect(late.plans, isEmpty);
+  });
+
+  test('a day planned again holds the new plan; the old one is taken away', () async {
+    final push = (await plans.planFrom(template(), thursday))!;
+
+    final pull = (await plans.planFrom(template(id: 'pull', name: 'Pull Day'), thursday))!;
+
+    expect(plans.on(thursday)!.id, pull.id);
+    expect(plans.plans, hasLength(1));
+    expect(store.removed, [push.id]);
+  });
+
+  test('a plan whose day went by is not swapped onto a planned day: the other would land in the past', () async {
+    final missed = (await plans.planFrom(template(), DateTime(2026, 11, 12)))!;
+    final pull = (await plans.planFrom(template(id: 'pull', name: 'Pull Day'), saturday))!;
+
+    expect(await plans.move(missed, saturday), isFalse);
+
+    expect(plans.on(saturday)!.id, pull.id);
+    expect(plans.on(DateTime(2026, 11, 12))!.id, missed.id);
+    // to a free day it still goes
+    expect(await plans.move(missed, thursday), isTrue);
+    expect(plans.on(thursday)!.id, missed.id);
+  });
+
+  test('a read that began before a move does not put the plan back where it was', () async {
+    final plan = (await plans.planFrom(template(), thursday))!;
+    final slow = _SlowStore()..stored.addAll(store.stored);
+    final again = DayPlans(local: slow, now: () => DateTime(2026, 12, 6, 9))..userId = 'user-1';
+    final held = (await again.planFrom(template(id: 'pull', name: 'Pull Day'), saturday))!;
+
+    // the read sees Saturday's plan where it is now; the move lands first
+    final reading = again.init();
+    await again.move(held, DateTime(2026, 12, 14));
+    slow.answer();
+    await reading;
+
+    expect(again.on(saturday), isNull);
+    expect(again.on(DateTime(2026, 12, 14))!.id, held.id);
+    // what the store had and this session never did still arrives
+    expect(again.on(thursday)!.id, plan.id);
+  });
+
+  test('two plans on one day after a rekey: the one written last stays', () async {
+    final older = DayPlan(
+      id: 'older',
+      day: thursday,
+      template: template(),
+      templateId: 'push',
+      updatedAt: DateTime(2026, 12, 1),
+    );
+    final newer = DayPlan(
+      id: 'newer',
+      day: thursday,
+      template: template(id: 'pull', name: 'Pull Day'),
+      templateId: 'pull',
+      updatedAt: DateTime(2026, 12, 2),
+    );
+    await store.storeDayPlans([older, newer], 'user-1');
+
+    await plans.init();
+
+    expect(plans.plans.map((each) => each.id), ['newer']);
+    expect(store.removed, ['older']);
   });
 }
