@@ -6651,6 +6651,8 @@
   "@planMove": {"description": "A planned workout's card: move it to another day (#871)", "type": "text", "placeholders": {}},
   "planRemove": "Remove plan",
   "@planRemove": {"description": "A planned workout's card: take the plan away (#871)", "type": "text", "placeholders": {}},
+  "planMoveTaken": "{day} already has a plan",
+  "@planMoveTaken": {"description": "Said when a plan whose day went by is moved onto a day that already has a plan, which it cannot swap with (#871); {day} is a date", "type": "text", "placeholders": {"day": {"type": "String"}}},
   "featuresGroupWorkout": "During a workout",
   "@featuresGroupWorkout": { "description": "Heading of the Features section for features used during a workout", "type": "text", "placeholders": {} },
   "featuresGroupWorkoutShort": "Workout",

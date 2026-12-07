@@ -1981,6 +1981,7 @@ planEdit,"Title of the editor on a planned workout, and the card's edit button (
 planName,Name field of the editor writing a planned workout (#871),Workout name,Workout name,Название тренировки,Nombre del entrenamiento,Nom de la séance
 planMove,A planned workout's card: move it to another day (#871),Move to another day,Move to another day,Перенести на другой день,Mover a otro día,Déplacer à un autre jour
 planRemove,A planned workout's card: take the plan away (#871),Remove plan,Remove plan,Удалить план,Quitar plan,Retirer le plan
+planMoveTaken,"Said when a plan whose day went by is moved onto a day that already has a plan, which it cannot swap with (#871); {day} is a date",{day} already has a plan,{day} already has a plan,На {day} уже есть план,{day} ya tiene un plan,{day} a déjà un plan
 addDrop,"Row in the popup behind a set's number in a workout: adds a drop (a lighter set done straight after, with no rest) to that set",Add drop,Add drop,Добавить дроп,Añadir descenso,Ajouter une dégression
 tickDropSet,"Screen-reader hint for pressing and holding a set's checkmark: ticks the set and all its drops at once",Tick the whole drop set,Tick the whole drop set,Отметить весь дроп-сет,Marcar toda la serie descendente,Cocher toute la série dégressive
 untickDropSet,"Screen-reader hint for pressing and holding a set's checkmark when the set and all its drops are ticked: unticks them all",Untick the whole drop set,Untick the whole drop set,Снять отметку со всего дроп-сета,Desmarcar toda la serie descendente,Décocher toute la série dégressive
