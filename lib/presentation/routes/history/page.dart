@@ -424,6 +424,7 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
                         highlighted: workout.id == widget.selectedId,
                         compact: compact,
                         trained: trained,
+                        showsCheers: true,
                       ),
                       TrainingSkip skip => _SkipItem(skip: skip, onTap: widget.onTapSkip),
                       _ => const SizedBox.shrink(),

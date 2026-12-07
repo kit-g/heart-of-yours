@@ -203,6 +203,11 @@ class _Roster extends Roster {
   void onSignOut() => calls++;
 }
 
+class _NoReactionService implements RemoteReactionService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 class _NoRosterService implements RosterService {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
@@ -578,6 +583,7 @@ void main() {
             ChangeNotifierProvider<Programs>.value(value: programs),
             ChangeNotifierProvider<DayPlans>.value(value: dayPlans),
             ChangeNotifierProvider<Roster>.value(value: roster),
+            ChangeNotifierProvider<WorkoutReactions>(create: (_) => WorkoutReactions(service: _NoReactionService())),
             ChangeNotifierProvider<Pushes>.value(value: pushes),
             ChangeNotifierProvider<DeviceKeys>.value(value: keys),
             ChangeNotifierProvider<Messages>.value(value: messages),
@@ -788,6 +794,7 @@ void main() {
             ChangeNotifierProvider<Programs>.value(value: programs),
             ChangeNotifierProvider<DayPlans>.value(value: dayPlans),
             ChangeNotifierProvider<Roster>.value(value: roster),
+            ChangeNotifierProvider<WorkoutReactions>(create: (_) => WorkoutReactions(service: _NoReactionService())),
             ChangeNotifierProvider<Pushes>.value(value: pushes),
             ChangeNotifierProvider<DeviceKeys>.value(value: keys),
             ChangeNotifierProvider<Messages>.value(value: messages),
@@ -944,6 +951,7 @@ void main() {
         'Templates',
         'Timers',
         'Upsync',
+        'WorkoutReactions',
         'Workouts',
       });
     });

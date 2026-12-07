@@ -510,6 +510,16 @@ class HeartApp extends StatelessWidget {
             onPrograms: (studentId, programs) => ClientPrograms.of(context).keepManaged(studentId, programs),
           ),
         ),
+        // Reactions to workouts (#580): server-only, read when a coaching
+        // screen, or a workout shown with Your coach on, asks.
+        ChangeNotifierProvider<WorkoutReactions>(
+          create: (context) => WorkoutReactions(
+            service: RemoteReactions(api),
+            remote: RemoteAccess.of(context),
+            onError: reportToSentry,
+            analytics: analytics,
+          ),
+        ),
         // A coach's library (#557): server-only, read when the Programs tab
         // of the Coaching space opens. A body names exercises by id, which
         // the coach's own catalog turns back into exercises.

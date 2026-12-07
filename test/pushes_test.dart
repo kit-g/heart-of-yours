@@ -4,6 +4,7 @@ import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:heart/presentation/routes/coaching/coaching.dart' show ClientsPage;
+import 'package:heart/presentation/routes/history/history.dart' show HistoryPage;
 import 'package:heart/presentation/routes/settings/settings.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/setting_picker.dart';
@@ -140,7 +141,7 @@ void main() {
   testWidgets('Your coach on: the device registers its token with its offset, once', (tester) async {
     await pump(tester, {'feature-yourCoach': 'on'});
 
-    expect(client.calls, containsAllInOrder(['channels Comments Messages Coaching', 'start']));
+    expect(client.calls, containsAllInOrder(['channels Comments Reactions Messages Coaching', 'start']));
     verify(
       api.registerDevice(
         platform: DevicePlatform.android,
@@ -272,7 +273,10 @@ void main() {
     await tester.pumpTimes();
 
     expect(client.calls, isNot(contains('start')));
-    expect(client.calls, containsAllInOrder(['channels Comments Messages Coaching', 'stop', 'delete channels']));
+    expect(
+      client.calls,
+      containsAllInOrder(['channels Comments Reactions Messages Coaching', 'stop', 'delete channels']),
+    );
     expect(client.newTokens.hasListener, isFalse);
     expect(client.arrivals.hasListener, isFalse);
     verifyNever(
@@ -319,7 +323,7 @@ void main() {
     ) async {
       await pump(tester, {'feature-coachPeople': 'on', 'feature-recaps': 'off'});
 
-      expect(client.calls, ['channels Comments Messages Coaching', 'start']);
+      expect(client.calls, ['channels Comments Reactions Messages Coaching', 'start']);
     });
 
     testWidgets('a change Firebase reports to the account keeps the token too', (tester) async {
@@ -334,7 +338,7 @@ void main() {
       firebase.userChangedStreamController.add(firebase.currentUser);
       await tester.pumpTimes();
 
-      expect(client.calls, ['channels Comments Messages Coaching', 'start']);
+      expect(client.calls, ['channels Comments Reactions Messages Coaching', 'start']);
     });
   });
 
@@ -466,10 +470,38 @@ void main() {
     go(tester, '/profile/settings');
     await tester.pumpTimes();
 
-    client.taps.add(Push.of({'topic': 'reaction.created', 'workoutId': 'w1'})!);
+    client.taps.add(Push.of({'topic': 'workout.shared', 'workoutId': 'w1'})!);
     await tester.pumpTimes();
 
     expect(find.byType(SettingsPage), findsOneWidget);
+  });
+
+  testWidgets("a reaction to a workout reads that workout's reactions, and its tap opens History (#580)", (
+    tester,
+  ) async {
+    await pump(tester, {'feature-yourCoach': 'on'});
+    go(tester, '/profile/settings');
+    await tester.pumpTimes();
+
+    client.arrivals.add((
+      push: Push.of({'topic': 'reaction.created', 'targetType': 'workout', 'targetId': 'w1'})!,
+      title: 'Alex reacted to your workout',
+    ));
+    await tester.pumpTimes();
+    verify(api.getReactions(ReactionTarget.workout, 'w1', limit: anyNamed('limit'))).called(1);
+
+    // one on a set has nowhere in this build: nothing is read for it
+    client.arrivals.add((
+      push: Push.of({'topic': 'reaction.created', 'targetType': 'exercise_set', 'targetId': 's1'})!,
+      title: null,
+    ));
+    await tester.pumpTimes();
+    verifyNever(api.getReactions(any, 's1', limit: anyNamed('limit')));
+
+    client.taps.add(Push.of({'topic': 'reaction.created', 'targetType': 'workout', 'targetId': 'w1'})!);
+    await tester.pumpTimes();
+
+    expect(find.byType(HistoryPage), findsOneWidget);
   });
 
   group('Settings › Notifications (#554)', () {

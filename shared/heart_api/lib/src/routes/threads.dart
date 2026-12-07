@@ -36,12 +36,16 @@ mixin _ThreadRoutes on Requests {
   /// rather than storing it twice. [content] is ciphertext; [commitment] the
   /// franking commitment beside it. The answer carries what a report needs
   /// later: the server's `tag`, `tagKey` and `createdAt`.
+  ///
+  /// [kind] is `message`, or `reaction` for a reaction to a message (#580),
+  /// which names it as its subject.
   Future<ThreadItem> postThreadItem(
     String threadId, {
     required String id,
     required String content,
     required String commitment,
     required DateTime at,
+    String kind = 'message',
     String? subjectType,
     String? subjectId,
   }) async {
@@ -49,7 +53,7 @@ mixin _ThreadRoutes on Requests {
       Router.threadItems(threadId),
       body: {
         'id': id,
-        'kind': 'message',
+        'kind': kind,
         'content': content,
         'commitment': commitment,
         'at': at.toUtc().toIso8601String(),

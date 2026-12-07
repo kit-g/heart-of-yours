@@ -21,6 +21,7 @@ import 'package:heart/presentation/widgets/avatar.dart';
 import 'package:heart/presentation/widgets/beta.dart';
 import 'package:heart/presentation/widgets/blocked_people.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
+import 'package:heart/presentation/widgets/cheer.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/menu.dart';
 import 'package:heart/presentation/widgets/person_name.dart';

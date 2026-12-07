@@ -670,6 +670,17 @@ abstract final class AppKeys {
   static const messageCoachAbout = Key('Workout.messageCoach');
   static Key messageCoachPick(String connectionId) => Key('Workout.messageCoach.$connectionId');
   static const messageReport = Key('Messages.messageReport');
+
+  /// Reactions (#580): a message's menu item, the mark beside a message
+  /// someone reacted to, the button on a workout someone else did, and the
+  /// mark on one of this person's own.
+  static const messageCheer = Key('Messages.messageCheer');
+
+  static Key messageCheered(String id) => Key('Messages.cheered.$id');
+
+  static Key cheer(String workoutId) => Key('Cheer.button.$workoutId');
+
+  static Key cheered(String workoutId) => Key('Cheer.mark.$workoutId');
   static const reportSheet = Key('Report.sheet');
   static const reportInclude = Key('Report.include');
   static const reportBlock = Key('Report.block');
