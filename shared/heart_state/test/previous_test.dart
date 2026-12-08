@@ -176,6 +176,62 @@ void main() {
         expect(sut.matching(today, 3)?['weight'], 80);
       });
 
+      group('a side against its own side (#549)', () {
+        final curl = Exercise.fromJson({'id': 'curl', 'name': 'Curl', 'category': 'Dumbbell', 'target': 'Arms'})
+            .copyWith(oneSided: true);
+
+        WorkoutExercise sided(List<SetSides> sides) {
+          final exercise = WorkoutExercise(starter: ExerciseSet(curl)..sides = sides.first);
+          for (final side in sides.skip(1)) {
+            exercise.add(ExerciseSet(curl)..sides = side);
+          }
+          return exercise;
+        }
+
+        Future<PreviousExercises> last(List<Map<String, dynamic>> rows) async {
+          final previous = PreviousExercises(service: _FakePreviousService(response: {'curl': rows}))
+            ..userId = 'user-1';
+          await previous.init();
+          return previous;
+        }
+
+        test('each side reads its own last time, whichever order they were logged in', () async {
+          final previous = await last([
+            {'weight': 12, 'reps': 10, 'sides': 'left'},
+            {'weight': 12, 'reps': 8, 'sides': 'right'},
+            {'weight': 12, 'reps': 9, 'sides': 'left'},
+          ]);
+          final today = sided([.right, .left, .left]);
+
+          expect(previous.matching(today, 0)?['reps'], 8);
+          expect(previous.matching(today, 1)?['reps'], 10);
+          expect(previous.matching(today, 2)?['reps'], 9);
+        });
+
+        test('a side last time never had is matched as a working set', () async {
+          final previous = await last([
+            {'weight': 12, 'reps': 10, 'sides': 'both'},
+            {'weight': 12, 'reps': 9, 'sides': 'both'},
+          ]);
+          final today = sided([.left, .right]);
+
+          expect(previous.matching(today, 0)?['reps'], 10);
+          expect(previous.matching(today, 1)?['reps'], 9);
+        });
+
+        test('on an exercise done on both sides at once a stored side is no kind', () async {
+          final previous = await last([
+            {'weight': 12, 'reps': 10, 'sides': 'right'},
+            {'weight': 12, 'reps': 9},
+          ]);
+          final both = Exercise.fromJson({'id': 'curl', 'name': 'Curl', 'category': 'Dumbbell', 'target': 'Arms'});
+          final today = WorkoutExercise(starter: ExerciseSet(both)..sides = .left)..add(ExerciseSet(both));
+
+          expect(previous.matching(today, 0)?['reps'], 10);
+          expect(previous.matching(today, 1)?['reps'], 9);
+        });
+      });
+
       test('a session without warm-ups still lines its sets up with last working ones', () {
         final today = sets([.normal, .normal]);
 
