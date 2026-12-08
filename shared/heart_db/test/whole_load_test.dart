@@ -350,4 +350,22 @@ void main() {
       ('both', null),
     ]);
   });
+  test("an exercise's history reads each set's side and type, so a page can pair the sides (#549)", () async {
+    await local.storeWorkoutHistory([
+      workout('w1', {
+        'row': [
+          set('warm', type: 'warmup'),
+          set('left', sides: 'left'),
+          set('right', reps: 9, sides: 'right'),
+        ],
+      }),
+    ], user);
+
+    final acts = await local.getExerciseHistory(user, Exercise.fromJson(row));
+    expect(acts.single.map((each) => (each.setType, each.sides, each.reps)), [
+      (SetType.warmup, SetSides.both, 10),
+      (SetType.normal, SetSides.left, 10),
+      (SetType.normal, SetSides.right, 9),
+    ]);
+  });
 }

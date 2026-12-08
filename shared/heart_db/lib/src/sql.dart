@@ -562,7 +562,10 @@ SELECT
    sets.duration,
    sets.completed,
    sets.id AS set_id,
-   sets.distance
+   sets.distance,
+   -- a warm-up is no partner, and a side pairs with the other (#549)
+   sets.set_type,
+   sets.sides
 FROM workout_exercises we
 INNER JOIN workouts ON we.workout_id = workouts.id
 INNER JOIN sets ON we.id = sets.exercise_id
