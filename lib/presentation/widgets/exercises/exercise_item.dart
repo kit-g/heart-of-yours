@@ -148,6 +148,7 @@ class ExerciseItem extends StatelessWidget {
                                 previousValue: m,
                                 prefs: preferences,
                                 exercise: exercise,
+                                marksSide: true,
                               ),
                             ),
                             null => const SizedBox.shrink(),

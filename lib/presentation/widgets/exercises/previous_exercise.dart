@@ -8,11 +8,15 @@ class PreviousSet extends StatelessWidget {
   final Map<String, dynamic> previousValue;
   final Preferences prefs;
 
+  /// Whether to say the side a one-sided set was done on.
+  final bool marksSide;
+
   const new({
     super.key,
     required this.previousValue,
     required this.exercise,
     required this.prefs,
+    this.marksSide = false,
   });
 
   /// Whether [previousValue] carries the fields this exercise's category
@@ -43,6 +47,30 @@ class PreviousSet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return switch ((_text(context), _mark(context))) {
+      (final String text, final String mark) => Text('$text $mark', style: Theme.of(context).textTheme.bodySmall),
+      (final String text, null) => Text(text, style: Theme.of(context).textTheme.bodySmall),
+      (null, _) => const Text(_emptyValue),
+    };
+  }
+
+  /// The side last time's set was done on, "(L)" or "(R)", where [marksSide]
+  /// asks for it: a picker row reads a one-sided set alone, and without its
+  /// mark one side's number reads as both (#549). A set table's row is a side
+  /// already, so it says none.
+  String? _mark(BuildContext context) {
+    if (!marksSide || !exercise.oneSided) return null;
+    final l = L.of(context);
+    return switch (SetSides.lenient(previousValue['sides'] as String?)) {
+      .left => '(${l.setSidesLeftLetter})',
+      .right => '(${l.setSidesRightLetter})',
+      .both => null,
+    };
+  }
+
+  /// Last time's set as this exercise says it; null for a row missing what
+  /// the category shows.
+  String? _text(BuildContext context) {
     final L(:lbs, :kg, :reps, :milesPlural, :km, :metresShort, :yardsShort) = L.of(context);
     final override = Exercises.of(context).unitFor(exercise.id);
 
@@ -57,33 +85,21 @@ class PreviousSet extends StatelessWidget {
           .metric => kg,
         };
         return switch (previousValue) {
-          {'reps': int reps, 'weight': num weight} => Text(
-            '${prefs.weight(weight, unit: override)} $unit x $reps',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
+          {'reps': int reps, 'weight': num weight} => '${prefs.weight(weight, unit: override)} $unit x $reps',
           // bodyweight with nothing added: the count is the whole of it
-          {'reps': int count} when exercise.category == .weightedBodyWeight => Text(
-            '$count $reps',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          _ => const Text(_emptyValue),
+          {'reps': int count} when exercise.category == .weightedBodyWeight => '$count $reps',
+          _ => null,
         };
 
       case .repsOnly:
         return switch (previousValue) {
-          {'reps': int value} => Text(
-            '$value $reps ',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          _ => const Text(_emptyValue),
+          {'reps': int value} => '$value $reps ',
+          _ => null,
         };
       case .duration:
         return switch (previousValue) {
-          {'duration': num duration} => Text(
-            Duration(seconds: duration.toInt()).formatted(),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          _ => const Text(_emptyValue),
+          {'duration': num duration} => Duration(seconds: duration.toInt()).formatted(),
+          _ => null,
         };
       case .cardio:
         final unit = switch (override ?? prefs.distanceUnit) {
@@ -91,11 +107,9 @@ class PreviousSet extends StatelessWidget {
           .metric => km,
         };
         return switch (previousValue) {
-          {'duration': num duration, 'distance': num distance} => Text(
+          {'duration': num duration, 'distance': num distance} =>
             '${prefs.distance(distance, unit: override)} $unit | ${Duration(seconds: duration.toInt()).formatted()}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          _ => const Text(_emptyValue),
+          _ => null,
         };
       case .weightedDistance:
         final weightUnit = switch (override ?? prefs.weightUnit) {
@@ -107,11 +121,9 @@ class PreviousSet extends StatelessWidget {
           .metric => metresShort,
         };
         return switch (previousValue) {
-          {'weight': num weight, 'distance': num distance} => Text(
+          {'weight': num weight, 'distance': num distance} =>
             '${prefs.weight(weight, unit: override)} $weightUnit | ${prefs.shortDistance(distance, unit: override)} $distanceUnit',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          _ => const Text(_emptyValue),
+          _ => null,
         };
       case .weightedDuration:
         final unit = switch (override ?? prefs.weightUnit) {
@@ -119,11 +131,9 @@ class PreviousSet extends StatelessWidget {
           .metric => kg,
         };
         return switch (previousValue) {
-          {'weight': num weight, 'duration': num duration} => Text(
+          {'weight': num weight, 'duration': num duration} =>
             '${prefs.weight(weight, unit: override)} $unit | ${Duration(seconds: duration.toInt()).formatted()}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          _ => const Text(_emptyValue),
+          _ => null,
         };
     }
   }
