@@ -20,7 +20,8 @@ void main() {
       [right, left],
     ]) {
       final [line] = sets.sideLines;
-      expect(line.isPair, isTrue);
+      expect((line.left, line.right), isNot((null, null)));
+      expect(line.single, isNull);
       expect(line.left, same(left));
       expect(line.right, same(right));
       expect(line.side, isNull);
@@ -31,17 +32,19 @@ void main() {
     final lines = [set(.left), set(.right), set(.left)].sideLines;
 
     expect(lines, hasLength(2));
-    expect(lines.last.isPair, isFalse);
+    expect(lines.last.single, isNotNull);
     expect(lines.last.side, SetSides.left);
   });
 
   test('two sets of one side are two lines', () {
-    expect([set(.left), set(.left)].sideLines.map((line) => line.isPair), [false, false]);
+    expect([set(.left), set(.left)].sideLines.map((line) => line.single), everyElement(isNotNull));
   });
 
   test('sets on both sides, and sides of different kinds, never pair', () {
     expect([set(.both), set(.left)].sideLines, hasLength(2));
     expect([set(.left, type: .warmup), set(.right)].sideLines, hasLength(2));
+    // a set taken to failure is still a working set, so it pairs with one
+    expect([set(.left), set(.right, type: .failure)].sideLines, hasLength(1));
   });
 
   test('on an exercise done on both sides at once a stored side is no side', () {
@@ -59,6 +62,6 @@ void main() {
     final sets = [extra, right, left];
 
     expect(sets.lineOf(left).contains(right), isTrue);
-    expect(sets.lineOf(extra).isPair, isFalse);
+    expect(sets.lineOf(extra).single, same(extra));
   });
 }

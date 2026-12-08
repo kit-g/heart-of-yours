@@ -219,6 +219,20 @@ void main() {
           expect(previous.matching(today, 1)?['reps'], 9);
         });
 
+        test("a side last time never had takes no row another side of today's already shows", () async {
+          // last time was left only: today's right sets have nothing of their own
+          final previous = await last([
+            {'weight': 12, 'reps': 10, 'sides': 'left'},
+            {'weight': 12, 'reps': 9, 'sides': 'left'},
+          ]);
+          final today = sided([.left, .right, .left, .right]);
+
+          expect(previous.matching(today, 0)?['reps'], 10);
+          expect(previous.matching(today, 1), isNull);
+          expect(previous.matching(today, 2)?['reps'], 9);
+          expect(previous.matching(today, 3), isNull);
+        });
+
         test('on an exercise done on both sides at once a stored side is no kind', () async {
           final previous = await last([
             {'weight': 12, 'reps': 10, 'sides': 'right'},

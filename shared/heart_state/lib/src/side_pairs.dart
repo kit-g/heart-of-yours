@@ -14,7 +14,7 @@ extension SidePairs on Iterable<ExerciseSet> {
     return fold(<SideLine>[], (lines, set) {
       return switch ((lines.lastOrNull, markedSide(set))) {
         (SideLine(:final single?, other: null), final SetSides side)
-            when markedSide(single) == side.opposite && single.setType == set.setType =>
+            when markedSide(single) == side.opposite && _sameKind(single.setType, set.setType) =>
           [...lines.take(lines.length - 1), SideLine(single, set)],
         _ => [...lines, SideLine(set, null)],
       };
@@ -39,8 +39,6 @@ final class SideLine {
     null => first,
     ExerciseSet() => null,
   };
-
-  bool get isPair => other != null;
 
   /// A pair's left set, whichever was logged first.
   ExerciseSet? get left => _side(.left);
@@ -69,6 +67,19 @@ SetSides? markedSide(ExerciseSet set) {
   return switch (set.sides) {
     .both => null,
     .left || .right => set.sides,
+  };
+}
+
+/// Whether two sets are one kind for pairing: a warm-up with a warm-up, a
+/// drop with a drop, and a working set with a working one, failure or not, as
+/// Previous counts them.
+bool _sameKind(SetType one, SetType two) => _kind(one) == _kind(two);
+
+SetType _kind(SetType type) {
+  return switch (type) {
+    .normal || .failure => .normal,
+    .warmup => .warmup,
+    .drop => .drop,
   };
 }
 
