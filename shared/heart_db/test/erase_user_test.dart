@@ -103,6 +103,13 @@ void main() {
       'start': '2026-09-01T00:00:00.000Z',
       'end': '2026-09-01T01:00:00.000Z',
     });
+    await db.insert('day_plans', {
+      'id': '$uid-plan',
+      'user_id': uid,
+      'day': '2026-12-10',
+      'template': '{"id":"t","order":0,"exercises":[]}',
+      'updated_at': '2026-12-06T10:00:00.000Z',
+    });
     await db.insert('syncs', {
       'table_name': 'health_backfill:$uid:steps',
       'synced_at': '2026-09-01T00:00:00.000Z',
@@ -167,6 +174,7 @@ void main() {
         'goals',
         'health_samples',
         'workout_plans',
+        'day_plans',
       ]),
     );
   });

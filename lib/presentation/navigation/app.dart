@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:feedback/feedback.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
@@ -30,6 +31,7 @@ import 'package:heart/core/utils/library.dart';
 import 'package:heart/core/utils/roster.dart';
 import 'package:heart/core/utils/backfill.dart';
 import 'package:heart/core/utils/exercises.dart';
+import 'package:heart/core/utils/day_plans.dart';
 import 'package:heart/core/utils/goals.dart';
 import 'package:heart/core/utils/program_calendar.dart';
 import 'package:heart/core/utils/programs.dart';
@@ -371,6 +373,17 @@ class HeartApp extends StatelessWidget {
             remoteService: api,
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
+          ),
+        ),
+        // Workouts planned for a day to come (#871): on this device only, as
+        // nothing on the server holds one yet. Read whatever the switch says;
+        // off only hides them.
+        ChangeNotifierProvider<DayPlans>(
+          create: (_) => DayPlans(
+            local: LocalDayPlans(db),
+            analytics: analytics,
+            onError: reportToSentry,
+            now: () => clock.now(),
           ),
         ),
         // Suspicious entries (#428): kept and synced whatever the switch says;
@@ -715,6 +728,7 @@ class HeartApp extends StatelessWidget {
             exercises: db,
             goals: LocalGoals(db),
             programs: LocalPrograms(db),
+            plans: LocalDayPlans(db),
           ),
         ),
         // its other half (#329): Heart's own JSON export read back into the
@@ -727,6 +741,7 @@ class HeartApp extends StatelessWidget {
             exercises: db,
             goals: LocalGoals(db),
             programs: LocalPrograms(db),
+            plans: LocalDayPlans(db),
             ratedSets: db.getRatedSetCount,
           ),
         ),
@@ -1293,6 +1308,7 @@ Future<void> _initApp(
     // token is on the client. The profile may have started a goals run before
     // it was; this one then follows it with the server's copy.
     Goals.of(context).init();
+    DayPlans.of(context).init();
     // What is flagged and discarded is read from the device at once: totals
     // leave discarded entries out from the first frame. The server's list
     // over it is the part that waits.
@@ -1570,6 +1586,8 @@ void _resync(BuildContext context, Upsync upsync) {
   final programs = Programs.of(context);
   final backfill = Backfill.of(context);
   Goals.of(context).init();
+  // rekeyed with the rest: an anonymous session's plans are the account's now
+  DayPlans.of(context).init();
   Anomalies.of(context).init();
   final owner = exercises.userId;
   exercises

@@ -4,6 +4,7 @@ import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'day_plans.dart';
 import 'export.dart';
 import 'goals.dart';
 import 'programs.dart';
@@ -90,6 +91,7 @@ class DataImport {
   final ExerciseService _exercises;
   final LocalGoalService _goals;
   final LocalProgramService? _programs;
+  final LocalDayPlanService? _plans;
 
   /// Counts the sets in a user's finished workouts that carry an RPE. Apart
   /// from [WorkoutService], which ships from the API repo and has no count.
@@ -102,6 +104,7 @@ class DataImport {
     required this._exercises,
     required this._goals,
     this._programs,
+    this._plans,
     this._ratedSets,
   });
 
@@ -172,6 +175,7 @@ class DataImport {
     for (final goal in plan.goals) {
       await _goals.createGoal(goal, userId);
     }
+    if (plan.plans.isNotEmpty) await _plans?.storeDayPlans(plan.plans, userId);
 
     return (
       workoutsFound: plan.workoutsFound,
@@ -404,6 +408,43 @@ class DataImport {
       }
     }
 
+    // the days planned (#871): one a day, so a day this store has planned
+    // keeps its own plan, as a store's preference beats the file's
+    if (_plans case final LocalDayPlanService plans) {
+      final held = await plans.getDayPlans(userId);
+      final heldIds = {for (final each in held) each.id};
+      final heldDays = {for (final each in held) each.day};
+      for (final Map raw in _list(envelope['plans'])) {
+        if (heldIds.contains(raw['id']?.toString())) continue;
+        final template = switch (raw['template']) {
+          final Map template => template,
+          _ => null,
+        };
+        if (template == null) {
+          plan.rowsSkipped++;
+          continue;
+        }
+        final (entries, _) = _entries(template, resolver);
+        if (entries.isEmpty) continue;
+        final read = plan.read(
+          () => DayPlan(
+            id: raw['id'] as String,
+            day: DateTime.parse(raw['day'] as String),
+            templateId: raw['templateId'] as String?,
+            template: Template.fromJson({
+              for (final MapEntry(:key, :value) in template.entries)
+                if (key != 'folder') key: value,
+              'programId': programOf(template),
+              'exercises': entries,
+            }),
+            updatedAt: DateTime.parse(raw['updatedAt'] as String),
+          ),
+        );
+        if (read == null || !heldDays.add(read.day)) continue;
+        plan.plans.add(read);
+      }
+    }
+
     return plan;
   }
 
@@ -474,6 +515,7 @@ class _Plan {
   final programActions = <ProgramAction>[];
   final programBases = <ProgramBase>[];
   final skips = <TrainingSkip>[];
+  final plans = <DayPlan>[];
   List<({String name, int sets})> unmatched = const [];
   int workoutsFound = 0;
 

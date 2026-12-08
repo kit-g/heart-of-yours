@@ -36,6 +36,7 @@ extension FeatureCopy on Feature {
       .coachPeople => l.coachPeople,
       .yourCoach => l.yourCoach,
       .setSides => l.setSidesFeature,
+      .dayPlans => l.dayPlansFeature,
     };
   }
 
@@ -70,6 +71,7 @@ extension FeatureCopy on Feature {
       .coachPeople => l.coachPeopleSubtitle,
       .yourCoach => l.yourCoachSubtitle,
       .setSides => l.setSidesSubtitle,
+      .dayPlans => l.dayPlansSubtitle,
     };
   }
 
@@ -99,6 +101,7 @@ extension FeatureCopy on Feature {
       .coachPeople => Icons.groups_rounded,
       .yourCoach => Icons.sports_rounded,
       .setSides => Icons.flip_rounded,
+      .dayPlans => Icons.edit_calendar_rounded,
     };
   }
 
@@ -124,7 +127,8 @@ extension FeatureCopy on Feature {
       .pastWorkouts ||
       .coachPeople ||
       .yourCoach ||
-      .setSides => const [],
+      .setSides ||
+      .dayPlans => const [],
       // what syncs and what doesn't: the line health data never crosses
       .notToday => [l.notTodayNote],
       // the rounding, which no control says

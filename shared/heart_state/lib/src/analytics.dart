@@ -87,6 +87,16 @@ enum WorkoutSource {
   new(this.id);
 }
 
+/// What a day's plan was made from (#871).
+enum DayPlanSource {
+  template('template'),
+  empty('empty');
+
+  final String id;
+
+  new(this.id);
+}
+
 /// How a template came to exist. `fromWorkout` is the interesting one: it is
 /// the user turning something they already did into something they intend to
 /// repeat, which is the habit forming in one action. `duplicate` is week 2
@@ -312,6 +322,8 @@ const _programDeleted = 'program_deleted';
 const _programSkipped = 'program_skipped';
 const _programUnskipped = 'program_unskipped';
 const _daySkipped = 'day_skipped';
+const _dayPlanned = 'day_planned';
+const _dayPlanStarted = 'day_plan_started';
 const _skipReasonGiven = 'skip_reason_given';
 const _programGoalKept = 'program_goal_kept';
 const _programAgain = 'program_again';
@@ -667,6 +679,14 @@ class Analytics {
       },
     });
   }
+
+  /// A workout planned for a day (#871): from a template, or built on the
+  /// day's own page. Never which day, nor what is in it.
+  void dayPlanned({required DayPlanSource from}) => _log(_dayPlanned, {_source: from.id});
+
+  /// A plan started on its day (#871): the plan kept. The workout itself is
+  /// `workout_started`, as any other.
+  void dayPlanStarted() => _log(_dayPlanStarted);
 
   /// The one-tap reason after a skip, a program's or a plain day's: which
   /// tag, never anything about the day.

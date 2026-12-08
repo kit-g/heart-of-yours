@@ -24,6 +24,7 @@ import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/cheer.dart';
 import 'package:heart/presentation/widgets/copy_for_ai.dart';
 import 'package:heart/presentation/widgets/date_picker.dart';
+import 'package:heart/presentation/widgets/day_plan.dart';
 import 'package:heart/presentation/widgets/entry_review.dart';
 import 'package:heart/presentation/widgets/feature_copy.dart';
 import 'package:heart/presentation/widgets/feature_offer.dart';

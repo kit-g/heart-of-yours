@@ -96,6 +96,8 @@ class _TemplatesLayoutState extends State<_TemplatesLayout> {
           true => const _NotToday(),
           false => const _NotTodayOffer(),
         },
+        // today's plan (#871), over the program's day it takes the place of
+        _PlannedToday(onStarted: widget.onNewWorkout),
         _ProgramsSection(
           onOpen: widget.goToProgram,
           onFromFolder: widget.goToNewProgram,
@@ -1430,4 +1432,65 @@ String templateCopyName(L l, String original, {required Iterable<String?> taken}
         for (var n = 2; n < 100; n++) l.templateCopyNumberedName(original, n),
       ].where((candidate) => !names.contains(candidate)).firstOrNull ??
       l.templateCopyName(original);
+}
+
+/// Today's planned workout (#871), while planning is on and there is one: a
+/// card with Start, and a way to move it to another day. It sits over the
+/// programs, whose day it takes the place of; a plan whose day went by is
+/// not offered here — it stays on History's calendar. Off, or with nothing
+/// planned, an empty sliver.
+class _PlannedToday extends StatelessWidget {
+  final VoidCallback onStarted;
+
+  const new({required this.onStarted});
+
+  @override
+  Widget build(BuildContext context) {
+    // the day it is moves at midnight and on coming back: the card with it
+    return TodayBuilder(builder: _card);
+  }
+
+  Widget _card(BuildContext context, DateTime today) {
+    final plan = Preferences.watch(context).isOn(.dayPlans) ? DayPlans.watch(context).on(today) : null;
+    if (plan == null) return const SliverToBoxAdapter();
+    final l = L.of(context);
+    return SliverToBoxAdapter(
+      child: Align(
+        alignment: .topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: readableWidth),
+          child: Padding(
+            padding: const .fromLTRB(8, 8, 8, 4),
+            child: DayPlanCard(
+              key: AppKeys.plannedToday,
+              plan: plan,
+              today: today,
+              footer: Row(
+                spacing: 10,
+                children: [
+                  IconButton(
+                    key: AppKeys.plannedTodayMove,
+                    tooltip: l.planMove,
+                    color: Theme.of(context).colorScheme.primary,
+                    icon: const Icon(Icons.edit_calendar_rounded),
+                    onPressed: () => movePlan(context, plan),
+                  ),
+                  Expanded(
+                    child: PrimaryButton.wide(
+                      key: AppKeys.plannedTodayStart,
+                      margin: .zero,
+                      onPressed: () async {
+                        if (await startDayPlan(context, plan)) onStarted();
+                      },
+                      child: Text(l.startWorkout),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

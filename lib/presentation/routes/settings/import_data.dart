@@ -559,6 +559,7 @@ class _ImportDataPageState extends State<ImportDataPage> with LoadingState<Impor
     final templates = Templates.of(context);
     final workouts = Workouts.of(context);
     final goals = Goals.of(context);
+    final plans = DayPlans.of(context);
     final previous = PreviousExercises.of(context);
     final stats = Stats.of(context);
     final uid = switch (auth.user?.id) {
@@ -576,7 +577,7 @@ class _ImportDataPageState extends State<ImportDataPage> with LoadingState<Impor
     unawaited(
       exercises
           .init()
-          .then((_) => Future.wait([templates.init(), workouts.initHistory(), goals.init()]))
+          .then((_) => Future.wait([templates.init(), workouts.initHistory(), goals.init(), plans.init()]))
           .then((_) => Future.wait([previous.init(), stats.init()]))
           .then((_) => account ? upsync.run(uid) : null)
           .catchError(

@@ -228,4 +228,8 @@ const _migrations = <int, List<String>>{
     // this the library's own marks would wait for its next edit to arrive
     invalidateCatalogStamp,
   ],
+  40: [
+    createDayPlans,
+    indexDayPlans,
+  ],
 };

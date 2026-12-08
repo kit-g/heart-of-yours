@@ -125,6 +125,26 @@ class _Programs extends Programs {
   void onSignOut() => calls++;
 }
 
+class _NoPlans implements LocalDayPlanService {
+  @override
+  Future<List<DayPlan>> getDayPlans(String userId) async => const [];
+
+  @override
+  Future<void> storeDayPlans(Iterable<DayPlan> plans, String userId) async {}
+
+  @override
+  Future<void> removeDayPlan(String id, {required DateTime at}) async {}
+}
+
+class _DayPlans extends DayPlans {
+  int calls = 0;
+
+  new() : super(local: _NoPlans());
+
+  @override
+  void onSignOut() => calls++;
+}
+
 class _Timers extends Timers {
   int calls = 0;
 
@@ -495,6 +515,7 @@ void main() {
     late _Stats stats;
     late _Templates templates;
     late _Programs programs;
+    late _DayPlans dayPlans;
     late _Roster roster;
     late _Pushes pushes;
     late _DeviceKeys keys;
@@ -523,6 +544,7 @@ void main() {
       stats = _Stats();
       templates = _Templates();
       programs = _Programs();
+      dayPlans = _DayPlans();
       roster = _Roster();
       pushes = _Pushes(
         service: switch (log) {
@@ -559,6 +581,7 @@ void main() {
             ChangeNotifierProvider<Stats>.value(value: stats),
             ChangeNotifierProvider<Templates>.value(value: templates),
             ChangeNotifierProvider<Programs>.value(value: programs),
+            ChangeNotifierProvider<DayPlans>.value(value: dayPlans),
             ChangeNotifierProvider<Roster>.value(value: roster),
             ChangeNotifierProvider<WorkoutReactions>(create: (_) => WorkoutReactions(service: _NoReactionService())),
             ChangeNotifierProvider<Pushes>.value(value: pushes),
@@ -597,6 +620,7 @@ void main() {
         stats.calls,
         templates.calls,
         programs.calls,
+        dayPlans.calls,
         roster.calls,
         pushes.calls,
         keys.calls,
@@ -651,6 +675,7 @@ void main() {
           stats.userId,
           templates.userId,
           programs.userId,
+          dayPlans.userId,
           timers.userId,
           workouts.userId,
           messages.userId,
@@ -687,6 +712,7 @@ void main() {
     late _Stats stats;
     late _Templates templates;
     late _Programs programs;
+    late _DayPlans dayPlans;
     late _Roster roster;
     late _Pushes pushes;
     late _DeviceKeys keys;
@@ -723,6 +749,7 @@ void main() {
       stats = _Stats();
       templates = _Templates();
       programs = _Programs();
+      dayPlans = _DayPlans();
       roster = _Roster();
       pushes = _Pushes();
       keys = _DeviceKeys();
@@ -765,6 +792,7 @@ void main() {
             ChangeNotifierProvider<Stats>.value(value: stats),
             ChangeNotifierProvider<Templates>.value(value: templates),
             ChangeNotifierProvider<Programs>.value(value: programs),
+            ChangeNotifierProvider<DayPlans>.value(value: dayPlans),
             ChangeNotifierProvider<Roster>.value(value: roster),
             ChangeNotifierProvider<WorkoutReactions>(create: (_) => WorkoutReactions(service: _NoReactionService())),
             ChangeNotifierProvider<Pushes>.value(value: pushes),
@@ -804,6 +832,7 @@ void main() {
         stats.calls,
         templates.calls,
         programs.calls,
+        dayPlans.calls,
         roster.calls,
         pushes.calls,
         keys.calls,
@@ -913,6 +942,7 @@ void main() {
         'HistoryFilter',
         'Messages',
         'CoachNotes',
+        'DayPlans',
         'PreviousExercises',
         'Programs',
         'Pushes',

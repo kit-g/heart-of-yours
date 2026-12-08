@@ -17,6 +17,7 @@ const _skips = 'skips';
 const _skipSnapshots = 'skip_snapshots';
 const _anomalies = 'anomalies';
 const _workoutPlans = 'workout_plans';
+const _dayPlans = 'day_plans';
 const _charts = 'charts';
 const _content = 'content';
 const _goals = 'goals';
