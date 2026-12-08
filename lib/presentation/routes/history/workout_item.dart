@@ -192,13 +192,7 @@ class WorkoutItem extends StatelessWidget {
                               ConstrainedBox(
                                 constraints: BoxConstraints(maxWidth: (constraints.maxWidth - 12) * _resultShare),
                                 child: Text(
-                                  _formatSet(
-                                        context,
-                                        _best(exercise),
-                                        Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
-                                        Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
-                                      ) +
-                                      _dropsAfter(context, exercise, _best(exercise)),
+                                  _result(context, exercise) + _dropsAfter(context, exercise, _best(exercise)),
                                   maxLines: 1,
                                   softWrap: false,
                                   overflow: .ellipsis,
@@ -448,6 +442,21 @@ class WorkoutItem extends StatelessWidget {
           false => two,
         },
       ),
+    };
+  }
+
+  /// The best set, said with its other side when it was one of a pair
+  /// (#549): "12 kg x 10 / 9 (L/R)".
+  static String _result(BuildContext context, WorkoutExercise exercise) {
+    final prefs = Preferences.of(context);
+    final unit = Exercises.of(context).unitFor(exercise.exercise.id);
+    String format(ExerciseSet? set) {
+      return _formatSet(context, set, unit ?? prefs.weightUnit, unit ?? prefs.distanceUnit);
+    }
+
+    return switch (_best(exercise)) {
+      final ExerciseSet best => sideLineText(L.of(context), _done(exercise).lineOf(best), format),
+      null => format(null),
     };
   }
 
