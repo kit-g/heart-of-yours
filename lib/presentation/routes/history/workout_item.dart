@@ -374,43 +374,18 @@ class WorkoutItem extends StatelessWidget {
             child: const Icon(Icons.image_rounded),
           ),
         if (showsMenuButton)
-          PopupMenuButton<_WorkoutOption>(
+          PopupMenuButton<_WorkoutAction>(
             tooltip: l.moreOptions,
             style: const ButtonStyle(
               visualDensity: VisualDensity(vertical: -3, horizontal: -3),
             ),
             padding: EdgeInsets.zero,
             icon: const Icon(Icons.more_horiz),
-            onSelected: (option) => _onTapOption(context, option, workout),
-            itemBuilder: (context) {
-              return _options(context).map(
-                (option) {
-                  final (:copy, :style, :icon) = _item(context, option);
-                  return PopupMenuItem<_WorkoutOption>(
-                    key: switch (option) {
-                      .copyForAi => AppKeys.copyForAiWorkout(workout.id),
-                      .messageCoach => AppKeys.messageCoachAbout,
-                      .edit || .saveAsTemplate || .repeat || .delete => null,
-                    },
-                    height: 40,
-                    value: option,
-                    child: Row(
-                      spacing: 4,
-                      children: [
-                        icon,
-                        // a longer item wraps in a menu's width, never past it
-                        Flexible(
-                          child: Text(
-                            copy,
-                            style: style,
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ).toList();
-            },
+            onSelected: (action) => _doWorkoutAction(context, action, workout, _hooks),
+            itemBuilder: (context) => [
+              for (final action in _workoutActions(context))
+                _workoutActionItem<_WorkoutAction>(context, action, workout),
+            ],
           ),
       ],
     );
@@ -549,228 +524,15 @@ class WorkoutItem extends StatelessWidget {
     }
   }
 
-  Future<void> _onTapOption(BuildContext context, _WorkoutOption option, Workout workout) async {
-    switch (option) {
-      case _WorkoutOption.delete:
-        return _showDeleteWorkoutDialog(context, workout);
-      case _WorkoutOption.repeat:
-        if (!Workouts.of(context).hasActiveWorkout) return _showStartNewWorkoutDialog(context, workout);
-        await startWorkoutOverActive(context, () {
-          onStartNewWorkout?.call();
-          return Workouts.of(context).startWorkout(source: .repeat, template: repeatOf(workout));
-        });
-      case _WorkoutOption.saveAsTemplate:
-        return onSaveAsTemplate?.call(workout);
-      case _WorkoutOption.edit:
-        return onEditWorkout?.call(workout);
-      case _WorkoutOption.copyForAi:
-        return copyWorkoutForAi(context, workout);
-      case _WorkoutOption.messageCoach:
-        // the conversation with the coach, its next message about this
-        // workout (#556): one coach per domain, so one is picked from several
-        final messages = Messages.of(context);
-        final router = HeartRouter.of(context);
-        final picked = switch (coachesToWrite(Coaching.of(context))) {
-          [] => null,
-          [final coach] => coach.connectionId,
-          final coaches => await showMenu<String>(
-            context: context,
-            position: menuUnder(context),
-            items: [
-              for (final coach in coaches)
-                PopupMenuItem(
-                  key: AppKeys.messageCoachPick(coach.connectionId!),
-                  value: coach.connectionId,
-                  child: Text(coachLabel(context, coach)),
-                ),
-            ],
-          ),
-        };
-        if (picked == null) return;
-        messages.writeAbout(picked, MessageSubject(.workout, workout.id));
-        router.openThread(picked);
-    }
-  }
-
-  /// The menu's items. Copy for AI (#259) is one while it is on, and while it
-  /// is still on offer: the item is the offer, spent the first time it is
-  /// seen, and asked about only if tapped (`docs/opt-in.md`).
-  static Iterable<_WorkoutOption> _options(BuildContext context) {
-    final preferences = Preferences.of(context);
-    final copies = preferences.isOn(.copyForAi) || preferences.shouldOffer(.copyForAi);
-    if (copies) preferences.markOffered(.copyForAi);
-    // a coach to write to, with Your coach on, where messages can be sealed
-    final coached =
-        preferences.isOn(.yourCoach) &&
-        coachesToWrite(Coaching.of(context)).isNotEmpty &&
-        DeviceKeys.of(context).supported;
-    return _WorkoutOption.values.where(
-      (option) => switch (option) {
-        .copyForAi => copies,
-        .messageCoach => coached,
-        .edit || .saveAsTemplate || .repeat || .delete => true,
-      },
-    );
-  }
-
-  _WorkoutOptionBundle _item(BuildContext context, _WorkoutOption option) {
-    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-
-    return switch (option) {
-      .edit => (
-        copy: L.of(context).edit,
-        style: textTheme.titleSmall,
-        icon: const Icon(Icons.edit_rounded, size: 16),
-      ),
-      .saveAsTemplate => (
-        copy: L.of(context).saveAsTemplate,
-        style: textTheme.titleSmall,
-        icon: const Icon(Icons.add_rounded, size: 16),
-      ),
-      .repeat => (
-        copy: L.of(context).repeat,
-        style: textTheme.titleSmall,
-        icon: const Icon(Icons.fitness_center_rounded, size: 16),
-      ),
-      .copyForAi => (
-        copy: L.of(context).copyForAi,
-        style: textTheme.titleSmall,
-        icon: const Icon(Icons.auto_awesome_outlined, size: 16),
-      ),
-      .messageCoach => (
-        copy: L.of(context).messagesCoachAboutWorkout,
-        style: textTheme.titleSmall,
-        icon: const Icon(Icons.add_comment_outlined, size: 16),
-      ),
-      .delete => (
-        copy: L.of(context).delete,
-        style: textTheme.titleSmall?.copyWith(color: colorScheme.error),
-        icon: Icon(Icons.delete, size: 16, color: colorScheme.error),
-      ),
-    };
-  }
-
-  Future<void> _showDeleteWorkoutDialog(BuildContext context, Workout workout) {
-    final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
-    final L(
-      :deleteWorkoutTitle,
-      :deleteWorkoutBody,
-      :cancel,
-      :deleteThis,
-      :deleted,
-    ) = L.of(
-      context,
-    );
-    return showBrandedDialog(
-      context,
-      title: Text(
-        deleteWorkoutTitle,
-        textAlign: TextAlign.center,
-      ),
-      content: Text(
-        deleteWorkoutBody,
-        textAlign: TextAlign.center,
-      ),
-      icon: Icon(
-        Icons.error_outline_rounded,
-        color: colorScheme.error,
-      ),
-      actions: [
-        Column(
-          spacing: 8,
-          children: [
-            PrimaryButton.wide(
-              backgroundColor: colorScheme.surfaceContainerHighest,
-              child: Center(
-                child: Text(cancel),
-              ),
-              onPressed: () {
-                Navigator.of(context, rootNavigator: true).pop();
-              },
-            ),
-            PrimaryButton.wide(
-              backgroundColor: colorScheme.errorContainer,
-              child: Center(
-                child: Text(
-                  deleteThis,
-                  style: textTheme.bodyMedium?.copyWith(color: colorScheme.onErrorContainer),
-                ),
-              ),
-              onPressed: () async {
-                final scaffold = ScaffoldMessenger.of(context);
-                final workouts = Workouts.of(context);
-                final anomalies = Provider.of<Anomalies?>(context, listen: false);
-                Navigator.of(context, rootNavigator: true).pop();
-                await workouts.deleteWorkout(workout.id);
-                // its flags go with it at the next sweep, read sooner (#820)
-                unawaited(anomalies?.entryChanged(workout.id));
-                onDeleteWorkout?.call(workout);
-                scaffold.showSnackBar(SnackBar(content: Text(deleted)));
-              },
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Future<void> _showStartNewWorkoutDialog(BuildContext context, Workout workout) {
-    final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
-    final L(
-      :startNewWorkoutFromTemplate,
-      :cancelCurrentWorkoutBody,
-      :cancel,
-      :startWorkout,
-    ) = L.of(
-      context,
-    );
-    return showBrandedDialog(
-      context,
-      title: Text(
-        startNewWorkoutFromTemplate,
-        textAlign: TextAlign.center,
-      ),
-      icon: Icon(
-        Icons.check_circle_outline_rounded,
-        color: colorScheme.onPrimaryContainer,
-      ),
-      actions: [
-        Column(
-          spacing: 8,
-          children: [
-            PrimaryButton.wide(
-              backgroundColor: colorScheme.surfaceContainerHighest,
-              child: Center(
-                child: Text(
-                  cancel,
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              onPressed: () {
-                Navigator.of(context, rootNavigator: true).pop();
-              },
-            ),
-            PrimaryButton.wide(
-              child: Center(
-                child: Text(
-                  startWorkout,
-                  textAlign: TextAlign.center,
-                ),
-              ),
-              onPressed: () {
-                Navigator.of(context, rootNavigator: true).pop();
-                onStartNewWorkout?.call();
-                Workouts.of(context).startWorkout(source: .repeat, template: repeatOf(workout));
-              },
-            ),
-          ],
-        ),
-      ],
+  _WorkoutActionHooks get _hooks {
+    return (
+      onStartNewWorkout: onStartNewWorkout,
+      onSaveAsTemplate: onSaveAsTemplate,
+      onEditWorkout: onEditWorkout,
+      onDeleteWorkout: onDeleteWorkout,
     );
   }
 }
-
-typedef _WorkoutOptionBundle = ({String copy, TextStyle? style, Widget icon});
 
 /// One number worth reading at a glance, in the preset's display face, with
 /// a quiet label under it.
@@ -802,15 +564,6 @@ class _Stat extends StatelessWidget {
       ],
     );
   }
-}
-
-enum _WorkoutOption {
-  edit,
-  saveAsTemplate,
-  repeat,
-  copyForAi,
-  messageCoach,
-  delete,
 }
 
 /// How many records [workout] set that beat an earlier value — a trophy and

@@ -68,5 +68,6 @@ part 'calendar_pages.dart';
 part 'day_sources.dart';
 part 'utils.dart';
 part 'view_switch.dart';
+part 'workout_actions.dart';
 part 'workout_editor.dart';
 part 'workout_item.dart';
