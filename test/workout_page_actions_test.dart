@@ -1,6 +1,7 @@
 import 'package:clock/clock.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/presentation/routes/history/history.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_models/heart_models.dart';
@@ -120,6 +121,40 @@ void main() {
       expect(find.byType(WorkoutEditor), findsNothing);
       expect(find.byType(HistoryPage), findsOneWidget);
       expect(find.text('Day A'), findsNothing);
+    });
+  });
+
+  testWidgets('an action with nowhere to lead is left out, not dead', (tester) async {
+    await withClock(Clock.fixed(now), () async {
+      await pump(tester);
+      // a host that wires neither Repeat nor Save as template
+      Navigator.of(tester.element(find.byType(HistoryPage))).push(
+        MaterialPageRoute<void>(builder: (_) => WorkoutEditor(copy: Workout.fromJson(dayA.toMap()))),
+      );
+      await tester.pumpTimes();
+      await tester.tap(find.bySemanticsLabel('Workout options'));
+      await tester.pumpTimes();
+
+      final page = rows(tester);
+      expect(page, isNot(contains('Save as template')));
+      expect(page, isNot(contains('Repeat')));
+      expect(page, contains('Delete'), reason: 'what needs no host stays');
+    });
+  });
+
+  testWidgets("the page opened over any tab edits a copy, and offers the card's actions", (tester) async {
+    await withClock(Clock.fixed(now), () async {
+      await pump(tester);
+      HeartRouter.of(tester.element(find.byType(HistoryPage))).pushWorkoutOver(dayA.id);
+      await tester.pumpTimes();
+
+      final editor = tester.widget<WorkoutEditor>(find.byType(WorkoutEditor));
+      final kept = Workouts.of(tester.element(find.byType(WorkoutEditor))).lookup(dayA.id);
+      expect(editor.copy, isNot(same(kept)), reason: "what is typed here is not History's until saved");
+
+      await tester.tap(find.bySemanticsLabel('Workout options'));
+      await tester.pumpTimes();
+      expect(rows(tester), containsAll(['Save as template', 'Repeat', 'Delete']));
     });
   });
 }

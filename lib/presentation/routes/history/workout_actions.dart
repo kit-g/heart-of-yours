@@ -25,9 +25,12 @@ typedef _WorkoutActionBundle = ({String copy, TextStyle? style, Widget icon});
 
 /// The actions on offer, in menu order. Copy for AI (#259) is one while it is
 /// on, and while it is still on offer: the item is the offer, spent the first
-/// time it is seen, and asked about only if tapped (`docs/opt-in.md`). [edit]
-/// is left out where the workout is already being edited.
-Iterable<_WorkoutAction> _workoutActions(BuildContext context, {bool edits = true}) {
+/// time it is seen, and asked about only if tapped (`docs/opt-in.md`). An
+/// action whose host gives it nowhere to lead is absent rather than dead:
+/// [edit] where the workout is already being edited, Repeat where nothing
+/// would show the workout it starts, Save as template where there is no
+/// editor to open.
+Iterable<_WorkoutAction> _workoutActions(BuildContext context, _WorkoutActionHooks hooks) {
   final preferences = Preferences.of(context);
   final copies = preferences.isOn(.copyForAi) || preferences.shouldOffer(.copyForAi);
   if (copies) preferences.markOffered(.copyForAi);
@@ -38,10 +41,12 @@ Iterable<_WorkoutAction> _workoutActions(BuildContext context, {bool edits = tru
       DeviceKeys.of(context).supported;
   return _WorkoutAction.values.where(
     (action) => switch (action) {
-      .edit => edits,
+      .edit => hooks.onEditWorkout != null,
+      .saveAsTemplate => hooks.onSaveAsTemplate != null,
+      .repeat => hooks.onStartNewWorkout != null,
       .copyForAi => copies,
       .messageCoach => coached,
-      .saveAsTemplate || .repeat || .delete => true,
+      .delete => true,
     },
   );
 }
@@ -49,15 +54,35 @@ Iterable<_WorkoutAction> _workoutActions(BuildContext context, {bool edits = tru
 /// [action] as a menu row, its value the action itself.
 PopupMenuItem<T> _workoutActionItem<T extends Object>(BuildContext context, _WorkoutAction action, Workout workout) {
   final (:copy, :style, :icon) = _workoutActionBundle(context, action);
-  return PopupMenuItem<T>(
+  return _workoutMenuRow<T>(
     key: switch (action) {
       .copyForAi => AppKeys.copyForAiWorkout(workout.id),
       .messageCoach => AppKeys.messageCoachAbout,
       .delete => AppKeys.deleteWorkout(workout.id),
       .edit || .saveAsTemplate || .repeat => null,
     },
-    height: 40,
     value: action as T,
+    icon: icon,
+    copy: copy,
+    style: style,
+  );
+}
+
+/// A row of a workout's ⋯, the card's or its page's: one size for every row,
+/// whichever list it comes from.
+PopupMenuItem<T> _workoutMenuRow<T>({
+  Key? key,
+  required T value,
+  required Widget icon,
+  required String copy,
+  TextStyle? style,
+  VoidCallback? onTap,
+}) {
+  return PopupMenuItem<T>(
+    key: key,
+    height: 40,
+    value: value,
+    onTap: onTap,
     child: Row(
       spacing: 4,
       children: [
@@ -98,13 +123,16 @@ _WorkoutActionBundle _workoutActionBundle(BuildContext context, _WorkoutAction a
   };
 }
 
-/// Does [action] to [workout], leading where [hooks] say.
+/// Does [action] to [workout], leading where [hooks] say. A menu it opens in
+/// turn (the coach picker) hangs under [anchor], the control that opened the
+/// first one, or under [context]'s own box.
 Future<void> _doWorkoutAction(
   BuildContext context,
   _WorkoutAction action,
   Workout workout,
-  _WorkoutActionHooks hooks,
-) async {
+  _WorkoutActionHooks hooks, {
+  BuildContext? anchor,
+}) async {
   switch (action) {
     case .delete:
       return _confirmDeleteWorkout(context, workout, hooks.onDeleteWorkout);
@@ -130,7 +158,7 @@ Future<void> _doWorkoutAction(
         [final coach] => coach.connectionId,
         final coaches => await showMenu<String>(
           context: context,
-          position: menuUnder(context),
+          position: menuUnder(anchor ?? context),
           items: [
             for (final coach in coaches)
               PopupMenuItem(
@@ -151,11 +179,13 @@ Future<void> _doWorkoutAction(
 /// so a page showing the workout can leave before it is gone from under it.
 Future<void> _confirmDeleteWorkout(BuildContext context, Workout workout, void Function(Workout)? onDeleted) {
   final ThemeData(:colorScheme, :textTheme) = Theme.of(context);
-  final L(:deleteWorkoutTitle, :deleteWorkoutBody, :cancel, :deleteThis, :deleted) = L.of(context);
+  final L(:deleteWorkoutTitle, :deleteWorkoutBody, :cancel, :deleteThis, :deleted, :deleteWorkoutFailed) = L.of(
+    context,
+  );
   return showBrandedDialog(
     context,
-    title: Text(deleteWorkoutTitle, textAlign: TextAlign.center),
-    content: Text(deleteWorkoutBody, textAlign: TextAlign.center),
+    title: Text(deleteWorkoutTitle, textAlign: .center),
+    content: Text(deleteWorkoutBody, textAlign: .center),
     icon: Icon(Icons.error_outline_rounded, color: colorScheme.error),
     actions: [
       Column(
@@ -178,10 +208,17 @@ Future<void> _confirmDeleteWorkout(BuildContext context, Workout workout, void F
               final anomalies = Provider.of<Anomalies?>(context, listen: false);
               Navigator.of(context, rootNavigator: true).pop();
               onDeleted?.call(workout);
-              await workouts.deleteWorkout(workout.id);
+              try {
+                await workouts.deleteWorkout(workout.id);
+              } catch (error, stacktrace) {
+                // the device kept it, and so does History: said, and reported
+                unawaited(reportToSentry(error, stacktrace: stacktrace));
+                scaffold.snack(deleteWorkoutFailed);
+                return;
+              }
               // its flags go with it at the next sweep, read sooner (#820)
               unawaited(anomalies?.entryChanged(workout.id));
-              scaffold.showSnackBar(SnackBar(content: Text(deleted)));
+              scaffold.snack(deleted);
             },
           ),
         ],
@@ -196,7 +233,7 @@ Future<void> _confirmRepeat(BuildContext context, Workout workout, VoidCallback?
   final L(:startNewWorkoutFromTemplate, :cancel, :startWorkout) = L.of(context);
   return showBrandedDialog(
     context,
-    title: Text(startNewWorkoutFromTemplate, textAlign: TextAlign.center),
+    title: Text(startNewWorkoutFromTemplate, textAlign: .center),
     icon: Icon(Icons.check_circle_outline_rounded, color: colorScheme.onPrimaryContainer),
     actions: [
       Column(
@@ -204,11 +241,11 @@ Future<void> _confirmRepeat(BuildContext context, Workout workout, VoidCallback?
         children: [
           PrimaryButton.wide(
             backgroundColor: colorScheme.surfaceContainerHighest,
-            child: Center(child: Text(cancel, textAlign: TextAlign.center)),
+            child: Center(child: Text(cancel, textAlign: .center)),
             onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
           ),
           PrimaryButton.wide(
-            child: Center(child: Text(startWorkout, textAlign: TextAlign.center)),
+            child: Center(child: Text(startWorkout, textAlign: .center)),
             onPressed: () {
               Navigator.of(context, rootNavigator: true).pop();
               onStartNewWorkout?.call();

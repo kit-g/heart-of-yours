@@ -423,51 +423,47 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
     return quits ?? false;
   }
 
-  /// Photos live in the server's bucket, so there is nowhere to put one
-  /// without an account, nor on a workout being logged that the server has
-  /// not seen yet — the option is absent rather than dead.
   /// The page's ⋯: what edits this workout, then what its card offers (#882),
   /// which a workout being logged, or logged for someone else, has none of:
   /// it is not in this account's History.
   Future<void> _openOptions(BuildContext context) async {
     final l = L.of(context);
+    final ThemeData(:textTheme) = Theme.of(context);
+    final _WorkoutActionHooks hooks = (
+      onStartNewWorkout: widget.onStartNewWorkout,
+      onSaveAsTemplate: widget.onSaveAsTemplate,
+      onEditWorkout: null,
+      // the page leaves before the workout is gone from under it
+      onDeleteWorkout: (_) => _leave(context),
+    );
     final inHistory = !_logging && widget.loggingFor == null;
     final picked = await showMenu<Object>(
       context: context,
       position: _optionsButtonKey.position(),
       items: [
         for (final option in _options(context))
-          PopupMenuItem<Object>(
+          _workoutMenuRow<Object>(
             value: option,
             onTap: _workoutOptionCallback(context, option, workout),
-            child: Row(
-              spacing: 6,
-              children: [
-                Icon(_workoutOptionIcon(option)),
-                // a longer item wraps in a menu's width, never past it
-                Flexible(child: Text(_workoutOptionCopy(l, option, workout))),
-              ],
-            ),
+            icon: Icon(_workoutOptionIcon(option), size: 16),
+            copy: _workoutOptionCopy(l, option, workout),
+            style: textTheme.titleSmall,
           ),
         if (inHistory) ...[
           const PopupMenuDivider(),
-          for (final action in _workoutActions(context, edits: false))
-            _workoutActionItem<Object>(context, action, workout),
+          for (final action in _workoutActions(context, hooks)) _workoutActionItem<Object>(context, action, workout),
         ],
       ],
     );
     if (picked is! _WorkoutAction || !context.mounted) return;
     // as History keeps it: what is typed here and not saved is not the workout
     final saved = Workouts.of(context).lookup(workout.id) ?? workout;
-    await _doWorkoutAction(context, picked, saved, (
-      onStartNewWorkout: widget.onStartNewWorkout,
-      onSaveAsTemplate: widget.onSaveAsTemplate,
-      onEditWorkout: null,
-      // the page leaves before the workout is gone from under it
-      onDeleteWorkout: (_) => _leave(context),
-    ));
+    await _doWorkoutAction(context, picked, saved, hooks, anchor: _optionsButtonKey.currentContext);
   }
 
+  /// Photos live in the server's bucket, so there is nowhere to put one
+  /// without an account, nor on a workout being logged that the server has
+  /// not seen yet — the option is absent rather than dead.
   Iterable<_WorkoutEditOption> _options(BuildContext context) {
     return switch (Auth.of(context).isAnonymous || _logging) {
       true => _WorkoutEditOption.values.where((option) => option != .editImage),

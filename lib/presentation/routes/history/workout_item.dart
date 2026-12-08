@@ -383,7 +383,7 @@ class WorkoutItem extends StatelessWidget {
             icon: const Icon(Icons.more_horiz),
             onSelected: (action) => _doWorkoutAction(context, action, workout, _hooks),
             itemBuilder: (context) => [
-              for (final action in _workoutActions(context))
+              for (final action in _workoutActions(context, _hooks))
                 _workoutActionItem<_WorkoutAction>(context, action, workout),
             ],
           ),
