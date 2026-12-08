@@ -6692,5 +6692,7 @@
   "programSessionsReading": "Reading this program's sessions…",
   "@programSessionsReading": { "description": "On a program's card on the Workout tab while the device reads sessions of the program it does not hold yet", "type": "text", "placeholders": {} },
   "programSessionsMissing": "This program's sessions didn't load.",
-  "@programSessionsMissing": { "description": "On a program's card on the Workout tab when sessions of the program could not be read; a Retry button follows", "type": "text", "placeholders": {} }
+  "@programSessionsMissing": { "description": "On a program's card on the Workout tab when sessions of the program could not be read; a Retry button follows", "type": "text", "placeholders": {} },
+  "deleteWorkoutFailed": "Couldn't delete the workout. Try again.",
+  "@deleteWorkoutFailed": { "description": "Snackbar when deleting a workout failed on the device; the workout stays in History", "type": "text", "placeholders": {} }
 }

@@ -567,6 +567,11 @@ RouteBase _historyRoute() {
                   // workout History shows; Save hands the copy back
                   copy: Workout.fromJson(workout!.toMap()),
                   onTapImage: context.goToGallery,
+                  onStartNewWorkout: context.goToActiveWorkout,
+                  onSaveAsTemplate: (workout) {
+                    Templates.of(context).workoutToTemplate(workout);
+                    context.goToTemplateEditor(newTemplate: true);
+                  },
                   onClose: switch (LayoutProvider.of(context)) {
                     .compact => null,
                     .wide => context.goToHistory,
@@ -822,8 +827,15 @@ RouteBase _exercisesRoute() {
                     final exerciseId = state.pathParameters['exerciseId']!;
                     final workout = Workouts.of(context).lookup(workoutId);
                     return WorkoutEditor(
-                      copy: workout!,
+                      // a copy, as History's editor has: what is typed and
+                      // not saved stays on this page
+                      copy: Workout.fromJson(workout!.toMap()),
                       onTapImage: context.goToGallery,
+                      onStartNewWorkout: context.goToActiveWorkout,
+                      onSaveAsTemplate: (workout) {
+                        Templates.of(context).workoutToTemplate(workout);
+                        context.goToTemplateEditor(newTemplate: true);
+                      },
                       // compact is pushed, so the default back arrow returns
                       // to the exercise; the wide pane has no stack behind it,
                       // so close swaps the exercise detail back in
@@ -1446,7 +1458,17 @@ RouteBase _workoutOverRoute() {
       if (workout == null) return const Scaffold();
       return LayoutProvider(
         currentStack: -1,
-        builder: (context, _, _) => WorkoutEditor(copy: workout, onTapImage: context.goToGallery),
+        builder: (context, _, _) => WorkoutEditor(
+          // a copy, as History's editor has: what is typed and not saved
+          // stays on this page
+          copy: Workout.fromJson(workout.toMap()),
+          onTapImage: context.goToGallery,
+          onStartNewWorkout: context.goToActiveWorkout,
+          onSaveAsTemplate: (workout) {
+            Templates.of(context).workoutToTemplate(workout);
+            context.goToTemplateEditor(newTemplate: true);
+          },
+        ),
       );
     },
   );

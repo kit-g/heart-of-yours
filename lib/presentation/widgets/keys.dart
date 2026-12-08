@@ -155,6 +155,8 @@ abstract final class AppKeys {
   static const copyForAiCopy = ValueKey('copyForAiCopy');
   static const copyForAiShare = ValueKey('copyForAiShare');
   static Key copyForAiWorkout(String id) => ValueKey('copyForAiWorkout.$id');
+  static Key deleteWorkout(String id) => ValueKey('deleteWorkout.$id');
+  static const deleteWorkoutConfirm = Key('deleteWorkoutConfirm');
 
   /// Suspicious entries (#428): the one offer and its answers in History, the
   /// way to the list, a mark beside an entry and the decision it opens.

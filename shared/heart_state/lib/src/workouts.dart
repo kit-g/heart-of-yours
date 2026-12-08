@@ -954,10 +954,21 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// Forgets [workoutId] here, on the device, then on the server. A device
+  /// that refuses keeps it: it comes back to memory as it was, and the error
+  /// goes to the caller to say so.
   Future<void> deleteWorkout(String workoutId) async {
-    _workouts.remove(workoutId);
+    final removed = _workouts.remove(workoutId);
+    final images = _progress.where((image) => image.workoutId == workoutId).toList();
     _progress.removeWhere((image) => image.workoutId == workoutId);
-    await _localService.deleteWorkout(workoutId);
+    try {
+      await _localService.deleteWorkout(workoutId);
+    } catch (_) {
+      if (removed != null) _workouts[workoutId] = removed;
+      _progress.addAll(images);
+      _historyWritten();
+      rethrow;
+    }
     _historyWritten();
     return _deleteWorkout(workoutId);
   }

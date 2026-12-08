@@ -383,6 +383,19 @@ void main() {
       verify(local.deleteWorkout(id)).called(1);
       verify(remote.deleteWorkout(id)).called(1);
     });
+
+    test('a delete the device refuses keeps the workout, and says so to the caller (#882)', () async {
+      final kept = Workout(name: 'Legs');
+      when(local.getWorkoutHistory(any)).thenAnswer((_) async => [kept]);
+      await sut.initHistory();
+      expect(sut.lookup(kept.id), isNotNull);
+
+      when(local.deleteWorkout(kept.id)).thenThrow(StateError('database is locked'));
+      await expectLater(sut.deleteWorkout(kept.id), throwsStateError);
+
+      expect(sut.lookup(kept.id), isNotNull, reason: 'back in History as it was');
+      verifyNever(remote.deleteWorkout(kept.id));
+    });
   });
 
   group('exercises and sets', () {
