@@ -64,7 +64,9 @@ void main() {
         child: MaterialApp(
           localizationsDelegates: localizationsDelegates,
           supportedLocales: L.supportedLocales,
-          home: Scaffold(body: WorkoutItem(workout: past)),
+          home: Scaffold(
+            body: WorkoutItem(workout: past, onStartNewWorkout: () {}),
+          ),
         ),
       ),
     );
