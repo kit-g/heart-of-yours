@@ -229,17 +229,12 @@ class _PlanMenu extends StatelessWidget {
               icon: Icons.event_repeat_rounded,
               title: l.planMove,
             ),
-            // the house option row, in the destructive tone: [optionItem] has
-            // no tone of its own to take
-            PopupMenuItem(
+            optionItem<_PlanAction>(
+              .remove,
               key: AppKeys.dayPlanRemove,
-              value: .remove,
-              child: ListTile(
-                iconColor: colorScheme.error,
-                textColor: colorScheme.error,
-                leading: const Icon(Icons.delete_outline_rounded),
-                title: Text(l.planRemove),
-              ),
+              icon: Icons.delete_outline_rounded,
+              title: l.planRemove,
+              destructive: true,
             ),
           ],
         );

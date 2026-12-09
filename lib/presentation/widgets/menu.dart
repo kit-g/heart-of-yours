@@ -153,14 +153,28 @@ const optionsMenuWidth = 240.0;
 /// [ListTile] and takes no pointer, so the item's own ink is the only one and
 /// covers the whole row. A tile left live drew an ink of its own inside the
 /// item's, inset from its edges.
-PopupMenuItem<T> optionItem<T>(T value, {Key? key, required IconData icon, required String title}) {
+/// [destructive] draws it in the error tone, for the one that can't be taken back.
+PopupMenuItem<T> optionItem<T>(
+  T value, {
+  Key? key,
+  required IconData icon,
+  required String title,
+  bool destructive = false,
+}) {
   return PopupMenuItem<T>(
     key: key,
     value: value,
     child: IgnorePointer(
-      child: ListTile(
-        leading: Icon(icon),
-        title: Text(title),
+      child: Builder(
+        builder: (context) {
+          final color = destructive ? Theme.of(context).colorScheme.error : null;
+          return ListTile(
+            iconColor: color,
+            textColor: color,
+            leading: Icon(icon),
+            title: Text(title),
+          );
+        },
       ),
     ),
   );
