@@ -249,10 +249,12 @@ class _SetStopwatchState extends State<_SetStopwatch> {
                           };
                         },
                       ),
-                      SizedBox(
-                        width: 200,
-                        child: _StopwatchLine(seconds: seconds, target: target, paused: paused, thickness: 4),
-                      ),
+                      // only a target gives the line something to fill toward
+                      if (target case final int held when held > 0)
+                        SizedBox(
+                          width: 200,
+                          child: _StopwatchLine(seconds: seconds, target: held, paused: paused, thickness: 4),
+                        ),
                       // held open, so pausing does not shift the clock; said
                       // with the count, above
                       ExcludeSemantics(
@@ -400,11 +402,11 @@ class _StopwatchButton extends StatelessWidget {
 }
 
 /// How far a timed set has come: toward its [target] — the time the set
-/// already held, copied or typed — then full in another tone once past it;
-/// with no target, a sweep that fills once a minute. Dimmed while paused.
+/// already held, copied or typed — then full in another tone once past it.
+/// Dimmed while paused. A set with no target has no line.
 class _StopwatchLine extends StatelessWidget {
   final int seconds;
-  final int? target;
+  final int target;
   final bool paused;
   final double thickness;
 
@@ -413,10 +415,9 @@ class _StopwatchLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme(:primary, :tertiary, :surfaceContainerHighest) = Theme.of(context).colorScheme;
-    final (fraction, color) = switch (target) {
-      int target when target > 0 && seconds >= target => (1.0, tertiary),
-      int target when target > 0 => (seconds / target, primary),
-      _ => ((seconds % 60) / 60, primary),
+    final (fraction, color) = switch (seconds >= target) {
+      true => (1.0, tertiary),
+      false => (seconds / target, primary),
     };
 
     return ExcludeSemantics(
