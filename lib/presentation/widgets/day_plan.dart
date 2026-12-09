@@ -7,6 +7,7 @@ import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/date_picker.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/menu.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_state/heart_state.dart';
@@ -222,11 +223,23 @@ class _PlanMenu extends StatelessWidget {
           context: context,
           position: menuOver(context, context.findRenderObject()! as RenderBox),
           items: [
-            PopupMenuItem(key: AppKeys.dayPlanMove, value: .move, child: Text(l.planMove)),
+            optionItem<_PlanAction>(
+              .move,
+              key: AppKeys.dayPlanMove,
+              icon: Icons.event_repeat_rounded,
+              title: l.planMove,
+            ),
+            // the house option row, in the destructive tone: [optionItem] has
+            // no tone of its own to take
             PopupMenuItem(
               key: AppKeys.dayPlanRemove,
               value: .remove,
-              child: Text(l.planRemove, style: TextStyle(color: colorScheme.error)),
+              child: ListTile(
+                iconColor: colorScheme.error,
+                textColor: colorScheme.error,
+                leading: const Icon(Icons.delete_outline_rounded),
+                title: Text(l.planRemove),
+              ),
             ),
           ],
         );
