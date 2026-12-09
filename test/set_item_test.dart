@@ -516,6 +516,73 @@ void main() {
     });
   });
 
+  group('typing a decimal into a filled field', () {
+    /// Types [keys] one edit at a time, as a keyboard does, a frame after each.
+    Future<void> type(WidgetTester tester, Finder field, List<String> keys) async {
+      for (final text in keys) {
+        await tester.enterText(field, text);
+        await tester.pump();
+        await tester.pump();
+      }
+    }
+
+    String shown(WidgetTester tester, Finder field) {
+      return tester
+          .widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText)))
+          .controller
+          .text;
+    }
+
+    testWidgets('a distance filled in keeps its point while a new one is typed', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .fullBody);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(distance: 1.4, duration: 720);
+      await startWorkoutOn(tester, workout);
+      final field = find.byKey(WorkoutDetailKeys.distanceFor(exercise.id, 1));
+      expect(shown(tester, field), '1.4');
+
+      await type(tester, field, ['', '2', '2.']);
+      expect(shown(tester, field), '2.');
+
+      await type(tester, field, ['2.5']);
+      expect(shown(tester, field), '2.5');
+      expect(set.distance, 2.5);
+    });
+
+    testWidgets('a comma keyboard types the same decimal', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .fullBody);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(distance: 1.4, duration: 720);
+      await startWorkoutOn(tester, workout);
+      final field = find.byKey(WorkoutDetailKeys.distanceFor(exercise.id, 1));
+
+      await type(tester, field, ['', '3', '3,', '3,2']);
+      expect(shown(tester, field), '3.2');
+      expect(set.distance, 3.2);
+    });
+
+    testWidgets('the distance field offers a decimal keyboard', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .fullBody);
+      await startWorkoutOn(tester, Workout(name: 'W')..add(exercise));
+      final field = find.byKey(WorkoutDetailKeys.distanceFor(exercise.id, 1));
+
+      final editable = tester.widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText)));
+      expect(editable.keyboardType, const TextInputType.numberWithOptions(decimal: true));
+    });
+
+    testWidgets('a weight filled in takes a typed decimal the same way', (tester) async {
+      final exercise = Exercise(name: 'Curl', category: .dumbbell, target: .arms);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(weight: 10, reps: 10);
+      await startWorkoutOn(tester, workout);
+      final field = find.byKey(WorkoutDetailKeys.weightFor(exercise.id, 1));
+
+      await type(tester, field, ['', '1', '12', '12.', '12.5']);
+      expect(shown(tester, field), '12.5');
+      expect(set.weight, 12.5);
+    });
+  });
+
   group('loaded carries and holds', () {
     testWidgets('a carry is typed in metres and kept in kilometres, with its load', (tester) async {
       final exercise = Exercise(name: "Farmer's Walk", category: .weightedDistance, target: .fullBody);
