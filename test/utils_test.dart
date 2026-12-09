@@ -45,6 +45,12 @@ void main() {
       expect(format('12a.34'), ''); // Filters out non-numeric
     });
 
+    test('a comma keyboard\'s decimal comma is held as a point', () {
+      expect(format('1,'), '1.');
+      expect(format('2,5'), '2.5');
+      expect(format('1,2,3'), ''); // still one decimal point at most
+    });
+
     test('Handles incremental input correctly', () {
       expect(format('1'), '1');
       expect(format('12'), '12');

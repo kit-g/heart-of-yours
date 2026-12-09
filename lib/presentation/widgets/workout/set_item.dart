@@ -654,12 +654,12 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
         if (raw != null) {
           final rounded = _shownDistance(Preferences.of(context), raw, unit: _unitOverride ?? unit);
 
-          // cannot update during build
+          // a change of unit shows the same distance in the new one. After the
+          // frame (not during build), silently, and never into a field being
+          // typed in: "2." is 2 already, and rewriting it ate the point
           WidgetsBinding.instance.addPostFrameCallback(
             (_) {
-              if (_distanceController.text != rounded) {
-                _distanceController.text = rounded;
-              }
+              if (mounted) _syncField(_distanceController, _distanceFocus, _distanceListener, rounded);
             },
           );
         }
@@ -669,7 +669,6 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
           focusNode: _distanceFocus,
           controller: _distanceController,
           color: color,
-          keyboardType: TextInputType.number,
           errorState: _hasDistanceError,
           formatters: _floatingPointFormatters,
           semanticLabel: L.of(context).distanceUnit,
