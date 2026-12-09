@@ -642,7 +642,7 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
       plans.draft(day);
       return widget.onEditPlan?.call(isNew: true);
     }
-    final template = await _pickTemplate(context);
+    final template = await _pickTemplate(context, title: L.of(context).planFromTemplate);
     if (template != null) await plans.planFrom(template, day);
   }
 
@@ -668,7 +668,7 @@ class _HistoryPageState extends State<HistoryPage> with AfterLayoutMixin<History
   Future<void> _makeFrom(DaySource source, {DateTime? on}) async {
     switch (source) {
       case .template:
-        final template = await _pickTemplate(context);
+        final template = await _pickTemplate(context, title: L.of(context).calendarFromTemplate);
         if (template != null && mounted) await _makeFromTemplate(template, on);
       case .workout:
         final workout = await _pickWorkout(context);

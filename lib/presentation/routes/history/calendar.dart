@@ -830,8 +830,18 @@ class _CalendarDay extends StatelessWidget {
       position: menuOver(context, context.findRenderObject()! as RenderBox),
       constraints: const BoxConstraints(minWidth: 200, maxWidth: 280),
       items: [
-        PopupMenuItem(key: AppKeys.calendarPlanFromTemplate, value: true, child: Text(l.planFromTemplate)),
-        PopupMenuItem(key: AppKeys.calendarPlanFromScratch, value: false, child: Text(l.planFromScratch)),
+        optionItem(
+          true,
+          key: AppKeys.calendarPlanFromTemplate,
+          icon: Icons.playlist_add_rounded,
+          title: l.planFromTemplate,
+        ),
+        optionItem(
+          false,
+          key: AppKeys.calendarPlanFromScratch,
+          icon: Icons.edit_note_rounded,
+          title: l.planFromScratch,
+        ),
       ],
     );
     if (picked != null) plan(date, fromTemplate: picked);
