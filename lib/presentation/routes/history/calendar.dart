@@ -452,13 +452,19 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
           ),
         };
         if (!widget.paged) _keepPlace(columns, constraints.maxWidth, newest: newest, count: count);
+        // the gap between months side by side, out of what the months leave:
+        // it never costs a column
+        final gap = switch (columns) {
+          1 => 0.0,
+          _ => math.max(0.0, math.min(_monthGap, (constraints.maxWidth - columns * _monthMinWidth) / (columns - 1))),
+        };
         final lines = (count / columns).ceil();
         // Capped as one column is: where the floor holds the count under what
         // the cap asks for (two months in a portrait tablet's 834pt), the
         // months keep their width and the grid centres.
         return Center(
           child: ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: columns * calendarWidth),
+            constraints: BoxConstraints(maxWidth: columns * calendarWidth + (columns - 1) * gap),
             child: Column(
               children: [
                 // always there, so nothing below it moves when the colours arrive
@@ -469,6 +475,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
                 // paged, right over the days, under the month's name
                 if (!widget.paged)
                   Row(
+                    spacing: gap,
                     children: [
                       Expanded(child: weekdays),
                       // the same seven again over each further column: drawn,
@@ -506,6 +513,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
                               itemCount: (ahead / columns).ceil(),
                               itemBuilder: (context, index) => Row(
                                 crossAxisAlignment: .start,
+                                spacing: gap,
                                 // months on from the current one, the nearest of the line first
                                 children: List.generate(columns, (place) {
                                   final on = index * columns + place + 1;
@@ -529,6 +537,7 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
                               if (index == lines) return tail();
                               return Row(
                                 crossAxisAlignment: .start,
+                                spacing: gap,
                                 // months back from the newest, the oldest of the line first
                                 children: List.generate(columns, (place) {
                                   final back = (index + 1) * columns - 1 - place;
@@ -554,6 +563,10 @@ class _HistoryCalendarState extends State<HistoryCalendar> {
     );
   }
 }
+
+/// Between months side by side: wide enough that a month's last column
+/// doesn't read as the next one's first, with no rule drawn down the page.
+const _monthGap = 32.0;
 
 /// The sliver of months up to the current one: the scroll's centre where
 /// months to come sit below it (#871).
