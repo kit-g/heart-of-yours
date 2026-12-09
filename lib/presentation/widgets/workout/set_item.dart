@@ -431,18 +431,19 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
                   listenable: workouts.stopwatch,
                   builder: (context, _) {
                     final stopwatch = workouts.stopwatch;
-                    return switch (_timing) {
-                      true => ValueListenableBuilder<int>(
+                    // only a target gives the line something to fill toward
+                    return switch ((_timing, set.duration)) {
+                      (true, final int target) when target > 0 => ValueListenableBuilder<int>(
                         valueListenable: stopwatch.seconds,
                         builder: (_, seconds, _) {
                           return _StopwatchLine(
                             seconds: seconds,
-                            target: set.duration,
+                            target: target,
                             paused: stopwatch.isPaused,
                           );
                         },
                       ),
-                      false => const SizedBox.shrink(),
+                      _ => const SizedBox.shrink(),
                     };
                   },
                 ),
