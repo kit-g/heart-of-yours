@@ -93,6 +93,10 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
   /// parsing and display so they never disagree.
   MeasurementUnit? get _unitOverride => Exercises.of(context).unitFor(widget.exercise.exercise.id);
 
+  /// True while the fields are written from the set rather than typed: the
+  /// listeners store nothing then, so a sync never writes back mid-build.
+  bool _syncing = false;
+
   @override
   void initState() {
     super.initState();
@@ -480,20 +484,17 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     // took the place of a value it held (#173), so the fields read it again
     // silently: this is a build, and the set already holds what they show
     if (!identical(oldWidget.set, set)) {
-      final fields = [
-        (_weightController, _weightListener),
-        (_repsController, _repsListener),
-        (_distanceController, _distanceListener),
-        (_durationController, _durationListener),
-      ];
-      for (final (field, listener) in fields) {
-        field
-          ..removeListener(listener)
-          ..clear();
-      }
-      _initTextControllers(context);
-      for (final (field, listener) in fields) {
-        field.addListener(listener);
+      // the listeners stay attached and stand down: taking them off here and
+      // seeding put them back twice, and the second one stored the cleared
+      // field during the build
+      _syncing = true;
+      try {
+        for (final field in [_weightController, _repsController, _distanceController, _durationController]) {
+          field.clear();
+        }
+        _initTextControllers(context);
+      } finally {
+        _syncing = false;
       }
     }
   }
@@ -1045,7 +1046,7 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
   /// today. Refusing it here left the set on its old load, which the watch
   /// and the lock screen then showed and a tick from the watch logged.
   void _weightListener() {
-    if (!context.mounted) return;
+    if (_syncing || !context.mounted) return;
     bool hasChanged = false;
     if (double.tryParse(_weightController.text) case double weight when weight >= 0) {
       _setMeasurements(weight: weight);
@@ -1061,7 +1062,7 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
 
   /// Parses the reps input from `_repsController` and updates the set's reps measurement.
   void _repsListener() {
-    if (!context.mounted) return;
+    if (_syncing || !context.mounted) return;
     bool hasChanged = false;
 
     if (int.tryParse(_repsController.text) case int reps when reps > 0) {
@@ -1078,7 +1079,7 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
 
   /// Parses the distance input from `_distanceController` and updates the set's distance.
   void _distanceListener() {
-    if (!context.mounted) return;
+    if (_syncing || !context.mounted) return;
     bool hasChanged = false;
 
     if (double.tryParse(_distanceController.text) case double distance when distance > 0) {
@@ -1110,7 +1111,7 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
   ///
   /// If the parsed duration is greater than 0, it updates the stored workout measurements.
   void _durationListener() {
-    if (!context.mounted) return;
+    if (_syncing || !context.mounted) return;
     bool hasChanged = false;
 
     final seconds = _parseDuration();

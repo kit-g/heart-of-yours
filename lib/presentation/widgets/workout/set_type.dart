@@ -484,9 +484,10 @@ enum _DropPlace {
   last,
 }
 
-/// How far the rail runs past a row's controls: the row's own padding, and a
-/// hair more so two rows' halves overlap rather than leave a seam.
-const _dropRailReach = 5.0;
+/// How far the rail runs past a row's controls: the row's own padding and
+/// half the gap to the next row, and a point more so two rows' pieces overlap
+/// rather than leave a seam. Measured: the pieces stood 6 apart at 5.
+const _dropRailReach = 9.0;
 
 /// Copy and color for a [SetType]; the model carries the wire word only.
 /// A set type's copy, for every surface that names one: the set column and
