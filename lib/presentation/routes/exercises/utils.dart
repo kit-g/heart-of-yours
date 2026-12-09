@@ -308,6 +308,14 @@ extension on Exercise {
               text: '  ',
               style: Theme.of(context).textTheme.titleLarge,
             ),
+            if (ExerciseBadges.any(this))
+              WidgetSpan(
+                alignment: .middle,
+                child: Padding(
+                  padding: const .only(right: 8),
+                  child: ExerciseBadges(exercise: this, size: 18),
+                ),
+              ),
             WidgetSpan(
               child: Tooltip(
                 message: L.of(context).exerciseArchived,
@@ -317,7 +325,14 @@ extension on Exercise {
           ],
         ),
       ),
-      false => Text(name),
+      false => Row(
+        mainAxisSize: .min,
+        spacing: 8,
+        children: [
+          Flexible(child: Text(name, overflow: .ellipsis)),
+          if (ExerciseBadges.any(this)) ExerciseBadges(exercise: this, size: 18),
+        ],
+      ),
     };
   }
 }

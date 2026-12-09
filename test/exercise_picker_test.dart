@@ -26,6 +26,7 @@ void main() {
     String category = 'Barbell',
     String target = 'Chest',
     List<String> patterns = const [],
+    bool oneSided = false,
   }) {
     return Exercise.fromJson({
       'id': 'id-$key',
@@ -34,6 +35,7 @@ void main() {
       'category': category,
       'target': target,
       if (patterns.isNotEmpty) 'movement': {'groups': patterns},
+      if (oneSided) 'oneSided': true,
     });
   }
 
@@ -43,6 +45,8 @@ void main() {
     'bench-press-dumbbell',
     category: 'Dumbbell',
     patterns: ['horizontal_press'],
+    // marked one side at a time, only so the picker has one to say so of
+    oneSided: true,
   );
   // two patterns, so grouped by movement it is under both (#620)
   final incline = lift(
@@ -167,6 +171,28 @@ void main() {
       incline.name,
       squat.name,
     ]);
+  });
+
+  testWidgets('an exercise that can be done one side at a time says so, and no other does', (tester) async {
+    final semantics = tester.ensureSemantics();
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pump(tester);
+
+    const said = 'Can be done one side at a time';
+    // only a row with a badge to show makes room for any
+    expect(
+      tester.widgetList<ExerciseBadges>(find.byType(ExerciseBadges)).map((each) => each.exercise.id),
+      [dumbbell.id],
+    );
+    final badge = find.byKey(const ValueKey('ExerciseBadge.oneSided'));
+    expect(badge, findsOneWidget);
+    expect(tester.widget<Tooltip>(badge).message, said);
+    expect(find.bySemanticsLabel(said), findsOneWidget);
+    final row = tester.widget<ExerciseItem>(find.ancestor(of: badge, matching: find.byType(ExerciseItem)));
+    expect(row.exercise.id, dumbbell.id);
+    semantics.dispose();
   });
 
   testWidgets('a query ranks by match, then by what was done last, in one list', (tester) async {
