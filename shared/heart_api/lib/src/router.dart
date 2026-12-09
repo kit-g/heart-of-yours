@@ -11,6 +11,9 @@ abstract final class Router {
   static const templateFolders = 'v1/template-folders';
   static const workouts = 'v1/workouts';
   static const workoutImports = '$workouts/imports';
+
+  /// The user's own workouts created, changed or deleted since a cursor (heart-api#542).
+  static const workoutChanges = '$workouts/changes';
   static const accountTokens = '$accounts/tokens';
   static const connectedApps = '$accounts/connected-apps';
   static const programs = 'v1/programs';
