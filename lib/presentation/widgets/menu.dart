@@ -148,13 +148,20 @@ const optionsMenuWidth = 240.0;
 
 /// A choice in an options (⋯) menu: its icon where a checked choice has its
 /// check, so the two kinds line up.
+///
+/// Built as [CheckedPopupMenuItem] builds its row: the tile is laid out by
+/// [ListTile] and takes no pointer, so the item's own ink is the only one and
+/// covers the whole row. A tile left live drew an ink of its own inside the
+/// item's, inset from its edges.
 PopupMenuItem<T> optionItem<T>(T value, {Key? key, required IconData icon, required String title}) {
   return PopupMenuItem<T>(
     key: key,
     value: value,
-    child: ListTile(
-      leading: Icon(icon),
-      title: Text(title),
+    child: IgnorePointer(
+      child: ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+      ),
     ),
   );
 }
