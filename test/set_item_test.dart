@@ -1111,6 +1111,55 @@ void main() {
       expect(find.descendant(of: find.byKey(rowKeyFor(plain)), matching: find.text('2')), findsOneWidget);
     });
 
+    testWidgets('a set rebuilt under its row is read again, never stored back mid-build', (tester) async {
+      final workout = Workout(name: 'W')..add(raise);
+      workout.first
+        ..first.setMeasurements(weight: 12, reps: 10)
+        ..add(ExerciseSet(raise, weight: 20, reps: 5));
+      final errors = <FlutterErrorDetails>[];
+      final original = FlutterError.onError;
+      FlutterError.onError = errors.add;
+      addTearDown(() => FlutterError.onError = original);
+
+      final context = await startWorkoutOn(tester, workout);
+      await tester.pumpTimes();
+      final workouts = Workouts.of(context);
+      final exercise = workouts.activeWorkout!.first;
+      clearInteractions(db);
+
+      // a re-stamp (#614) hands the row a new copy of its set, under its id:
+      // the second used to find its listeners attached twice, and stored the
+      // field it was clearing while the rows built
+      for (var i = 0; i < 3; i++) {
+        final behind = exercise.last;
+        exercise
+          ..remove(behind)
+          ..add(behind.copy(sameId: true));
+        await workouts.storeMeasurements(exercise.first);
+        await tester.pumpTimes();
+      }
+
+      FlutterError.onError = original;
+      expect(errors, isEmpty, reason: 'nothing notifies while the rows build');
+      verify(db.storeMeasurements(exercise.first)).called(3);
+      verifyNever(db.storeMeasurements(exercise.last));
+      expect((exercise.last.weight, exercise.last.reps), (20.0, 5), reason: 'the rebuilt set keeps its load');
+      expect(find.descendant(of: find.byKey(rowKeyFor(exercise.last)), matching: find.text('20')), findsOneWidget);
+    });
+
+    testWidgets('the rail is one line: each row\'s piece reaches the next', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      await tester.pumpTimes();
+      final [lead, one, two, _] = Workouts.of(context).activeWorkout!.first.toList();
+
+      Rect rail(ExerciseSet set) => tester.getRect(find.byKey(WorkoutDetailKeys.dropRail(set.id)));
+      final pieces = [rail(lead), rail(one), rail(two)];
+      for (final (upper, lower) in [(pieces[0], pieces[1]), (pieces[1], pieces[2])]) {
+        expect(upper.bottom, greaterThanOrEqualTo(lower.top), reason: 'no gap between one row and the next');
+        expect(upper.center.dx, moreOrLessEquals(lower.center.dx), reason: 'one vertical line');
+      }
+    });
+
     testWidgets('a long press on any tick of the effort ticks it whole, and again unticks it', (tester) async {
       final context = await startWorkoutOn(tester, dropped());
       await tester.pumpTimes();
