@@ -2,6 +2,8 @@ import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'side_pairs.dart';
+
 /// Reads "last time" as of a moment: each exercise's sets from the last
 /// finished session that started before it.
 typedef PreviousSetsBefore = Future<Map<ExerciseId, List<Map<String, dynamic>>>> Function(
@@ -148,12 +150,45 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   /// along: the first drop against last time's first drop. Failure sets are
   /// working sets. Matching by position alone would line a warm-up up against
   /// a working set as soon as their counts differ.
+  ///
+  /// On an exercise done one side at a time a side is a kind too (#549): the
+  /// second left set against last time's second left set, so a pair shows
+  /// each side its own number. When last time held no set of that side, the
+  /// set is matched as though it had none, against the rows no side of
+  /// today's claims, counting only the sets matched that way: a row is never
+  /// shown against two of today's sets.
   Map<String, dynamic>? matching(WorkoutExercise exercise, int index) {
-    final kind = _Kind.of(exercise.elementAt(index).setType);
-    final ordinal = exercise.take(index).where((each) => _Kind.of(each.setType) == kind).length;
-    return _of(exercise.exercise.id)
-        ?.where((row) => _Kind.of(SetType.lenient(row['set_type'] as String?)) == kind)
-        .elementAtOrNull(ordinal);
+    final set = exercise.elementAt(index);
+    final kind = _Kind.of(set.setType);
+    final side = markedSide(set);
+    final rows = _of(exercise.exercise.id)
+        ?.where((row) => _Kind.of(SetType.lenient(row['set_type'] as String?)) == kind);
+    if (rows == null) return null;
+    final kin = exercise.where((each) => _Kind.of(each.setType) == kind);
+    // the sides today's sets of this kind have rows of their own for
+    final claimed = {
+      for (final each in kin)
+        if (markedSide(each) case final SetSides side when rows.any((row) => _sideOf(row) == side)) side,
+    };
+    final earlier = exercise.take(index).where((each) => _Kind.of(each.setType) == kind);
+    return switch (side) {
+      final SetSides side when claimed.contains(side) =>
+        rows
+            .where((row) => _sideOf(row) == side)
+            .elementAtOrNull(earlier.where((each) => markedSide(each) == side).length),
+      _ =>
+        rows
+            .where((row) => !claimed.contains(_sideOf(row)))
+            .elementAtOrNull(earlier.where((each) => !claimed.contains(markedSide(each))).length),
+    };
+  }
+
+  /// A stored row's side, for an exercise done one side at a time.
+  static SetSides? _sideOf(Map<String, dynamic> row) {
+    return switch (SetSides.lenient(row['sides'] as String?)) {
+      .both => null,
+      final side && (.left || .right) => side,
+    };
   }
 
   Map<String, dynamic>? last(ExerciseId exerciseId) {

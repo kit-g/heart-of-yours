@@ -334,4 +334,38 @@ void main() {
     final recapped = recap.fold<double>(0, (sum, set) => sum + (set.weight ?? 0) * (set.reps ?? 0) * set.multiplier);
     expect(recapped, closeTo(modelled(null), 1e-6));
   });
+
+  test("last time carries each set's side, for Previous to match a side to its own (#549)", () async {
+    await local.storeWorkoutHistory([
+      workout('w1', {
+        'row': [set('left', sides: 'left'), set('right', sides: 'right'), set('both')],
+      }),
+    ], user);
+
+    final previous = await local.getPreviousSets(user);
+    expect(previous['row']?.map((each) => (each['set_id'], each['sides'])), [
+      ('left', 'left'),
+      ('right', 'right'),
+      // both sides is stored as no side, as every set before sides was
+      ('both', null),
+    ]);
+  });
+  test("an exercise's history reads each set's side and type, so a page can pair the sides (#549)", () async {
+    await local.storeWorkoutHistory([
+      workout('w1', {
+        'row': [
+          set('warm', type: 'warmup'),
+          set('left', sides: 'left'),
+          set('right', reps: 9, sides: 'right'),
+        ],
+      }),
+    ], user);
+
+    final acts = await local.getExerciseHistory(user, Exercise.fromJson(row));
+    expect(acts.single.map((each) => (each.setType, each.sides, each.reps)), [
+      (SetType.warmup, SetSides.both, 10),
+      (SetType.normal, SetSides.left, 10),
+      (SetType.normal, SetSides.right, 9),
+    ]);
+  });
 }

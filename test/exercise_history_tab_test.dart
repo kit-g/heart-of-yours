@@ -125,4 +125,37 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('a left set and the right one after it read as one numbered line (#549)', (tester) async {
+    final curl = Exercise(name: 'Curl', category: .dumbbell, target: .arms).copyWith(oneSided: true);
+    final state = await buildExerciseDetailState();
+    final act = TestExerciseAct(
+      workoutId: 'w-arms',
+      workoutName: 'Arm Day',
+      start: DateTime(2024, 6, 10, 9),
+      sets: [
+        ExerciseSet(curl, weight: 12.0, reps: 10)..sides = .left,
+        ExerciseSet(curl, weight: 12.0, reps: 9)..sides = .right,
+        ExerciseSet(curl, weight: 10.0, reps: 12)..sides = .left,
+      ],
+    );
+    when(
+      state.exerciseService.getExerciseHistory(any, any, pageSize: anyNamed('pageSize'), anchor: anyNamed('anchor')),
+    ).thenAnswer((_) async => [act]);
+
+    await pumpExerciseDetail(tester, curl, initialTab: 'history', state: state);
+    await tester.pumpAndSettle();
+
+    String? line(String start) {
+      return tester
+          .widgetList<RichText>(find.byType(RichText))
+          .map((each) => each.text.toPlainText())
+          .where((text) => text.startsWith(start))
+          .firstOrNull;
+    }
+
+    expect(line('1.'), endsWith('12 x 10 / 9 (L/R)'));
+    expect(line('2.'), endsWith('10 x 12 (L)'));
+    expect(line('3.'), isNull);
+  });
 }

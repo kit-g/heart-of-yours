@@ -15,6 +15,7 @@ export 'src/coaching.dart';
 export 'src/connected_apps.dart';
 export 'src/device_keys.dart';
 export 'src/drop_sets.dart';
+export 'src/side_pairs.dart';
 export 'src/auth.dart';
 export 'src/backfill.dart';
 export 'src/charts.dart';

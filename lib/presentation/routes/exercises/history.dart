@@ -177,16 +177,18 @@ class _Card extends StatelessWidget {
                     ),
                 ],
               ),
-              ...act.indexed.map(
+              // a left set and the right one after it read as one line (#549)
+              ...act.sideLines.indexed.map(
                 (order) {
-                  final (index, set) = order;
+                  final (index, line) = order;
+                  final l = L.of(context);
                   return RichText(
                     text: TextSpan(
                       children: [
                         TextSpan(text: '${index + 1}.', style: textTheme.titleSmall),
                         const TextSpan(text: '  '),
                         TextSpan(
-                          text: _formatSet(set, l: L.of(context), prefs: prefs, unit: unit),
+                          text: sideLineText(l, line, (set) => _formatSet(set, l: l, prefs: prefs, unit: unit)),
                           style: textTheme.bodyMedium,
                         ),
                       ],

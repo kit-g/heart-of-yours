@@ -77,15 +77,8 @@ class WorkoutItem extends StatelessWidget {
       final String total => (total, l.totalVolume),
       null => switch (workout.firstOrNull) {
         null => ('-', l.totalVolume),
-        var exercise => (
-          _formatSet(
-            context,
-            _best(exercise),
-            Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
-            Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
-          ),
-          exercise.exercise.name,
-        ),
+        // the same line the exercise's row reads, its side said (#549)
+        var exercise => (_resultText(context, exercise), exercise.exercise.name),
       },
     };
     return Card(
@@ -191,24 +184,7 @@ class WorkoutItem extends StatelessWidget {
                               // the rest (#614)
                               ConstrainedBox(
                                 constraints: BoxConstraints(maxWidth: (constraints.maxWidth - 12) * _resultShare),
-                                child: Text(
-                                  _formatSet(
-                                        context,
-                                        _best(exercise),
-                                        Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
-                                        Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
-                                      ) +
-                                      _dropsAfter(context, exercise, _best(exercise)),
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: .ellipsis,
-                                  // the result column reads in full ink and lines up
-                                  // digit-for-digit
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: colorScheme.onSurface,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                ),
+                                child: _ResultLine(parts: _result(context, exercise)),
                               ),
                             ],
                           ),
@@ -423,6 +399,36 @@ class WorkoutItem extends StatelessWidget {
           false => two,
         },
       ),
+    };
+  }
+
+  /// The best set, said with its other side when it was one of a pair
+  /// (#549): "12 kg x 10 / 9 (L/R)", each side's drops after its own part
+  /// (#614). The sides pair over the efforts, so a drop between them does not
+  /// part them.
+  static ({String numbers, String? mark}) _result(BuildContext context, WorkoutExercise exercise) {
+    final prefs = Preferences.of(context);
+    final unit = Exercises.of(context).unitFor(exercise.exercise.id);
+    String format(ExerciseSet? set) {
+      return _formatSet(context, set, unit ?? prefs.weightUnit, unit ?? prefs.distanceUnit);
+    }
+
+    return switch (_best(exercise)) {
+      final ExerciseSet best => sideLineParts(
+        L.of(context),
+        _done(exercise).where((set) => set.setType != .drop).lineOf(best),
+        format,
+        after: (set) => _dropsAfter(context, exercise, set),
+      ),
+      null => (numbers: format(null), mark: null),
+    };
+  }
+
+  /// [_result] as one string, for the hero.
+  static String _resultText(BuildContext context, WorkoutExercise exercise) {
+    return switch (_result(context, exercise)) {
+      (:final numbers, mark: final String mark) => '$numbers $mark',
+      (:final numbers, mark: null) => numbers,
     };
   }
 
@@ -667,6 +673,35 @@ class _ExercisePills extends StatelessWidget {
           false => RecordPills(kinds: kinds.toList()),
         };
       },
+    );
+  }
+}
+
+/// An exercise's result on the card: the numbers cut short when the row is
+/// narrow, the side mark after them kept whole, so a pair never loses the
+/// letters that say which number is which side (#549).
+class _ResultLine extends StatelessWidget {
+  final ({String numbers, String? mark}) parts;
+
+  const new({required this.parts});
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    // the result column reads in full ink and lines up digit-for-digit
+    final style = textTheme.bodySmall?.copyWith(
+      color: colorScheme.onSurface,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Row(
+      mainAxisSize: .min,
+      spacing: 4,
+      children: [
+        Flexible(
+          child: Text(parts.numbers, maxLines: 1, softWrap: false, overflow: .ellipsis, style: style),
+        ),
+        if (parts.mark case final String mark) Text(mark, maxLines: 1, softWrap: false, style: style),
+      ],
     );
   }
 }

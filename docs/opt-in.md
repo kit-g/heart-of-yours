@@ -82,6 +82,14 @@ workout, and counting it once with nothing on the row would show a halved
 number nobody could explain. So off means: nothing offers the choice, nothing
 asks, and no new side can be set; what is already stored is counted and said.
 
+Reading it follows from saying it (#549). Where sets are summarised, a left
+set and the right one after it read as one pair, "12 kg x 10 / 9 (L/R)", and a
+side's set alone carries its letter; Previous matches a side against last
+time's same side. These are how the stored mark reads, not more of the
+feature: with the switch off a stored left set must still read as one side, or
+its number would read as both sides' and a pair as two unrelated sets. Nothing
+here offers or sets a side.
+
 This is the only feature whose data core reads. A new one needs the same kind
 of reason, written here.
 
