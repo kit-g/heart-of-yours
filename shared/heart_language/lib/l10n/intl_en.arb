@@ -6507,6 +6507,8 @@
   "@exerciseWeightInEachHandHint": {"description": "Own exercise dialog: under the weight-in-each-hand switch: what to log and how volume counts it", "type": "text", "placeholders": {}},
   "exerciseOneSideAtATime": "One side at a time",
   "@exerciseOneSideAtATime": {"description": "Own exercise dialog: switch saying the exercise is done one side at a time such as a single-arm row (#624)", "type": "text", "placeholders": {}},
+  "exerciseCanBeOneSided": "Can be done one side at a time",
+  "@exerciseCanBeOneSided": {"description": "Tooltip and screen-reader label on the small mark beside a library exercise that can be done one side at a time, such as a single-arm row (#624)", "type": "text", "placeholders": {}},
   "exerciseOneSideAtATimeHint": "Log one side's reps. Volume counts both sides.",
   "@exerciseOneSideAtATimeHint": {"description": "Own exercise dialog: under the one-side-at-a-time switch: what to log and how volume counts it", "type": "text", "placeholders": {}},
   "setSides": "Sides",
