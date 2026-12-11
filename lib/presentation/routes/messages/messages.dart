@@ -1011,7 +1011,7 @@ class _Bubble extends StatelessWidget {
   static Future<void> _open(BuildContext context, Uri uri) async {
     final domain = Provider.of<AppConfig?>(context, listen: false)?.appDomain;
     final router = HeartRouter.maybeOf(context);
-    if (domain != null && router != null && router.openOwnLink(uri, domain: domain)) return;
+    if (domain != null && router != null && router.openOwnLink(context, uri, domain: domain)) return;
     await launchUrl(uri, mode: .externalApplication);
   }
 

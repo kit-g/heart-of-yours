@@ -636,15 +636,19 @@ void main() {
     });
   });
 
-  testWidgets('our own link in a message opens here; the site\'s other pages and other sites do not', (tester) async {
+  testWidgets('our own links in a message open here; anything else is the browser\'s', (tester) async {
     await pump(tester);
+    final context = tester.element(find.byType(Scaffold).first);
 
     const domain = 'heart-of.me';
-    expect(router.openOwnLink(.https(domain, '/privacy.html'), domain: domain), isFalse, reason: 'no screen for it');
-    expect(router.openOwnLink(.https(domain, '/'), domain: domain), isFalse, reason: 'the site');
-    expect(router.openOwnLink(.https('example.com', '/invite.html', {'t': token}), domain: domain), isFalse);
+    bool open(Uri uri, {String domain = domain}) => router.openOwnLink(context, uri, domain: domain);
+    expect(open(.https(domain, '/privacy.html')), isFalse, reason: 'the site\'s own page');
+    expect(open(.https(domain, '/')), isFalse, reason: 'the site');
+    expect(open(.https('example.com', '/invite.html', {'t': token})), isFalse);
+    expect(open(.https(domain, '/workout', {'from': '/start'})), isFalse, reason: 'a link that would run a command');
+    expect(open(.https(domain, '/exercises/no-such-exercise')), isFalse, reason: 'nothing here to show');
 
-    expect(router.openOwnLink(.https('Heart-of.me', '/invite.html', {'t': token}), domain: domain), isTrue);
+    expect(open(.https(domain, '/invite.html', {'t': token}), domain: 'Heart-of.me'), isTrue);
     await tester.pumpTimes();
     expect(find.text('Alex would like to coach you'), findsOneWidget);
   });
