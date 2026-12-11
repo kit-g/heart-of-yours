@@ -181,7 +181,7 @@ void main() {
       client: client,
       method: 'GET',
       path: Router.threadItems(_threadId),
-      query: {'since': 'c0', 'limit': '50'},
+      query: {'since': 'c0', 'limit': '50', 'kinds': 'message,reaction'},
       statusCode: 200,
       body: {
         'items': [_item(cursor: 'c1')],
@@ -200,6 +200,7 @@ void main() {
       client: client,
       method: 'GET',
       path: Router.threadItems(_threadId),
+      query: {'kinds': 'message,reaction'},
       statusCode: 200,
       body: {'items': <Object>[]},
     );
@@ -208,6 +209,21 @@ void main() {
 
     expect(page.items, isEmpty);
     expect(page.cursor, isNull);
+  });
+
+  test('getThreadItems names the kinds asked for: one read of reactions alone', () async {
+    respond(
+      client: client,
+      method: 'GET',
+      path: Router.threadItems(_threadId),
+      query: {'before': 'c9', 'kinds': 'reaction'},
+      statusCode: 200,
+      body: {'items': <Object>[]},
+    );
+
+    final page = await api.getThreadItems(_threadId, before: 'c9', kinds: const ['reaction']);
+
+    expect(page.items, isEmpty);
   });
 
   test('markThreadRead sends the cursor', () async {

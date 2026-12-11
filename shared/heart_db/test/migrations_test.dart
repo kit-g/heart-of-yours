@@ -139,7 +139,7 @@ void main() {
           await LocalDatabase.init();
           final db = await raw();
 
-          expect(await userVersion(db), 40);
+          expect(await userVersion(db), 41);
           expect(
             await tables(db),
             {
@@ -550,7 +550,7 @@ void main() {
           await LocalDatabase.init();
           db = await raw();
 
-          expect(await userVersion(db), 40);
+          expect(await userVersion(db), 41);
           // the v11 cache is kept, and says nothing the CDN could be shown —
           // the first launch on v12 downloads the library once
           final [sync] = await db.query('syncs');
@@ -776,7 +776,7 @@ void main() {
 
       await LocalDatabase.init();
       db = await raw();
-      expect(await userVersion(db), 40);
+      expect(await userVersion(db), 41);
       expect(
         await columns(db, 'program_actions'),
         allOf(containsPair('exercise_id', 'TEXT'), containsPair('slot', 'TEXT'), containsPair('stage', 'INTEGER')),
@@ -795,7 +795,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 40);
+    expect(await userVersion(db), 41);
     expect(
       await columns(db, 'anomalies'),
       allOf(containsPair('set_id', 'TEXT'), containsPair('status', 'TEXT'), containsPair('synced', 'INTEGER')),
@@ -814,7 +814,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 40);
+    expect(await userVersion(db), 41);
     expect(
       await columns(db, 'thread_items'),
       allOf(containsPair('content', 'TEXT'), containsPair('position', 'INTEGER'), containsPair('pending', 'INTEGER')),
@@ -833,7 +833,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 40);
+    expect(await userVersion(db), 41);
     expect(
       await columns(db, 'coach_notes'),
       allOf(containsPair('content', 'TEXT'), containsPair('pending', 'INTEGER'), containsPair('deleted', 'INTEGER')),
@@ -850,7 +850,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 40);
+    expect(await userVersion(db), 41);
     expect(
       await columns(db, 'workouts'),
       allOf(containsPair('logged_by', 'TEXT'), containsPair('logged_by_name', 'TEXT')),
@@ -867,7 +867,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 40);
+    expect(await userVersion(db), 41);
     expect(await columns(db, 'exercises'), containsPair('learned', 'INT'));
     expect((await db.query('exercises')).single['learned'], 0);
     await db.close();
@@ -882,7 +882,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 40);
+    expect(await userVersion(db), 41);
     expect(
       await columns(db, 'templates'),
       allOf(
@@ -908,7 +908,7 @@ void main() {
 
     await LocalDatabase.init();
     db = await raw();
-    expect(await userVersion(db), 40);
+    expect(await userVersion(db), 41);
     expect(await columns(db, 'workout_exercises'), containsPair('note', 'TEXT'));
     expect(await columns(db, 'exercise_details'), containsPair('note', 'TEXT'));
     expect(await db.query('upsync'), [confirmation]);
@@ -962,7 +962,7 @@ void main() {
           await LocalDatabase.init();
           db = await raw();
 
-          expect(await userVersion(db), 40);
+          expect(await userVersion(db), 41);
           expect(await db.query('exercises'), hasLength(1));
           // a second dedupe/backfill pass would have rewritten sort_order to id
           final [chart] = await db.query('charts');
@@ -991,7 +991,7 @@ void main() {
     final local = await LocalDatabase.init();
     db = await raw();
 
-    expect(await userVersion(db), 40);
+    expect(await userVersion(db), 41);
     expect(await columns(db, 'exercises'), contains('pending_edit'));
     final [row] = await db.query('exercises');
     expect(row['name'], 'Landmine press');
@@ -1063,6 +1063,38 @@ void main() {
         'updated_at': 'TEXT',
         'removed_at': 'TEXT',
       },
+    );
+    await db.close();
+  });
+  test('v41 drops what threads held from the server, so each is read again with its reactions (#880)', () async {
+    await LocalDatabase.init(version: 40);
+    var db = await raw();
+    Map<String, Object?> item(String id, {required int? position, required int pending}) => {
+      'user_id': 'muffin',
+      'id': id,
+      'thread_id': 't1',
+      'kind': 'message',
+      'content': 'sealed',
+      'commitment': 'c',
+      'at': '2026-12-10T09:00:00.000Z',
+      'position': position,
+      'pending': pending,
+    };
+    await db.insert('thread_items', item('placed', position: 0, pending: 0));
+    await db.insert('thread_items', item('unsent', position: null, pending: 1));
+    await db.insert('threads', {'user_id': 'muffin', 'id': 't1', 'other_id': 'whiskers'});
+    // their account is gone: the server would read these back with no sender
+    await db.insert('threads', {'user_id': 'muffin', 'id': 't-gone'});
+    await db.insert('thread_items', {...item('theirs', position: 0, pending: 0), 'thread_id': 't-gone'});
+    await db.close();
+
+    await LocalDatabase.init(version: 41);
+    db = await raw();
+    expect(await userVersion(db), 41);
+    expect(
+      {for (final row in await db.query('thread_items')) row['id']},
+      {'unsent', 'theirs'},
+      reason: 'what waits to be sent stays, and so does all that says who wrote a gone person\'s messages',
     );
     await db.close();
   });
