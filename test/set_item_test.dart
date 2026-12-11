@@ -2,6 +2,7 @@ import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';
 import 'package:heart_language/heart_language.dart';
@@ -245,6 +246,9 @@ void main() {
             tester.widget<IconButton>(find.descendant(of: step, matching: find.byType(IconButton))).onPressed != null;
         Finder count(String time) => find.descendant(of: find.byType(Dialog), matching: find.text(time));
         final done = find.descendant(of: find.byType(Dialog), matching: find.text('Done'));
+        bool doneEnabled() =>
+            tester.widget<PrimaryButton>(find.ancestor(of: done, matching: find.byType(PrimaryButton))).onPressed !=
+            null;
 
         await start(tester, set);
         // The stopwatch reads the real clock, which a test cannot hold: paused,
@@ -307,7 +311,8 @@ void main() {
         expect(count(shown(0)), findsOneWidget, reason: 'never below zero');
         expect(enabled(back), isFalse);
         expect(enabled(forward), isTrue);
-        expect(done.hitTestable(), findsNothing, reason: 'no time to log');
+        expect(done, findsOneWidget, reason: 'shown at zero, where it stays');
+        expect(doneEnabled(), isFalse, reason: 'no time to log');
         expect(tester.getCenter(count(shown(0))).dx, closeTo(still.dx, .5));
         expect((tester.getRect(back), tester.getRect(forward)), steps, reason: 'the steps never move');
 
@@ -317,6 +322,7 @@ void main() {
         await tester.pumpTimes();
         expect(count(shown(20)), findsOneWidget);
         expect(enabled(back), isTrue);
+        expect(doneEnabled(), isTrue, reason: 'a count to log');
         await dialogButton(tester, 'Done');
         expect(set.duration, 20, reason: 'what is logged is the time shown');
         expect(set.isCompleted, isTrue);

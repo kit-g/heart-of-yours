@@ -299,31 +299,37 @@ class _SetStopwatchState extends State<_SetStopwatch> {
                     ),
                   ),
                   // Done logs the count, and at zero there is none to log:
-                  // absent, its place kept so the other two stand still
+                  // disabled until the first second, in the place it keeps
                   Expanded(
                     child: ValueListenableBuilder<int>(
                       valueListenable: stopwatch.seconds,
-                      // not `Visibility.maintain`, which keeps it tappable
-                      builder: (context, seconds, child) => Visibility(
-                        visible: seconds > 0,
-                        maintainSize: true,
-                        maintainAnimation: true,
-                        maintainState: true,
-                        child: child!,
-                      ),
-                      child: _StopwatchButton(
-                        backgroundColor: colorScheme.primary,
-                        onPressed: () {
-                          Navigator.pop(context);
-                          onDone();
-                        },
-                        child: Center(
-                          child: Text(
-                            l.stopwatchDone,
-                            style: textTheme.bodyMedium?.copyWith(color: colorScheme.onPrimary),
+                      builder: (context, seconds, _) {
+                        final counted = seconds > 0;
+                        return _StopwatchButton(
+                          backgroundColor: switch (counted) {
+                            true => colorScheme.primary,
+                            false => colorScheme.surfaceContainerHighest,
+                          },
+                          onPressed: switch (counted) {
+                            true => () {
+                              Navigator.pop(context);
+                              onDone();
+                            },
+                            false => null,
+                          },
+                          child: Center(
+                            child: Text(
+                              l.stopwatchDone,
+                              style: textTheme.bodyMedium?.copyWith(
+                                color: switch (counted) {
+                                  true => colorScheme.onPrimary,
+                                  false => colorScheme.onSurface.withValues(alpha: .38),
+                                },
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -387,7 +393,7 @@ class _StopwatchStep extends StatelessWidget {
 /// mid-plank (48pt).
 class _StopwatchButton extends StatelessWidget {
   final Color backgroundColor;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final Widget child;
 
   const new({required this.backgroundColor, required this.onPressed, required this.child});
