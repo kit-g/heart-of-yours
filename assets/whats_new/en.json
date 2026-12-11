@@ -1,5 +1,55 @@
 [
   {
+    "version": "1.19.0",
+    "date": null,
+    "items": [
+      {
+        "id": "plan-ahead",
+        "title": "Plan ahead",
+        "body": "Tap a day to come on the calendar and write down the workout you mean to do, from a template or from scratch. On the day it waits on the **Workout** tab, ready to start. Until then it counts in nothing.",
+        "feature": "dayPlans"
+      },
+      {
+        "id": "whole-load",
+        "title": "Volume counts the whole load",
+        "body": "Log the dumbbell in your hand and one side's reps: volume counts both dumbbells and both sides, so volume charts and records for those exercises rise to match. The weight you logged stays as it is. Your own exercises can say **A weight in each hand** or **One side at a time**."
+      },
+      {
+        "id": "one-side-sets",
+        "title": "One side only",
+        "body": "Did one side only? Mark the set left or right from its number, and its volume counts that side once.",
+        "feature": "setSides"
+      },
+      {
+        "id": "drop-sets",
+        "title": "Drop sets, as one effort",
+        "body": "Drops hang off the set before them and count as one set. **Add drop** is in the set's menu, a long press on a tick ticks the whole drop set, and rest starts after the last drop."
+      },
+      {
+        "id": "best-of-year",
+        "title": "Best of the year",
+        "body": "Each exercise's **Records** show this year's best beside your all-time records, so there is always something to chase."
+      },
+      {
+        "id": "stopwatch-ten",
+        "title": "Ten seconds either way",
+        "body": "The set stopwatch adds or takes off ten seconds, running or stopped.",
+        "feature": "setStopwatch"
+      },
+      {
+        "id": "not-today-outside",
+        "title": "Not today, without opening the app",
+        "body": "From the Start widget, a Lock Screen or Control Centre control, or the Shortcuts app on iPhone; from the widget or a long press on the app icon on Android.",
+        "feature": "notToday"
+      },
+      {
+        "id": "coaching-cheers",
+        "title": "Cheers and a recovery key",
+        "body": "With a coach, cheer a workout or a message. A recovery key keeps your messages if you lose every phone: set it up in **Settings → Your devices**."
+      }
+    ]
+  },
+  {
     "version": "1.18.0",
     "date": "2026-12-01",
     "items": [
