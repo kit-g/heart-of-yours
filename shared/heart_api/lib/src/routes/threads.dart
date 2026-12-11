@@ -69,7 +69,8 @@ mixin _ThreadRoutes on Requests {
   /// there only when more follow in the same direction.
   ///
   /// [kinds] are the kinds of item asked for (heart-api#549): by default every
-  /// kind this build shows. The server sends a read that names none messages
+  /// kind this build shows, which is to say every kind `Messages` in
+  /// heart_state reads; a kind added there is added here. The server sends a read that names none messages
   /// alone, which is what keeps a reaction from reaching a 1.18 build as a
   /// bubble. Cursors are the same whichever kinds are asked for.
   Future<({List<ThreadItem> items, String? cursor})> getThreadItems(
@@ -79,6 +80,8 @@ mixin _ThreadRoutes on Requests {
     int? limit,
     Iterable<String> kinds = const ['message', 'reaction'],
   }) async {
+    // none named is messages alone to the server, never "everything"
+    assert(kinds.isNotEmpty, 'name at least one kind');
     final path = Router.threadItems(threadId);
     final response = await get(
       path,
