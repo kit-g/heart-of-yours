@@ -164,6 +164,8 @@ final class MessageSubject {
 /// taken back.
 const _messageKind = 'message';
 const _reactionKind = 'reaction';
+// the kinds a thread read asks for are the API's default (`getThreadItems`):
+// a kind shown here is added there
 const _messageSubject = 'message';
 
 /// The reactions one message has: the word each person left last, if any,
