@@ -29,11 +29,14 @@ abstract interface class RemoteThreadService {
     String? subjectId,
   });
 
+  /// [kinds] narrows the read to those kinds of item; null asks for every
+  /// kind this build shows.
   Future<({List<ThreadItem> items, String? cursor})> getThreadItems(
     String threadId, {
     String? since,
     String? before,
     int? limit,
+    Iterable<String>? kinds,
   });
 
   Future<void> markThreadRead(String threadId, String cursor);
@@ -348,6 +351,9 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
 
   /// Threads whose last read found the server no longer knew their cursor.
   final _stale = <String>{};
+
+  /// Threads whose past reactions this run has read (heart-api#549).
+  final _reactionsSought = <String>{};
 
   /// Whether older messages wait on the server, by thread, once known: kept
   /// when a screen closes, so a thread opened again offers them still.
@@ -711,6 +717,14 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
               }
             }
           }
+          // a device that held this thread before it asked for reactions, as
+          // 1.18 and the builds before heart-api#549 didn't, read past ones it
+          // was never sent: its cursor is beyond them. Holding none, it reads
+          // them once
+          if (!_reactionsSought.contains(threadId) && !stored.any((each) => each.item.kind == _reactionKind)) {
+            await _pastReactions(threadId, known, arrived);
+            _reactionsSought.add(threadId);
+          }
           // one item asks whether more wait, where the newest page couldn't say
           if (!_older.containsKey(threadId)) {
             _older[threadId] = switch (placed.map((each) => each.item.cursor).nonNulls.firstOrNull) {
@@ -819,6 +833,26 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
         (item: item, position: known[item.id]?.position ?? after + index, pending: false),
     ]);
     return true;
+  }
+
+  /// Every reaction in [threadId] this device doesn't hold, newest first,
+  /// into [arrived] unplaced: they come before its cursor, where nothing more
+  /// is read, and a reaction's place is only among reactions, which go by
+  /// the server's time ([_show]).
+  Future<void> _pastReactions(String threadId, Map<String, StoredItem> known, List<StoredItem> arrived) async {
+    final taken = {for (final each in arrived) each.item.id};
+    String? before;
+    do {
+      final page = await _service.getThreadItems(threadId, before: before, limit: _page, kinds: const [_reactionKind]);
+      for (final item in page.items) {
+        if (item.kind != _reactionKind || known.containsKey(item.id) || !taken.add(item.id)) continue;
+        arrived.add((item: item, position: null, pending: false));
+      }
+      before = switch (page.items) {
+        [_, ...] when page.cursor != null => page.items.last.cursor,
+        _ => null,
+      };
+    } while (before != null);
   }
 
   /// A page after [since], or, when the server no longer knows that cursor,
@@ -1188,16 +1222,29 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       // a reaction shows on its message, never as one: in stored order, so
       // each person's latest word for a message stands. One that didn't open
       // says nothing either way, and is asked for with the locked messages
-      final shownReactions = [
-        for (final (index, each) in stored.indexed)
-          if (each.item.kind == _reactionKind && kept(each)) (each: each, opened: opened[index]),
-      ];
+      // by the server's time, not the stored place: a reaction read late,
+      // from before the cursor, holds none. Unsent ones last, as written
+      final shownReactions =
+          [
+            for (final (index, each) in stored.indexed)
+              if (each.item.kind == _reactionKind && kept(each)) (each: each, opened: opened[index], index: index),
+          ]..sort(
+            (a, b) => switch ((a.each.pending, b.each.pending)) {
+              (false, false) => switch (a.each.item.createdAt.compareTo(b.each.item.createdAt)) {
+                0 => a.index.compareTo(b.index),
+                final order => order,
+              },
+              (true, true) => a.index.compareTo(b.index),
+              (true, false) => 1,
+              (false, true) => -1,
+            },
+          );
       _lockedReactions[threadId] = [
-        for (final (:each, :opened) in shownReactions)
+        for (final (:each, :opened, index: _) in shownReactions)
           if (opened is Locked) each.item,
       ];
       final reactions = shownReactions.fold(<String, MessageReactions>{}, (reactions, reaction) {
-        final (each: (:item, position: _, :pending), :opened) = reaction;
+        final (each: (:item, position: _, :pending), :opened, index: _) = reaction;
         if ((item.subjectId, opened) case (final String messageId, Opened(:final text))) {
           final word = text.isEmpty ? null : text;
           final (:mine, :theirs, :waiting) = reactions[messageId] ?? _noReactions;
@@ -1298,6 +1345,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
     _following.clear();
     _before.clear();
     _stale.clear();
+    _reactionsSought.clear();
     _older.clear();
     _forgotten.clear();
     _drafts.clear();
