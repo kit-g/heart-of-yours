@@ -635,4 +635,17 @@ void main() {
       verifyNever(api.getBlocks(cursor: anyNamed('cursor')));
     });
   });
+
+  testWidgets('our own link in a message opens here; the site\'s other pages and other sites do not', (tester) async {
+    await pump(tester);
+
+    const domain = 'heart-of.me';
+    expect(router.openOwnLink(.https(domain, '/privacy.html'), domain: domain), isFalse, reason: 'no screen for it');
+    expect(router.openOwnLink(.https(domain, '/'), domain: domain), isFalse, reason: 'the site');
+    expect(router.openOwnLink(.https('example.com', '/invite.html', {'t': token}), domain: domain), isFalse);
+
+    expect(router.openOwnLink(.https('Heart-of.me', '/invite.html', {'t': token}), domain: domain), isTrue);
+    await tester.pumpTimes();
+    expect(find.text('Alex would like to coach you'), findsOneWidget);
+  });
 }

@@ -495,6 +495,33 @@ final class HeartRouter {
   /// The link to Your devices, to open on another device.
   static Uri yourDevicesLink(String domain) => Uri.https(domain, '$_profilePath/$_settingsPath/$_yourDevicesPath');
 
+  /// A link to one of the app's own screens on [domain], opened here rather
+  /// than handed to the browser, which would only bounce it back: what a
+  /// message's link does when it is ours. False for anything else, for the
+  /// caller to open outside: another site, the site's home, or one of its
+  /// pages the app has no screen for (the privacy policy).
+  bool openOwnLink(Uri uri, {required String domain}) {
+    final ours =
+        (uri.scheme == 'https' || uri.scheme == 'http') &&
+        uri.host.toLowerCase() == domain.toLowerCase() &&
+        uri.path.length > 1;
+    if (!ours) return false;
+    final local = Uri(
+      path: uri.path,
+      query: switch (uri.query) {
+        '' => null,
+        final query => query,
+      },
+      fragment: switch (uri.fragment) {
+        '' => null,
+        final fragment => fragment,
+      },
+    );
+    if (config.configuration.findMatch(local).isEmpty) return false;
+    leavingUnsavedLog(() => config.go('$local'));
+    return true;
+  }
+
   /// A coach's invitation (#553), as its link would open it.
   void openInvitation(String token, {String? fingerprint}) {
     return config.go(
