@@ -635,4 +635,21 @@ void main() {
       verifyNever(api.getBlocks(cursor: anyNamed('cursor')));
     });
   });
+
+  testWidgets('our own links in a message open here; anything else is the browser\'s', (tester) async {
+    await pump(tester);
+    final context = tester.element(find.byType(Scaffold).first);
+
+    const domain = 'heart-of.me';
+    bool open(Uri uri, {String domain = domain}) => router.openOwnLink(context, uri, domain: domain);
+    expect(open(.https(domain, '/privacy.html')), isFalse, reason: 'the site\'s own page');
+    expect(open(.https(domain, '/')), isFalse, reason: 'the site');
+    expect(open(.https('example.com', '/invite.html', {'t': token})), isFalse);
+    expect(open(.https(domain, '/workout', {'from': '/start'})), isFalse, reason: 'a link that would run a command');
+    expect(open(.https(domain, '/exercises/no-such-exercise')), isFalse, reason: 'nothing here to show');
+
+    expect(open(.https(domain, '/invite.html', {'t': token}), domain: 'Heart-of.me'), isTrue);
+    await tester.pumpTimes();
+    expect(find.text('Alex would like to coach you'), findsOneWidget);
+  });
 }

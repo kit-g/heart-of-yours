@@ -495,6 +495,48 @@ final class HeartRouter {
   /// The link to Your devices, to open on another device.
   static Uri yourDevicesLink(String domain) => Uri.https(domain, '$_profilePath/$_settingsPath/$_yourDevicesPath');
 
+  /// One of the links the app itself hands out, on [domain], opened here
+  /// rather than sent to the browser to bounce back: what a message's link
+  /// does when it is ours. An exercise and Your devices open over the
+  /// conversation, so Back returns to it; an invitation opens as it does from
+  /// anywhere. False for everything else, for the caller to open outside:
+  /// another site, the site's own pages, and any other path, which only the
+  /// link handler's full checks should take.
+  bool openOwnLink(BuildContext context, Uri uri, {required String domain}) {
+    final ours = (uri.scheme == 'https' || uri.scheme == 'http') && uri.host == domain.toLowerCase();
+    if (!ours) return false;
+    final exercises = Exercises.of(context);
+    switch (uri.pathSegments) {
+      // the shared exercise link (_onShareExercise): a slug or a custom's id
+      case ['exercises', final id] when _resolveExercise(exercises, id) != null:
+        config.pushNamed(
+          _exerciseOverName,
+          pathParameters: {'exerciseId': id},
+          queryParameters: {
+            if (uri.queryParameters['tab'] case final String tab) 'tab': tab,
+          },
+        );
+        return true;
+      case _ when uri.path == _invitationPath:
+        final token = uri.queryParameters[_invitationToken];
+        if (token == null || token.isEmpty) return false;
+        openInvitation(
+          token,
+          fingerprint: switch (uri.fragment) {
+            '' => null,
+            final fingerprint => fingerprint,
+          },
+        );
+        return true;
+      case _ when uri.path == yourDevicesLink(domain).path:
+        if (!pushesOn(context) || !DeviceKeys.of(context).supported) return false;
+        config.pushNamed(_yourDevicesOverName);
+        return true;
+      default:
+        return false;
+    }
+  }
+
   /// A coach's invitation (#553), as its link would open it.
   void openInvitation(String token, {String? fingerprint}) {
     return config.go(
