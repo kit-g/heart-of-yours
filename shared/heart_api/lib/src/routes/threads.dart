@@ -67,19 +67,22 @@ mixin _ThreadRoutes on Requests {
   /// A page of [threadId]'s items: after [since] in stored order, or before
   /// [before] newest first, or the newest when neither is given. `cursor` is
   /// there only when more follow in the same direction.
+  ///
+  /// [kinds] are the kinds of item asked for (heart-api#549): by default every
+  /// kind this build shows. The server sends a read that names none messages
+  /// alone, which is what keeps a reaction from reaching a 1.18 build as a
+  /// bubble. Cursors are the same whichever kinds are asked for.
   Future<({List<ThreadItem> items, String? cursor})> getThreadItems(
     String threadId, {
     String? since,
     String? before,
     int? limit,
+    Iterable<String> kinds = const ['message', 'reaction'],
   }) async {
     final path = Router.threadItems(threadId);
     final response = await get(
       path,
-      query: switch ({'since': ?since, 'before': ?before, 'limit': ?limit?.toString()}) {
-        final Map<String, String> query when query.isNotEmpty => query,
-        _ => null,
-      },
+      query: {'since': ?since, 'before': ?before, 'limit': ?limit?.toString(), 'kinds': kinds.join(',')},
     );
     final (items, page) = _listIn(response, 'items', from: path);
     return (
