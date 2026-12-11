@@ -306,10 +306,8 @@ class _SetStopwatchState extends State<_SetStopwatch> {
                       builder: (context, seconds, _) {
                         final counted = seconds > 0;
                         return _StopwatchButton(
-                          backgroundColor: switch (counted) {
-                            true => colorScheme.primary,
-                            false => colorScheme.surfaceContainerHighest,
-                          },
+                          // disabled, the button draws its own fill and ink
+                          backgroundColor: colorScheme.primary,
                           onPressed: switch (counted) {
                             true => () {
                               Navigator.pop(context);
@@ -320,12 +318,10 @@ class _SetStopwatchState extends State<_SetStopwatch> {
                           child: Center(
                             child: Text(
                               l.stopwatchDone,
-                              style: textTheme.bodyMedium?.copyWith(
-                                color: switch (counted) {
-                                  true => colorScheme.onPrimary,
-                                  false => colorScheme.onSurface.withValues(alpha: .38),
-                                },
-                              ),
+                              style: switch (counted) {
+                                true => textTheme.bodyMedium?.copyWith(color: colorScheme.onPrimary),
+                                false => textTheme.bodyMedium,
+                              },
                             ),
                           ),
                         );

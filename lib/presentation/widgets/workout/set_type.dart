@@ -149,13 +149,18 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
             top: top,
             bottom: bottom,
             child: IgnorePointer(
-              child: switch (widget.drop) {
-                // the last drop's piece turns right at its middle: the effort
-                // ends here
-                .last => CustomPaint(
+              child: switch ((widget.drop, side)) {
+                // the last drop's piece turns toward its fields at its
+                // middle: the effort ends here. A side mark sits there, and
+                // the hook would strike through it, so a marked drop keeps
+                // the plain line
+                (.last, null) => CustomPaint(
                   key: WorkoutDetailKeys.dropRail(widget.set.id),
                   size: const .fromWidth(2 * _dropHookLength),
-                  painter: _DropHookPainter(colorScheme.outlineVariant),
+                  painter: _DropHookPainter(
+                    colorScheme.outlineVariant,
+                    rtl: Directionality.of(context) == .rtl,
+                  ),
                 ),
                 _ => Container(
                   key: WorkoutDetailKeys.dropRail(widget.set.id),
@@ -503,22 +508,27 @@ const _dropHookLength = 8.0;
 
 /// The rail's last piece: down the middle of a box twice the hook wide, so
 /// the line stays where the other pieces are, then a rounded turn right that
-/// ends a hook's length past it.
+/// ends a hook's length past it, toward the row's fields: left under [rtl].
 class _DropHookPainter extends CustomPainter {
   final Color color;
+  final bool rtl;
 
-  const new(this.color);
+  const new(this.color, {required this.rtl});
 
   @override
   void paint(Canvas canvas, Size size) {
     const radius = _dropHookLength / 2;
     final x = size.width / 2;
     final y = size.height - 1;
+    final toward = switch (rtl) {
+      true => -1.0,
+      false => 1.0,
+    };
     final path = Path()
       ..moveTo(x, 0)
       ..lineTo(x, y - radius)
-      ..arcToPoint(.new(x + radius, y), radius: const .circular(radius), clockwise: false)
-      ..lineTo(x + _dropHookLength, y);
+      ..arcToPoint(.new(x + toward * radius, y), radius: const .circular(radius), clockwise: rtl)
+      ..lineTo(x + toward * _dropHookLength, y);
     canvas.drawPath(
       path,
       Paint()
@@ -530,7 +540,7 @@ class _DropHookPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DropHookPainter oldDelegate) => oldDelegate.color != color;
+  bool shouldRepaint(_DropHookPainter oldDelegate) => oldDelegate.color != color || oldDelegate.rtl != rtl;
 }
 
 /// Copy and color for a [SetType]; the model carries the wire word only.

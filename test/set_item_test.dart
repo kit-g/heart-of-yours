@@ -201,7 +201,7 @@ void main() {
       expect(find.text('Paused'), findsOneWidget);
       await dialogButton(tester, 'Resume');
       expect(stopwatch.isPaused, isFalse);
-      // Done is there once there is a count to log
+      // Done is enabled once there is a count to log
       await tester.tap(find.byKey(WorkoutDetailKeys.stopwatchForward));
       await tester.pumpTimes();
       await dialogButton(tester, 'Done');
@@ -301,7 +301,7 @@ void main() {
         expect(tester.takeException(), isNull);
 
         // further back than there is: zero. Then nothing to take off and
-        // nothing to log: the step stays and does nothing, Done is gone
+        // nothing to log: the step stays and does nothing, Done stays, disabled
         await tester.tap(back);
         await tester.pumpTimes();
         await tester.tap(back);
