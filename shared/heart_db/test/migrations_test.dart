@@ -1082,15 +1082,19 @@ void main() {
     };
     await db.insert('thread_items', item('placed', position: 0, pending: 0));
     await db.insert('thread_items', item('unsent', position: null, pending: 1));
+    await db.insert('threads', {'user_id': 'muffin', 'id': 't1', 'other_id': 'whiskers'});
+    // their account is gone: the server would read these back with no sender
+    await db.insert('threads', {'user_id': 'muffin', 'id': 't-gone'});
+    await db.insert('thread_items', {...item('theirs', position: 0, pending: 0), 'thread_id': 't-gone'});
     await db.close();
 
     await LocalDatabase.init(version: 41);
     db = await raw();
     expect(await userVersion(db), 41);
     expect(
-      [for (final row in await db.query('thread_items')) row['id']],
-      ['unsent'],
-      reason: 'what waits to be sent stays',
+      {for (final row in await db.query('thread_items')) row['id']},
+      {'unsent', 'theirs'},
+      reason: 'what waits to be sent stays, and so does all that says who wrote a gone person\'s messages',
     );
     await db.close();
   });
