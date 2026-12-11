@@ -765,56 +765,6 @@ void main() {
       expect(b.reactions, (mine: null, theirs: null, waiting: false));
     });
 
-    test('a thread held from before reactions were asked for reads its past ones once (heart-api#549)', () async {
-      // held by a build that didn't ask: the server sent it messages alone
-      server.items = [_item('a', cursor: 'c1'), _item('b', cursor: 'c3')];
-      await messages.load();
-      await messages.open(threadId);
-      messages.close(threadId);
-
-      // the next run's build asks; the one it was never sent is before its cursor
-      server.items = [
-        _item('a', cursor: 'c1'),
-        _reaction('r1', 'cheer', on: 'item-a', cursor: 'c2'),
-        _item('b', cursor: 'c3'),
-      ];
-      server.kindCalls.clear();
-      messages = build();
-      await messages.load();
-      await messages.open(threadId);
-
-      expect(server.kindCalls, ['items $threadId newest reaction'], reason: 'reactions alone, once');
-      final [a, b] = messages.thread(threadId).messages;
-      expect(a.reactions, (mine: null, theirs: 'cheer', waiting: false));
-      expect(b.text, 'b', reason: 'the messages keep their places');
-
-      await messages.pull(threadId);
-      expect(server.kindCalls, hasLength(1), reason: 'not again this run, and a thread holding one never again');
-    });
-
-    test('a past reaction read late is older than one held: the held one stands', () async {
-      server.items = [
-        _item('a', sender: me, cursor: 'c1'),
-        _later(_reaction('r2', 'salute', on: 'item-a', cursor: 'c3')),
-      ];
-      await messages.load();
-      await messages.open(threadId);
-      messages.close(threadId);
-      // an older one it was never sent, read once the thread holds none: here
-      // the held one is dropped so the device asks
-      store.items[me]!.removeWhere((each) => each.item.id == 'r2');
-      server.items = [
-        _item('a', sender: me, cursor: 'c1'),
-        _reaction('r1', 'cheer', on: 'item-a', cursor: 'c2'),
-        _later(_reaction('r2', 'salute', on: 'item-a', cursor: 'c3')),
-      ];
-      messages = build();
-      await messages.load();
-      await messages.open(threadId);
-
-      expect(messages.thread(threadId).messages.single.reactions.theirs, 'salute');
-    });
-
     test('one that does not open says nothing', () async {
       server.items = [
         _item('a', sender: me, cursor: 'c1'),
@@ -1419,26 +1369,6 @@ ThreadItem _reaction(String id, String word, {required String on, String sender 
   );
 }
 
-/// [item] as the server stored it an hour later.
-ThreadItem _later(ThreadItem item) {
-  final at = item.createdAt.add(const Duration(hours: 1));
-  return ThreadItem(
-    id: item.id,
-    threadId: item.threadId,
-    senderId: item.senderId,
-    kind: item.kind,
-    subjectType: item.subjectType,
-    subjectId: item.subjectId,
-    content: item.content,
-    commitment: item.commitment,
-    tag: item.tag,
-    tagKey: item.tagKey,
-    at: at,
-    createdAt: at,
-    cursor: item.cursor,
-  );
-}
-
 /// What a request that never reached the server throws.
 class _Unreachable implements Exception {
   const new();
@@ -1448,9 +1378,6 @@ class _Unreachable implements Exception {
 /// first without a cursor, and a page cursor only when more follow.
 class _Server implements RemoteThreadService {
   final calls = <String>[];
-
-  /// The reads that named their kinds.
-  final kindCalls = <String>[];
   List<Thread> threads = [];
   List<ThreadItem> items = [];
   final posted = <({String id, String content, String? subjectId})>[];
@@ -1534,20 +1461,13 @@ class _Server implements RemoteThreadService {
     String? since,
     String? before,
     int? limit,
-    Iterable<String>? kinds,
   }) async {
     final from = switch ((since, before)) {
       (final String since, _) => 'since $since',
       (_, final String before) => 'before $before',
       _ => 'newest',
     };
-    // the one read of past reactions (heart-api#549) is told apart
-    switch (kinds) {
-      case null:
-        calls.add('items $threadId $from');
-      case final Iterable<String> kinds:
-        kindCalls.add('items $threadId $from ${kinds.join(',')}');
-    }
+    calls.add('items $threadId $from');
     if ((since, refuseSince) case (String _, final ServerRefusal refusal)) {
       refuseSince = null;
       throw refusal;
