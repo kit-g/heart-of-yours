@@ -2,6 +2,7 @@ import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';
 import 'package:heart_language/heart_language.dart';
@@ -200,7 +201,7 @@ void main() {
       expect(find.text('Paused'), findsOneWidget);
       await dialogButton(tester, 'Resume');
       expect(stopwatch.isPaused, isFalse);
-      // Done is there once there is a count to log
+      // Done is enabled once there is a count to log
       await tester.tap(find.byKey(WorkoutDetailKeys.stopwatchForward));
       await tester.pumpTimes();
       await dialogButton(tester, 'Done');
@@ -245,6 +246,9 @@ void main() {
             tester.widget<IconButton>(find.descendant(of: step, matching: find.byType(IconButton))).onPressed != null;
         Finder count(String time) => find.descendant(of: find.byType(Dialog), matching: find.text(time));
         final done = find.descendant(of: find.byType(Dialog), matching: find.text('Done'));
+        bool doneEnabled() =>
+            tester.widget<PrimaryButton>(find.ancestor(of: done, matching: find.byType(PrimaryButton))).onPressed !=
+            null;
 
         await start(tester, set);
         // The stopwatch reads the real clock, which a test cannot hold: paused,
@@ -297,7 +301,7 @@ void main() {
         expect(tester.takeException(), isNull);
 
         // further back than there is: zero. Then nothing to take off and
-        // nothing to log: the step stays and does nothing, Done is gone
+        // nothing to log: the step stays and does nothing, Done stays, disabled
         await tester.tap(back);
         await tester.pumpTimes();
         await tester.tap(back);
@@ -307,7 +311,8 @@ void main() {
         expect(count(shown(0)), findsOneWidget, reason: 'never below zero');
         expect(enabled(back), isFalse);
         expect(enabled(forward), isTrue);
-        expect(done.hitTestable(), findsNothing, reason: 'no time to log');
+        expect(done, findsOneWidget, reason: 'shown at zero, where it stays');
+        expect(doneEnabled(), isFalse, reason: 'no time to log');
         expect(tester.getCenter(count(shown(0))).dx, closeTo(still.dx, .5));
         expect((tester.getRect(back), tester.getRect(forward)), steps, reason: 'the steps never move');
 
@@ -317,6 +322,7 @@ void main() {
         await tester.pumpTimes();
         expect(count(shown(20)), findsOneWidget);
         expect(enabled(back), isTrue);
+        expect(doneEnabled(), isTrue, reason: 'a count to log');
         await dialogButton(tester, 'Done');
         expect(set.duration, 20, reason: 'what is logged is the time shown');
         expect(set.isCompleted, isTrue);

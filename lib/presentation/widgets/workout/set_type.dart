@@ -149,11 +149,25 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
             top: top,
             bottom: bottom,
             child: IgnorePointer(
-              child: Container(
-                key: WorkoutDetailKeys.dropRail(widget.set.id),
-                width: 2,
-                color: colorScheme.outlineVariant,
-              ),
+              child: switch ((widget.drop, side)) {
+                // the last drop's piece turns toward its fields at its
+                // middle: the effort ends here. A side mark sits there, and
+                // the hook would strike through it, so a marked drop keeps
+                // the plain line
+                (.last, null) => CustomPaint(
+                  key: WorkoutDetailKeys.dropRail(widget.set.id),
+                  size: const .fromWidth(2 * _dropHookLength),
+                  painter: _DropHookPainter(
+                    colorScheme.outlineVariant,
+                    rtl: Directionality.of(context) == .rtl,
+                  ),
+                ),
+                _ => Container(
+                  key: WorkoutDetailKeys.dropRail(widget.set.id),
+                  width: 2,
+                  color: colorScheme.outlineVariant,
+                ),
+              },
             ),
           ),
           numbered,
@@ -488,6 +502,46 @@ enum _DropPlace {
 /// half the gap to the next row, and a point more so two rows' pieces overlap
 /// rather than leave a seam. Measured: the pieces stood 6 apart at 5.
 const _dropRailReach = 9.0;
+
+/// How far the hook at the end of the rail reaches right of the line.
+const _dropHookLength = 8.0;
+
+/// The rail's last piece: down the middle of a box twice the hook wide, so
+/// the line stays where the other pieces are, then a rounded turn right that
+/// ends a hook's length past it, toward the row's fields: left under [rtl].
+class _DropHookPainter extends CustomPainter {
+  final Color color;
+  final bool rtl;
+
+  const new(this.color, {required this.rtl});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const radius = _dropHookLength / 2;
+    final x = size.width / 2;
+    final y = size.height - 1;
+    final toward = switch (rtl) {
+      true => -1.0,
+      false => 1.0,
+    };
+    final path = Path()
+      ..moveTo(x, 0)
+      ..lineTo(x, y - radius)
+      ..arcToPoint(.new(x + toward * radius, y), radius: const .circular(radius), clockwise: rtl)
+      ..lineTo(x + toward * _dropHookLength, y);
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = .stroke
+        ..strokeWidth = 2
+        ..strokeCap = .round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_DropHookPainter oldDelegate) => oldDelegate.color != color || oldDelegate.rtl != rtl;
+}
 
 /// Copy and color for a [SetType]; the model carries the wire word only.
 /// A set type's copy, for every surface that names one: the set column and
