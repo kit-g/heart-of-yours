@@ -47,8 +47,18 @@ class RemoteThreads implements RemoteThreadService {
     String? since,
     String? before,
     int? limit,
+    Iterable<String>? kinds,
   }) {
-    return _api.getThreadItems(threadId, since: since, before: before, limit: limit);
+    return switch (kinds) {
+      null => _api.getThreadItems(threadId, since: since, before: before, limit: limit),
+      final Iterable<String> kinds => _api.getThreadItems(
+        threadId,
+        since: since,
+        before: before,
+        limit: limit,
+        kinds: kinds,
+      ),
+    };
   }
 
   @override

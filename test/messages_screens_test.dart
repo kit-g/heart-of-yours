@@ -1514,6 +1514,7 @@ class _Server implements RemoteThreadService {
     String? since,
     String? before,
     int? limit,
+    Iterable<String>? kinds,
   }) async {
     if (since != null) return (items: <ThreadItem>[], cursor: null);
     return (items: items.reversed.toList(), cursor: more);
