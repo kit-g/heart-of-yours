@@ -176,6 +176,23 @@ void main() {
       expect(find.byKey(AppKeys.historyDensitySetting), findsOneWidget);
     });
 
+    testWidgets('rows short of both edges take rounded ink; rows end to end, square', (tester) async {
+      ShapeBorder? ink(WidgetTester tester) => ListTileTheme.of(tester.element(find.byKey(AppKeys.features))).shape;
+
+      await pumpApp(tester, size: portrait);
+      await open(tester, '/profile/settings');
+      await tester.scrollUntilVisible(
+        find.byKey(AppKeys.features),
+        200,
+        scrollable: find.descendant(of: find.byType(SettingsPage), matching: find.byType(Scrollable)).first,
+      );
+      expect(ink(tester), isA<RoundedRectangleBorder>(), reason: 'the list is capped and centred here');
+
+      tester.view.physicalSize = phone;
+      await tester.pumpTimes();
+      expect(ink(tester), isNull, reason: 'a phone list runs edge to edge');
+    });
+
     testWidgets("on a phone a row's page is over the list, and Back returns to it", (tester) async {
       await pumpApp(tester, size: phone);
       await open(tester, '/profile/settings/features');

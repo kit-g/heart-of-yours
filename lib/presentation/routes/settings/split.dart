@@ -248,3 +248,11 @@ class _RevealMarkedState extends State<_RevealMarked> {
     );
   }
 }
+
+/// Rows capped and centred [inset] short of the page's edges, with ink to
+/// match: a tap's highlight rounded at the card corner, never a square slab
+/// stopping short of both edges. End to end, the rows keep square ink.
+class const _InkInset({required final double inset, required final Widget child}) extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) => ListTileTheme.merge(shape: _rowShape(inset), child: child);
+}

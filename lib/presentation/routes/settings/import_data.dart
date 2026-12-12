@@ -145,158 +145,161 @@ class _ImportDataPageState extends State<ImportDataPage> with LoadingState<Impor
           final width = math.min(constraints.maxWidth, readableWidth);
           return Align(
             alignment: Alignment.topCenter,
-            child: SizedBox(
-              width: width,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  // no account, no server: Heart's own JSON is the one file
-                  // there is, so there is nothing to choose between
-                  if (anonymous) ...[
-                    Text(importExplainerHeartJson),
-                    const SizedBox(height: 12),
-                    Text(
-                      importSafeToRetry,
-                      style: textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 24),
-                  ] else ...[
-                    Text(importSourceTitle, style: textTheme.titleSmall),
-                    const SizedBox(height: 12),
-                    ValueListenableBuilder<ImportSource>(
-                      valueListenable: _source,
-                      builder: (context, source, _) {
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            SettingSwitcher<ImportSource>(
-                              value: source,
-                              onValueChanged: (value) => _source.value = value ?? source,
-                              // the apps' own names, never translated
-                              children: const {
-                                .strong: Text('Strong'),
-                                .hevy: Text('Hevy'),
-                                .heart: Text('Heart'),
-                              },
-                            ),
-                            const SizedBox(height: 16),
-                            Text(
-                              switch (source) {
-                                .strong => importExplainerStrong,
-                                .hevy => importExplainerHevy,
-                                .heart => importExplainerHeart,
-                              },
-                            ),
-                            const SizedBox(height: 12),
-                            Text(
-                              importSafeToRetry,
-                              style: textTheme.bodySmall,
-                            ),
-                            const SizedBox(height: 24),
-                            // which unit the export is in (#307): asked before the
-                            // file, preset to the account's, read by both halves of
-                            // the import. Hevy and Heart files name their units in
-                            // their own rows, so the question has no form for them.
-                            if (source == .strong) ...[
-                              Text(importUnitTitle, style: textTheme.titleSmall),
-                              const SizedBox(height: 4),
-                              Text(importUnitBody, style: textTheme.bodySmall),
-                              const SizedBox(height: 12),
-                              ValueListenableBuilder<MeasurementUnit?>(
-                                valueListenable: _unit,
-                                builder: (context, chosen, _) {
-                                  return SettingSwitcher<MeasurementUnit>(
-                                    value: chosen ?? _fallbackUnit ?? .metric,
-                                    onValueChanged: (value) => _unit.value = value,
-                                    children: {
-                                      .metric: Text(kg),
-                                      .imperial: Text(lbs),
-                                    },
-                                  );
+            child: _InkInset(
+              inset: constraints.maxWidth - width,
+              child: SizedBox(
+                width: width,
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    // no account, no server: Heart's own JSON is the one file
+                    // there is, so there is nothing to choose between
+                    if (anonymous) ...[
+                      Text(importExplainerHeartJson),
+                      const SizedBox(height: 12),
+                      Text(
+                        importSafeToRetry,
+                        style: textTheme.bodySmall,
+                      ),
+                      const SizedBox(height: 24),
+                    ] else ...[
+                      Text(importSourceTitle, style: textTheme.titleSmall),
+                      const SizedBox(height: 12),
+                      ValueListenableBuilder<ImportSource>(
+                        valueListenable: _source,
+                        builder: (context, source, _) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              SettingSwitcher<ImportSource>(
+                                value: source,
+                                onValueChanged: (value) => _source.value = value ?? source,
+                                // the apps' own names, never translated
+                                children: const {
+                                  .strong: Text('Strong'),
+                                  .hevy: Text('Hevy'),
+                                  .heart: Text('Heart'),
                                 },
                               ),
-                              const SizedBox(height: 24),
-                            ],
-                          ],
-                        );
-                      },
-                    ),
-                  ],
-                  ValueListenableBuilder<_ImportOutcome?>(
-                    valueListenable: _outcome,
-                    builder: (_, outcome, child) {
-                      return switch (outcome) {
-                        // the consent card below owns the actions — a second
-                        // file is a decision for after this one
-                        _AwaitingConsent() => const SizedBox.shrink(),
-                        _ => child!,
-                      };
-                    },
-                    child: ValueListenableBuilder<bool>(
-                      valueListenable: loader,
-                      builder: (_, loading, _) {
-                        return switch (loading) {
-                          true => Column(
-                            children: [
-                              const LinearProgressIndicator(),
-                              const SizedBox(height: 8),
+                              const SizedBox(height: 16),
                               Text(
-                                importInFlight,
-                                style: textTheme.bodySmall,
-                                textAlign: TextAlign.center,
+                                switch (source) {
+                                  .strong => importExplainerStrong,
+                                  .hevy => importExplainerHevy,
+                                  .heart => importExplainerHeart,
+                                },
                               ),
+                              const SizedBox(height: 12),
+                              Text(
+                                importSafeToRetry,
+                                style: textTheme.bodySmall,
+                              ),
+                              const SizedBox(height: 24),
+                              // which unit the export is in (#307): asked before the
+                              // file, preset to the account's, read by both halves of
+                              // the import. Hevy and Heart files name their units in
+                              // their own rows, so the question has no form for them.
+                              if (source == .strong) ...[
+                                Text(importUnitTitle, style: textTheme.titleSmall),
+                                const SizedBox(height: 4),
+                                Text(importUnitBody, style: textTheme.bodySmall),
+                                const SizedBox(height: 12),
+                                ValueListenableBuilder<MeasurementUnit?>(
+                                  valueListenable: _unit,
+                                  builder: (context, chosen, _) {
+                                    return SettingSwitcher<MeasurementUnit>(
+                                      value: chosen ?? _fallbackUnit ?? .metric,
+                                      onValueChanged: (value) => _unit.value = value,
+                                      children: {
+                                        .metric: Text(kg),
+                                        .imperial: Text(lbs),
+                                      },
+                                    );
+                                  },
+                                ),
+                                const SizedBox(height: 24),
+                              ],
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                    ValueListenableBuilder<_ImportOutcome?>(
+                      valueListenable: _outcome,
+                      builder: (_, outcome, child) {
+                        return switch (outcome) {
+                          // the consent card below owns the actions — a second
+                          // file is a decision for after this one
+                          _AwaitingConsent() => const SizedBox.shrink(),
+                          _ => child!,
+                        };
+                      },
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: loader,
+                        builder: (_, loading, _) {
+                          return switch (loading) {
+                            true => Column(
+                              children: [
+                                const LinearProgressIndicator(),
+                                const SizedBox(height: 8),
+                                Text(
+                                  importInFlight,
+                                  style: textTheme.bodySmall,
+                                  textAlign: TextAlign.center,
+                                ),
+                              ],
+                            ),
+                            false => PrimaryButton.wide(
+                              // the default padding renders 32pt tall; the primary
+                              // action on this page should make a 48pt tap target
+                              margin: tallButtonPadding,
+                              onPressed: () => _onChooseFile(context),
+                              child: Center(
+                                child: Text(chooseFile),
+                              ),
+                            ),
+                          };
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 24),
+                    ValueListenableBuilder<_ImportOutcome?>(
+                      valueListenable: _outcome,
+                      builder: (_, outcome, _) {
+                        return switch (outcome) {
+                          null => const SizedBox.shrink(),
+                          _AwaitingConsent(:final preview, :final file, :final source, :final format) =>
+                            _ImportConsentView(
+                              preview: preview,
+                              onImport: (approved) => _commit(
+                                file,
+                                source: source,
+                                format: format,
+                                createCustom: approved,
+                              ),
+                              onCancel: () => _outcome.value = null,
+                            ),
+                          _Imported(:final report, :final alongside) => Column(
+                            crossAxisAlignment: .stretch,
+                            children: [
+                              _ImportReportView(
+                                report: report,
+                                alongside: alongside,
+                              ),
+                              _ImportRpeOffer(ratingsArrived: _ratingsArrived),
                             ],
                           ),
-                          false => PrimaryButton.wide(
-                            // the default padding renders 32pt tall; the primary
-                            // action on this page should make a 48pt tap target
-                            margin: tallButtonPadding,
-                            onPressed: () => _onChooseFile(context),
-                            child: Center(
-                              child: Text(chooseFile),
-                            ),
+                          _Rejected(:final reason, :final source, :final newer) => _ImportRejectionView(
+                            reason: reason,
+                            source: source,
+                            newer: newer,
                           ),
+                          _Parked(:final reason) => _ImportParkedView(reason: reason),
                         };
                       },
                     ),
-                  ),
-                  const SizedBox(height: 24),
-                  ValueListenableBuilder<_ImportOutcome?>(
-                    valueListenable: _outcome,
-                    builder: (_, outcome, _) {
-                      return switch (outcome) {
-                        null => const SizedBox.shrink(),
-                        _AwaitingConsent(:final preview, :final file, :final source, :final format) =>
-                          _ImportConsentView(
-                            preview: preview,
-                            onImport: (approved) => _commit(
-                              file,
-                              source: source,
-                              format: format,
-                              createCustom: approved,
-                            ),
-                            onCancel: () => _outcome.value = null,
-                          ),
-                        _Imported(:final report, :final alongside) => Column(
-                          crossAxisAlignment: .stretch,
-                          children: [
-                            _ImportReportView(
-                              report: report,
-                              alongside: alongside,
-                            ),
-                            _ImportRpeOffer(ratingsArrived: _ratingsArrived),
-                          ],
-                        ),
-                        _Rejected(:final reason, :final source, :final newer) => _ImportRejectionView(
-                          reason: reason,
-                          source: source,
-                          newer: newer,
-                        ),
-                        _Parked(:final reason) => _ImportParkedView(reason: reason),
-                      };
-                    },
-                  ),
-                ],
+                  ],
+                ),
               ),
             ),
           );

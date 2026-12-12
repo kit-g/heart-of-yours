@@ -88,15 +88,16 @@ class _SettingsSubpage extends StatelessWidget {
         ),
       ),
       body: LayoutBuilder(
-        builder: (context, constraints) => ListView(
-          padding: .fromLTRB(
-            math.max(0, (constraints.maxWidth - _maxWidth) / 2),
-            16,
-            math.max(0, (constraints.maxWidth - _maxWidth) / 2),
-            24,
-          ),
-          children: children,
-        ),
+        builder: (context, constraints) {
+          final inset = math.max(0.0, (constraints.maxWidth - _maxWidth) / 2);
+          return ListTileTheme.merge(
+            shape: _rowShape(inset),
+            child: ListView(
+              padding: .fromLTRB(inset, 16, inset, 24),
+              children: children,
+            ),
+          );
+        },
       ),
     );
   }

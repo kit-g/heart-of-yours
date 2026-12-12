@@ -90,120 +90,36 @@ class _ApiTokensPageState extends State<ApiTokensPage> with HasHaptic<ApiTokensP
       // at the far edge, which on a landscape iPad would otherwise sit a
       // screen away from the name it belongs to
       body: LayoutBuilder(
-        builder: (context, constraints) => ListView(
-          padding: .symmetric(horizontal: math.max(0, (constraints.maxWidth - _maxWidth) / 2)),
-          children: [
-            Padding(
-              padding: const .all(16),
-              child: Column(
-                crossAxisAlignment: .start,
-                children: [
-                  Text(apiTokensExplainer),
-                  const SizedBox(height: 12),
-                  Text(exportNoHealthData, style: textTheme.bodySmall),
-                ],
+        builder: (context, constraints) => _InkInset(
+          inset: constraints.maxWidth - _maxWidth,
+          child: ListView(
+            padding: .symmetric(horizontal: math.max(0, (constraints.maxWidth - _maxWidth) / 2)),
+            children: [
+              Padding(
+                padding: const .all(16),
+                child: Column(
+                  crossAxisAlignment: .start,
+                  children: [
+                    Text(apiTokensExplainer),
+                    const SizedBox(height: 12),
+                    Text(exportNoHealthData, style: textTheme.bodySmall),
+                  ],
+                ),
               ),
-            ),
-            ListTile(
-              key: AppKeys.apiTokensDocs,
-              leading: const Icon(Icons.menu_book_rounded),
-              title: Text(apiTokensHowTo),
-              trailing: const Icon(Icons.open_in_new_rounded),
-              onTap: _openDocs,
-            ),
-            const SizedBox(height: 16),
-            // the list is the server's: until it has been read once there is
-            // nothing to offer a token against, and a create button over an
-            // unread list would offer one the account may not have room for
-            ...switch ((tokens.status, tokens.all.isEmpty)) {
-              (.idle || .loading, true) => const [LinearProgressIndicator()],
-              (.failed, true) => [
-                Padding(
-                  padding: const .symmetric(horizontal: 16),
-                  child: Column(
-                    crossAxisAlignment: .start,
-                    spacing: 12,
-                    children: [
-                      Text(apiTokensLoadFailed),
-                      QuietButton(
-                        key: AppKeys.retryApiTokens,
-                        // the apps below are read with the tokens, and
-                        // again with them
-                        onPressed: () {
-                          tokens.load();
-                          apps.load();
-                        },
-                        child: Text(retry),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-              (.idle || .loading || .loaded || .failed, _) => [
-                Padding(
-                  padding: const .symmetric(horizontal: 16),
-                  // absent rather than dead at the cap: the sentence that
-                  // takes the button's place says what frees it
-                  child: switch (tokens.isAtCapacity) {
-                    true => Text(apiTokensAtCapacity(ApiToken.maxActive), style: textTheme.bodySmall),
-                    false => PrimaryButton.wide(
-                      key: AppKeys.newApiToken,
-                      margin: tallButtonPadding,
-                      onPressed: widget.onNewToken,
-                      child: Center(
-                        child: Row(
-                          mainAxisSize: .min,
-                          spacing: 8,
-                          children: [
-                            const Icon(Icons.add_rounded),
-                            Text(newApiToken),
-                          ],
-                        ),
-                      ),
-                    ),
-                  },
-                ),
-                const SizedBox(height: 24),
-                if (tokens.all.isEmpty)
-                  Padding(
-                    padding: const .symmetric(horizontal: 16),
-                    child: Text(apiTokensEmpty, style: textTheme.bodySmall),
-                  ),
-                if (tokens.active.isNotEmpty)
-                  _Section(
-                    title: apiTokensActive,
-                    children: [
-                      for (final token in tokens.active)
-                        _TokenRow(
-                          token: token,
-                          onRevoke: () => _confirmRevoke(context, token),
-                        ),
-                    ],
-                  ),
-                if (tokens.inactive.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  _Section(
-                    title: apiTokensPast,
-                    children: [
-                      for (final token in tokens.inactive) _TokenRow(token: token),
-                    ],
-                  ),
-                ],
-              ],
-            },
-            // Absent until the account has let an app in: most never do, and
-            // for them the page is as it was.
-            //
-            // A read that failed with nothing read before says so, with its
-            // own way to ask again, unless the tokens' notice above already
-            // does: silence there would read as "nothing has access". That
-            // notice shows only over an empty token list, so tokens held from
-            // an earlier visit leave this one to speak.
-            if (apps.all.isEmpty && apps.status == .failed && !(tokens.status == .failed && tokens.all.isEmpty)) ...[
-              const SizedBox(height: 24),
-              _Section(
-                title: connectedApps,
-                children: [
+              ListTile(
+                key: AppKeys.apiTokensDocs,
+                leading: const Icon(Icons.menu_book_rounded),
+                title: Text(apiTokensHowTo),
+                trailing: const Icon(Icons.open_in_new_rounded),
+                onTap: _openDocs,
+              ),
+              const SizedBox(height: 16),
+              // the list is the server's: until it has been read once there is
+              // nothing to offer a token against, and a create button over an
+              // unread list would offer one the account may not have room for
+              ...switch ((tokens.status, tokens.all.isEmpty)) {
+                (.idle || .loading, true) => const [LinearProgressIndicator()],
+                (.failed, true) => [
                   Padding(
                     padding: const .symmetric(horizontal: 16),
                     child: Column(
@@ -212,35 +128,122 @@ class _ApiTokensPageState extends State<ApiTokensPage> with HasHaptic<ApiTokensP
                       children: [
                         Text(apiTokensLoadFailed),
                         QuietButton(
-                          key: AppKeys.retryConnectedApps,
-                          onPressed: apps.load,
+                          key: AppKeys.retryApiTokens,
+                          // the apps below are read with the tokens, and
+                          // again with them
+                          onPressed: () {
+                            tokens.load();
+                            apps.load();
+                          },
                           child: Text(retry),
                         ),
                       ],
                     ),
                   ),
                 ],
-              ),
-            ],
-            if (apps.all.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              _Section(
-                title: connectedApps,
-                children: [
+                (.idle || .loading || .loaded || .failed, _) => [
                   Padding(
                     padding: const .symmetric(horizontal: 16),
-                    child: Text(connectedAppsExplainer, style: textTheme.bodySmall),
+                    // absent rather than dead at the cap: the sentence that
+                    // takes the button's place says what frees it
+                    child: switch (tokens.isAtCapacity) {
+                      true => Text(apiTokensAtCapacity(ApiToken.maxActive), style: textTheme.bodySmall),
+                      false => PrimaryButton.wide(
+                        key: AppKeys.newApiToken,
+                        margin: tallButtonPadding,
+                        onPressed: widget.onNewToken,
+                        child: Center(
+                          child: Row(
+                            mainAxisSize: .min,
+                            spacing: 8,
+                            children: [
+                              const Icon(Icons.add_rounded),
+                              Text(newApiToken),
+                            ],
+                          ),
+                        ),
+                      ),
+                    },
                   ),
-                  for (final app in apps.all)
-                    _ConnectedAppRow(
-                      app: app,
-                      onDisconnect: () => _confirmDisconnect(context, app),
+                  const SizedBox(height: 24),
+                  if (tokens.all.isEmpty)
+                    Padding(
+                      padding: const .symmetric(horizontal: 16),
+                      child: Text(apiTokensEmpty, style: textTheme.bodySmall),
                     ),
+                  if (tokens.active.isNotEmpty)
+                    _Section(
+                      title: apiTokensActive,
+                      children: [
+                        for (final token in tokens.active)
+                          _TokenRow(
+                            token: token,
+                            onRevoke: () => _confirmRevoke(context, token),
+                          ),
+                      ],
+                    ),
+                  if (tokens.inactive.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    _Section(
+                      title: apiTokensPast,
+                      children: [
+                        for (final token in tokens.inactive) _TokenRow(token: token),
+                      ],
+                    ),
+                  ],
                 ],
-              ),
+              },
+              // Absent until the account has let an app in: most never do, and
+              // for them the page is as it was.
+              //
+              // A read that failed with nothing read before says so, with its
+              // own way to ask again, unless the tokens' notice above already
+              // does: silence there would read as "nothing has access". That
+              // notice shows only over an empty token list, so tokens held from
+              // an earlier visit leave this one to speak.
+              if (apps.all.isEmpty && apps.status == .failed && !(tokens.status == .failed && tokens.all.isEmpty)) ...[
+                const SizedBox(height: 24),
+                _Section(
+                  title: connectedApps,
+                  children: [
+                    Padding(
+                      padding: const .symmetric(horizontal: 16),
+                      child: Column(
+                        crossAxisAlignment: .start,
+                        spacing: 12,
+                        children: [
+                          Text(apiTokensLoadFailed),
+                          QuietButton(
+                            key: AppKeys.retryConnectedApps,
+                            onPressed: apps.load,
+                            child: Text(retry),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (apps.all.isNotEmpty) ...[
+                const SizedBox(height: 24),
+                _Section(
+                  title: connectedApps,
+                  children: [
+                    Padding(
+                      padding: const .symmetric(horizontal: 16),
+                      child: Text(connectedAppsExplainer, style: textTheme.bodySmall),
+                    ),
+                    for (final app in apps.all)
+                      _ConnectedAppRow(
+                        app: app,
+                        onDisconnect: () => _confirmDisconnect(context, app),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 24),
             ],
-            const SizedBox(height: 24),
-          ],
+          ),
         ),
       ),
     );
@@ -583,16 +586,19 @@ class _NewApiTokenPageState extends State<NewApiTokenPage>
           final width = math.min(constraints.maxWidth, readableWidth);
           return Align(
             alignment: .topCenter,
-            child: SizedBox(
-              width: width,
-              child: ValueListenableBuilder<MintedApiToken?>(
-                valueListenable: _minted,
-                builder: (context, minted, _) {
-                  return switch (minted) {
-                    MintedApiToken token => _Reveal(minted: token, onDone: widget.onDone),
-                    null => _form(context),
-                  };
-                },
+            child: _InkInset(
+              inset: constraints.maxWidth - width,
+              child: SizedBox(
+                width: width,
+                child: ValueListenableBuilder<MintedApiToken?>(
+                  valueListenable: _minted,
+                  builder: (context, minted, _) {
+                    return switch (minted) {
+                      MintedApiToken token => _Reveal(minted: token, onDone: widget.onDone),
+                      null => _form(context),
+                    };
+                  },
+                ),
               ),
             ),
           );

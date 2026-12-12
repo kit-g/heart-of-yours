@@ -383,50 +383,53 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
         ),
       ),
       body: LayoutBuilder(
-        builder: (context, constraints) => ListView(
-          padding: .fromLTRB(
-            math.max(0, (constraints.maxWidth - _maxWidth) / 2),
-            0,
-            math.max(0, (constraints.maxWidth - _maxWidth) / 2),
-            // over the whole app, nothing below it keeps clear of the edge
-            MediaQuery.paddingOf(context).bottom,
+        builder: (context, constraints) => _InkInset(
+          inset: constraints.maxWidth - _maxWidth,
+          child: ListView(
+            padding: .fromLTRB(
+              math.max(0, (constraints.maxWidth - _maxWidth) / 2),
+              0,
+              math.max(0, (constraints.maxWidth - _maxWidth) / 2),
+              // over the whole app, nothing below it keeps clear of the edge
+              MediaQuery.paddingOf(context).bottom,
+            ),
+            children: switch (keys.status) {
+              // it holds nothing now, and lists nothing: only the way back
+              .removed => [_RemovedHere(startingOver: _startingOver, onStartOver: _startOver)],
+              .off || .local || .published || .failed || .waiting || .full => [
+                ...switch (keys.status) {
+                  .waiting => [_Full(words: l.yourDevicesFull)],
+                  .full => [_Full(words: l.yourDevicesFullElsewhere)],
+                  .off || .local || .published || .failed || .removed => const <Widget>[],
+                },
+                Padding(
+                  padding: const .all(16),
+                  child: Text(l.yourDevicesExplainer),
+                ),
+                ...switch (peer) {
+                  final Peer peer => [
+                    ..._rows(context, l, keys, peer),
+                    ..._waiting(context, l, keys),
+                    ..._removedLately(context, l, keys),
+                    ..._recoveryRow(context, l, keys),
+                  ],
+                  null => [
+                    ValueListenableBuilder(
+                      valueListenable: _failed,
+                      builder: (context, failed, _) {
+                        return switch (failed) {
+                          true => Align(
+                            child: PrimaryButton.shrunk(onPressed: _read, child: Text(l.retry)),
+                          ),
+                          false => const LinearProgressIndicator(),
+                        };
+                      },
+                    ),
+                  ],
+                },
+              ],
+            },
           ),
-          children: switch (keys.status) {
-            // it holds nothing now, and lists nothing: only the way back
-            .removed => [_RemovedHere(startingOver: _startingOver, onStartOver: _startOver)],
-            .off || .local || .published || .failed || .waiting || .full => [
-              ...switch (keys.status) {
-                .waiting => [_Full(words: l.yourDevicesFull)],
-                .full => [_Full(words: l.yourDevicesFullElsewhere)],
-                .off || .local || .published || .failed || .removed => const <Widget>[],
-              },
-              Padding(
-                padding: const .all(16),
-                child: Text(l.yourDevicesExplainer),
-              ),
-              ...switch (peer) {
-                final Peer peer => [
-                  ..._rows(context, l, keys, peer),
-                  ..._waiting(context, l, keys),
-                  ..._removedLately(context, l, keys),
-                  ..._recoveryRow(context, l, keys),
-                ],
-                null => [
-                  ValueListenableBuilder(
-                    valueListenable: _failed,
-                    builder: (context, failed, _) {
-                      return switch (failed) {
-                        true => Align(
-                          child: PrimaryButton.shrunk(onPressed: _read, child: Text(l.retry)),
-                        ),
-                        false => const LinearProgressIndicator(),
-                      };
-                    },
-                  ),
-                ],
-              },
-            ],
-          },
         ),
       ),
     );

@@ -147,29 +147,25 @@ class SettingsPage extends StatelessWidget with HasHaptic {
             builder: (context, constraints) {
               final split = _split(context);
               final android = Theme.of(context).platform == .android;
+              final inset = switch ((split, android)) {
+                (true, true) => 12.0,
+                (true, false) => 0.0,
+                (false, _) => math.max(0.0, (constraints.maxWidth - _maxWidth) / 2),
+              };
               return ListTileTheme.merge(
                 // the row whose page is beside the list: a tinted cell, as
                 // iOS marks one, or Material's filled shape inset from the
                 // edges, at the house's card corner rather than a pill
                 selectedTileColor: logoColor,
                 selectedColor: primary,
-                shape: switch ((split, android)) {
-                  (true, true) => const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
-                  (true, false) || (false, _) => null,
-                },
+                shape: _rowShape(inset),
                 child: _RevealMarked(
                   marked: split ? selected ?? .appearance : null,
                   child: ListView(
                     // beside a page the list is a dozen rows: all of them built,
                     // so the marked one can be found and brought into view
                     scrollCacheExtent: split ? const .pixels(4000) : null,
-                    padding: .symmetric(
-                      horizontal: switch ((split, android)) {
-                        (true, true) => 12,
-                        (true, false) => 0,
-                        (false, _) => math.max(0, (constraints.maxWidth - _maxWidth) / 2),
-                      },
-                    ),
+                    padding: .symmetric(horizontal: inset),
                     children: [
                       const SizedBox(height: 8),
                       // beside a page, the list only leads to pages: what is a
@@ -487,6 +483,16 @@ class _EraseDataActions extends StatelessWidget {
       ],
     );
   }
+}
+
+/// A row's ink where the list is [inset] from the edges: rounded at the card
+/// corner, so a tap's highlight is a shape of its own rather than a slab that
+/// stops short of both edges; end to end, square.
+ShapeBorder? _rowShape(double inset) {
+  return switch (inset > 0) {
+    true => const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
+    false => null,
+  };
 }
 
 /// A titled group of settings rows.

@@ -263,57 +263,60 @@ class _FeaturesPageState extends State<FeaturesPage> {
       alignment: .topCenter,
       child: SizedBox(
         width: math.min(width, readableWidth),
-        child: Column(
-          crossAxisAlignment: .stretch,
-          children: [
-            // one section needs no way between sections
-            if (groups.length > 1)
-              SingleChildScrollView(
-                scrollDirection: .horizontal,
-                padding: const .fromLTRB(16, 8, 16, 0),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    for (final group in groups.keys)
-                      ActionChip(
-                        key: AppKeys.featuresJump(group.name),
-                        label: Text(group.short(l)),
-                        tooltip: group.title(l),
-                        onPressed: () => _jump(group),
-                      ),
-                  ],
-                ),
-              ),
-            Expanded(
-              // every row built up front, not a lazy list: a link to a row
-              // below the fold has to find it to scroll to it, and two
-              // dozen switches cost nothing to build
-              child: SingleChildScrollView(
-                padding: const .symmetric(vertical: 8),
-                child: Column(
-                  key: AppKeys.featuresList,
-                  crossAxisAlignment: .stretch,
-                  children: [
-                    for (final MapEntry(key: group, value: features) in groups.entries) ...[
-                      Padding(
-                        key: _headings[group],
-                        padding: const .fromLTRB(16, 16, 16, 4),
-                        child: Semantics(
-                          header: true,
-                          child: Text(group.title(l), style: textTheme.titleMedium),
+        child: ListTileTheme.merge(
+          shape: _rowShape(width - readableWidth),
+          child: Column(
+            crossAxisAlignment: .stretch,
+            children: [
+              // one section needs no way between sections
+              if (groups.length > 1)
+                SingleChildScrollView(
+                  scrollDirection: .horizontal,
+                  padding: const .fromLTRB(16, 8, 16, 0),
+                  child: Row(
+                    spacing: 8,
+                    children: [
+                      for (final group in groups.keys)
+                        ActionChip(
+                          key: AppKeys.featuresJump(group.name),
+                          label: Text(group.short(l)),
+                          tooltip: group.title(l),
+                          onPressed: () => _jump(group),
                         ),
-                      ),
-                      ...features.map(_row),
                     ],
-                    Padding(
-                      padding: const .fromLTRB(16, 8, 16, 16),
-                      child: Text(l.featuresFooter, style: textTheme.bodySmall?.copyWith(color: onSurfaceVariant)),
-                    ),
-                  ],
+                  ),
+                ),
+              Expanded(
+                // every row built up front, not a lazy list: a link to a row
+                // below the fold has to find it to scroll to it, and two
+                // dozen switches cost nothing to build
+                child: SingleChildScrollView(
+                  padding: const .symmetric(vertical: 8),
+                  child: Column(
+                    key: AppKeys.featuresList,
+                    crossAxisAlignment: .stretch,
+                    children: [
+                      for (final MapEntry(key: group, value: features) in groups.entries) ...[
+                        Padding(
+                          key: _headings[group],
+                          padding: const .fromLTRB(16, 16, 16, 4),
+                          child: Semantics(
+                            header: true,
+                            child: Text(group.title(l), style: textTheme.titleMedium),
+                          ),
+                        ),
+                        ...features.map(_row),
+                      ],
+                      Padding(
+                        padding: const .fromLTRB(16, 8, 16, 16),
+                        child: Text(l.featuresFooter, style: textTheme.bodySmall?.copyWith(color: onSurfaceVariant)),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -372,27 +375,34 @@ class _FeaturesPageState extends State<FeaturesPage> {
                 child: ConstrainedBox(
                   // a title and its switch stay one line to the eye
                   constraints: const BoxConstraints(maxWidth: dialogWidth),
-                  child: SingleChildScrollView(
-                    // a section picked starts at its top
-                    key: ValueKey(picked),
-                    padding: const .symmetric(vertical: 8),
-                    child: Column(
-                      key: AppKeys.featuresList,
-                      crossAxisAlignment: .stretch,
-                      children: [
-                        Padding(
-                          padding: const .fromLTRB(16, 16, 16, 8),
-                          child: Semantics(
-                            header: true,
-                            child: Text(picked.title(l), style: textTheme.headlineSmall),
+                  // capped and centred in a pane always wider than the cap
+                  child: ListTileTheme.merge(
+                    shape: _rowShape(1),
+                    child: SingleChildScrollView(
+                      // a section picked starts at its top
+                      key: ValueKey(picked),
+                      padding: const .symmetric(vertical: 8),
+                      child: Column(
+                        key: AppKeys.featuresList,
+                        crossAxisAlignment: .stretch,
+                        children: [
+                          Padding(
+                            padding: const .fromLTRB(16, 16, 16, 8),
+                            child: Semantics(
+                              header: true,
+                              child: Text(picked.title(l), style: textTheme.headlineSmall),
+                            ),
                           ),
-                        ),
-                        ...?groups[picked]?.map(_row),
-                        Padding(
-                          padding: const .fromLTRB(16, 8, 16, 16),
-                          child: Text(l.featuresFooter, style: textTheme.bodySmall?.copyWith(color: onSurfaceVariant)),
-                        ),
-                      ],
+                          ...?groups[picked]?.map(_row),
+                          Padding(
+                            padding: const .fromLTRB(16, 8, 16, 16),
+                            child: Text(
+                              l.featuresFooter,
+                              style: textTheme.bodySmall?.copyWith(color: onSurfaceVariant),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
