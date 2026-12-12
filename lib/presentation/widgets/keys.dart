@@ -204,6 +204,15 @@ abstract final class AppKeys {
   static const pushNote = Key('Push.note');
   static const features = Key('Settings.features');
 
+  /// Settings beside its page (#897): the rows that stand for the list's
+  /// controls there, and the pages they open.
+  static const appearanceRow = Key('Settings.appearance');
+  static const unitsRow = Key('Settings.units');
+  static const healthRow = Key('Settings.health');
+  static const appearancePage = Key('Appearance.page');
+  static const unitsPage = Key('Units.page');
+  static const healthPage = Key('Health.page');
+
   /// Features' sections (#819): the list of switches, and the chip or row
   /// that goes to a section.
   static const featuresList = Key('Features.list');
