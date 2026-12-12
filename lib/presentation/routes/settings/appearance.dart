@@ -105,10 +105,10 @@ class _SettingsSubpage extends StatelessWidget {
 /// The rows that stand for the list's controls while it is beside a page
 /// (#897): Appearance, Units and, where there is a health store, Health.
 class const _PageRows({
-  required final SettingsRow? selected,
   required final VoidCallback onAppearance,
   required final VoidCallback onUnits,
   required final VoidCallback onHealth,
+  final SettingsRow? selected,
 }) extends StatelessWidget {
   @override
   Widget build(BuildContext context) {

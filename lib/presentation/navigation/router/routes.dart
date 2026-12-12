@@ -132,11 +132,19 @@ RouteBase _settingsRoute({required String parent, required String parentName, St
     builder: (context, state, detail) {
       return SettingsFrame(
         detail: detail,
-        list: (context) => list(context, selected: rows[state.topRoute?.name]),
+        // a page pushed over another one's belongs to that one's row
+        list: (context) => list(
+          context,
+          selected: switch (state.extra) {
+            _Arrival.stacked => .features,
+            FeatureLinkSource.whatsNew => .whatsNew,
+            _ => rows[state.topRoute?.name],
+          },
+        ),
         onLeave: () => context.goNamed(parentName),
       );
     },
-    routes: [_settingsPages(parent: parent, named: named, settings: settings, list: list)],
+    routes: [_settingsPages(named: named, settings: settings, list: list)],
   );
 }
 
@@ -145,7 +153,6 @@ RouteBase _settingsRoute({required String parent, required String parentName, St
 enum _Arrival { stacked }
 
 GoRoute _settingsPages({
-  required String parent,
   required String Function(String) named,
   required String settings,
   required SettingsPage Function(BuildContext) list,
@@ -164,6 +171,11 @@ GoRoute _settingsPages({
       ),
       GoRoute(
         path: _healthSettingsPath,
+        // no health store here, a link to it is one the app has no screen for
+        redirect: (context, _) => switch (HealthSettings.shownIn(context)) {
+          true => null,
+          false => settings,
+        },
         builder: (_, _) => const SettingsPane(child: HealthSettingsPage()),
         name: named(_healthSettingsName),
       ),

@@ -123,6 +123,9 @@ void main() {
       await tester.pumpTimes();
       expect(find.byType(PeoplePage), findsOneWidget);
       expect(backIn(PeoplePage), findsOneWidget);
+      // People came from Features, so Features is the row marked
+      expect(marked(tester, AppKeys.features), isTrue);
+      expect(marked(tester, AppKeys.people), isFalse);
 
       await tester.binding.handlePopRoute();
       await tester.pumpTimes(25);
@@ -149,6 +152,17 @@ void main() {
       expect(row.top, greaterThanOrEqualTo(list.top));
       expect(row.bottom, lessThanOrEqualTo(list.bottom));
     });
+  });
+
+  testWidgets("turning the device keeps the open page's state", (tester) async {
+    await pumpApp(tester, size: portrait);
+    await open(tester, '/profile/settings/features');
+    final before = tester.state(find.byType(FeaturesPage));
+
+    tester.view.physicalSize = landscape;
+    await tester.pumpTimes();
+    expect(find.byType(SettingsPage), findsOneWidget, reason: 'the list beside it now');
+    expect(tester.state(find.byType(FeaturesPage)), same(before));
   });
 
   group('without the room', () {

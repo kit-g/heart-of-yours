@@ -16,6 +16,10 @@ import 'package:material_ui/material_ui.dart';
 /// dashboard — that card is deliberately gone for good once waved away, so
 /// without this the feature would be unreachable.
 class const HealthSettings({super.key, final bool titled = true}) extends StatelessWidget {
+  /// [healthSettingsShown] for the health store above [context], without
+  /// listening: for a route deciding whether it has a page to show.
+  static bool shownIn(BuildContext context) => healthSettingsShown(Health.of(context));
+
   @override
   Widget build(BuildContext context) {
     final health = Health.watch(context);

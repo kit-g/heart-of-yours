@@ -114,31 +114,34 @@ class const SettingsPane({super.key, required final Widget child}) extends State
   @override
   Widget build(BuildContext context) {
     final scope = _SplitScope._of(context);
-    return switch (scope) {
-      _SplitScope(split: true, :final onLeave) => _PaneRootScope(
-        child: PopScope(
-          canPop: false,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop) onLeave();
-          },
-          child: child,
-        ),
+    final root = scope?.split ?? false;
+    // the same shape either way, so turning the device keeps the page's state
+    return _PaneRootScope(
+      root: root,
+      child: PopScope(
+        canPop: !root,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) scope?.onLeave();
+        },
+        child: child,
       ),
-      _SplitScope() || null => child,
-    };
+    );
   }
 }
 
 class _PaneRootScope extends InheritedWidget {
-  const new({required super.child});
+  final bool root;
+
+  const new({required this.root, required super.child});
 
   @override
-  bool updateShouldNotify(_PaneRootScope oldWidget) => false;
+  bool updateShouldNotify(_PaneRootScope oldWidget) => root != oldWidget.root;
 }
 
 /// Whether a settings page's app bar offers a way back: not while it is the
 /// root of the pane beside the list, where back is out of Settings.
-bool _impliesBack(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_PaneRootScope>() == null;
+bool _impliesBack(BuildContext context) =>
+    !(context.dependOnInheritedWidgetOfExactType<_PaneRootScope>()?.root ?? false);
 
 /// Brings the marked row into view whenever the mark moves (#897): a link to
 /// What's new or Your devices lands with its row below the list's first
@@ -151,15 +154,23 @@ class _RevealMarked extends StatefulWidget {
   final SettingsRow? marked;
   final Widget child;
 
-  const new({required this.marked, required this.child});
+  const new({required this.child, this.marked});
 
   @override
   State<_RevealMarked> createState() => _RevealMarkedState();
 }
 
 class _RevealMarkedState extends State<_RevealMarked> {
-  /// Whether the mark still wants showing: until the person scrolls.
+  /// Whether the mark still wants showing: until the list is scrolled by
+  /// anything but this.
   var _pending = true;
+
+  /// While this is scrolling the list, so its own scroll doesn't count.
+  var _revealing = false;
+
+  /// The list's length and window when last seen: a change in either is the
+  /// list settling, and the mark may have moved out of view with it.
+  (double, double)? _extent;
 
   @override
   void initState() {
@@ -177,15 +188,20 @@ class _RevealMarkedState extends State<_RevealMarked> {
   }
 
   void _reveal() {
+    if (widget.marked == null || !_pending) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_pending) return;
       final row = _markedIn(context);
       if (row == null) return;
+      _revealing = true;
       // past either edge, just far enough to show it; already shown, nowhere
       for (final policy in const <ScrollPositionAlignmentPolicy>[.keepVisibleAtEnd, .keepVisibleAtStart]) {
         Scrollable.ensureVisible(row, alignmentPolicy: policy);
       }
+      _revealing = false;
     });
+    // a callback alone waits for a frame something else asks for
+    WidgetsBinding.instance.ensureVisualUpdate();
   }
 
   /// The selected row's element under [context], found by walking the list.
@@ -206,19 +222,29 @@ class _RevealMarkedState extends State<_RevealMarked> {
 
   @override
   Widget build(BuildContext context) {
-    return NotificationListener<Notification>(
+    return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
-        switch (notification) {
-          // the person's own scroll: the list is theirs from here
-          case ScrollStartNotification(dragDetails: DragStartDetails()):
-            _pending = false;
-          // the list grew or shrank under the mark
-          case ScrollMetricsNotification():
-            _reveal();
-        }
+        // the list's own, not a strip of swatches inside it
+        if (notification.depth != 0) return false;
+        // scrolled by a hand, a wheel, focus or anyone else: the list is
+        // theirs from here
+        if (notification is ScrollUpdateNotification && !_revealing) _pending = false;
         return false;
       },
-      child: widget.child,
+      child: NotificationListener<ScrollMetricsNotification>(
+        onNotification: (notification) {
+          if (notification.depth != 0) return false;
+          final ScrollMetrics(:maxScrollExtent, :viewportDimension) = notification.metrics;
+          final extent = (maxScrollExtent, viewportDimension);
+          // only the list growing, shrinking or resizing, never its offset
+          if (extent != _extent) {
+            _extent = extent;
+            _reveal();
+          }
+          return false;
+        },
+        child: widget.child,
+      ),
     );
   }
 }

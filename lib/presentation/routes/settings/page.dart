@@ -153,12 +153,12 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                 // edges, at the house's card corner rather than a pill
                 selectedTileColor: logoColor,
                 selectedColor: primary,
-                shape: switch (android) {
-                  true => const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
-                  false => null,
+                shape: switch ((split, android)) {
+                  (true, true) => const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
+                  (true, false) || (false, _) => null,
                 },
                 child: _RevealMarked(
-                  marked: selected,
+                  marked: split ? selected ?? .appearance : null,
                   child: ListView(
                     // beside a page the list is a dozen rows: all of them built,
                     // so the marked one can be found and brought into view
