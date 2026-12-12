@@ -113,6 +113,7 @@ enum _Screen {
   exercises,
   exercisesGrouped,
   settings,
+  settingsPhone,
   anonymousSettings,
   accountManagement,
   newExerciseDialog,
@@ -984,6 +985,23 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     'switch rows are below 44x44 (tapTargetSize/VisualDensity) — visual-density change, out of scope',
   ),
 
+  // Settings in one column on a phone (#897), where the theme, preset and
+  // unit pickers are the list's own rows; the sweep's settings above is the
+  // list beside Appearance's page.
+  (_Screen.settingsPhone, _Guideline.labeledTapTarget, null),
+  (_Screen.settingsPhone, _Guideline.textContrastLight, null),
+  (_Screen.settingsPhone, _Guideline.textContrastDark, null),
+  (
+    _Screen.settingsPhone,
+    _Guideline.androidTapTarget,
+    'switch rows are below 48x48 (tapTargetSize/VisualDensity) — visual-density change, out of scope',
+  ),
+  (
+    _Screen.settingsPhone,
+    _Guideline.iosTapTarget,
+    'switch rows are below 44x44 (tapTargetSize/VisualDensity) — visual-density change, out of scope',
+  ),
+
   // The settings of an anonymous session: the same page, with the "Erase my
   // data" row (lib/presentation/routes/settings/page.dart) where the account
   // rows would be.
@@ -1632,6 +1650,9 @@ void a11y({required int shard}) {
       _Screen.yourDevicesPhone => const Size(360, 780),
       // narrow enough that History's actions do not all fit (#826)
       _Screen.historyActionsMenu => const Size(360, 780),
+      // Settings in one column, its controls in the list (#897): at the
+      // sweep's own width the list sits beside Appearance's page
+      _Screen.settingsPhone => const Size(360, 780),
       _ => const Size(1200, 2400),
     };
     tester.view.devicePixelRatio = 1.0;
@@ -3101,7 +3122,7 @@ void a11y({required int shard}) {
         expect(find.text('Legs'), findsOneWidget);
         expect(find.text(_squat.name), findsNothing);
         expect(find.text(_bench.name), findsOneWidget);
-      case _Screen.settings || _Screen.anonymousSettings:
+      case _Screen.settings || _Screen.settingsPhone || _Screen.anonymousSettings:
         await tester.tap(find.byIcon(Icons.settings_rounded));
       case _Screen.recaps:
         // at this width a month opens beside the list (#687), with its close
@@ -3411,7 +3432,11 @@ void a11y({required int shard}) {
         await tester.pumpTimes();
         await tester.tapByKey(AppKeys.restTimers);
         await tester.pumpTimes();
-        expect(find.byType(ListTile), findsNWidgets(RestKind.values.length + 1));
+        // the page's own rows: beside it at this width, Settings' list has its own
+        expect(
+          find.descendant(of: find.byType(RestTimersPage), matching: find.byType(ListTile)),
+          findsNWidgets(RestKind.values.length + 1),
+        );
     }
     await tester.pumpTimes();
   }

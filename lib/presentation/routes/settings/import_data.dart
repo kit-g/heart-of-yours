@@ -131,6 +131,7 @@ class _ImportDataPageState extends State<ImportDataPage> with LoadingState<Impor
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(importData),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),

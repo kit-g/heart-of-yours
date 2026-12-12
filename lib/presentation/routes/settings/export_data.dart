@@ -53,6 +53,7 @@ class _ExportDataPageState extends State<ExportDataPage> with LoadingState<Expor
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(exportData),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),

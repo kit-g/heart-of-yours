@@ -58,6 +58,7 @@ class _WhatsNewPageState extends State<WhatsNewPage> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(whatsNew),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),

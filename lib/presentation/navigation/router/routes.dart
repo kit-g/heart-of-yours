@@ -70,7 +70,7 @@ RouteBase _profileRoute() {
           ),
         ],
       ),
-      _settingsRoute(parent: _profilePath),
+      _settingsRoute(parent: _profilePath, parentName: _profileName),
     ],
   );
 }
@@ -80,54 +80,122 @@ RouteBase _profileRoute() {
 /// leaving the space and Back returns to where they came from. Names are the
 /// router's own and must be unique, so the copy under Coaching takes them
 /// with [prefix]; every way between these pages goes by [prefix]ed name.
-GoRoute _settingsRoute({required String parent, String prefix = ''}) {
+///
+/// Its pages are built in a navigator of their own (#897), which
+/// [SettingsFrame] puts beside the list when there is room for both, and
+/// shows alone when there isn't. Each space has its own, so crossing between
+/// them leaves the other's Settings as it was.
+RouteBase _settingsRoute({required String parent, required String parentName, String prefix = ''}) {
   String named(String name) => '$prefix$name';
   final settings = '$parent/$_settingsPath';
 
-  return GoRoute(
-    path: _settingsPath,
-    builder: (context, _) {
-      return SettingsPage(
-        onAccountManagement: () => context.goNamed(named(_accountManagementName)),
-        onImportData: () => context.goNamed(named(_importDataName)),
-        onExportData: () => context.goNamed(named(_exportDataName)),
-        onWhatsNew: () => context.goNamed(named(_whatsNewName)),
-        onRestTimers: () => context.goNamed(named(_restTimersName)),
-        onPushSettings: () => context.goNamed(named(_pushSettingsName)),
-        onYourDevices: () => context.goNamed(named(_yourDevicesName)),
-        onFeatures: () => context.goNamed(named(_featuresName)),
-        onPeople: () => context.goNamed(named(_peopleName)),
-        onDeveloperApi: () => context.goNamed(named(_apiTokensName)),
-        onErased: context.goToProfile,
+  SettingsPage list(BuildContext context, {SettingsRow? selected}) {
+    return SettingsPage(
+      selected: selected,
+      onAccountManagement: () => context.goNamed(named(_accountManagementName)),
+      onImportData: () => context.goNamed(named(_importDataName)),
+      onExportData: () => context.goNamed(named(_exportDataName)),
+      onWhatsNew: () => context.goNamed(named(_whatsNewName)),
+      onRestTimers: () => context.goNamed(named(_restTimersName)),
+      onPushSettings: () => context.goNamed(named(_pushSettingsName)),
+      onYourDevices: () => context.goNamed(named(_yourDevicesName)),
+      onFeatures: () => context.goNamed(named(_featuresName)),
+      onPeople: () => context.goNamed(named(_peopleName)),
+      onDeveloperApi: () => context.goNamed(named(_apiTokensName)),
+      onAppearance: () => context.goNamed(named(_settingsName)),
+      onUnits: () => context.goNamed(named(_unitsName)),
+      onHealth: () => context.goNamed(named(_healthSettingsName)),
+      onErased: context.goToProfile,
+    );
+  }
+
+  // the row a route belongs to, for the list to mark: its own, or the row
+  // that opened the page it is on
+  final rows = {
+    named(_settingsName): SettingsRow.appearance,
+    named(_unitsName): SettingsRow.units,
+    named(_healthSettingsName): SettingsRow.health,
+    named(_accountManagementName): SettingsRow.account,
+    named(_importDataName): SettingsRow.importData,
+    named(_exportDataName): SettingsRow.exportData,
+    named(_apiTokensName): SettingsRow.developerApi,
+    named(_newApiTokenName): SettingsRow.developerApi,
+    named(_whatsNewName): SettingsRow.whatsNew,
+    named(_restTimersName): SettingsRow.restTimers,
+    named(_pushSettingsName): SettingsRow.notifications,
+    named(_yourDevicesName): SettingsRow.yourDevices,
+    named(_featuresName): SettingsRow.features,
+    named(_peopleName): SettingsRow.people,
+  };
+
+  return ShellRoute(
+    builder: (context, state, detail) {
+      return SettingsFrame(
+        detail: detail,
+        list: (context) => list(context, selected: rows[state.topRoute?.name]),
+        onLeave: () => context.goNamed(parentName),
       );
     },
+    routes: [_settingsPages(parent: parent, named: named, settings: settings, list: list)],
+  );
+}
+
+/// How a settings page came to be on screen, where it matters (#897): pushed
+/// over another page of Settings, it belongs to that page's row.
+enum _Arrival { stacked }
+
+GoRoute _settingsPages({
+  required String parent,
+  required String Function(String) named,
+  required String settings,
+  required SettingsPage Function(BuildContext) list,
+}) {
+  return GoRoute(
+    path: _settingsPath,
+    builder: (context, _) => SettingsRoot(list: list(context), first: const AppearancePage()),
     name: named(_settingsName),
     routes: [
+      // beside the list, the pages its controls make in one column (#897);
+      // Appearance is the root's own page there
+      GoRoute(
+        path: _unitsPath,
+        builder: (_, _) => const SettingsPane(child: UnitsPage()),
+        name: named(_unitsName),
+      ),
+      GoRoute(
+        path: _healthSettingsPath,
+        builder: (_, _) => const SettingsPane(child: HealthSettingsPage()),
+        name: named(_healthSettingsName),
+      ),
       GoRoute(
         path: _accountManagementPath,
         builder: (context, _) {
-          return AccountManagementPage(
-            onError: reportToSentry,
-            onDeleted: context.goToProfile,
+          return SettingsPane(
+            child: AccountManagementPage(
+              onError: reportToSentry,
+              onDeleted: context.goToProfile,
+            ),
           );
         },
         name: named(_accountManagementName),
       ),
       GoRoute(
         path: _importDataPath,
-        builder: (_, _) => const ImportDataPage(onError: reportToSentry),
+        builder: (_, _) => const SettingsPane(child: ImportDataPage(onError: reportToSentry)),
         name: named(_importDataName),
       ),
       GoRoute(
         path: _exportDataPath,
-        builder: (_, _) => const ExportDataPage(onError: reportToSentry),
+        builder: (_, _) => const SettingsPane(child: ExportDataPage(onError: reportToSentry)),
         name: named(_exportDataName),
       ),
       GoRoute(
         path: _apiTokensPath,
-        builder: (context, _) => ApiTokensPage(
-          onNewToken: () => context.goNamed(named(_newApiTokenName)),
-          onError: reportToSentry,
+        builder: (context, _) => SettingsPane(
+          child: ApiTokensPage(
+            onNewToken: () => context.goNamed(named(_newApiTokenName)),
+            onError: reportToSentry,
+          ),
         ),
         name: named(_apiTokensName),
         routes: [
@@ -143,20 +211,22 @@ GoRoute _settingsRoute({required String parent, String prefix = ''}) {
       ),
       GoRoute(
         path: _whatsNewPath,
-        builder: (context, _) => WhatsNewPage(
-          onError: reportToSentry,
-          // pushed, so back returns to the note that sent the user there
-          onFeature: (feature) => context.pushNamed(
-            named(_featuresName),
-            queryParameters: {_featureQuery: feature.value},
-            extra: FeatureLinkSource.whatsNew,
+        builder: (context, _) => SettingsPane(
+          child: WhatsNewPage(
+            onError: reportToSentry,
+            // pushed, so back returns to the note that sent the user there
+            onFeature: (feature) => context.pushNamed(
+              named(_featuresName),
+              queryParameters: {_featureQuery: feature.value},
+              extra: FeatureLinkSource.whatsNew,
+            ),
           ),
         ),
         name: named(_whatsNewName),
       ),
       GoRoute(
         path: _restTimersPath,
-        builder: (_, _) => const RestTimersPage(),
+        builder: (_, _) => const SettingsPane(child: RestTimersPage()),
         name: named(_restTimersName),
       ),
       GoRoute(
@@ -166,7 +236,7 @@ GoRoute _settingsRoute({required String parent, String prefix = ''}) {
           true => null,
           false => settings,
         },
-        builder: (_, _) => const PushSettingsPage(),
+        builder: (_, _) => const SettingsPane(child: PushSettingsPage()),
         name: named(_pushSettingsName),
       ),
       GoRoute(
@@ -174,24 +244,30 @@ GoRoute _settingsRoute({required String parent, String prefix = ''}) {
         // only where device keys run (#555): off, a link here is one the
         // app has no screen for (`docs/opt-in.md`)
         redirect: (context, _) => _yourDevicesOr(context, settings),
-        builder: (_, _) => const YourDevicesPage(onError: reportToSentry),
+        builder: (_, _) => const SettingsPane(child: YourDevicesPage(onError: reportToSentry)),
         name: named(_yourDevicesName),
       ),
       GoRoute(
         path: _featuresPath,
         builder: (context, state) {
-          return FeaturesPage(
+          // only What's new passes one: anything else arrived as a link
+          final source = switch (state.extra) {
+            FeatureLinkSource source => source,
+            _ => FeatureLinkSource.link,
+          };
+          final page = FeaturesPage(
             // pushed, so back returns to the switch that led there
-            onPeople: () => context.pushNamed(named(_peopleName)),
+            onPeople: () => context.pushNamed(named(_peopleName), extra: _Arrival.stacked),
             focus: Feature.values
                 .where((feature) => feature.value == state.uri.queryParameters[_featureQuery])
                 .firstOrNull,
-            // only What's new passes one: anything else arrived as a link
-            source: switch (state.extra) {
-              FeatureLinkSource source => source,
-              _ => .link,
-            },
+            source: source,
           );
+          // pushed over What's new, it is a page of that one's, not a row's
+          return switch (source) {
+            .whatsNew => page,
+            .link => SettingsPane(child: page),
+          };
         },
         name: named(_featuresName),
       ),
@@ -203,7 +279,11 @@ GoRoute _settingsRoute({required String parent, String prefix = ''}) {
           .unasked => settings,
           .pending || .on || .off => null,
         },
-        builder: (_, _) => const PeoplePage(),
+        // pushed from Features' Your coach, it is a page of that one's
+        builder: (_, state) => switch (state.extra) {
+          _Arrival.stacked => const PeoplePage(),
+          _ => const SettingsPane(child: PeoplePage()),
+        },
         name: named(_peopleName),
       ),
     ],
@@ -1694,7 +1774,7 @@ RouteBase _coachingRoute() {
               onSettings: () => context.goNamed('$_coachingPrefix$_settingsName'),
             ),
             // Settings without leaving the space (#685)
-            routes: [_settingsRoute(parent: _coachingMePath, prefix: _coachingPrefix)],
+            routes: [_settingsRoute(parent: _coachingMePath, parentName: _coachingMeName, prefix: _coachingPrefix)],
           ),
         ],
       ),

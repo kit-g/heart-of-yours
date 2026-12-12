@@ -79,6 +79,7 @@ class _ApiTokensPageState extends State<ApiTokensPage> with HasHaptic<ApiTokensP
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(developerApi),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),

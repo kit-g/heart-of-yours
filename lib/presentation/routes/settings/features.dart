@@ -185,6 +185,7 @@ class _FeaturesPageState extends State<FeaturesPage> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(l.features),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),

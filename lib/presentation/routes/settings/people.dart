@@ -18,6 +18,7 @@ class const PeoplePage({super.key}) extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(l.people),
         bottom: const PreferredSize(
           preferredSize: .fromHeight(56),

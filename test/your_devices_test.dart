@@ -1482,7 +1482,12 @@ void main() {
     expect(glyph(AppKeys.waitingRow(waitingOld)), Icons.hourglass_empty_rounded, reason: 'as before, with no kind');
     expect(named(AppKeys.waitingRow(waitingOld), waitingOld, null), findsOneWidget);
 
-    await tester.scrollUntilVisible(find.byKey(AppKeys.removedRow(gone)), 200);
+    await tester.scrollUntilVisible(
+      find.byKey(AppKeys.removedRow(gone)),
+      200,
+      // the page's own: beside it on this window, Settings' list scrolls too
+      scrollable: find.descendant(of: find.byType(YourDevicesPage), matching: find.byType(Scrollable)).first,
+    );
     expect(named(AppKeys.removedRow(gone), gone, .iphone), findsOneWidget);
     // the device that removed it is named the same way
     expect(

@@ -43,6 +43,7 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(pushSettings),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),

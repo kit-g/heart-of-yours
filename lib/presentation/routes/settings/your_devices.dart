@@ -375,6 +375,7 @@ class _YourDevicesPageState extends State<YourDevicesPage> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(l.yourDevices),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),

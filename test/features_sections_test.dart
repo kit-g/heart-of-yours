@@ -104,7 +104,10 @@ void main() {
   });
 
   group('a wide page', () {
-    const size = Size(1194, 834);
+    // a 13" iPad in landscape: beside Settings' list (#897) there is still
+    // room for the sections and their switches; an 11" one leaves Features a
+    // column
+    const size = Size(1366, 1024);
 
     testWidgets('the sections beside the picked one, each saying how many of its features are on', (tester) async {
       await pumpApp(tester, size: size);

@@ -27,6 +27,7 @@ class RestTimersPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(restTimers),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),
