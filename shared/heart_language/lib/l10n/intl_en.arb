@@ -805,6 +805,12 @@
     "type": "text",
     "placeholders": {}
   },
+  "themePresetSpecimen": "Aa",
+  "@themePresetSpecimen": {
+    "description": "A type specimen drawn in each theme preset's thumbnail in the preset's display font: a capital and a small first letter of the alphabet. Not read out",
+    "type": "text",
+    "placeholders": {}
+  },
   "aboutApp": "About the app",
   "@aboutApp": {
     "description": "Setting item title",
