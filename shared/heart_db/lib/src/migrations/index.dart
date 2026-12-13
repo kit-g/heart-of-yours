@@ -232,4 +232,7 @@ const _migrations = <int, List<String>>{
     createDayPlans,
     indexDayPlans,
   ],
+  41: [
+    forgetPlacedThreadItems,
+  ],
 };

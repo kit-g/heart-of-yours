@@ -1,5 +1,50 @@
 [
   {
+    "version": "1.19.0",
+    "items": [
+      {
+        "id": "plan-ahead",
+        "title": "Planifier",
+        "body": "Touchez un jour à venir dans le calendrier et notez la séance que vous comptez faire, à partir d’un modèle ou de zéro. Ce jour-là, elle vous attend dans l’onglet **Séance**, prête à démarrer. D’ici là, elle ne compte nulle part."
+      },
+      {
+        "id": "whole-load",
+        "title": "Le volume compte toute la charge",
+        "body": "Enregistrez l’haltère que vous tenez et les répétitions d’un côté : le volume compte les deux haltères et les deux côtés, si bien que les graphiques et records de volume de ces exercices montent en conséquence. Le poids enregistré ne change pas. Vos propres exercices peuvent indiquer **Un poids dans chaque main** ou **Un côté à la fois**."
+      },
+      {
+        "id": "one-side-sets",
+        "title": "Un seul côté",
+        "body": "Un seul côté aujourd’hui ? Marquez la série gauche ou droite depuis son numéro, et son volume compte ce côté une fois."
+      },
+      {
+        "id": "drop-sets",
+        "title": "Séries dégressives, un seul effort",
+        "body": "Les dégressions s’accrochent à la série d’avant et comptent pour une série. **Ajouter une dégression** est dans le menu de la série, un appui long sur une coche coche toute la série dégressive, et le repos commence après la dernière."
+      },
+      {
+        "id": "best-of-year",
+        "title": "Le meilleur de l’année",
+        "body": "Les **Records** de chaque exercice montrent le meilleur de cette année à côté de vos records de toujours : il y a toujours quelque chose à viser."
+      },
+      {
+        "id": "stopwatch-ten",
+        "title": "Dix secondes de plus ou de moins",
+        "body": "Le chronomètre de la série ajoute ou retire dix secondes, en marche ou à l’arrêt."
+      },
+      {
+        "id": "not-today-outside",
+        "title": "« Pas aujourd’hui » sans ouvrir l’app",
+        "body": "Depuis le widget, une commande de l’écran verrouillé ou du Centre de contrôle, ou l’app Raccourcis sur iPhone ; depuis le widget ou un appui long sur l’icône sur Android."
+      },
+      {
+        "id": "coaching-cheers",
+        "title": "Encouragements et clé de récupération",
+        "body": "Avec un coach, encouragez une séance ou un message. Une clé de récupération garde vos messages si vous perdez tous vos téléphones : configurez-la dans **Paramètres → Vos appareils**."
+      }
+    ]
+  },
+  {
     "version": "1.18.0",
     "items": [
       {

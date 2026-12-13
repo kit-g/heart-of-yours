@@ -19,6 +19,14 @@ class SettingsPage extends StatelessWidget with HasHaptic {
   final VoidCallback onPeople;
   final VoidCallback onDeveloperApi;
 
+  /// Beside the list, the pages its controls make in one column (#897).
+  final VoidCallback onAppearance;
+  final VoidCallback onUnits;
+  final VoidCallback onHealth;
+
+  /// The row whose page is beside the list, marked; none in one column.
+  final SettingsRow? selected;
+
   /// Where the app goes once an anonymous session's data is erased.
   final VoidCallback onErased;
 
@@ -34,7 +42,11 @@ class SettingsPage extends StatelessWidget with HasHaptic {
     required this.onFeatures,
     required this.onPeople,
     required this.onDeveloperApi,
+    required this.onAppearance,
+    required this.onUnits,
+    required this.onHealth,
     required this.onErased,
+    this.selected,
   });
 
   @override
@@ -44,16 +56,11 @@ class SettingsPage extends StatelessWidget with HasHaptic {
       :whatsNew,
       :accountControl,
       :appearance,
-      :distanceUnit,
-      :firstWeekday,
-      :imperial,
-      :metric,
       :restTimers,
       :features,
       :people,
       :settings,
       :units,
-      :weightUnit,
       :leaveFeedback,
       :cancel,
       :toFeedback,
@@ -67,9 +74,6 @@ class SettingsPage extends StatelessWidget with HasHaptic {
       :developerApi,
       :yourDevices,
       :screens,
-      :historyDensity,
-      :historyDensityFull,
-      :historyDensityCompact,
     ) = L.of(
       context,
     );
@@ -110,6 +114,12 @@ class SettingsPage extends StatelessWidget with HasHaptic {
       child: SafeArea(
         child: Scaffold(
           appBar: AppBar(
+            // under its own navigator, which starts here: out of Settings is
+            // the way back, not a page under this one
+            leading: switch (_SplitScope._of(context)) {
+              _SplitScope(:final onLeave) => BackButton(onPressed: onLeave),
+              null => null,
+            },
             centerTitle: true,
             title: Stack(
               children: [
@@ -132,324 +142,244 @@ class SettingsPage extends StatelessWidget with HasHaptic {
           // at the far edge, and on a landscape iPad that edge was 1100pt away
           // — a switch nobody would connect to its name. Padding rather than a
           // narrowed box, so the page still scrolls from its whole width.
+          // Beside its page (#897) the list is a phone's width already.
           body: LayoutBuilder(
-            builder: (context, constraints) => ListView(
-              padding: .symmetric(horizontal: math.max(0, (constraints.maxWidth - _maxWidth) / 2)),
-              children: [
-                const SizedBox(height: 8),
-                _Section(
-                  title: appearance,
-                  children: const [
-                    Padding(
-                      padding: EdgeInsets.symmetric(horizontal: 16.0),
-                      child: _ThemeModePicker(),
-                    ),
-                    SizedBox(height: 16),
-                    // no page padding: the swatch strip scrolls to the screen
-                    // edge and carries the inset itself
-                    _PresetPicker(),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                // how the screens show themselves (#609, #620); History's view
-                // and the exercise picker's grouping are also switched, and
-                // remembered, from those screens themselves
-                _Section(
-                  title: screens,
-                  children: [
-                    const _HistoryViewPicker(),
-                    // how History's list draws a workout (#611)
-                    _ScreenChoiceRow<HistoryDensity>(
-                      key: AppKeys.historyDensitySetting,
-                      title: historyDensity,
-                      read: (preferences) => preferences.historyDensity,
-                      write: (preferences, density) => preferences.setHistoryDensity(density),
-                      labels: {
-                        .full: historyDensityFull,
-                        .compact: historyDensityCompact,
-                      },
-                    ),
-                    const _PickerGroupingPicker(),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                _Section(
-                  title: units,
-                  children: [
-                    // Preferences loads from disk without being awaited at startup,
-                    // and its unit fields are `late` — reading one before
-                    // [Preferences.isInitialized] throws (same hazard as
-                    // goals/row.dart), so both pickers hold back until it lands;
-                    // the Selector brings us straight back when it does.
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                      child: Selector<Preferences, MeasurementUnit?>(
-                        selector: (_, provider) => switch (provider.isInitialized) {
-                          true => provider.weightUnit,
-                          false => null,
-                        },
-                        builder: (_, weight, _) {
-                          return switch (weight) {
-                            null => const SizedBox.shrink(),
-                            MeasurementUnit value => FixedLengthSettingPicker<MeasurementUnit>(
-                              title: weightUnit,
-                              value: value,
-                              onValueChanged: (unit) {
-                                buzz();
-                                if (unit != null) {
-                                  Preferences.of(context).setWeightUnit(unit);
-                                }
-                              },
-                              labels: {
-                                .imperial: imperial,
-                                .metric: metric,
-                              },
-                            ),
-                          };
-                        },
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                      child: Selector<Preferences, MeasurementUnit?>(
-                        selector: (_, provider) => switch (provider.isInitialized) {
-                          true => provider.distanceUnit,
-                          false => null,
-                        },
-                        builder: (_, distance, _) {
-                          return switch (distance) {
-                            null => const SizedBox.shrink(),
-                            MeasurementUnit value => FixedLengthSettingPicker<MeasurementUnit>(
-                              title: distanceUnit,
-                              value: value,
-                              onValueChanged: (unit) {
-                                buzz();
-                                if (unit != null) {
-                                  Preferences.of(context).setDistanceUnit(unit);
-                                }
-                              },
-                              labels: {
-                                .imperial: imperial,
-                                .metric: metric,
-                              },
-                            ),
-                          };
-                        },
-                      ),
-                    ),
-                    // Not a unit, but the same kind of regional convention, and
-                    // the same rule: the locale's until the user picks (#339).
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16.0),
-                      child: Selector<Preferences, int?>(
-                        selector: (_, provider) => switch (provider.isInitialized) {
-                          true => provider.firstWeekday,
-                          false => null,
-                        },
-                        builder: (context, first, _) {
-                          return switch (first) {
-                            null => const SizedBox.shrink(),
-                            int value => FixedLengthSettingPicker<int>(
-                              title: firstWeekday,
-                              value: value,
-                              onValueChanged: (day) {
-                                buzz();
-                                if (day != null) {
-                                  Preferences.of(context).setFirstWeekday(day);
-                                }
-                              },
-                              // its short name on the segment, the whole
-                              // name read out
-                              labels: {
-                                for (final day in _weekStarts(value)) day: _weekday(context, day, DateFormat.E),
-                              },
-                              spoken: {
-                                for (final day in _weekStarts(value)) day: _weekday(context, day, DateFormat.EEEE),
-                              },
-                            ),
-                          };
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                // owns its own header — the whole block is absent on platforms
-                // with no health store, and a header over nothing would lie
-                const HealthSettings(),
-                const SizedBox(height: 24),
-                _Section(
-                  title: yourData,
-                  children: [
-                    // without an account it reads Heart's own JSON export (#329)
-                    ListTile(
-                      leading: const Icon(Icons.upload_file_rounded),
-                      title: Text(importData),
-                      onTap: onImportData,
-                    ),
-                    ListTile(
-                      key: AppKeys.exportData,
-                      leading: const Icon(Icons.file_download_rounded),
-                      title: Text(exportData),
-                      onTap: onExportData,
-                    ),
-                    if (isAnonymous)
-                      ListTile(
-                        key: AppKeys.eraseData,
-                        leading: Icon(Icons.delete_forever_rounded, color: error),
-                        title: Text(eraseData, style: textTheme.bodyLarge?.copyWith(color: error)),
-                        onTap: () => _onEraseData(context),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 24),
-                if (!isAnonymous) ...[
-                  _Section(
-                    title: account,
+            builder: (context, constraints) {
+              final split = _split(context);
+              final android = Theme.of(context).platform == .android;
+              final inset = switch ((split, android)) {
+                (true, true) => 12.0,
+                (true, false) => 0.0,
+                (false, _) => math.max(0.0, (constraints.maxWidth - _maxWidth) / 2),
+              };
+              return ListTileTheme.merge(
+                // the row whose page is beside the list: a tinted cell, as
+                // iOS marks one, or Material's filled shape inset from the
+                // edges, at the house's card corner rather than a pill
+                selectedTileColor: logoColor,
+                selectedColor: primary,
+                shape: _rowShape(inset),
+                child: _RevealMarked(
+                  marked: split ? selected ?? .appearance : null,
+                  child: ListView(
+                    // beside a page the list is a dozen rows: all of them built,
+                    // so the marked one can be found and brought into view
+                    scrollCacheExtent: split ? const .pixels(4000) : null,
+                    padding: .symmetric(horizontal: inset),
                     children: [
-                      ListTile(
-                        leading: const Icon(Icons.manage_accounts_rounded),
-                        title: Text(accountControl),
-                        onTap: onAccountManagement,
-                      ),
-                      // the developer API's tokens (#271): under the account
-                      // because a token is the account, read by its own tools
-                      ListTile(
-                        key: AppKeys.developerApi,
-                        leading: const Icon(Icons.key_rounded),
-                        title: Text(developerApi),
-                        onTap: onDeveloperApi,
-                      ),
-                      // where coaching's encryption keys run (#555): a device
-                      // is let in by one the account already has
-                      if (pushesOn(context, listen: true) && DeviceKeys.of(context).supported)
-                        ListTile(
-                          key: AppKeys.yourDevices,
-                          leading: const Icon(Icons.devices_rounded),
-                          title: Text(yourDevices),
-                          trailing: const Icon(Icons.chevron_right_rounded),
-                          onTap: onYourDevices,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 24),
-                ],
-                _Section(
-                  title: app,
-                  children: [
-                    // the opt-in features, on a page of their own (#226)
-                    ListTile(
-                      key: AppKeys.features,
-                      leading: const Icon(Icons.extension_outlined),
-                      title: Text(features),
-                      onTap: onFeatures,
-                    ),
-                    // the account's coaches and whoever it blocked (#819)
-                    _PeopleRow(onPeople: onPeople),
-                    _NotificationsRow(onPushSettings: onPushSettings),
-                    // absent until there is a timer to list, or default rest
-                    // (#174) to adjust: an entry that can only open onto an
-                    // empty page is a dead end
-                    Selector2<Timers, Preferences, bool>(
-                      selector: (_, timers, preferences) => timers.isNotEmpty || preferences.isOn(.defaultRest),
-                      builder: (_, any, _) {
-                        return switch (any) {
-                          true => ListTile(
-                            key: AppKeys.restTimers,
-                            leading: const Icon(Icons.timer_outlined),
-                            title: Text(restTimers),
-                            onTap: onRestTimers,
+                      const SizedBox(height: 8),
+                      // beside a page, the list only leads to pages: what is a
+                      // control in one column is a page of its own here, so the
+                      // first row is one and the pane opens on it
+                      ...switch (split) {
+                        true => [
+                          _PageRows(
+                            selected: selected,
+                            onAppearance: onAppearance,
+                            onUnits: onUnits,
+                            onHealth: onHealth,
                           ),
-                          false => const SizedBox.shrink(),
-                        };
+                        ],
+                        false => [
+                          _Section(title: appearance, children: const [_AppearanceControls()]),
+                          const SizedBox(height: 24),
+                          // how the screens show themselves (#609, #620); History's
+                          // view and the exercise picker's grouping are also
+                          // switched, and remembered, from those screens themselves
+                          _Section(title: screens, children: const [_ScreensControls()]),
+                          const SizedBox(height: 24),
+                          _Section(title: units, children: const [_UnitsControls()]),
+                          const SizedBox(height: 24),
+                          // owns its own header — the whole block is absent on
+                          // platforms with no health store, and a header over
+                          // nothing would lie
+                          const HealthSettings(),
+                        ],
                       },
-                    ),
-                    const _LockScreenWorkoutSwitch(),
-                    ListTile(
-                      leading: const Icon(Icons.info_outline_rounded),
-                      title: Text(aboutApp),
-                      onTap: () {
-                        final info = AppInfo.of(context);
-
-                        showAboutDialog(
-                          context: context,
-                          applicationVersion: info.fullVersion,
-                          applicationName: AppConfig.of(context).appName,
-                          // without one the dialog keeps the icon's slot anyway,
-                          // and the name sat indented over an empty gap
-                          applicationIcon: const _AppMark(),
-                        );
-                      },
-                    ),
-                    Builder(
-                      builder: (context) {
-                        // the dot (#216) while What's new holds unread notes; it
-                        // goes when the page opens
-                        final unread = WhatsNewBadge.watch(context).unread;
-                        return ListTile(
-                          key: AppKeys.whatsNew,
-                          leading: const Icon(Icons.update_rounded),
-                          title: Text(
-                            whatsNew,
-                            semanticsLabel: switch (unread) {
-                              true => L.of(context).whatsNewUnread,
-                              false => null,
+                      const SizedBox(height: 24),
+                      _Section(
+                        title: yourData,
+                        children: [
+                          // without an account it reads Heart's own JSON export (#329)
+                          ListTile(
+                            leading: const Icon(Icons.upload_file_rounded),
+                            title: Text(importData),
+                            selected: selected == .importData,
+                            onTap: onImportData,
+                          ),
+                          ListTile(
+                            key: AppKeys.exportData,
+                            leading: const Icon(Icons.file_download_rounded),
+                            title: Text(exportData),
+                            selected: selected == .exportData,
+                            onTap: onExportData,
+                          ),
+                          if (isAnonymous)
+                            ListTile(
+                              key: AppKeys.eraseData,
+                              leading: Icon(Icons.delete_forever_rounded, color: error),
+                              title: Text(eraseData, style: textTheme.bodyLarge?.copyWith(color: error)),
+                              onTap: () => _onEraseData(context),
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 24),
+                      if (!isAnonymous) ...[
+                        _Section(
+                          title: account,
+                          children: [
+                            ListTile(
+                              leading: const Icon(Icons.manage_accounts_rounded),
+                              title: Text(accountControl),
+                              selected: selected == .account,
+                              onTap: onAccountManagement,
+                            ),
+                            // the developer API's tokens (#271): under the account
+                            // because a token is the account, read by its own tools
+                            ListTile(
+                              key: AppKeys.developerApi,
+                              leading: const Icon(Icons.key_rounded),
+                              title: Text(developerApi),
+                              selected: selected == .developerApi,
+                              onTap: onDeveloperApi,
+                            ),
+                            // where coaching's encryption keys run (#555): a device
+                            // is let in by one the account already has
+                            if (pushesOn(context, listen: true) && DeviceKeys.of(context).supported)
+                              ListTile(
+                                key: AppKeys.yourDevices,
+                                leading: const Icon(Icons.devices_rounded),
+                                title: Text(yourDevices),
+                                trailing: const Icon(Icons.chevron_right_rounded),
+                                selected: selected == .yourDevices,
+                                onTap: onYourDevices,
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 24),
+                      ],
+                      _Section(
+                        title: app,
+                        children: [
+                          // the opt-in features, on a page of their own (#226)
+                          ListTile(
+                            key: AppKeys.features,
+                            leading: const Icon(Icons.extension_outlined),
+                            title: Text(features),
+                            selected: selected == .features,
+                            onTap: onFeatures,
+                          ),
+                          // the account's coaches and whoever it blocked (#819)
+                          _PeopleRow(onPeople: onPeople, selected: selected == .people),
+                          _NotificationsRow(onPushSettings: onPushSettings, selected: selected == .notifications),
+                          // absent until there is a timer to list, or default rest
+                          // (#174) to adjust: an entry that can only open onto an
+                          // empty page is a dead end
+                          Selector2<Timers, Preferences, bool>(
+                            selector: (_, timers, preferences) => timers.isNotEmpty || preferences.isOn(.defaultRest),
+                            builder: (_, any, _) {
+                              return switch (any) {
+                                true => ListTile(
+                                  key: AppKeys.restTimers,
+                                  leading: const Icon(Icons.timer_outlined),
+                                  title: Text(restTimers),
+                                  selected: selected == .restTimers,
+                                  onTap: onRestTimers,
+                                ),
+                                false => const SizedBox.shrink(),
+                              };
                             },
                           ),
-                          trailing: switch (unread) {
-                            true => Badge(smallSize: 8, backgroundColor: Theme.of(context).colorScheme.tertiary),
-                            false => null,
-                          },
-                          onTap: onWhatsNew,
-                        );
-                      },
-                    ),
-                    if (feedbackOpener(context) case final VoidCallback openFeedback)
-                      ListTile(
-                        leading: const Icon(Icons.feedback_rounded),
-                        title: Text('$leaveFeedback $heart'),
-                        onTap: () {
-                          showBrandedDialog(
-                            context,
-                            title: Text(leaveFeedback),
-                            icon: Icon(
-                              Icons.feedback_rounded,
-                              color: onPrimaryContainer,
-                            ),
-                            content: Text(
-                              leaveFeedbackBody(AppTheme.of(context).heart()),
-                              textAlign: TextAlign.center,
-                            ),
-                            actions: [
-                              PrimaryButton.wide(
-                                backgroundColor: outlineVariant.withValues(alpha: .5),
-                                child: Center(
-                                  child: Text(cancel),
+                          const _LockScreenWorkoutSwitch(),
+                          ListTile(
+                            leading: const Icon(Icons.info_outline_rounded),
+                            title: Text(aboutApp),
+                            onTap: () {
+                              final info = AppInfo.of(context);
+
+                              showAboutDialog(
+                                context: context,
+                                applicationVersion: info.fullVersion,
+                                applicationName: AppConfig.of(context).appName,
+                                // without one the dialog keeps the icon's slot anyway,
+                                // and the name sat indented over an empty gap
+                                applicationIcon: const _AppMark(),
+                              );
+                            },
+                          ),
+                          Builder(
+                            builder: (context) {
+                              // the dot (#216) while What's new holds unread notes; it
+                              // goes when the page opens
+                              final unread = WhatsNewBadge.watch(context).unread;
+                              return ListTile(
+                                key: AppKeys.whatsNew,
+                                leading: const Icon(Icons.update_rounded),
+                                title: Text(
+                                  whatsNew,
+                                  semanticsLabel: switch (unread) {
+                                    true => L.of(context).whatsNewUnread,
+                                    false => null,
+                                  },
                                 ),
-                                onPressed: () {
-                                  Navigator.of(context, rootNavigator: true).pop();
+                                trailing: switch (unread) {
+                                  true => Badge(smallSize: 8, backgroundColor: Theme.of(context).colorScheme.tertiary),
+                                  false => null,
                                 },
-                              ),
-                              const SizedBox(height: 8),
-                              PrimaryButton.wide(
-                                backgroundColor: primaryContainer,
-                                child: Center(
-                                  child: Text(toFeedback),
-                                ),
-                                onPressed: () {
-                                  Navigator.of(context, rootNavigator: true).pop();
-                                  openFeedback();
-                                },
-                              ),
-                            ],
-                          );
-                        },
+                                selected: selected == .whatsNew,
+                                onTap: onWhatsNew,
+                              );
+                            },
+                          ),
+                          if (feedbackOpener(context) case final VoidCallback openFeedback)
+                            ListTile(
+                              leading: const Icon(Icons.feedback_rounded),
+                              title: Text('$leaveFeedback $heart'),
+                              onTap: () {
+                                showBrandedDialog(
+                                  context,
+                                  title: Text(leaveFeedback),
+                                  icon: Icon(
+                                    Icons.feedback_rounded,
+                                    color: onPrimaryContainer,
+                                  ),
+                                  content: Text(
+                                    leaveFeedbackBody(AppTheme.of(context).heart()),
+                                    textAlign: TextAlign.center,
+                                  ),
+                                  actions: [
+                                    PrimaryButton.wide(
+                                      backgroundColor: outlineVariant.withValues(alpha: .5),
+                                      child: Center(
+                                        child: Text(cancel),
+                                      ),
+                                      onPressed: () {
+                                        Navigator.of(context, rootNavigator: true).pop();
+                                      },
+                                    ),
+                                    const SizedBox(height: 8),
+                                    PrimaryButton.wide(
+                                      backgroundColor: primaryContainer,
+                                      child: Center(
+                                        child: Text(toFeedback),
+                                      ),
+                                      onPressed: () {
+                                        Navigator.of(context, rootNavigator: true).pop();
+                                        openFeedback();
+                                      },
+                                    ),
+                                  ],
+                                );
+                              },
+                            ),
+                        ],
                       ),
-                  ],
+                      const SizedBox(height: 24),
+                    ],
+                  ),
                 ),
-                const SizedBox(height: 24),
-              ],
-            ),
+              );
+            },
           ),
         ),
       ),
@@ -555,6 +485,16 @@ class _EraseDataActions extends StatelessWidget {
   }
 }
 
+/// A row's ink where the list is [inset] from the edges: rounded at the card
+/// corner, so a tap's highlight is a shape of its own rather than a slab that
+/// stops short of both edges; end to end, square.
+ShapeBorder? _rowShape(double inset) {
+  return switch (inset > 0) {
+    true => const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
+    false => null,
+  };
+}
+
 /// A titled group of settings rows.
 ///
 /// The title is a real header to assistive tech, so a screen reader can jump
@@ -630,7 +570,8 @@ class _LockScreenWorkoutSwitchState extends State<_LockScreenWorkoutSwitch> {
 /// While the push client runs (#554) it opens the app's own page instead, which
 /// lists what reaches the person and keeps the way to the system's settings at
 /// its top. Off, the row is what it was before pushes were built.
-class const _NotificationsRow({required final VoidCallback onPushSettings}) extends StatelessWidget {
+class const _NotificationsRow({required final VoidCallback onPushSettings, final bool selected = false})
+    extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final L(:notificationSettings) = L.of(context);
@@ -640,6 +581,7 @@ class const _NotificationsRow({required final VoidCallback onPushSettings}) exte
         leading: const Icon(Icons.notifications_rounded),
         title: Text(notificationSettings),
         trailing: const Icon(Icons.chevron_right_rounded),
+        selected: selected,
         onTap: onPushSettings,
       );
     }
@@ -771,8 +713,9 @@ class _ScreenChoiceRow<T extends Object> extends StatelessWidget with HasHaptic 
 /// is a feature never built here.
 class _PeopleRow extends StatefulWidget {
   final VoidCallback onPeople;
+  final bool selected;
 
-  const new({required this.onPeople});
+  const new({required this.onPeople, this.selected = false});
 
   @override
   State<_PeopleRow> createState() => _PeopleRowState();
@@ -808,6 +751,7 @@ class _PeopleRowState extends State<_PeopleRow> {
             key: AppKeys.people,
             leading: const Icon(Icons.group_outlined),
             title: Text(L.of(context).people),
+            selected: widget.selected,
             onTap: widget.onPeople,
           ),
           false => const SizedBox.shrink(),

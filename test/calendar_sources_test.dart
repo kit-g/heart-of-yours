@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/utils/visual.dart' show dialogWidth;
 import 'package:heart/presentation/routes/history/history.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/template_card.dart' show TemplateCard;
 import 'package:heart/presentation/widgets/workout/workout_detail.dart' show WorkoutDetailKeys, repeatOf;
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
@@ -264,6 +265,23 @@ void main() {
     await tester.tap(day(today()));
     await tester.pumpTimes();
     expect(find.byKey(AppKeys.calendarFromTemplate), findsNothing);
+  });
+
+  testDay('in the one template picker, a template with no sets is greyed and not picked (#871)', (tester) async {
+    final empty = Template.fromJson({...template('Empty').toMap(), 'exercises': <Map>[]});
+    await launch(tester, size: tablet, templates: [template('Pull'), empty], logs: false);
+    await choose(tester, today(), AppKeys.calendarFromTemplate);
+    final l = L.of(tester.element(find.byType(HistoryPage)));
+    // the Workout tab's cards, the empty one saying why
+    expect(
+      find.descendant(of: find.byKey(AppKeys.templateChoices), matching: find.byType(TemplateCard)),
+      findsNWidgets(2),
+    );
+    expect(find.text(l.coachingSessionTemplateEmpty), findsOneWidget);
+    await tester.tap(find.byKey(AppKeys.makeFromTemplate('t-Empty')), warnIfMissed: false);
+    await tester.pumpTimes();
+    expect(find.byKey(AppKeys.templateChoices), findsOneWidget);
+    verifyNever(db.startWorkout(any, any));
   });
 
   testDay('a workout started meanwhile is asked about before it is discarded', (tester) async {

@@ -2,6 +2,7 @@ import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/workout/workout_detail.dart';
 import 'package:heart_language/heart_language.dart';
@@ -200,7 +201,7 @@ void main() {
       expect(find.text('Paused'), findsOneWidget);
       await dialogButton(tester, 'Resume');
       expect(stopwatch.isPaused, isFalse);
-      // Done is there once there is a count to log
+      // Done is enabled once there is a count to log
       await tester.tap(find.byKey(WorkoutDetailKeys.stopwatchForward));
       await tester.pumpTimes();
       await dialogButton(tester, 'Done');
@@ -245,6 +246,9 @@ void main() {
             tester.widget<IconButton>(find.descendant(of: step, matching: find.byType(IconButton))).onPressed != null;
         Finder count(String time) => find.descendant(of: find.byType(Dialog), matching: find.text(time));
         final done = find.descendant(of: find.byType(Dialog), matching: find.text('Done'));
+        bool doneEnabled() =>
+            tester.widget<PrimaryButton>(find.ancestor(of: done, matching: find.byType(PrimaryButton))).onPressed !=
+            null;
 
         await start(tester, set);
         // The stopwatch reads the real clock, which a test cannot hold: paused,
@@ -297,7 +301,7 @@ void main() {
         expect(tester.takeException(), isNull);
 
         // further back than there is: zero. Then nothing to take off and
-        // nothing to log: the step stays and does nothing, Done is gone
+        // nothing to log: the step stays and does nothing, Done stays, disabled
         await tester.tap(back);
         await tester.pumpTimes();
         await tester.tap(back);
@@ -307,7 +311,8 @@ void main() {
         expect(count(shown(0)), findsOneWidget, reason: 'never below zero');
         expect(enabled(back), isFalse);
         expect(enabled(forward), isTrue);
-        expect(done.hitTestable(), findsNothing, reason: 'no time to log');
+        expect(done, findsOneWidget, reason: 'shown at zero, where it stays');
+        expect(doneEnabled(), isFalse, reason: 'no time to log');
         expect(tester.getCenter(count(shown(0))).dx, closeTo(still.dx, .5));
         expect((tester.getRect(back), tester.getRect(forward)), steps, reason: 'the steps never move');
 
@@ -317,6 +322,7 @@ void main() {
         await tester.pumpTimes();
         expect(count(shown(20)), findsOneWidget);
         expect(enabled(back), isTrue);
+        expect(doneEnabled(), isTrue, reason: 'a count to log');
         await dialogButton(tester, 'Done');
         expect(set.duration, 20, reason: 'what is logged is the time shown');
         expect(set.isCompleted, isTrue);
@@ -513,6 +519,73 @@ void main() {
       await tester.pumpTimes();
       expect(set.isCompleted, isFalse);
       verifyNever(db.markSetAsComplete(set));
+    });
+  });
+
+  group('typing a decimal into a filled field', () {
+    /// Types [keys] one edit at a time, as a keyboard does, a frame after each.
+    Future<void> type(WidgetTester tester, Finder field, List<String> keys) async {
+      for (final text in keys) {
+        await tester.enterText(field, text);
+        await tester.pump();
+        await tester.pump();
+      }
+    }
+
+    String shown(WidgetTester tester, Finder field) {
+      return tester
+          .widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText)))
+          .controller
+          .text;
+    }
+
+    testWidgets('a distance filled in keeps its point while a new one is typed', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .fullBody);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(distance: 1.4, duration: 720);
+      await startWorkoutOn(tester, workout);
+      final field = find.byKey(WorkoutDetailKeys.distanceFor(exercise.id, 1));
+      expect(shown(tester, field), '1.4');
+
+      await type(tester, field, ['', '2', '2.']);
+      expect(shown(tester, field), '2.');
+
+      await type(tester, field, ['2.5']);
+      expect(shown(tester, field), '2.5');
+      expect(set.distance, 2.5);
+    });
+
+    testWidgets('a comma keyboard types the same decimal', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .fullBody);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(distance: 1.4, duration: 720);
+      await startWorkoutOn(tester, workout);
+      final field = find.byKey(WorkoutDetailKeys.distanceFor(exercise.id, 1));
+
+      await type(tester, field, ['', '3', '3,', '3,2']);
+      expect(shown(tester, field), '3.2');
+      expect(set.distance, 3.2);
+    });
+
+    testWidgets('the distance field offers a decimal keyboard', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .fullBody);
+      await startWorkoutOn(tester, Workout(name: 'W')..add(exercise));
+      final field = find.byKey(WorkoutDetailKeys.distanceFor(exercise.id, 1));
+
+      final editable = tester.widget<EditableText>(find.descendant(of: field, matching: find.byType(EditableText)));
+      expect(editable.keyboardType, const TextInputType.numberWithOptions(decimal: true));
+    });
+
+    testWidgets('a weight filled in takes a typed decimal the same way', (tester) async {
+      final exercise = Exercise(name: 'Curl', category: .dumbbell, target: .arms);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(weight: 10, reps: 10);
+      await startWorkoutOn(tester, workout);
+      final field = find.byKey(WorkoutDetailKeys.weightFor(exercise.id, 1));
+
+      await type(tester, field, ['', '1', '12', '12.', '12.5']);
+      expect(shown(tester, field), '12.5');
+      expect(set.weight, 12.5);
     });
   });
 
@@ -1109,6 +1182,55 @@ void main() {
       expect(find.text('D'), findsNothing);
       // the set after the drops is the second set, not the fourth
       expect(find.descendant(of: find.byKey(rowKeyFor(plain)), matching: find.text('2')), findsOneWidget);
+    });
+
+    testWidgets('a set rebuilt under its row is read again, never stored back mid-build', (tester) async {
+      final workout = Workout(name: 'W')..add(raise);
+      workout.first
+        ..first.setMeasurements(weight: 12, reps: 10)
+        ..add(ExerciseSet(raise, weight: 20, reps: 5));
+      final errors = <FlutterErrorDetails>[];
+      final original = FlutterError.onError;
+      FlutterError.onError = errors.add;
+      addTearDown(() => FlutterError.onError = original);
+
+      final context = await startWorkoutOn(tester, workout);
+      await tester.pumpTimes();
+      final workouts = Workouts.of(context);
+      final exercise = workouts.activeWorkout!.first;
+      clearInteractions(db);
+
+      // a re-stamp (#614) hands the row a new copy of its set, under its id:
+      // the second used to find its listeners attached twice, and stored the
+      // field it was clearing while the rows built
+      for (var i = 0; i < 3; i++) {
+        final behind = exercise.last;
+        exercise
+          ..remove(behind)
+          ..add(behind.copy(sameId: true));
+        await workouts.storeMeasurements(exercise.first);
+        await tester.pumpTimes();
+      }
+
+      FlutterError.onError = original;
+      expect(errors, isEmpty, reason: 'nothing notifies while the rows build');
+      verify(db.storeMeasurements(exercise.first)).called(3);
+      verifyNever(db.storeMeasurements(exercise.last));
+      expect((exercise.last.weight, exercise.last.reps), (20.0, 5), reason: 'the rebuilt set keeps its load');
+      expect(find.descendant(of: find.byKey(rowKeyFor(exercise.last)), matching: find.text('20')), findsOneWidget);
+    });
+
+    testWidgets('the rail is one line: each row\'s piece reaches the next', (tester) async {
+      final context = await startWorkoutOn(tester, dropped());
+      await tester.pumpTimes();
+      final [lead, one, two, _] = Workouts.of(context).activeWorkout!.first.toList();
+
+      Rect rail(ExerciseSet set) => tester.getRect(find.byKey(WorkoutDetailKeys.dropRail(set.id)));
+      final pieces = [rail(lead), rail(one), rail(two)];
+      for (final (upper, lower) in [(pieces[0], pieces[1]), (pieces[1], pieces[2])]) {
+        expect(upper.bottom, greaterThanOrEqualTo(lower.top), reason: 'no gap between one row and the next');
+        expect(upper.center.dx, moreOrLessEquals(lower.center.dx), reason: 'one vertical line');
+      }
     });
 
     testWidgets('a long press on any tick of the effort ticks it whole, and again unticks it', (tester) async {

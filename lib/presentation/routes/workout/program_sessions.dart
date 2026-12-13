@@ -23,15 +23,26 @@ extension on Templates {
   }
 }
 
-/// Opens the picker over [program]'s page, and adds what is picked.
+/// Opens the one template picker over [program]'s page, its folder first,
+/// and adds what is picked. Its own sessions aren't offered; another
+/// program's session is greyed, with whose it is: a template is one program's
+/// session at most.
 Future<void> _pickSession(BuildContext context, Program program) async {
   final copy = L.of(context);
-  final ThemeData(:colorScheme) = Theme.of(context);
-  final picked = await showBrandedDialog<Template>(
+  final programs = Programs.of(context);
+  final picked = await pickTemplate(
     context,
-    title: Text(copy.programAddSession, textAlign: .center),
-    icon: Icon(Icons.playlist_add_rounded, color: colorScheme.onPrimaryContainer),
-    content: _SessionPicker(program: program),
+    title: copy.programAddSession,
+    candidates: (templates) => templates.candidatesFor(program),
+    taken: (template) => switch (template.programId) {
+      final String id => switch (programs.lookup(id)) {
+        final Program other => copy.programAddSessionTaken(other.name),
+        null => null,
+      },
+      null => null,
+    },
+    keyOf: AppKeys.programSessionCandidate,
+    firstFolder: Templates.of(context).programFolderOf(program),
   );
   if (picked != null && context.mounted) await _joinProgram(context, program, picked);
 }
@@ -114,49 +125,4 @@ Future<void> _leaveProgram(BuildContext context, Program program, Template sessi
         },
       ),
     );
-}
-
-/// The user's templates to pick a session from, the program's folder first.
-/// Another program's session is greyed, with whose it is: a template is one
-/// program's session at most.
-class _SessionPicker extends StatelessWidget {
-  final Program program;
-
-  const new({required this.program});
-
-  @override
-  Widget build(BuildContext context) {
-    final copy = L.of(context);
-    final programs = Programs.of(context);
-    final candidates = Templates.watch(context).candidatesFor(program);
-    Program? owner(Template template) => switch (template.programId) {
-      final String id => programs.lookup(id),
-      null => null,
-    };
-
-    // their cards, as the Workout tab shows them. A width of its own: a
-    // dialog asks its content how wide it would be, which a grid cannot say.
-    // A single card is no wider than a card gets
-    return SizedBox(
-      width: switch (candidates.length) {
-        1 => maxTemplateCardWidth,
-        _ => double.maxFinite,
-      },
-      child: SingleChildScrollView(
-        child: TemplateCardGrid(
-          templates: candidates.toList(),
-          card: (template) => TemplateCard(
-            key: AppKeys.programSessionCandidate(template.id),
-            template: template,
-            name: _sessionName(copy, template),
-            taken: switch (owner(template)) {
-              final Program other => copy.programAddSessionTaken(other.name),
-              null => null,
-            },
-            onTap: () => Navigator.of(context, rootNavigator: true).pop(template),
-          ),
-        ),
-      ),
-    );
-  }
 }

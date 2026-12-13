@@ -4,50 +4,18 @@ part of 'history.dart';
 /// with no set has nothing to make it from.
 bool _fills(Iterable<WorkoutExercise> source) => source.any((exercise) => exercise.isNotEmpty);
 
-/// One of the lifter's own templates to make a workout from (#737), as the
-/// Workout tab files them: each folder's under its name, then the rest.
-Future<Template?> _pickTemplate(BuildContext context) {
+/// One of the lifter's own templates to make a workout from (#737) or plan a
+/// day with (#871), in the one template picker. One with no set is there,
+/// greyed: there is nothing in it to make a workout of.
+Future<Template?> _pickTemplate(BuildContext context, {required String title}) {
   final l = L.of(context);
-  final templates = Templates.of(context);
-  final known = {for (final folder in templates.folders) folder.id};
-  final folders = [
-    for (final folder in templates.folders)
-      (name: folder.name as String?, templates: templates.templatesIn(folder).where(_fills).toList()),
-    // one whose folder hasn't been read is with the rest, not nowhere
-    (name: null, templates: templates.where(_fills).where((each) => !known.contains(each.folderId)).toList()),
-  ].where((folder) => folder.templates.isNotEmpty).toList();
-  return _showChoices<Template>(
+  return pickTemplate(
     context,
+    title: title,
+    candidates: (templates) => templates,
+    taken: (template) => _fills(template) ? null : l.coachingSessionTemplateEmpty,
+    keyOf: AppKeys.makeFromTemplate,
     key: AppKeys.templateChoices,
-    title: l.calendarFromTemplate,
-    list: (context, scroll) {
-      final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-      return ListView(
-        controller: scroll,
-        padding: _choicesPadding(context),
-        children: [
-          for (final (:name, :templates) in folders) ...[
-            if (name case final String name)
-              Padding(
-                padding: const .fromLTRB(16, 16, 16, 4),
-                child: Semantics(
-                  header: true,
-                  child: Text(name, style: textTheme.titleSmall?.copyWith(color: colorScheme.onSurfaceVariant)),
-                ),
-              )
-            else if (folders.length > 1)
-              const Divider(indent: 16, endIndent: 16),
-            for (final template in templates)
-              _Choice(
-                key: AppKeys.makeFromTemplate(template.id),
-                title: template.name ?? l.defaultWorkoutName(),
-                exercises: template,
-                onTap: () => Navigator.of(context).pop(template),
-              ),
-          ],
-        ],
-      );
-    },
   );
 }
 

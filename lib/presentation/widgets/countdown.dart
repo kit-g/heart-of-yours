@@ -86,122 +86,128 @@ class _CountdownState extends State<Countdown> with AfterLayoutMixin<Countdown> 
 
     final alarms = Alarms.watch(context);
 
-    return Column(
-      spacing: 32,
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        Stack(
-          alignment: Alignment.center,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                IconButton(
-                  tooltip: close,
-                  visualDensity: const VisualDensity(horizontal: -1, vertical: -1),
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(
-                    Icons.close_rounded,
-                    size: 18,
+    // inset like the set stopwatch's dialog: the close in the corner, the
+    // title centred clear of its ink, and every line 16 in from the edge
+    return Padding(
+      padding: const .fromLTRB(16, 16, 16, 16),
+      child: Column(
+        mainAxisSize: .min,
+        spacing: 24,
+        children: [
+          Stack(
+            alignment: .center,
+            children: [
+              Align(
+                alignment: .centerLeft,
+                child: Transform.translate(
+                  offset: const Offset(-8, 0),
+                  child: IconButton(
+                    tooltip: close,
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close_rounded, size: 18),
                   ),
                 ),
-                const SizedBox(),
-              ],
-            ),
-            Text(
-              restTimer,
-              style: textTheme.titleLarge,
-            ),
-          ],
-        ),
-        Text(
-          restTimerSubtitle,
-          style: textTheme.bodyLarge,
-        ),
-        ValueListenableBuilder<int>(
-          valueListenable: alarms.remainsInActiveExercise ?? _total,
-          builder: (_, remaining, child) {
-            return Semantics(
-              label: restTimerRemaining(_format(remaining)),
-              liveRegion: true,
-              excludeSemantics: true,
-              child: child,
-            );
-          },
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              ValueListenableBuilder<int>(
-                valueListenable: _total,
-                builder: (_, total, _) {
-                  return AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    child: switch (alarms.remainsInActiveExercise) {
-                      ValueNotifier<int> seconds => ValueListenableBuilder<int>(
-                        valueListenable: seconds,
-                        builder: (_, remaining, _) {
-                          final progress = remaining / total;
-                          return CustomPaint(
-                            size: const Size(200, 200),
-                            painter: CircularTimerPainter(
-                              progress: progress,
-                              strokeColor: colorScheme.primary,
-                              backgroundColor: colorScheme.inversePrimary.withValues(alpha: .3),
-                            ),
-                          );
-                        },
-                      ),
-                      null => CustomPaint(
-                        size: const Size(200, 200),
-                        painter: CircularTimerPainter(
-                          progress: 0,
-                          strokeColor: colorScheme.primary,
-                          backgroundColor: colorScheme.inversePrimary.withValues(alpha: .3),
-                        ),
-                      ),
-                    },
-                  );
-                },
               ),
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    child: switch (alarms.remainsInActiveExercise) {
-                      ValueNotifier<int> seconds => ValueListenableBuilder<int>(
-                        valueListenable: seconds,
-                        builder: (_, remaining, _) {
-                          return Text(
-                            _format(remaining),
-                            style: textTheme.headlineMedium,
-                          );
-                        },
-                      ),
-                      null => Text(
-                        _format(0),
-                        style: textTheme.headlineMedium,
-                      ),
-                    },
-                  ),
-                  ValueListenableBuilder<int>(
-                    valueListenable: _total,
-                    builder: (_, total, _) {
-                      return Text(
-                        _format(total),
-                        style: textTheme.bodyLarge?.copyWith(color: colorScheme.secondary),
-                      );
-                    },
-                  ),
-                ],
+              // the button's whole 48pt on either side, so its ink never
+              // reaches the title
+              Padding(
+                padding: const .symmetric(horizontal: 48),
+                child: Text(
+                  restTimer,
+                  style: textTheme.titleLarge,
+                  textAlign: .center,
+                  maxLines: 1,
+                  overflow: .ellipsis,
+                ),
               ),
             ],
           ),
-        ),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 16.0, left: 16, right: 16),
-          child: Row(
+          Text(
+            restTimerSubtitle,
+            style: textTheme.bodyLarge?.copyWith(color: colorScheme.onSurfaceVariant),
+            textAlign: .center,
+          ),
+          ValueListenableBuilder<int>(
+            valueListenable: alarms.remainsInActiveExercise ?? _total,
+            builder: (_, remaining, child) {
+              return Semantics(
+                label: restTimerRemaining(_format(remaining)),
+                liveRegion: true,
+                excludeSemantics: true,
+                child: child,
+              );
+            },
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                ValueListenableBuilder<int>(
+                  valueListenable: _total,
+                  builder: (_, total, _) {
+                    return AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: switch (alarms.remainsInActiveExercise) {
+                        ValueNotifier<int> seconds => ValueListenableBuilder<int>(
+                          valueListenable: seconds,
+                          builder: (_, remaining, _) {
+                            final progress = remaining / total;
+                            return CustomPaint(
+                              size: const Size(200, 200),
+                              painter: CircularTimerPainter(
+                                progress: progress,
+                                strokeColor: colorScheme.primary,
+                                backgroundColor: colorScheme.inversePrimary.withValues(alpha: .3),
+                              ),
+                            );
+                          },
+                        ),
+                        null => CustomPaint(
+                          size: const Size(200, 200),
+                          painter: CircularTimerPainter(
+                            progress: 0,
+                            strokeColor: colorScheme.primary,
+                            backgroundColor: colorScheme.inversePrimary.withValues(alpha: .3),
+                          ),
+                        ),
+                      },
+                    );
+                  },
+                ),
+                Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 200),
+                      child: switch (alarms.remainsInActiveExercise) {
+                        ValueNotifier<int> seconds => ValueListenableBuilder<int>(
+                          valueListenable: seconds,
+                          builder: (_, remaining, _) {
+                            return Text(
+                              _format(remaining),
+                              style: textTheme.headlineMedium,
+                            );
+                          },
+                        ),
+                        null => Text(
+                          _format(0),
+                          style: textTheme.headlineMedium,
+                        ),
+                      },
+                    ),
+                    ValueListenableBuilder<int>(
+                      valueListenable: _total,
+                      builder: (_, total, _) {
+                        return Text(
+                          _format(total),
+                          style: textTheme.bodyLarge?.copyWith(color: colorScheme.secondary),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          Row(
             mainAxisAlignment: MainAxisAlignment.spaceAround,
             spacing: 8,
             children: [
@@ -246,8 +252,8 @@ class _CountdownState extends State<Countdown> with AfterLayoutMixin<Countdown> 
               ),
             ],
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 

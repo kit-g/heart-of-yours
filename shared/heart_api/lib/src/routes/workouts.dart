@@ -108,6 +108,18 @@ mixin _WorkoutRoutes on Requests, _ExerciseNaming implements RemoteWorkoutServic
   }
 
   @override
+  Future<WorkoutChangesPage> getWorkoutChanges({String? since, int? limit}) async {
+    final (json, _) = await get(
+      Router.workoutChanges,
+      query: {
+        'since': ?since,
+        'limit': ?limit?.toString(),
+      },
+    );
+    return WorkoutChangesPage.fromJson(json);
+  }
+
+  @override
   Future<ProgressGalleryResponse> getWorkoutGallery({String? cursor, String? userId}) async {
     final (json, _) = await get(Router.workoutGallery, query: {'cursor': ?cursor});
     return ProgressGalleryResponse.fromJson(json);

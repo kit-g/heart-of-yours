@@ -212,6 +212,11 @@ row at a time. A literal in a widget is a finding.
   own row ends at 24. A trailing `IconButton` draws its glyph 12 inside its
   48, so its row ends at 4 and the glyph still sits on the 16. Anything else
   is a special case, and says why in a comment.
+- **Ink goes end to end, or it is rounded.** A tappable row's highlight
+  either spans the screen edge to edge, or, where the rows are capped and
+  centred short of both edges (a tablet's readable column), it takes the card
+  corner (12). Never a square slab that stops short of both edges. In
+  Settings, `_InkInset` gives a capped column's `ListTile`s that shape.
 - **No tall text button.** A `TextButton` stretched to 48pt with `minimumSize`
   is not drawn anywhere: a dialog's way out, a Retry, a page's side action is
   `QuietButton`, and the action beside it `PrimaryButton.shrunk` with a

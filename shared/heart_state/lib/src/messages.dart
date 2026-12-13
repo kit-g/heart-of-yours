@@ -162,6 +162,9 @@ final class MessageSubject {
 /// an item of its own, sealed like a message, that names the message as its
 /// subject. Its sealed words are the reaction's word, or nothing for one
 /// taken back.
+///
+/// A thread read asks for these as the API's default (`getThreadItems`): a
+/// kind shown here is added there.
 const _messageKind = 'message';
 const _reactionKind = 'reaction';
 const _messageSubject = 'message';

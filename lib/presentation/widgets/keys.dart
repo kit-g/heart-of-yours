@@ -155,6 +155,8 @@ abstract final class AppKeys {
   static const copyForAiCopy = ValueKey('copyForAiCopy');
   static const copyForAiShare = ValueKey('copyForAiShare');
   static Key copyForAiWorkout(String id) => ValueKey('copyForAiWorkout.$id');
+  static Key deleteWorkout(String id) => ValueKey('deleteWorkout.$id');
+  static const deleteWorkoutConfirm = Key('deleteWorkoutConfirm');
 
   /// Suspicious entries (#428): the one offer and its answers in History, the
   /// way to the list, a mark beside an entry and the decision it opens.
@@ -201,6 +203,15 @@ abstract final class AppKeys {
   /// The note a push shows with the app open (#724).
   static const pushNote = Key('Push.note');
   static const features = Key('Settings.features');
+
+  /// Settings beside its page (#897): the rows that stand for the list's
+  /// controls there, and the pages they open.
+  static const appearanceRow = Key('Settings.appearance');
+  static const unitsRow = Key('Settings.units');
+  static const healthRow = Key('Settings.health');
+  static const appearancePage = Key('Appearance.page');
+  static const unitsPage = Key('Units.page');
+  static const healthPage = Key('Health.page');
 
   /// Features' sections (#819): the list of switches, and the chip or row
   /// that goes to a section.

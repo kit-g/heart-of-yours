@@ -1,57 +1,65 @@
-Coaching arrives: early, and by invitation.
-
-- A coach can invite you. Before you answer, you see exactly what
-  they will see and what they never will. You choose whether to share
-  your earlier workouts and your goals, and you can change that or
-  leave at any time.
-- Your coach can send you programs, see the workouts you log against
-  the plan, and adjust the program as you go. You see what changed.
-- Messages between you and your coach are end-to-end encrypted. Heart
-  cannot read them. A second device is let in by comparing a code.
-- Coaching needs an account. It is early and will change: tap the tag
-  beside it to tell us what works and what is missing.
-- Want to coach? Message us at info@heart-of.me to sign up.
+Plan ahead: tap a day to come on the History calendar and write down
+the workout you mean to do, from a template or from scratch. On the
+day it waits on the Workout tab, ready to start. Until you start it,
+it counts in nothing. Optional.
 
 Also new
-- History is a calendar. Go a month at a time or jump to a date, and
-  tap today to start a workout. History remembers the view you leave
-  it on.
-- With Past workouts on, tap an empty past day to log a workout on
-  it, or copy one from a template or a past workout.
-- Filter History by muscle group, template and date. History cards
-  can be compact.
-- The exercise picker can group its list by category, target muscle
-  or movement.
-- Your own exercises can carry instructions: setup, cues, which
-  machine.
-- Apple Watch: editing a set shows last session's numbers, one tap to
-  use them.
-- Reaching a goal mid-workout gets a quiet note, if Live records and
-  goals is on.
-- Program cards show the weeks as a bar and this week's sessions as
-  rings.
-- Don't use the Exercises tab? Leave it out in Settings, Features.
-- iPad: lists and their details sit side by side on more screens.
-- Bug fixes and performance improvements.
+- Volume counts the whole load. Log the dumbbell in your hand and one
+  side's reps: volume counts both dumbbells and both sides, so volume
+  charts and records for those exercises rise to match. Your own
+  exercises can say the same. Did one side only? Mark the set left or
+  right from its number, and it counts once.
+- Drop sets read as one effort. Drops hang off their working set, Add
+  drop is in the set's menu, a long press on a tick ticks the whole
+  drop set, and rest starts after the last drop.
+- Each exercise's Records show this year's best beside your all-time
+  records.
+- The set stopwatch adds or takes off 10 seconds.
+- Not today from outside the app: the Home Screen widget, a Lock
+  Screen or Control Centre control, the Action button, or the
+  Shortcuts app. Heart also offers it once when a program session
+  goes by undone.
+- Apple Watch shows time and distance on cardio sets, and the
+  distance or time of a loaded carry.
+- A workout's own page has Repeat, Save as template and Delete, so a
+  workout opened from the calendar can be deleted too.
+- Exercise pickers can group their list, show archived exercises and
+  make a new one.
+- Settings, Connected apps lists the assistants you let in and what
+  each may do. Templates and workouts they make show up when you come
+  back to Heart.
+- Coaching: cheer a workout or a message. A recovery key keeps your
+  messages if you lose every phone. When the other person adds a
+  device you're told, and you can compare a code in person to check
+  it. Settings, People holds your coaches and anyone you blocked, and
+  a block can be lifted from the conversation. You can let your
+  coach's AI assistant read what your coach sees.
+- Settings, Features is grouped into sections.
+- iPad: History lays out its cards and months in columns.
+- A faster launch, bug fixes and performance improvements.
 
 What to test
-- Cold start, signed in: Profile, Workout, History and Exercises all
-  load. An empty screen is the failure, not an error.
-- History: switch between list and calendar, change months, jump to a
-  date, tap today and start a workout. Tap an empty past day: the
-  first time it asks about Past workouts, after a yes it logs there.
-- History filter: pick a muscle group, a template, a date range,
-  then clear it.
-- Start a workout, add an exercise with the picker grouped each way.
-- Apple Watch: edit a set's weight. Last session's value shows under
-  the editor and one tap uses it.
-- Finish a workout with sets filled in but not ticked: you are asked
-  whether to save them.
-- Any dialog: the title is not indented from the text, and the text
-  does not run past the buttons on the right, at any text size.
-- Background the app for a minute and come back mid-workout.
-- iPad, both orientations: History, Exercises, Settings.
-- If you were invited by a coach: accept, start the program they
-  sent, log a workout, send a message, delete the conversation.
-- If you coach: invite, send a program, open a client's workout,
-  message about it. Tap the Beta tag, then the feedback button.
+- Update over 1.18 with a coaching conversation, then open it. Every
+  message is there and cheers show under their messages. An empty
+  conversation is the failure.
+- Plan ahead: tap a day to come (the first time it asks), plan from
+  a template, move it, remove it. On the day: the Workout tab card,
+  then Start.
+- A dumbbell exercise: volume on the finished workout is double what
+  1.18 showed, and the weight in records is unchanged. Edit your own
+  exercise: Weight in each hand. A one-sided exercise: a set's number,
+  One side only, then L or R.
+- Drop sets: Add drop, long-press a tick, delete the working set (its
+  drops go too). The last drop ends in a small hook.
+- Stopwatch: +10s and -10s while running and stopped. Done is greyed
+  at zero.
+- An exercise you did this year and before: Records, Best of 2026.
+- Not today from the widget, the control and Shortcuts, then open
+  Heart: the day shows as set aside.
+- Apple Watch: a run and a farmer's carry show their distance or time.
+- Calendar: open a workout, delete it from its page.
+- A shared exercise link in a message opens in Heart, and Back
+  returns to the conversation.
+- Largest text size: Settings rows, chart axes, Workout tab headings.
+- Cold start, signed in: every tab loads. Log a workout on another
+  device, come back to Heart: it appears.

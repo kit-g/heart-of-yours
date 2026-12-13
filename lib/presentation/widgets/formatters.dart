@@ -12,7 +12,10 @@ class NDigitFloatingPointFormatter extends TextInputFormatter {
 
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
-    final text = newValue.text;
+    // a comma keyboard (ru, es, fr) types the decimal point as a comma: the
+    // same character, which the field holds as a point so it parses
+    final value = newValue.copyWith(text: newValue.text.replaceAll(',', '.'));
+    final text = value.text;
 
     // ensure only digits and at most one decimal point are present
     if (!RegExp(r'^\d*\.?\d*$').hasMatch(text)) return oldValue;
@@ -30,7 +33,7 @@ class NDigitFloatingPointFormatter extends TextInputFormatter {
     // enforce max digits (excluding the decimal point)
     if (totalDigits > n) return oldValue;
 
-    return newValue;
+    return value;
   }
 }
 

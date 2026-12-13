@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/presentation/routes/login/login.dart';
 import 'package:heart/presentation/routes/profile/profile.dart';
+import 'package:heart/presentation/routes/settings/settings.dart' show PeoplePage;
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -302,7 +303,7 @@ void main() {
       await pump(tester, prefs: {'feature-yourCoach': 'on', 'coachName-c1': 'Alex'});
       await openPeople(tester);
 
-      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200, scrollable: _peopleScroll);
       expect(
         find.descendant(of: find.byKey(AppKeys.yourCoach('c1')), matching: find.text('Alex Rivera')),
         findsOneWidget,
@@ -335,7 +336,7 @@ void main() {
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
       await openPeople(tester);
       final assistant = find.byKey(AppKeys.yourCoachShare('c1', 'assistant'));
-      await tester.scrollUntilVisible(assistant, 200);
+      await tester.scrollUntilVisible(assistant, 200, scrollable: _peopleScroll);
 
       expect(tester.widget<SwitchListTile>(assistant).value, isFalse, reason: 'off until they turn it on');
       // true to what the server hands the assistant: workout notes are among what a coach sees
@@ -387,7 +388,7 @@ void main() {
       await openPeople(tester);
       final assistant = find.byKey(AppKeys.yourCoachShare('c1', 'assistant'));
       final goals = find.byKey(AppKeys.yourCoachShare('c1', 'goals'));
-      await tester.scrollUntilVisible(assistant, 200);
+      await tester.scrollUntilVisible(assistant, 200, scrollable: _peopleScroll);
 
       await tester.tap(assistant);
       await tester.pump();
@@ -447,7 +448,7 @@ void main() {
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
       await openPeople(tester);
       final card = find.byKey(AppKeys.yourCoach('c1'));
-      await tester.scrollUntilVisible(card, 200);
+      await tester.scrollUntilVisible(card, 200, scrollable: _peopleScroll);
       expect(find.descendant(of: card, matching: find.text('Whiskers')), findsOneWidget);
 
       await fromMenu(tester, AppKeys.yourCoachRename('c1'));
@@ -480,7 +481,7 @@ void main() {
       when(api.nameConnection('c1', any)).thenThrow(Exception('unavailable'));
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
       await openPeople(tester);
-      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200, scrollable: _peopleScroll);
 
       await fromMenu(tester, AppKeys.yourCoachRename('c1'));
       await tester.pumpTimes();
@@ -508,7 +509,7 @@ void main() {
       );
       await pump(tester, prefs: {'feature-yourCoach': 'on'});
       await openPeople(tester);
-      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('b')), 200);
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('b')), 200, scrollable: _peopleScroll);
 
       expect(
         find.descendant(of: find.byKey(AppKeys.yourCoach('a')), matching: find.text('Coach since Nov 1, 2026')),
@@ -527,7 +528,7 @@ void main() {
       await pump(tester, prefs: {'feature-yourCoach': 'on', 'coachName-c1': 'Alex'}, analytics: recorded);
       await openPeople(tester);
 
-      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200, scrollable: _peopleScroll);
       expect(find.descendant(of: find.byKey(AppKeys.yourCoach('c1')), matching: find.text('Alex')), findsOneWidget);
 
       await fromMenu(tester, AppKeys.yourCoachLeave('c1'));
@@ -597,7 +598,7 @@ void main() {
       await pump(tester, prefs: {'feature-yourCoach': 'off', 'coachName-c1': 'Alex'});
       await openPeople(tester);
 
-      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200);
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoach('c1')), 200, scrollable: _peopleScroll);
       await fromMenu(tester, AppKeys.yourCoachLeave('c1'));
       await tester.pumpTimes();
       await tester.tapByKey(AppKeys.yourCoachLeaveConfirm);
@@ -619,7 +620,7 @@ void main() {
       await pump(tester, prefs: {'feature-yourCoach': 'off'});
       await openPeople(tester);
 
-      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoachUnblock('alex')), 200);
+      await tester.scrollUntilVisible(find.byKey(AppKeys.yourCoachUnblock('alex')), 200, scrollable: _peopleScroll);
       await tester.tapByKey(AppKeys.yourCoachUnblock('alex'));
       await tester.pumpTimes();
 
@@ -635,4 +636,25 @@ void main() {
       verifyNever(api.getBlocks(cursor: anyNamed('cursor')));
     });
   });
+
+  testWidgets('our own links in a message open here; anything else is the browser\'s', (tester) async {
+    await pump(tester);
+    final context = tester.element(find.byType(Scaffold).first);
+
+    const domain = 'heart-of.me';
+    bool open(Uri uri, {String domain = domain}) => router.openOwnLink(context, uri, domain: domain);
+    expect(open(.https(domain, '/privacy.html')), isFalse, reason: 'the site\'s own page');
+    expect(open(.https(domain, '/')), isFalse, reason: 'the site');
+    expect(open(.https('example.com', '/invite.html', {'t': token})), isFalse);
+    expect(open(.https(domain, '/workout', {'from': '/start'})), isFalse, reason: 'a link that would run a command');
+    expect(open(.https(domain, '/exercises/no-such-exercise')), isFalse, reason: 'nothing here to show');
+
+    expect(open(.https(domain, '/invite.html', {'t': token}), domain: 'Heart-of.me'), isTrue);
+    await tester.pumpTimes();
+    expect(find.text('Alex would like to coach you'), findsOneWidget);
+  });
 }
+
+/// People's own list: beside it on a wide window, Settings' list scrolls too
+/// (#897).
+final _peopleScroll = find.descendant(of: find.byType(PeoplePage), matching: find.byType(Scrollable)).first;

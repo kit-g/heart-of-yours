@@ -853,10 +853,10 @@ packages:
     description:
       path: "shared/heart_models"
       ref: main
-      resolved-ref: "7575c20b1fbedd9eb829a90122918c79b3dc9fb5"
+      resolved-ref: f903981b77bc9fd45142aa8eee7234a9de873b5b
       url: "https://github.com/kit-g/heart-api.git"
     source: git
-    version: "2.72.0"
+    version: "2.74.0"
   highlight:
     dependency: transitive
     description:

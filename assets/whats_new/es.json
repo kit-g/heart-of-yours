@@ -1,5 +1,50 @@
 [
   {
+    "version": "1.19.0",
+    "items": [
+      {
+        "id": "plan-ahead",
+        "title": "Planifica",
+        "body": "Toca un día por venir en el calendario y apunta el entreno que piensas hacer, desde una plantilla o desde cero. Ese día te espera en la pestaña **Entreno**, listo para empezar. Hasta entonces no cuenta en nada."
+      },
+      {
+        "id": "whole-load",
+        "title": "El volumen cuenta toda la carga",
+        "body": "Registra la mancuerna que tienes en la mano y las repeticiones de un lado: el volumen cuenta las dos mancuernas y los dos lados, así que los gráficos y récords de volumen de esos ejercicios suben en consecuencia. El peso registrado no cambia. Tus propios ejercicios pueden indicar **Un peso en cada mano** o **Un lado cada vez**."
+      },
+      {
+        "id": "one-side-sets",
+        "title": "Solo un lado",
+        "body": "¿Solo hiciste un lado? Marca la serie como izquierda o derecha desde su número, y su volumen cuenta ese lado una vez."
+      },
+      {
+        "id": "drop-sets",
+        "title": "Series descendentes, como un solo esfuerzo",
+        "body": "Los descensos cuelgan de la serie anterior y cuentan como una sola serie. **Añadir descenso** está en el menú de la serie, una pulsación larga en una marca marca toda la serie descendente y el descanso empieza tras el último descenso."
+      },
+      {
+        "id": "best-of-year",
+        "title": "Lo mejor del año",
+        "body": "Los **Récords** de cada ejercicio muestran lo mejor de este año junto a tus récords de siempre, para que siempre haya algo que perseguir."
+      },
+      {
+        "id": "stopwatch-ten",
+        "title": "Diez segundos más o menos",
+        "body": "El cronómetro de la serie suma o resta diez segundos, en marcha o parado."
+      },
+      {
+        "id": "not-today-outside",
+        "title": "«Hoy no», sin abrir la app",
+        "body": "Desde el widget, un control de la pantalla bloqueada o del Centro de control, o la app Atajos en iPhone; desde el widget o con una pulsación larga en el icono de la app en Android."
+      },
+      {
+        "id": "coaching-cheers",
+        "title": "Ánimos y clave de recuperación",
+        "body": "Con un entrenador, anima un entreno o un mensaje. Una clave de recuperación conserva tus mensajes si pierdes todos tus teléfonos: configúrala en **Ajustes → Tus dispositivos**."
+      }
+    ]
+  },
+  {
     "version": "1.18.0",
     "items": [
       {

@@ -39,7 +39,7 @@
       "id": "set-types",
       "category": "train",
       "title": "Warm-ups, drop sets and failure sets",
-      "pitch": "Mark a set from its number. Warm-ups stay out of your records, charts and muscle map, and Previous lines them up with last time's.",
+      "pitch": "Mark a set from its number. Warm-ups stay out of your records, charts and muscle map. A working set and its drops read and count as one effort.",
       "since": "1.11.0",
       "tier": "free",
       "platforms": [
@@ -66,7 +66,7 @@
       "category": "train",
       "title": "Volume that counts the whole load",
       "pitch": "Log the dumbbell in your hand and one side's reps. Volume counts both dumbbells and both sides, and records keep the weight you logged. Did one side only? Mark the set, and it counts once.",
-      "since": null,
+      "since": "1.19.0",
       "tier": "free",
       "platforms": [
         "ios",
@@ -91,7 +91,7 @@
       "id": "set-stopwatch",
       "category": "train",
       "title": "A stopwatch for timed sets",
-      "pitch": "Tap play on a timed set and the stopwatch runs, on the lock screen too, or start it from your watch. Stop it to log the time. Off until you turn it on.",
+      "pitch": "Tap play on a timed set and the stopwatch runs, on the lock screen too, or start it from your watch. Nudge it ten seconds either way, then stop it to log the time. Optional.",
       "since": "1.12.0",
       "tier": "free",
       "platforms": [
@@ -106,6 +106,19 @@
       "title": "Log a past workout",
       "pitch": "Forgot to log at the gym? Tap the day on the calendar, say what you did, or copy a template or a past workout, and it goes straight to History. Optional.",
       "since": "1.17.0",
+      "tier": "free",
+      "platforms": [
+        "ios",
+        "android"
+      ],
+      "highlight": false
+    },
+    {
+      "id": "day-plans",
+      "category": "train",
+      "title": "Plan ahead",
+      "pitch": "Tap a day to come on the calendar and write down the workout you mean to do, from a template or from scratch. It waits on the Workout tab that day and counts in nothing until you start it. Optional.",
+      "since": "1.19.0",
       "tier": "free",
       "platforms": [
         "ios",
@@ -283,7 +296,7 @@
       "id": "coaching",
       "category": "train",
       "title": "Coaching",
-      "pitch": "Work with a coach, by invitation: programs, your logged workouts and end-to-end encrypted messages. You choose what they see. Needs an account. Early access; to coach, write to info@heart-of.me.",
+      "pitch": "Work with a coach, by invitation: programs, your workouts, cheers and end-to-end encrypted messages. You choose what they see. Needs an account. Early access; to coach, write to info@heart-of.me.",
       "since": "1.18.0",
       "tier": "coach",
       "platforms": [
@@ -296,7 +309,7 @@
       "id": "not-today",
       "category": "train",
       "title": "Not today",
-      "pitch": "Set a program session, or any day, aside with one tap, and say why if you like. Heart records it and asks nothing more.",
+      "pitch": "Set a program session, or any day, aside with one tap, in the app, from the widget, the Lock Screen or Shortcuts, and say why if you like. Heart records it and asks nothing more.",
       "since": "1.15.0",
       "tier": "free",
       "platforms": [
@@ -426,7 +439,7 @@
       "id": "records",
       "category": "progress",
       "title": "Personal records",
-      "pitch": "Your best set, most reps, best pace, a rep-max table and lifetime totals. A set that sets a record carries a badge naming it, on the summary and in History.",
+      "pitch": "Your best set, most reps, best pace, a rep-max table and lifetime totals, with this year's best beside them. A set that sets a record carries a badge naming it.",
       "since": "1.6.0",
       "tier": "free",
       "platforms": [
@@ -764,7 +777,7 @@
       "id": "developer-api",
       "category": "data",
       "title": "Your log, by API",
-      "pitch": "Mint a read-only token in Settings and read your own workouts from a script, a spreadsheet or an AI assistant over MCP. Free, and never your health data.",
+      "pitch": "Mint a read-only token and read your own workouts from a script or an AI assistant over MCP. Settings lists every connected app and what it may do. Never your health data.",
       "since": "1.13.0",
       "tier": "free",
       "platforms": [

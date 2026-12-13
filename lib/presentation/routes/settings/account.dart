@@ -62,6 +62,7 @@ class _AccountManagementPageState extends State<AccountManagementPage>
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(accountControl),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),

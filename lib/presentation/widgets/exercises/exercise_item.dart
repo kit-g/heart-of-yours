@@ -97,7 +97,14 @@ class ExerciseItem extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(exercise.name),
+                        Row(
+                          mainAxisSize: .min,
+                          spacing: 6,
+                          children: [
+                            Text(exercise.name),
+                            if (ExerciseBadges.any(exercise)) ExerciseBadges(exercise: exercise),
+                          ],
+                        ),
                         Row(
                           children: [
                             Text(

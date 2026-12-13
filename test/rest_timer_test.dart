@@ -125,4 +125,20 @@ void main() {
     expect(find.byType(Countdown), findsNothing);
     expect(find.text('rest'), findsOneWidget);
   });
+
+  testWidgets('the header sits inside the dialog: close inset, title centred, words clear of the edge', (tester) async {
+    await pumpCountdown(tester, total: 90, exerciseId: 'bench');
+
+    final card = tester.getRect(find.byType(Countdown));
+    final close = tester.getRect(find.byIcon(Icons.close_rounded));
+    final title = tester.getRect(find.text('Rest timer'));
+    final words = tester.getRect(find.text('Adjust the time with the +10s and −10s buttons.'));
+
+    expect(close.left - card.left, greaterThanOrEqualTo(8), reason: 'the close is not flush with the edge');
+    expect(title.center.dx, moreOrLessEquals(card.center.dx, epsilon: 1), reason: 'the title is centred');
+    expect(words.left - card.left, greaterThanOrEqualTo(16), reason: 'the words are inset');
+    expect(card.right - words.right, greaterThanOrEqualTo(16));
+
+    alarms.stopActiveExerciseTimer();
+  });
 }

@@ -134,6 +134,15 @@ void main() {
       await tester.tap(find.bySemanticsLabel('${said(24)}, plan a workout'));
       await tester.pumpAndSettle();
       expect(find.byKey(AppKeys.calendarPlanFromScratch), findsOneWidget);
+      // each way carries its icon, as an options row does
+      expect(
+        find.descendant(of: find.byKey(AppKeys.calendarPlanFromTemplate), matching: find.byType(Icon)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: find.byKey(AppKeys.calendarPlanFromScratch), matching: find.byType(Icon)),
+        findsOneWidget,
+      );
       await tester.tap(find.byKey(AppKeys.calendarPlanFromTemplate));
       await tester.pumpAndSettle();
       expect(planned, [(DateTime(2026, 11, 24), true)]);
@@ -205,6 +214,8 @@ void main() {
 
       await tester.tap(find.byKey(AppKeys.dayPlanMenu));
       await tester.pumpAndSettle();
+      expect(find.descendant(of: find.byKey(AppKeys.dayPlanMove), matching: find.byType(Icon)), findsOneWidget);
+      expect(find.descendant(of: find.byKey(AppKeys.dayPlanRemove), matching: find.byType(Icon)), findsOneWidget);
       await tester.tap(find.byKey(AppKeys.dayPlanRemove));
       await tester.pumpAndSettle();
       expect(plans.plans, isEmpty);

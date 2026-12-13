@@ -45,6 +45,33 @@ void main() {
       await expectLater(api.deleteWorkout('abc123'), throwsA(isA<NetworkException>()));
     });
 
+    test('getWorkoutChanges reads one page of the change feed', () async {
+      respond(
+        client: client,
+        method: 'GET',
+        path: Router.workoutChanges,
+        statusCode: 200,
+        body: {
+          'workouts': [
+            {'id': 'w1', 'name': 'Morning Lift', 'start': '2025-01-21T12:00:00Z'},
+          ],
+          'deleted': [
+            {'id': 'w0', 'deletedAt': '2025-01-21T11:00:00Z'},
+          ],
+          'cursor': 'c2',
+          'hasMore': true,
+        },
+        query: {'since': 'c1', 'limit': '50'},
+      );
+
+      final page = await api.getWorkoutChanges(since: 'c1', limit: 50);
+
+      expect(page.workouts.map((each) => each.id), ['w1']);
+      expect(page.deleted.map((each) => each.id), ['w0']);
+      expect(page.cursor, 'c2');
+      expect(page.hasMore, isTrue);
+    });
+
     test('getWorkouts returns list of workouts on valid response', () async {
       const userId = 'u1';
       final workoutJson = [

@@ -27,6 +27,7 @@ class RestTimersPage extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(restTimers),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),
@@ -76,31 +77,34 @@ class _RestTimerList extends StatelessWidget {
         final width = math.min(constraints.maxWidth, readableWidth);
         return Align(
           alignment: .topCenter,
-          child: SizedBox(
-            width: width,
-            child: ListView(
-              padding: const .symmetric(vertical: 8),
-              children: switch (defaults) {
-                // off, the list is the timers alone, with no heading over them
-                false => tiles,
-                true => [
-                  _Section(
-                    title: defaultRest,
-                    children: [...RestKind.values.map(_DefaultRestTile.new)],
-                  ),
-                  const SizedBox(height: 16),
-                  switch (tiles) {
-                    [] => Padding(
-                      padding: const .symmetric(horizontal: 16),
-                      child: Text(
-                        restTimersDefaultNote,
-                        style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                      ),
+          child: _InkInset(
+            inset: constraints.maxWidth - width,
+            child: SizedBox(
+              width: width,
+              child: ListView(
+                padding: const .symmetric(vertical: 8),
+                children: switch (defaults) {
+                  // off, the list is the timers alone, with no heading over them
+                  false => tiles,
+                  true => [
+                    _Section(
+                      title: defaultRest,
+                      children: [...RestKind.values.map(_DefaultRestTile.new)],
                     ),
-                    _ => _Section(title: exercises, children: tiles),
-                  },
-                ],
-              },
+                    const SizedBox(height: 16),
+                    switch (tiles) {
+                      [] => Padding(
+                        padding: const .symmetric(horizontal: 16),
+                        child: Text(
+                          restTimersDefaultNote,
+                          style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                        ),
+                      ),
+                      _ => _Section(title: exercises, children: tiles),
+                    },
+                  ],
+                },
+              ),
             ),
           ),
         );

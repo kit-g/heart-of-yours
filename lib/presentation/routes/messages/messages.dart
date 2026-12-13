@@ -934,7 +934,7 @@ class _Bubble extends StatelessWidget {
         status: status,
         leading: leading,
         onLink: switch (message.opened) {
-          Opened() => _open,
+          Opened() => (uri) => _open(context, uri),
           _ => null,
         },
         linkAction: l.messagesOpenLink,
@@ -1006,7 +1006,14 @@ class _Bubble extends StatelessWidget {
     );
   }
 
-  static Future<void> _open(Uri uri) => launchUrl(uri, mode: .externalApplication);
+  /// Our own links open in the app, where they lead; anything else, and
+  /// the site's pages, in the browser.
+  static Future<void> _open(BuildContext context, Uri uri) async {
+    final domain = Provider.of<AppConfig?>(context, listen: false)?.appDomain;
+    final router = HeartRouter.maybeOf(context);
+    if (domain != null && router != null && router.openOwnLink(context, uri, domain: domain)) return;
+    await launchUrl(uri, mode: .externalApplication);
+  }
 
   Future<void> _menu(BuildContext context, Offset at, String text) async {
     final l = L.of(context);

@@ -104,50 +104,17 @@ class _AddSession extends StatelessWidget {
   }
 }
 
-/// How wide a dialog of [count] template cards is: all it may be, but for a
-/// single card, which is no wider than a card gets. A dialog asks its content
-/// how wide it would be, which a grid cannot say.
-double _cardsWidth(int count) => switch (count) {
-  1 => maxTemplateCardWidth,
-  _ => double.maxFinite,
-};
-
 /// The coach's own templates, as on their Workout tab, to start a session
-/// from. The samples are not among them: they are Heart's, not the coach's.
-/// One with nothing to copy is there, greyed, saying so: seen and not taken
-/// for missing.
+/// from, in the one template picker. The samples are not among them: they are
+/// Heart's, not the coach's. One with nothing to copy is there, greyed, saying
+/// so: seen and not taken for missing.
 Future<Template?> _pickTemplate(BuildContext context) {
   final l = L.of(context);
-  final ThemeData(:colorScheme) = Theme.of(context);
-  return showBrandedDialog<Template>(
+  return pickTemplate(
     context,
-    title: Text(l.coachingSessionFromTemplate, textAlign: .center),
-    icon: Icon(Icons.playlist_add_rounded, color: colorScheme.onPrimaryContainer),
-    content: Builder(
-      builder: (context) => switch (Templates.watch(context)) {
-        // their cards, as the Workout tab shows them
-        Templates(isEmpty: false) && final templates => SizedBox(
-          width: _cardsWidth(templates.length),
-          child: SingleChildScrollView(
-            child: TemplateCardGrid(
-              templates: templates.toList(),
-              card: (template) => TemplateCard(
-                key: AppKeys.coachingSessionTemplate(template.id),
-                template: template,
-                name: _sessionName(l, template),
-                taken: _copies(template) ? null : l.coachingSessionTemplateEmpty,
-                onTap: () => Navigator.of(context, rootNavigator: true).pop(template),
-              ),
-            ),
-          ),
-        ),
-        // start-up is still reading them: they arrive under the open dialog
-        Templates(hasLoaded: false) => const Padding(
-          padding: .symmetric(vertical: 16),
-          child: Center(heightFactor: 1, child: CircularProgressIndicator.adaptive()),
-        ),
-        _ => Text(l.noTemplatesYet, textAlign: .center),
-      },
-    ),
+    title: l.coachingSessionFromTemplate,
+    candidates: (templates) => templates,
+    taken: (template) => _copies(template) ? null : l.coachingSessionTemplateEmpty,
+    keyOf: AppKeys.coachingSessionTemplate,
   );
 }

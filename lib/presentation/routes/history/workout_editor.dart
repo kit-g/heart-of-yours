@@ -19,6 +19,13 @@ class WorkoutEditor extends StatefulWidget {
   /// not its last time, its records or its notes on an exercise.
   final String? loggingFor;
 
+  /// Where Repeat leads once the workout is started again (#882): the
+  /// workout's own page offers its card's actions.
+  final VoidCallback? onStartNewWorkout;
+
+  /// Where Save as template leads (#882).
+  final void Function(Workout)? onSaveAsTemplate;
+
   const new({
     super.key,
     required this.copy,
@@ -26,6 +33,8 @@ class WorkoutEditor extends StatefulWidget {
     this.onClose,
     this.logTo,
     this.loggingFor,
+    this.onStartNewWorkout,
+    this.onSaveAsTemplate,
   });
 
   @override
@@ -150,27 +159,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
                     size: 20,
                     semanticLabel: l.workoutOptions,
                   ),
-                  onPressed: () {
-                    showMenu<_WorkoutEditOption>(
-                      context: context,
-                      position: _optionsButtonKey.position(),
-                      items: _options(context).map(
-                        (option) {
-                          return PopupMenuItem<_WorkoutEditOption>(
-                            value: option,
-                            onTap: _workoutOptionCallback(context, option, workout),
-                            child: Row(
-                              spacing: 6,
-                              children: [
-                                Icon(_workoutOptionIcon(option)),
-                                Text(_workoutOptionCopy(l, option, workout)),
-                              ],
-                            ),
-                          );
-                        },
-                      ).toList(),
-                    );
-                  },
+                  onPressed: () => _openOptions(context),
                 ),
                 // a set row writes what is typed into the set and tells
                 // [Workouts], not this editor: heard here, so a workout being
@@ -432,6 +421,44 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
       ],
     );
     return quits ?? false;
+  }
+
+  /// The page's ⋯: what edits this workout, then what its card offers (#882),
+  /// which a workout being logged, or logged for someone else, has none of:
+  /// it is not in this account's History.
+  Future<void> _openOptions(BuildContext context) async {
+    final l = L.of(context);
+    final ThemeData(:textTheme) = Theme.of(context);
+    final _WorkoutActionHooks hooks = (
+      onStartNewWorkout: widget.onStartNewWorkout,
+      onSaveAsTemplate: widget.onSaveAsTemplate,
+      onEditWorkout: null,
+      // the page leaves before the workout is gone from under it
+      onDeleteWorkout: (_) => _leave(context),
+    );
+    final inHistory = !_logging && widget.loggingFor == null;
+    final picked = await showMenu<Object>(
+      context: context,
+      position: _optionsButtonKey.position(),
+      items: [
+        for (final option in _options(context))
+          _workoutMenuRow<Object>(
+            value: option,
+            onTap: _workoutOptionCallback(context, option, workout),
+            icon: Icon(_workoutOptionIcon(option), size: 16),
+            copy: _workoutOptionCopy(l, option, workout),
+            style: textTheme.titleSmall,
+          ),
+        if (inHistory) ...[
+          const PopupMenuDivider(),
+          for (final action in _workoutActions(context, hooks)) _workoutActionItem<Object>(context, action, workout),
+        ],
+      ],
+    );
+    if (picked is! _WorkoutAction || !context.mounted) return;
+    // as History keeps it: what is typed here and not saved is not the workout
+    final saved = Workouts.of(context).lookup(workout.id) ?? workout;
+    await _doWorkoutAction(context, picked, saved, hooks, anchor: _optionsButtonKey.currentContext);
   }
 
   /// Photos live in the server's bucket, so there is nowhere to put one

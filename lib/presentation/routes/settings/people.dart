@@ -18,6 +18,7 @@ class const PeoplePage({super.key}) extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(l.people),
         bottom: const PreferredSize(
           preferredSize: .fromHeight(56),
@@ -30,58 +31,61 @@ class const PeoplePage({super.key}) extends StatelessWidget {
           // far apart to read as one card
           return Align(
             alignment: .topCenter,
-            child: SizedBox(
-              width: math.min(constraints.maxWidth, readableWidth),
-              child: SingleChildScrollView(
-                padding: const .symmetric(vertical: 16),
-                child: Column(
-                  crossAxisAlignment: .stretch,
-                  children: [
-                    if (coaching.coaches.isNotEmpty)
-                      Padding(
-                        padding: const .fromLTRB(16, 0, 16, 8),
-                        child: Semantics(
-                          header: true,
-                          child: Text(l.peopleCoaches, style: textTheme.titleMedium),
+            child: _InkInset(
+              inset: constraints.maxWidth - readableWidth,
+              child: SizedBox(
+                width: math.min(constraints.maxWidth, readableWidth),
+                child: SingleChildScrollView(
+                  padding: const .symmetric(vertical: 16),
+                  child: Column(
+                    crossAxisAlignment: .stretch,
+                    children: [
+                      if (coaching.coaches.isNotEmpty)
+                        Padding(
+                          padding: const .fromLTRB(16, 0, 16, 8),
+                          child: Semantics(
+                            header: true,
+                            child: Text(l.peopleCoaches, style: textTheme.titleMedium),
+                          ),
                         ),
-                      ),
-                    // built with nobody in it too: it reads the coaches,
-                    // which with the switch off nothing else does
-                    const Padding(padding: .symmetric(horizontal: 16), child: _YourCoaches()),
-                    switch (coaching.status) {
-                      .idle || .loading when coaching.coaches.isEmpty => const Padding(
-                        padding: .all(16),
-                        child: Center(child: CircularProgressIndicator.adaptive()),
-                      ),
-                      .failed => Padding(
-                        padding: const .fromLTRB(16, 0, 16, 16),
-                        child: Row(
-                          spacing: 12,
-                          children: [
-                            Expanded(
-                              child: Text(
-                                l.peopleFailed,
-                                style: textTheme.bodyMedium?.copyWith(color: onSurfaceVariant),
+                      // built with nobody in it too: it reads the coaches,
+                      // which with the switch off nothing else does
+                      const Padding(padding: .symmetric(horizontal: 16), child: _YourCoaches()),
+                      switch (coaching.status) {
+                        .idle || .loading when coaching.coaches.isEmpty => const Padding(
+                          padding: .all(16),
+                          child: Center(child: CircularProgressIndicator.adaptive()),
+                        ),
+                        .failed => Padding(
+                          padding: const .fromLTRB(16, 0, 16, 16),
+                          child: Row(
+                            spacing: 12,
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  l.peopleFailed,
+                                  style: textTheme.bodyMedium?.copyWith(color: onSurfaceVariant),
+                                ),
                               ),
-                            ),
-                            QuietButton(
-                              key: AppKeys.peopleRetry,
-                              onPressed: () => Coaching.of(context).load(),
-                              child: Text(l.retry),
-                            ),
-                          ],
+                              QuietButton(
+                                key: AppKeys.peopleRetry,
+                                onPressed: () => Coaching.of(context).load(),
+                                child: Text(l.retry),
+                              ),
+                            ],
+                          ),
                         ),
-                      ),
-                      .idle || .loading || .loaded => const SizedBox.shrink(),
-                    },
-                    // a block made from an invitation outlives a no to it
-                    const BlockedPeople(),
-                    if (nobody)
-                      Padding(
-                        padding: const .symmetric(horizontal: 16),
-                        child: Text(l.peopleEmpty, style: textTheme.bodyMedium?.copyWith(color: onSurfaceVariant)),
-                      ),
-                  ],
+                        .idle || .loading || .loaded => const SizedBox.shrink(),
+                      },
+                      // a block made from an invitation outlives a no to it
+                      const BlockedPeople(),
+                      if (nobody)
+                        Padding(
+                          padding: const .symmetric(horizontal: 16),
+                          child: Text(l.peopleEmpty, style: textTheme.bodyMedium?.copyWith(color: onSurfaceVariant)),
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

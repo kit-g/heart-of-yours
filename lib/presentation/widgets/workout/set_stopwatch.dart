@@ -249,10 +249,12 @@ class _SetStopwatchState extends State<_SetStopwatch> {
                           };
                         },
                       ),
-                      SizedBox(
-                        width: 200,
-                        child: _StopwatchLine(seconds: seconds, target: target, paused: paused, thickness: 4),
-                      ),
+                      // only a target gives the line something to fill toward
+                      if (target case final int held when held > 0)
+                        SizedBox(
+                          width: 200,
+                          child: _StopwatchLine(seconds: seconds, target: held, paused: paused, thickness: 4),
+                        ),
                       // held open, so pausing does not shift the clock; said
                       // with the count, above
                       ExcludeSemantics(
@@ -297,31 +299,33 @@ class _SetStopwatchState extends State<_SetStopwatch> {
                     ),
                   ),
                   // Done logs the count, and at zero there is none to log:
-                  // absent, its place kept so the other two stand still
+                  // disabled until the first second, in the place it keeps
                   Expanded(
                     child: ValueListenableBuilder<int>(
                       valueListenable: stopwatch.seconds,
-                      // not `Visibility.maintain`, which keeps it tappable
-                      builder: (context, seconds, child) => Visibility(
-                        visible: seconds > 0,
-                        maintainSize: true,
-                        maintainAnimation: true,
-                        maintainState: true,
-                        child: child!,
-                      ),
-                      child: _StopwatchButton(
-                        backgroundColor: colorScheme.primary,
-                        onPressed: () {
-                          Navigator.pop(context);
-                          onDone();
-                        },
-                        child: Center(
-                          child: Text(
-                            l.stopwatchDone,
-                            style: textTheme.bodyMedium?.copyWith(color: colorScheme.onPrimary),
+                      builder: (context, seconds, _) {
+                        final counted = seconds > 0;
+                        return _StopwatchButton(
+                          // disabled, the button draws its own fill and ink
+                          backgroundColor: colorScheme.primary,
+                          onPressed: switch (counted) {
+                            true => () {
+                              Navigator.pop(context);
+                              onDone();
+                            },
+                            false => null,
+                          },
+                          child: Center(
+                            child: Text(
+                              l.stopwatchDone,
+                              style: switch (counted) {
+                                true => textTheme.bodyMedium?.copyWith(color: colorScheme.onPrimary),
+                                false => textTheme.bodyMedium,
+                              },
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ],
@@ -385,7 +389,7 @@ class _StopwatchStep extends StatelessWidget {
 /// mid-plank (48pt).
 class _StopwatchButton extends StatelessWidget {
   final Color backgroundColor;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final Widget child;
 
   const new({required this.backgroundColor, required this.onPressed, required this.child});
@@ -400,11 +404,11 @@ class _StopwatchButton extends StatelessWidget {
 }
 
 /// How far a timed set has come: toward its [target] — the time the set
-/// already held, copied or typed — then full in another tone once past it;
-/// with no target, a sweep that fills once a minute. Dimmed while paused.
+/// already held, copied or typed — then full in another tone once past it.
+/// Dimmed while paused. A set with no target has no line.
 class _StopwatchLine extends StatelessWidget {
   final int seconds;
-  final int? target;
+  final int target;
   final bool paused;
   final double thickness;
 
@@ -413,10 +417,9 @@ class _StopwatchLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme(:primary, :tertiary, :surfaceContainerHighest) = Theme.of(context).colorScheme;
-    final (fraction, color) = switch (target) {
-      int target when target > 0 && seconds >= target => (1.0, tertiary),
-      int target when target > 0 => (seconds / target, primary),
-      _ => ((seconds % 60) / 60, primary),
+    final (fraction, color) = switch (seconds >= target) {
+      true => (1.0, tertiary),
+      false => (seconds / target, primary),
     };
 
     return ExcludeSemantics(
