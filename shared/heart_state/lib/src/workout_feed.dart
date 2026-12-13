@@ -12,11 +12,19 @@ abstract interface class LocalWorkoutFeedService {
   /// Null forgets the place: the next read starts from the beginning.
   Future<void> storeWorkoutFeedCursor(String userId, String? cursor);
 
-  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId);
+  /// Marks [workoutIds] out of date. One this build could not read is asked
+  /// for again once the build is another; with [retry], a readable copy the
+  /// store refused, at the next read whatever the build.
+  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId, {bool retry = false});
 
   /// A readable copy has been taken, or the workout is gone.
   Future<void> settleOutdatedWorkouts(Iterable<String> workoutIds, String userId);
 
-  /// Ids of [userId]'s workouts whose copy here is out of date.
+  /// Ids of [userId]'s workouts whose copy here is out of date and due to be
+  /// asked for again: marked by another build, or to retry.
   Future<Set<String>> outdatedWorkouts(String userId);
+
+  /// Which of [workoutIds] the store holds for [userId], whether this build
+  /// can read them or not.
+  Future<Set<String>> heldWorkouts(Iterable<String> workoutIds, String userId);
 }
