@@ -84,6 +84,15 @@ mixin _Erase on _LocalDatabase {
           where: 'substr(table_name, 1, ?) = ?',
           whereArgs: [_Mirror._owedDeleteKey(userId).length, _Mirror._owedDeleteKey(userId)],
         );
+        // the place in the workout change feed, and the copies it found out
+        // of date (#885): the workouts they speak of are gone, and the next
+        // sign-in reads the feed from the beginning
+        batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_Mirror._workoutFeedKey(userId)]);
+        batch.delete(
+          _syncs,
+          where: 'substr(table_name, 1, ?) = ?',
+          whereArgs: [_Mirror._outdatedKey(userId).length, _Mirror._outdatedKey(userId)],
+        );
         // how far into the server's program history the mirror reached: the
         // programs it described are gone
         batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_Programs.programHistoryKey(userId)]);

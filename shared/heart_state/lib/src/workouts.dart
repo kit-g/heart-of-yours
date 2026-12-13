@@ -15,6 +15,7 @@ import 'remote.dart';
 import 'set_stopwatch.dart';
 import 'supersets.dart';
 import 'warmups.dart';
+import 'workout_feed.dart';
 import 'workout_plans.dart';
 
 typedef WorkoutId = String;
@@ -64,6 +65,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// A create with the server's word on whether it made the workout or found
   /// it already there; see [_sendPending]. Absent in tests that never resend.
   final Future<({Workout row, bool created})> Function(Workout workout)? _replay;
+
+  /// Where the server's workout change feed was left, and which copies it
+  /// found out of date (#885). Absent in tests that never follow it, where
+  /// coming back reads nothing.
+  final LocalWorkoutFeedService? _feed;
   final _progress = SplayTreeSet<WorkoutImage>(_compareImages);
 
   /// Ids of sets in the active workout the user has typed a measurement into.
@@ -92,6 +98,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     this._remotePlans,
     this._owed,
     this._replay,
+    this._feed,
     this.analytics,
     RemoteAccess? remote,
   }) : _localService = service,
@@ -130,9 +137,13 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     _progress.clear();
     _healChecked.clear();
     _refreshedAt = null;
+    _deletedByFeed.clear();
+    _refusals.clear();
+    _followed = null;
     // a pass still running is the old user's; it checks for that at every
     // step, and the next sign-in must not wait on it
     _healing = null;
+    _following = null;
     notifyListeners();
   }
 
@@ -764,9 +775,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) return;
     if (userId case String id) {
       final local = await _localService.getWorkoutHistory(id);
-      if (local != null) {
-        _workouts.addAll(Map.fromEntries(local.map(_entry)));
-      }
+      if (local != null) _merge(local);
 
       final pending = _workouts.values.where((workout) => workout.isCompleted && !workout.synced).toList();
       for (final workout in pending) {
@@ -1414,7 +1423,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       await _step(() async {
         final local = await _localService.getWorkoutHistory(id);
         if (userId != id) return;
-        _workouts.addAll(Map.fromEntries(local?.map(_entry) ?? []));
+        _merge(local ?? const []);
       });
       if (userId != id) return;
       // with no server to page from, the mirror is the whole history
@@ -1425,7 +1434,6 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         final workouts = await _getRemoteHistory(id);
         if (workouts != null && userId == id) {
           await _take(workouts, id);
-          await _dropDeletedElsewhere(workouts);
           _advanceHistory(workouts);
           _historyRevision++;
         }
@@ -1446,57 +1454,349 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       historyInitialized = true;
       notifyListeners();
 
+      // Without the remote leg there is nobody to ask: what follows waits
+      // for an account, like every other remote call.
+      if (!_remote.allowed) return;
+      // what changed since the last read, the whole history over: the page
+      // above is where History's list starts, and says nothing of a workout
+      // deleted elsewhere or changed further back (#885). Not awaited: a
+      // first read walks the whole account, and neither the list nor what
+      // reads the mirror after it should wait. [historyFollowed] says when
+      // it lands, and whether it changed anything
+      _followed = refreshHistory().catchError((Object error, StackTrace stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+        return false;
+      });
       // after the flag: this can be a request per workout, and the list
       // should not wait for it. One pass at a time — History's own visit
       // runs this too, and would otherwise start a second over the same rows.
-      // Without the remote leg there is nobody to ask: the pass waits for an
-      // account, like every other remote call.
-      if (!_remote.allowed) return;
       await (_healing ??= _healStrippedHistory(id).whenComplete(() => _healing = null));
     }
   }
 
   Future<void>? _healing;
 
-  /// Reads the newest page of history from the server over what is held, as
-  /// [initHistory]'s remote step does, and nothing else: coming back to the
-  /// app, where a workout logged elsewhere, by their coach (#560) or by an
-  /// assistant they connected (#801), may be waiting. At most once in
-  /// [freshFor], counted from the last read that landed, and one at a time.
-  /// Paging carries on from where it was.
+  /// Follows the server's workout change feed from where this device left
+  /// it (#885): coming back to the app, and opening History, where a workout
+  /// logged, changed or deleted elsewhere — by their coach (#560), another
+  /// device, or an assistant they connected (#801) — may be waiting. At most
+  /// once in [freshFor], counted from the last read that landed, and one at
+  /// a time. Paging is left where it was: the feed speaks for the whole
+  /// history, not a page of it.
   ///
   /// Answers whether the history changed by it: a workout gained or lost, or
   /// one whose copy is different now (an edit made elsewhere). What reads the
-  /// mirror need not read again for a page that only confirmed it.
+  /// mirror need not read again for a read that only confirmed it.
   Future<bool> refreshHistory({DateTime? now, Duration freshFor = const Duration(minutes: 1)}) async {
     final at = now ?? DateTime.now();
     final last = _refreshedAt;
     if (last != null && at.difference(last) < freshFor) return false;
-    final id = userId;
-    if (id == null || !_remote.allowed) return false;
+    final (id, feed) = (userId, _feed);
+    if (id == null || feed == null || !_remote.allowed) return false;
     // taken now, so a second resume meanwhile doesn't read it again
     _refreshedAt = at;
-    final workouts = await _getRemoteHistory(id);
+    final (:read, :changed) = await (_following ??= _walk(feed, id));
     if (userId != id) return false;
-    if (workouts == null) {
-      // not read: the next time back tries again
-      _refreshedAt = last;
-      return false;
-    }
-    final held = _workouts.keys.toSet();
-    var changed = false;
-    await _step(() async {
-      changed = await _take(workouts, id);
-      await _dropDeletedElsewhere(workouts);
-      _historyWritten();
-    });
-    // a page may list a workout without its detail
-    await (_healing ??= _healStrippedHistory(id).whenComplete(() => _healing = null));
-    final after = _workouts.keys.toSet();
-    return userId == id && (changed || after.length != held.length || !after.containsAll(held));
+    // not read: the next time back tries again
+    if (!read) _refreshedAt = last;
+    return changed;
   }
 
   DateTime? _refreshedAt;
+
+  Future<({bool read, bool changed})>? _following;
+
+  /// The read of the feed the last [initHistory] started; null before one.
+  Future<bool>? _followed;
+
+  /// Whether the read of the feed the last [initHistory] started changed the
+  /// history, once it lands: what reads the mirror reads it again then. False
+  /// at once when none was started.
+  Future<bool> get historyFollowed => _followed ?? Future.value(false);
+
+  /// One walk of the feed, which lets go of [_following] when it ends, unless
+  /// a later session's walk holds it by then.
+  Future<({bool read, bool changed})> _walk(LocalWorkoutFeedService feed, String id) {
+    late final Future<({bool read, bool changed})> walk;
+    walk = _follow(feed, id).whenComplete(() {
+      if (identical(_following, walk)) _following = null;
+    });
+    return walk;
+  }
+
+  /// The most pages one read of the feed follows. A page holds up to a
+  /// hundred changes, so a first read, from the beginning, takes five
+  /// thousand at most and the next carries on from where it stopped.
+  static const _feedPages = 50;
+
+  /// How often the store may refuse one page of the feed before the page is
+  /// taken workout by workout, so one that it will never take doesn't hold
+  /// back every change after it.
+  static const _refusalsBeforePiecewise = 3;
+
+  /// How often the store refused the page after each place this session,
+  /// keyed by the place ('' for the beginning).
+  final _refusals = <String, int>{};
+
+  /// Ids the feed deleted this session. A read of the store that began
+  /// before the delete would otherwise put one back in memory.
+  final _deletedByFeed = <String>{};
+
+  /// Reads the feed page after page from the place kept for [id], takes each,
+  /// and keeps the place past it, then asks again for the copies it found
+  /// out of date. Answers whether a page was read at all, and whether the
+  /// history changed.
+  ///
+  /// The place moves only past a page taken, so a read cut short carries on
+  /// from there. Without a place the feed starts from the beginning: a first
+  /// read is every workout the account has, and every one it deleted.
+  ///
+  /// A held row the server lost without a deletion (a database restored to an
+  /// earlier point) is not dropped by a walk from the beginning that never
+  /// lists it: the feed leaves out a workout whose last change committed
+  /// while an older transaction was still running, and lists it at a later
+  /// read, so "not listed" is not "gone", and dropping it would take the
+  /// program steps it caused with it.
+  Future<({bool read, bool changed})> _follow(LocalWorkoutFeedService feed, String id) async {
+    var since = await feed.getWorkoutFeedCursor(id);
+    var read = false;
+    var changed = false;
+    void change() => changed = true;
+    // copies the store refused on this read: asked for at the next one
+    final refused = <String>{};
+    try {
+      for (final _ in Iterable<void>.generate(_feedPages)) {
+        if (userId != id) break;
+        final WorkoutChangesPage page;
+        try {
+          page = await _remoteService.getWorkoutChanges(since: since);
+        } catch (error, stacktrace) {
+          if ((since, error) case (String(), ServerRefusal(status: 400, :final code))) {
+            // a cursor the server gave and now refuses, it refuses at every
+            // launch: the place goes, and the read starts over. A stale one is
+            // from before the server's database moved, and is no fault
+            if (code != 'stale_cursor') onError?.call(error, stacktrace: stacktrace);
+            await feed.storeWorkoutFeedCursor(id, null);
+            since = null;
+            continue;
+          }
+          onError?.call(error, stacktrace: stacktrace);
+          break;
+        }
+        if (userId != id) break;
+        read = true;
+        final place = since ?? '';
+        try {
+          await _apply(page, feed, id, changed: change);
+          _refusals.remove(place);
+        } catch (error, stacktrace) {
+          final refusals = (_refusals[place] ?? 0) + 1;
+          _refusals[place] = refusals;
+          // said once: the same page is refused the same way each time back
+          if (refusals == 1) onError?.call(error, stacktrace: stacktrace);
+          // not taken, so the place stays before it and the next read tries
+          // again, until the page is taken a workout at a time
+          if (refusals < _refusalsBeforePiecewise) break;
+          refused.addAll(await _applyPiecewise(page, feed, id, changed: change));
+          _refusals.remove(place);
+        }
+        if (userId != id) break;
+        final next = page.cursor;
+        if (next != null && next != since) await feed.storeWorkoutFeedCursor(id, next);
+        // no further page, or a server that says there is one where this one was
+        if (!page.hasMore || next == null || next == since) break;
+        since = next;
+      }
+      if (read && userId == id) await _rereadOutdated(feed, id, skip: refused, changed: change);
+    } finally {
+      // what was taken before anything threw is taken, and said
+      if (changed && userId == id) _historyWritten();
+    }
+    return (read: read, changed: changed && userId == id);
+  }
+
+  /// Takes one [page] of the feed: a changed workout replaces the copy held,
+  /// a deleted one goes, and one this build cannot read leaves the copy held
+  /// as it is, marked out of date. What this device still owes the server
+  /// outranks the page, as it does every page of history (#801): a workout
+  /// with an unsent edit is neither replaced nor deleted, and a delete the
+  /// server was owed is settled by the server's own. [changed] hears of each
+  /// change as it is made, so one made before a throw still counts.
+  Future<void> _apply(
+    WorkoutChangesPage page,
+    LocalWorkoutFeedService feed,
+    String id, {
+    required void Function() changed,
+  }) async {
+    final WorkoutChangesPage(:workouts, :deleted, :unread) = page;
+    await _takeWhole(workouts, feed, id, changed: changed);
+    await _dropDeleted(deleted.map((each) => each.id), feed, id, changed: changed);
+    await _markUnread(unread, feed, id);
+  }
+
+  /// [_apply], a workout at a time, for a page the store keeps refusing: a
+  /// copy it refuses is kept out of date, to be asked for at the next read,
+  /// and a delete it refuses stays undone. The rest of the page goes in, and
+  /// the place moves past it. Answers the copies refused.
+  Future<Set<String>> _applyPiecewise(
+    WorkoutChangesPage page,
+    LocalWorkoutFeedService feed,
+    String id, {
+    required void Function() changed,
+  }) async {
+    final WorkoutChangesPage(:workouts, :deleted, :unread) = page;
+    final refused = <String>{};
+    for (final workout in workouts) {
+      if (userId != id) return refused;
+      try {
+        await _takeWhole([workout], feed, id, changed: changed);
+      } catch (_) {
+        refused.add(workout.id);
+        await feed.markWorkoutsOutdated([workout.id], id, retry: true);
+      }
+    }
+    for (final each in deleted) {
+      if (userId != id) return refused;
+      try {
+        await _dropDeleted([each.id], feed, id, changed: changed);
+      } catch (_) {
+        // reported with the page's first refusal
+      }
+    }
+    await _markUnread(unread, feed, id);
+    return refused;
+  }
+
+  /// Takes the feed's [copies] as they are: whole workouts, so one that
+  /// arrives with no exercises had them all taken out elsewhere. The mirror
+  /// keeps a row's exercises when a copy brings none (heart-of-yours#85), so
+  /// such a row goes first, as for an edit here that empties one. Less what
+  /// this device still owes the server, as [_take] leaves out; a copy taken
+  /// settles its out-of-date mark, and only one taken does.
+  Future<void> _takeWhole(
+    Iterable<Workout> copies,
+    LocalWorkoutFeedService feed,
+    String id, {
+    required void Function() changed,
+  }) async {
+    if (copies.isEmpty) return;
+    final owed = await _owedIds(id);
+    if (userId != id) return;
+    final taken = copies.where((workout) => !owed.contains(workout.id)).toList();
+    if (taken.isEmpty) return;
+    final differs = taken.any((workout) => _reads(_workouts[workout.id]) != _reads(workout));
+    for (final workout in taken.where((workout) => !_carriesDetail(workout))) {
+      await _localService.deleteWorkout(workout.id);
+    }
+    await _localService.storeWorkoutHistory(taken, id);
+    if (userId != id) return;
+    for (final workout in taken) {
+      _workouts[workout.id] = workout;
+      _deletedByFeed.remove(workout.id);
+    }
+    if (differs) changed();
+    await feed.settleOutdatedWorkouts(taken.map((workout) => workout.id), id);
+  }
+
+  /// Drops the workouts the feed says were deleted, less one with an unsent
+  /// edit here and the one in progress. A row only the store holds, one this
+  /// build cannot read, counts as a change too: the mirror's totals had it.
+  Future<void> _dropDeleted(
+    Iterable<String> workoutIds,
+    LocalWorkoutFeedService feed,
+    String id, {
+    required void Function() changed,
+  }) async {
+    final (unsent, owedDeletes) = switch (_owed) {
+      final LocalOwedWorkoutService owed => (await owed.unsentWorkouts(id), await owed.owedWorkoutDeletes(id)),
+      null => (const <String>{}, const <String>{}),
+    };
+    if (userId != id) return;
+    final gone = [
+      for (final workoutId in workoutIds)
+        if (!unsent.contains(workoutId) && workoutId != _activeWorkoutId) workoutId,
+    ];
+    if (gone.isEmpty) return;
+    final stored = await feed.heldWorkouts(gone, id);
+    if (userId != id) return;
+    for (final workoutId in gone) {
+      _deletedByFeed.add(workoutId);
+      if (_workouts.remove(workoutId) != null || stored.contains(workoutId)) changed();
+      _progress.removeWhere((image) => image.workoutId == workoutId);
+      await _localService.deleteWorkout(workoutId);
+      if (owedDeletes.contains(workoutId)) await _owed?.settleWorkoutDelete(workoutId, id);
+    }
+    await feed.settleOutdatedWorkouts(gone, id);
+  }
+
+  /// Marks what the feed brought in a shape this build cannot read: the copy
+  /// held stays as it is, and a later build asks for it again. Marked even
+  /// when no copy is held, so that build still gets the workout.
+  Future<void> _markUnread(List<Map> unread, LocalWorkoutFeedService feed, String id) async {
+    final outdated = [
+      for (final json in unread)
+        if (json['id'] case final String workoutId) workoutId,
+    ];
+    if (outdated.isNotEmpty) await feed.markWorkoutsOutdated(outdated, id);
+  }
+
+  /// What this device still owes the server for [id]: unsent edits, and
+  /// deletes not yet sent.
+  Future<Set<String>> _owedIds(String id) async {
+    return switch (_owed) {
+      final LocalOwedWorkoutService owed => {...await owed.unsentWorkouts(id), ...await owed.owedWorkoutDeletes(id)},
+      null => const <String>{},
+    };
+  }
+
+  /// Asks the server again for each copy due (#885): one an earlier build
+  /// could not read, or one the store refused. A build that can read the
+  /// server's copy takes it; one that still cannot keeps what it holds and is
+  /// not asked again until the build is another. A few at a time; not
+  /// reaching the server ends the pass, and the next read tries again.
+  Future<void> _rereadOutdated(
+    LocalWorkoutFeedService feed,
+    String id, {
+    Set<String> skip = const {},
+    required void Function() changed,
+  }) async {
+    final due = (await feed.outdatedWorkouts(id)).difference(skip).toList();
+    for (var offset = 0; offset < due.length; offset += _healBatch) {
+      if (userId != id) return;
+      final chunk = due.skip(offset).take(_healBatch).toList();
+      final List<Workout?> answers;
+      try {
+        answers = await Future.wait(chunk.map((workoutId) => _detailOf(id, workoutId)));
+      } catch (error, stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+        return;
+      }
+      if (userId != id) return;
+      final fresh = answers.nonNulls.toList();
+      final readable = fresh.map((workout) => workout.id).toSet();
+      // still not readable here, or gone, which the feed brings as a delete
+      final unreadable = chunk.where((workoutId) => !readable.contains(workoutId)).toList();
+      if (unreadable.isNotEmpty) await feed.markWorkoutsOutdated(unreadable, id);
+      for (final workout in fresh) {
+        try {
+          await _takeWhole([workout], feed, id, changed: changed);
+        } catch (error, stacktrace) {
+          onError?.call(error, stacktrace: stacktrace);
+          // refused again: not asked for again until the build is another
+          await feed.markWorkoutsOutdated([workout.id], id);
+        }
+      }
+    }
+  }
+
+  /// Puts what the store holds in memory, less what the feed deleted since
+  /// the read began.
+  void _merge(Iterable<Workout> local) {
+    _workouts.addAll({
+      for (final workout in local)
+        if (!_deletedByFeed.contains(workout.id)) workout.id: workout,
+    });
+  }
 
   /// Runs one step of [initHistory], reporting what it throws instead of
   /// letting it cost the steps after it.
@@ -1595,62 +1895,6 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-  /// Removes workouts this device still holds that the server no longer has.
-  ///
-  /// [WorkoutService.storeWorkoutHistory] only ever upserts, so nothing else
-  /// deletes a local row. Without this a workout deleted on another device
-  /// lives on in this one's mirror forever — inflating the weekly aggregation,
-  /// the dashboard charts, and any goal that counts workouts.
-  ///
-  /// Bounded to the page's own range. Only rows at or newer than the oldest
-  /// workout [page] returned are candidates, so older history this launch never
-  /// asked for is left alone. Unsynced rows are never candidates either: those
-  /// are local writes the server has not seen yet, which is the opposite of a
-  /// deletion.
-  ///
-  /// An empty page reconciles nothing. It is indistinguishable from a server
-  /// that answered wrongly, and the price of being wrong here is every workout
-  /// the user has — so the one account this cannot heal is someone who deleted
-  /// their last remaining workout elsewhere.
-  /// Rows the server has stopped listing, within the stretch this [page]
-  /// actually speaks for.
-  ///
-  /// Bounded by **id**, because that is the axis the backend pages on
-  /// (`cursorOf: (w) => w.id`, see [_advanceHistory]). Ids are uuid v7, so
-  /// that is creation order — which is *not* the order workouts happened in.
-  /// A Strong import mints every row now with starts spread over years; an
-  /// upsync replays a backdated anonymous history the same way; editing a
-  /// workout's start moves one on its own.
-  ///
-  /// Bounding by `start` instead assumed the page held every workout from its
-  /// oldest one forward. Against 1000 replayed workouts whose ids and starts
-  /// disagreed, that read 481 live rows as deleted and removed them from the
-  /// mirror while the server still held all of them (heart-of-yours#113).
-  Future<void> _dropDeletedElsewhere(Iterable<Workout> page) async {
-    if (page.isEmpty) return;
-
-    final kept = page.map((each) => each.id).toSet();
-    // the page is ordered newest first, so its last id is the low-water mark:
-    // below it the server has not spoken and the mirror keeps what it holds
-    final floor = kept.reduce((a, b) => a.compareTo(b) <= 0 ? a : b);
-
-    final stale = _workouts.values.where(
-      (workout) {
-        if (!workout.isCompleted || !workout.synced) return false;
-        if (kept.contains(workout.id)) return false;
-        return workout.id.compareTo(floor) > 0;
-      },
-    ).toList();
-
-    for (final workout in stale) {
-      _workouts.remove(workout.id);
-      _progress.removeWhere((image) => image.workoutId == workout.id);
-      await _localService.deleteWorkout(workout.id);
-    }
-
-    if (stale.isNotEmpty) _historyWritten();
-  }
-
   /// Fetches the next, older page of workouts, keyed off [_historyCursor]. The
   /// backend reports `hasMore` authoritatively, so paging stops the moment a page
   /// says there is nothing older.
@@ -1736,8 +1980,22 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// A workout as it is sent: two copies that read the same say the same.
+  /// Less each exercise's start, which a copy read from JSON does not carry
+  /// and stamps with the moment it was read.
   static String? _reads(Workout? workout) => switch (workout) {
-    final Workout workout => jsonEncode(workout.toMap()),
+    final Workout workout => jsonEncode(switch (workout.toMap()) {
+      {'exercises': final List exercises} && final map => {
+        ...map,
+        'exercises': [
+          for (final exercise in exercises)
+            switch (exercise) {
+              final Map exercise => {...exercise}..remove('start'),
+              _ => exercise,
+            },
+        ],
+      },
+      final map => map,
+    }),
     null => null,
   };
 
@@ -1758,8 +2016,6 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     _hasMoreHistory = more && page.isNotEmpty;
     _historyCursor = more && page.isNotEmpty ? page.last.id : null;
   }
-
-  static MapEntry<WorkoutId, Workout> _entry(Workout w) => MapEntry(w.id, w);
 
   /// Every server copy enters memory through here, and is taken the way the
   /// mirror takes it: one that arrives without its detail — a list page, a

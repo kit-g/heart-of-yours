@@ -68,6 +68,7 @@ export 'src/transcript.dart';
 export 'src/upsync.dart';
 export 'src/weeks.dart';
 export 'src/workout_activity.dart';
+export 'src/workout_feed.dart';
 export 'src/warmups.dart';
 export 'src/owed_workouts.dart';
 export 'src/workout_plans.dart';
