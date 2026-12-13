@@ -65,7 +65,11 @@ class LocalOwedWorkouts implements LocalOwedWorkoutService {
 class LocalWorkoutFeed implements LocalWorkoutFeedService {
   final LocalDatabase _db;
 
-  const new(this._db);
+  /// The running build, which a copy it could not read is marked with: read
+  /// on use, since `AppInfo` fills in after this is made.
+  final String Function() build;
+
+  const new(this._db, {required this.build});
 
   @override
   Future<String?> getWorkoutFeedCursor(String userId) => _db.getWorkoutFeedCursor(userId);
@@ -74,8 +78,15 @@ class LocalWorkoutFeed implements LocalWorkoutFeedService {
   Future<void> storeWorkoutFeedCursor(String userId, String? cursor) => _db.storeWorkoutFeedCursor(userId, cursor);
 
   @override
-  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId) {
-    return _db.markWorkoutsOutdated(workoutIds, userId);
+  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId, {bool retry = false}) {
+    return _db.markWorkoutsOutdated(
+      workoutIds,
+      userId,
+      build: switch (retry) {
+        true => null,
+        false => build(),
+      },
+    );
   }
 
   @override
@@ -84,5 +95,10 @@ class LocalWorkoutFeed implements LocalWorkoutFeedService {
   }
 
   @override
-  Future<Set<String>> outdatedWorkouts(String userId) => _db.outdatedWorkouts(userId);
+  Future<Set<String>> outdatedWorkouts(String userId) => _db.outdatedWorkouts(userId, build: build());
+
+  @override
+  Future<Set<String>> heldWorkouts(Iterable<String> workoutIds, String userId) {
+    return _db.heldWorkouts(workoutIds, userId);
+  }
 }

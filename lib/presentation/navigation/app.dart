@@ -227,7 +227,7 @@ class HeartApp extends StatelessWidget {
             // an unsent edit is told from an unsent finish by the server's word
             replay: api.replayWorkout,
             // where the workout change feed was left (#885)
-            feed: LocalWorkoutFeed(db),
+            feed: LocalWorkoutFeed(db, build: () => AppInfo.of(context).fullVersion),
             remoteService: api,
             remote: RemoteAccess.of(context),
             analytics: analytics,
@@ -1506,6 +1506,9 @@ Future<void> _initTrainingData({
       }
 
       readMirror();
+      // and again once the change feed, read after the list, lands with
+      // anything (#885): a first read walks the whole account
+      _catchUp(previous, stats, after: workouts.historyFollowed, onError: reportToSentry);
 
       // …and only *right* once the mirror is the whole account. Until the
       // backfill has run, the aggregations above and every goal that counts
