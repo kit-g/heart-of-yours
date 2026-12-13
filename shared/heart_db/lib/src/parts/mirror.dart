@@ -160,16 +160,18 @@ mixin _Mirror on _LocalDatabase {
   /// date (#885). Per uid; the id ends the key.
   static String _outdatedKey(String userId, [String workoutId = '']) => 'workout_outdated:$userId:$workoutId';
 
-  /// The server changed [workoutIds] in a shape this build cannot read: what
-  /// is held of them, if anything, is older than the server's copy, and a
-  /// build that can read it should ask for it again.
-  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId) async {
+  /// The server changed [workoutIds] in a shape [build] cannot read: what is
+  /// held of them, if anything, is older than the server's copy, and a build
+  /// other than [build] asks for it again. Without [build], the next pass
+  /// asks, whichever build it is: a copy the store refused, rather than one
+  /// this build could not read.
+  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId, {String? build}) async {
     final at = DateTime.now().toUtc().toIso8601String();
     final batch = _db.batch();
     for (final workoutId in workoutIds) {
       batch.insert(
         _syncs,
-        {'table_name': _outdatedKey(userId, workoutId), 'synced_at': at},
+        {'table_name': _outdatedKey(userId, workoutId), 'version': build, 'synced_at': at},
         conflictAlgorithm: .replace,
       );
     }
@@ -185,17 +187,35 @@ mixin _Mirror on _LocalDatabase {
     await batch.commit(noResult: true);
   }
 
-  /// Ids of [userId]'s workouts whose copy here is out of date.
-  Future<Set<String>> outdatedWorkouts(String userId) async {
+  /// Ids of [userId]'s workouts whose copy here is out of date and due to be
+  /// asked for again by [build]: marked by another build, or by none. Without
+  /// [build], every one.
+  Future<Set<String>> outdatedWorkouts(String userId, {String? build}) async {
     final prefix = _outdatedKey(userId);
     final rows = await _db.query(
       _syncs,
       columns: ['table_name'],
       // substr, not LIKE: a uid is not a pattern
-      where: 'substr(table_name, 1, ?) = ?',
-      whereArgs: [prefix.length, prefix],
+      where: switch (build) {
+        String() => 'substr(table_name, 1, ?) = ? AND (version IS NULL OR version != ?)',
+        null => 'substr(table_name, 1, ?) = ?',
+      },
+      whereArgs: [prefix.length, prefix, ?build],
     );
     return {for (final row in rows) (row['table_name'] as String).substring(prefix.length)};
+  }
+
+  /// Which of [workoutIds] the store holds for [userId], readable here or not.
+  Future<Set<String>> heldWorkouts(Iterable<String> workoutIds, String userId) async {
+    final ids = workoutIds.toSet().toList();
+    if (ids.isEmpty) return const {};
+    final rows = await _db.query(
+      _workouts,
+      columns: ['id'],
+      where: 'user_id = ? AND id IN (${List.filled(ids.length, '?').join(', ')})',
+      whereArgs: [userId, ...ids],
+    );
+    return {for (final row in rows) row['id'] as String};
   }
 
   /// What this device holds for [userId], collection by collection.
