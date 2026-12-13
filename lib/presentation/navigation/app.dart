@@ -226,6 +226,8 @@ class HeartApp extends StatelessWidget {
             owed: LocalOwedWorkouts(db),
             // an unsent edit is told from an unsent finish by the server's word
             replay: api.replayWorkout,
+            // where the workout change feed was left (#885)
+            feed: LocalWorkoutFeed(db),
             remoteService: api,
             remote: RemoteAccess.of(context),
             analytics: analytics,
@@ -841,8 +843,9 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     // a coach's edits to their copies, whose push may never have come (#558);
     // a coach's programs run under Your coach alone (#593)
     final preferences = Preferences.of(context);
-    // workouts logged elsewhere meanwhile: by a coach (#560), another device,
-    // or an assistant they connected (#801). Throttled where it is read
+    // workouts logged, changed or deleted elsewhere meanwhile: by a coach
+    // (#560), another device, or an assistant they connected (#801), read off
+    // the change feed (#885). Throttled where it is read
     final workouts = Workouts.of(context);
     final refreshed = workouts.refreshHistory();
     _catchUp(
@@ -1553,8 +1556,8 @@ Future<void> _growLogged(
   await programs.growLogged(workouts.history, sessionOf: templates.lookup, shown: shown, reread: reread);
 }
 
-/// Back in the app, once the newest page is read again: what reads the mirror
-/// is read again when the page changed anything (#801). Previous, the weekly
+/// Back in the app, once the workout change feed is read (#885): what reads
+/// the mirror is read again when it changed anything (#801). Previous, the weekly
 /// numbers, and through them the goals that count workouts.
 Future<void> _catchUp(
   PreviousExercises previous,

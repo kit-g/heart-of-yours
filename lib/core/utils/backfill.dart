@@ -58,3 +58,31 @@ class LocalOwedWorkouts implements LocalOwedWorkoutService {
   @override
   Future<Set<String>> owedWorkoutDeletes(String userId) => _db.owedWorkoutDeletes(userId);
 }
+
+/// Presents [LocalDatabase] as where [Workouts] keeps its place in the
+/// workout change feed and the copies it found out of date (#885). Pure
+/// delegation, as [LocalMirror] is.
+class LocalWorkoutFeed implements LocalWorkoutFeedService {
+  final LocalDatabase _db;
+
+  const new(this._db);
+
+  @override
+  Future<String?> getWorkoutFeedCursor(String userId) => _db.getWorkoutFeedCursor(userId);
+
+  @override
+  Future<void> storeWorkoutFeedCursor(String userId, String? cursor) => _db.storeWorkoutFeedCursor(userId, cursor);
+
+  @override
+  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId) {
+    return _db.markWorkoutsOutdated(workoutIds, userId);
+  }
+
+  @override
+  Future<void> settleOutdatedWorkouts(Iterable<String> workoutIds, String userId) {
+    return _db.settleOutdatedWorkouts(workoutIds, userId);
+  }
+
+  @override
+  Future<Set<String>> outdatedWorkouts(String userId) => _db.outdatedWorkouts(userId);
+}

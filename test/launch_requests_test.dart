@@ -31,6 +31,9 @@ const _opening = [
   // the account's own; the library comes from the CDN
   'GET /v1/exercises?owned=true',
   'GET /v1/accounts/$_uid/workouts?limit=20',
+  // what changed in the history since the place kept, the whole of it on a
+  // first launch (#885); part of the history's read, which the page waits on
+  'GET /v1/workouts/changes',
   'GET /v1/programs',
   // every program's history at once, where each program cost two (#707)
   'GET /v1/programs/history',
