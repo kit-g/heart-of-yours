@@ -1636,6 +1636,7 @@ class _Cipher implements ThreadCipher {
           'sealed:unpassable' => const Locked(awaited: false),
           final String content => Opened(
             text: content.substring('sealed:'.length),
+            senderId: each.senderId ?? 'riley',
             frankingKey: 'f',
             deviceId: sentFrom[each.id],
           ),

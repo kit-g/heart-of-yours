@@ -1201,10 +1201,10 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
       ];
       final reactions = shownReactions.fold(<String, MessageReactions>{}, (reactions, reaction) {
         final (each: (:item, position: _, :pending), :opened) = reaction;
-        if ((item.subjectId, opened) case (final String messageId, Opened(:final text))) {
+        if ((item.subjectId, opened) case (final String messageId, Opened(:final text, :final senderId))) {
           final word = text.isEmpty ? null : text;
           final (:mine, :theirs, :waiting) = reactions[messageId] ?? _noReactions;
-          reactions[messageId] = switch (item.senderId == userId) {
+          reactions[messageId] = switch (senderId == userId) {
             true => (mine: word, theirs: theirs, waiting: pending),
             false => (mine: mine, theirs: word, waiting: waiting),
           };
@@ -1218,7 +1218,11 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
             Message(
               item: item,
               opened: opened[index],
-              mine: item.senderId == userId,
+              // by its key where the server no longer names whoever left (#899)
+              mine: switch (opened[index]) {
+                Opened(:final senderId) => senderId == userId,
+                _ => item.senderId == userId,
+              },
               delivery: switch ((pending, closed)) {
                 (false, _) => .sent,
                 (true, true) => .closed,

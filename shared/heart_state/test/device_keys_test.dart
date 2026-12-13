@@ -1653,6 +1653,24 @@ void main() {
       expect(opened, everyElement(isA<Refused>()));
     });
 
+    test('a message from someone who deleted their account opens as theirs, by its key (#899)', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final sealed = await coach.seal(thread, 'see you monday');
+      await coach.share(thread, userId: 'sam');
+      await student.receive();
+
+      // the server names no sender once the account is gone
+      final opened = await student.open(thread, [
+        (id: 'm1', senderId: null, content: sealed.content, commitment: sealed.commitment),
+      ]);
+
+      expect(opened.single, isA<Opened>().having((each) => each.senderId, 'sender', 'dana'));
+      expect((opened.single as Opened).text, 'see you monday');
+    });
+
     test('a device removed after holding the key: the next message seals under a new one it never gets', () async {
       final phone = device('dana');
       final tablet = device('dana');

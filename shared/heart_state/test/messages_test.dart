@@ -190,6 +190,16 @@ void main() {
       expect(messages.unread, 0);
     });
 
+    test('a message from someone who has since left opens, and reads as theirs (#899)', () async {
+      server.items = [_item('a', sender: null, cursor: 'c1')];
+      await messages.load();
+
+      await messages.open(threadId);
+
+      final message = messages.thread(threadId).messages.single;
+      expect((message.text, message.mine), ('a', false));
+    });
+
     test('what arrived later reads from the newest held, page after page', () async {
       server.items = [_item('a', cursor: 'c1')];
       await messages.load();
@@ -1314,7 +1324,7 @@ void main() {
   });
 }
 
-ThreadItem _item(String text, {String sender = 'whiskers', String? cursor, DateTime? createdAt}) {
+ThreadItem _item(String text, {String? sender = 'whiskers', String? cursor, DateTime? createdAt}) {
   final at = createdAt ?? DateTime.utc(2026, 11, 12, 8);
   return ThreadItem(
     id: 'item-$text',
@@ -1660,7 +1670,11 @@ class _Cipher implements ThreadCipher {
     return [
       for (final each in items)
         switch (each.content.split(':')) {
-          ['sealed', final String text] when !missing.contains(text) => Opened(text: text, frankingKey: 'f'),
+          ['sealed', final String text] when !missing.contains(text) => Opened(
+            text: text,
+            senderId: each.senderId ?? 'riley',
+            frankingKey: 'f',
+          ),
           ['sealed', _] => const Locked(),
           _ => const Refused(),
         },
