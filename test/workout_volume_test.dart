@@ -56,8 +56,8 @@ void main() {
 
     // the bench alone; Workout.total would have read 1581
     expect(find.text('500 kg'), findsOneWidget);
-    expect(find.text('24 kg / 45 sec'), findsOneWidget);
-    expect(find.text('40 kg / 30 m'), findsOneWidget);
+    expect(find.text('24 kg | 45 sec'), findsOneWidget);
+    expect(find.text('40 kg | 30 m'), findsOneWidget);
   });
   // A saved workout keeps its planned sets that were never done: the card's
   // ×N counted them out, and its best set and volume counted them in (#613).

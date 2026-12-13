@@ -18,6 +18,14 @@ void main() {
       ..isCompleted = true;
   }
 
+  final carry = Exercise(name: 'Suitcase Carry', category: .weightedDistance, target: .core).copyWith(oneSided: true);
+
+  ExerciseSet carried(double weight, double distance, SetSides sides) {
+    return ExerciseSet(carry, weight: weight, distance: distance)
+      ..sides = sides
+      ..isCompleted = true;
+  }
+
   Future<void> pump(WidgetTester tester, List<ExerciseSet> sets) async {
     SharedPreferences.setMockInitialValues({'weightUnit': 'metric', 'distanceUnit': 'metric'});
     final preferences = Preferences();
@@ -85,7 +93,8 @@ void main() {
     final drop = ExerciseSet(curl, weight: 8, reps: 8, setType: .drop)..isCompleted = true;
     await pump(tester, [done(12, 10, .left), drop, done(12, 9, .right)]);
 
-    expect(find.text('12 kg x 10 → 8 x 8 / 9'), findsOneWidget);
+    // the right side's weight said again: "→ 8 x 8 / 9" would read as 9 at 8 kg
+    expect(find.text('12 kg x 10 → 8 x 8 / 12 kg x 9'), findsOneWidget);
     expect(find.text('(L/R)'), findsOneWidget);
   });
 
@@ -101,5 +110,36 @@ void main() {
     final numbers = tester.widget<Text>(find.textContaining('26.5 kg x 10 / 22.5 kg x 9'));
     expect(numbers.overflow, TextOverflow.ellipsis);
     expect(tester.getRect(mark).right, lessThanOrEqualTo(320));
+  });
+
+  testWidgets('loads that read alike are one load, and loads that read apart are two', (tester) async {
+    await pump(tester, [done(12, 10, .left), done(12.04, 9, .right)]);
+    expect(find.text('12 kg x 10 / 9'), findsOneWidget);
+
+    await pump(tester, [done(12, 10, .left), done(12.06, 9, .right)]);
+    expect(find.text('12 kg x 10 / 12.1 kg x 9'), findsOneWidget);
+  });
+
+  testWidgets("a carry's parts say ' | ', so ' / ' parts only the sides", (tester) async {
+    await pump(tester, [carried(40, 0.03, .left), carried(40, 0.025, .right)]);
+
+    expect(find.text('40 kg | 30 m / 40 kg | 25 m'), findsWidgets);
+  });
+
+  testWidgets('with no volume to show the hero says the pair, its mark kept whole', (tester) async {
+    tester.view
+      ..physicalSize = const Size(320, 640)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pump(tester, [carried(40.5, 0.0305, .left), carried(42.5, 0.0255, .right)]);
+
+    // the hero and the exercise's row both
+    expect(find.text('(L/R)'), findsNWidgets(2));
+    for (final mark in tester.widgetList(find.text('(L/R)'))) {
+      expect(mark, isA<Text>().having((text) => text.overflow, 'overflow', isNull));
+    }
+    for (final mark in find.text('(L/R)').evaluate()) {
+      expect(tester.getRect(find.byWidget(mark.widget)).right, lessThanOrEqualTo(320));
+    }
   });
 }

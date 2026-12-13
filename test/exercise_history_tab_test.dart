@@ -158,4 +158,32 @@ void main() {
     expect(line('2.'), endsWith('10 x 12 (L)'));
     expect(line('3.'), isNull);
   });
+
+  testWidgets('a drop between the sides does not part them, and reads after its own side (#549, #614)', (tester) async {
+    final curl = Exercise(name: 'Curl', category: .dumbbell, target: .arms).copyWith(oneSided: true);
+    final state = await buildExerciseDetailState();
+    final act = TestExerciseAct(
+      workoutId: 'w-arms',
+      workoutName: 'Arm Day',
+      start: DateTime(2024, 6, 10, 9),
+      sets: [
+        ExerciseSet(curl, weight: 12.0, reps: 10)..sides = .left,
+        ExerciseSet(curl, weight: 8.0, reps: 8, setType: .drop)..sides = .left,
+        ExerciseSet(curl, weight: 12.0, reps: 9)..sides = .right,
+      ],
+    );
+    when(
+      state.exerciseService.getExerciseHistory(any, any, pageSize: anyNamed('pageSize'), anchor: anyNamed('anchor')),
+    ).thenAnswer((_) async => [act]);
+
+    await pumpExerciseDetail(tester, curl, initialTab: 'history', state: state);
+    await tester.pumpAndSettle();
+
+    final lines = tester
+        .widgetList<RichText>(find.byType(RichText))
+        .map((each) => each.text.toPlainText())
+        .where((text) => RegExp(r'^\d+\.').hasMatch(text));
+    expect(lines.where((text) => text.startsWith('1.')).single, endsWith('12 x 10 → 8 x 8 / 12 x 9 (L/R)'));
+    expect(lines.where((text) => text.startsWith('2.')), isEmpty);
+  });
 }

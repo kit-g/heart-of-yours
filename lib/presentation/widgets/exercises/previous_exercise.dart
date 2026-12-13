@@ -62,8 +62,8 @@ class PreviousSet extends StatelessWidget {
     if (!marksSide || !exercise.oneSided) return null;
     final l = L.of(context);
     return switch (SetSides.lenient(previousValue['sides'] as String?)) {
-      .left => '(${l.setSidesLeftLetter})',
-      .right => '(${l.setSidesRightLetter})',
+      .left => l.setSidesOneMark(l.setSidesLeftLetter),
+      .right => l.setSidesOneMark(l.setSidesRightLetter),
       .both => null,
     };
   }
@@ -93,7 +93,7 @@ class PreviousSet extends StatelessWidget {
 
       case .repsOnly:
         return switch (previousValue) {
-          {'reps': int value} => '$value $reps ',
+          {'reps': int value} => '$value $reps',
           _ => null,
         };
       case .duration:
