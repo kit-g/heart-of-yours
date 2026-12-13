@@ -10,9 +10,10 @@ part of '../../heart_db.dart';
 /// holds it and open from the keys this device keeps.
 ///
 /// Except a thread whose other person deleted their account: the server reads
-/// those items back with no sender, and a message whose sender no longer
-/// matches its key's does not open. What this device holds is the only copy
-/// that still says who wrote it, so it stays.
+/// those items back with no sender, and the keys of theirs this device lacks
+/// can no longer reach it, since no device of theirs is listed to vouch for
+/// one. What this device holds is the only copy that still names who wrote
+/// it, so it stays.
 const forgetPlacedThreadItems = '''
 DELETE FROM thread_items
 WHERE pending = 0

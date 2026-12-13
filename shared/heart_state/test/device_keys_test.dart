@@ -1671,6 +1671,21 @@ void main() {
       expect((opened.single as Opened).text, 'see you monday');
     });
 
+    test('a key of someone who has left, missing here, is asked of nobody and said not to be coming (#899)', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final sealed = await coach.seal(thread, 'see you monday');
+      server.calls.clear();
+
+      final items = [(id: 'm1', senderId: null, content: sealed.content, commitment: sealed.commitment)];
+      await student.ask(thread, items);
+
+      expect(server.calls, isEmpty);
+      expect(await student.open(thread, items), [isA<Locked>().having((each) => each.awaited, 'awaited', isFalse)]);
+    });
+
     test('a device removed after holding the key: the next message seals under a new one it never gets', () async {
       final phone = device('dana');
       final tablet = device('dana');

@@ -1221,7 +1221,7 @@ class Messages with ChangeNotifier implements SignOutStateSentry {
               // by its key where the server no longer names whoever left (#899)
               mine: switch (opened[index]) {
                 Opened(:final senderId) => senderId == userId,
-                _ => item.senderId == userId,
+                Locked() || Refused() => item.senderId == userId,
               },
               delivery: switch ((pending, closed)) {
                 (false, _) => .sent,

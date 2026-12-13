@@ -512,7 +512,9 @@ extension _Threads on DeviceKeys {
     final envelope = _ThreadEnvelope.decode(item.content);
     if (envelope == null) return const Refused();
     final key = inbound.keys[envelope.sessionId];
-    if (key == null) return Locked(awaited: !unpassable.contains(envelope.sessionId));
+    // a key of someone who has since left comes from nobody: no device of
+    // theirs is listed to vouch for one passed on (#899)
+    if (key == null) return Locked(awaited: item.senderId != null && !unpassable.contains(envelope.sessionId));
     // sealed under a key someone else shared: not what its sender said. With
     // no sender, as for someone who deleted their account, the key alone
     // says who wrote it (#899)
@@ -572,10 +574,10 @@ extension _Threads on DeviceKeys {
       null => true,
     };
 
-    // sender → the keys of theirs this device lacks; none for someone who
-    // deleted their account (#899), whose keys only the account's own pass on
-    final lacking = <String?, Set<String>>{
-      for (final sender in items.map((item) => item.senderId).toSet())
+    // sender → the keys of theirs this device lacks; none asked for someone
+    // who deleted their account (#899), whose keys nobody can vouch for now
+    final lacking = <String, Set<String>>{
+      for (final sender in items.map((item) => item.senderId).nonNulls.toSet())
         sender: {
           for (final item in items)
             if (_ThreadEnvelope.decode(item.content) case _ThreadEnvelope(:final sessionId)
@@ -585,7 +587,7 @@ extension _Threads on DeviceKeys {
     };
     for (final MapEntry(key: sender, value: sessions) in lacking.entries) {
       // the devices that made them, for what the other person sealed
-      if (sender case final String sender when sender != run.userId && reachable(sender)) {
+      if (sender != run.userId && reachable(sender)) {
         final wanted = sessions.where((session) => due(makers.at[session]));
         await _askEach(run, threadId, sender, wanted, fingerprint, own: false, now: now);
       }

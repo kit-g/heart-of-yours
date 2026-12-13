@@ -191,13 +191,15 @@ void main() {
     });
 
     test('a message from someone who has since left opens, and reads as theirs (#899)', () async {
-      server.items = [_item('a', sender: null, cursor: 'c1')];
+      server.items = [_item('a', sender: null, cursor: 'c1'), _item('b', sender: null, cursor: 'c2')];
+      // whose is whose by the key each opened under, not the server's word
+      cipher.keyFrom.addAll({'item-a': coach, 'item-b': me});
       await messages.load();
 
       await messages.open(threadId);
 
-      final message = messages.thread(threadId).messages.single;
-      expect((message.text, message.mine), ('a', false));
+      final thread = messages.thread(threadId);
+      expect(thread.messages.map((each) => (each.text, each.mine)), [('a', false), ('b', true)]);
     });
 
     test('what arrived later reads from the newest held, page after page', () async {
@@ -1597,6 +1599,10 @@ class _Cipher implements ThreadCipher {
 
   KeyRequestHandler? onRequest;
   final missing = <String>{};
+
+  /// Who shared the key each item opens under, by item id, where it isn't
+  /// the sender the server names.
+  final keyFrom = <String, String>{};
   Object? shareFails;
   Object? sealFails;
 
@@ -1672,7 +1678,7 @@ class _Cipher implements ThreadCipher {
         switch (each.content.split(':')) {
           ['sealed', final String text] when !missing.contains(text) => Opened(
             text: text,
-            senderId: each.senderId ?? 'riley',
+            senderId: keyFrom[each.id] ?? each.senderId ?? '',
             frankingKey: 'f',
           ),
           ['sealed', _] => const Locked(),
