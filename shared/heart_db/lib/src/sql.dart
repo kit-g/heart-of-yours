@@ -562,7 +562,10 @@ SELECT
    sets.duration,
    sets.completed,
    sets.id AS set_id,
-   sets.distance
+   sets.distance,
+   -- a warm-up is no partner, and a side pairs with the other (#549)
+   sets.set_type,
+   sets.sides
 FROM workout_exercises we
 INNER JOIN workouts ON we.workout_id = workouts.id
 INNER JOIN sets ON we.id = sets.exercise_id
@@ -807,6 +810,8 @@ SELECT
             'duration', s.duration,
             'distance', s.distance,
             'set_type', s.set_type,
+            -- a one-sided set's side: Previous matches a side to its own (#549)
+            'sides', s.sides,
             -- when last time was: the picker ranks search results by it (#135)
             'workout_start', _recent.last_workout_date
         )

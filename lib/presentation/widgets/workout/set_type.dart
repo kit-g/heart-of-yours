@@ -99,7 +99,7 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
     };
 
     // the one side the set did, said quietly beside its number (#624)
-    final side = _markedSide(widget.set);
+    final side = markedSide(widget.set);
     final hangs = widget.drop == .middle || widget.drop == .last;
     final numbered = SizedBox(
       width: _setColumnWidth,

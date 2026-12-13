@@ -157,18 +157,6 @@ Future<bool> _askForSides(BuildContext context) {
   );
 }
 
-/// The one side [set] did, on an exercise done one side at a time. Null for
-/// both sides, which needs no mark. Said whatever the feature's switch: the
-/// set counts once either way (`docs/opt-in.md`, the stated exception), and a
-/// halved number with nothing beside it would be a wrong one.
-SetSides? _markedSide(ExerciseSet set) {
-  if (!set.exercise.oneSided) return null;
-  return switch (set.sides) {
-    .both => null,
-    .left || .right => set.sides,
-  };
-}
-
 /// Copy for a [SetSides]; the model carries the wire word only.
 extension SetSidesCopy on SetSides {
   String copy(L l) {
