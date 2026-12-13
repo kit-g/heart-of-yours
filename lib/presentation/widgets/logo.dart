@@ -84,6 +84,14 @@ class Motto extends StatelessWidget {
   }
 }
 
+/// Over pages whose stripe runs on from another one's beside them (#897):
+/// Settings' list says the mark, and the page beside it carries its band at
+/// full strength, so the two read as one stripe and the mark shows once.
+class const LogoStripeContinued({super.key, required super.child}) extends InheritedWidget {
+  @override
+  bool updateShouldNotify(LogoStripeContinued oldWidget) => false;
+}
+
 class LogoStripe extends StatelessWidget {
   final Color? backgroundColor;
 
@@ -92,15 +100,22 @@ class LogoStripe extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = backgroundColor ?? Theme.of(context).colorScheme.secondaryContainer;
+    // the band carried on from a stripe beside this one, which says the mark:
+    // at full strength where that one's gradient ends, and its words laid out
+    // unseen, so the two are the same height
+    final continued = context.dependOnInheritedWidgetOfExactType<LogoStripeContinued>() != null;
     return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            color.withValues(alpha: .2),
-            color,
-          ],
+      decoration: switch (continued) {
+        true => BoxDecoration(color: color),
+        false => BoxDecoration(
+          gradient: LinearGradient(
+            colors: [
+              color.withValues(alpha: .2),
+              color,
+            ],
+          ),
         ),
-      ),
+      },
       child: Padding(
         padding: const .symmetric(horizontal: 16.0, vertical: _inset),
         // The stripe is one line and a fixed height — it hangs in a
@@ -113,16 +128,22 @@ class LogoStripe extends StatelessWidget {
             // one fixed line can; scaled a second time by `Text`, "Every beat
             // counts." ran 89px off a 360pt phone at 1.3× (#762).
             return MediaQuery.withNoTextScaling(
-              child: Row(
-                mainAxisAlignment: .spaceBetween,
-                crossAxisAlignment: .baseline,
-                textBaseline: .alphabetic,
-                children: [
-                  LogoTitle(fontSize: title),
-                  // Measured, not scaled: a `FittedBox` reports the unscaled
-                  // child's baseline, which is the one thing this row aligns on.
-                  if (motto case double size) Motto(fontSize: size, weight: .w400),
-                ],
+              child: Visibility(
+                visible: !continued,
+                maintainSize: true,
+                maintainAnimation: true,
+                maintainState: true,
+                child: Row(
+                  mainAxisAlignment: .spaceBetween,
+                  crossAxisAlignment: .baseline,
+                  textBaseline: .alphabetic,
+                  children: [
+                    LogoTitle(fontSize: title),
+                    // Measured, not scaled: a `FittedBox` reports the unscaled
+                    // child's baseline, which is the one thing this row aligns on.
+                    if (motto case double size) Motto(fontSize: size, weight: .w400),
+                  ],
+                ),
               ),
             );
           },

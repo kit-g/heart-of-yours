@@ -43,6 +43,7 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(pushSettings),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),
@@ -56,50 +57,53 @@ class _PushSettingsPageState extends State<PushSettingsPage> {
           final width = math.min(constraints.maxWidth, readableWidth);
           return Align(
             alignment: .topCenter,
-            child: SizedBox(
-              width: width,
-              child: ListView(
-                padding: const .symmetric(vertical: 8),
-                children: [
-                  const _SystemNotificationsRow(),
-                  const SizedBox(height: 8),
-                  ...switch ((pushes.status, topics)) {
-                    (.idle || .loading, []) => [
-                      const Padding(
-                        padding: .all(24),
-                        child: Center(child: CircularProgressIndicator.adaptive()),
-                      ),
-                    ],
-                    (.failed, []) => [
-                      Padding(
-                        padding: const .symmetric(horizontal: 16, vertical: 24),
-                        child: Column(
-                          children: [
-                            Text(
-                              pushSettingsLoadFailed,
-                              textAlign: .center,
-                              style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
-                            ),
-                            const SizedBox(height: 8),
-                            QuietButton(
-                              onPressed: Pushes.of(context).load,
-                              child: Text(retry),
-                            ),
-                          ],
+            child: _InkInset(
+              inset: constraints.maxWidth - width,
+              child: SizedBox(
+                width: width,
+                child: ListView(
+                  padding: const .symmetric(vertical: 8),
+                  children: [
+                    const _SystemNotificationsRow(),
+                    const SizedBox(height: 8),
+                    ...switch ((pushes.status, topics)) {
+                      (.idle || .loading, []) => [
+                        const Padding(
+                          padding: .all(24),
+                          child: Center(child: CircularProgressIndicator.adaptive()),
                         ),
-                      ),
-                    ],
-                    _ => [
-                      for (final (index, group) in _grouped(topics).indexed) ...[
-                        if (index > 0) const SizedBox(height: 16),
-                        if (_groupTitle(L.of(context), group.$1) case final String title)
-                          _Section(title: title, children: const []),
-                        ...group.$2.map((topic) => _TopicTile(topic: topic)),
                       ],
-                      const _People(),
-                    ],
-                  },
-                ],
+                      (.failed, []) => [
+                        Padding(
+                          padding: const .symmetric(horizontal: 16, vertical: 24),
+                          child: Column(
+                            children: [
+                              Text(
+                                pushSettingsLoadFailed,
+                                textAlign: .center,
+                                style: textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant),
+                              ),
+                              const SizedBox(height: 8),
+                              QuietButton(
+                                onPressed: Pushes.of(context).load,
+                                child: Text(retry),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      _ => [
+                        for (final (index, group) in _grouped(topics).indexed) ...[
+                          if (index > 0) const SizedBox(height: 16),
+                          if (_groupTitle(L.of(context), group.$1) case final String title)
+                            _Section(title: title, children: const []),
+                          ...group.$2.map((topic) => _TopicTile(topic: topic)),
+                        ],
+                        const _People(),
+                      ],
+                    },
+                  ],
+                ),
               ),
             ),
           );

@@ -15,18 +15,18 @@ import 'package:material_ui/material_ui.dart';
 /// It is also the only way back for someone who dismissed the invitation on the
 /// dashboard — that card is deliberately gone for good once waved away, so
 /// without this the feature would be unreachable.
-class const HealthSettings({super.key}) extends StatelessWidget {
+class const HealthSettings({super.key, final bool titled = true}) extends StatelessWidget {
+  /// [healthSettingsShown] for the health store above [context], without
+  /// listening: for a route deciding whether it has a page to show.
+  static bool shownIn(BuildContext context) => healthSettingsShown(Health.of(context));
+
   @override
   Widget build(BuildContext context) {
     final health = Health.watch(context);
     final settings = Preferences.watch(context);
     final l = L.of(context);
 
-    // No store on this platform, so there is nothing to explain, permit or
-    // delete. Same reasoning as the dashboard section: absent beats empty.
-    if (!health.isSupported || health.status != HealthStoreStatus.available) {
-      return const SizedBox.shrink();
-    }
+    if (!healthSettingsShown(health)) return const SizedBox.shrink();
 
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final asked = settings.healthAsked(health.userId);
@@ -42,15 +42,18 @@ class const HealthSettings({super.key}) extends StatelessWidget {
     return Column(
       crossAxisAlignment: .start,
       children: [
-        Padding(
-          padding: const .symmetric(horizontal: 16),
-          // a real header to assistive tech, like the settings-page sections
-          child: Semantics(
-            header: true,
-            child: Text(l.health, style: textTheme.titleMedium),
+        // on a page of its own (#897) the page's title says it
+        if (titled) ...[
+          Padding(
+            padding: const .symmetric(horizontal: 16),
+            // a real header to assistive tech, like the settings-page sections
+            child: Semantics(
+              header: true,
+              child: Text(l.health, style: textTheme.titleMedium),
+            ),
           ),
-        ),
-        const SizedBox(height: 8),
+          const SizedBox(height: 8),
+        ],
         Padding(
           padding: const .symmetric(horizontal: 16),
           child: Text(
@@ -185,4 +188,11 @@ class const HealthSettings({super.key}) extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Whether Settings has a health block to show: not where this platform has no
+/// store, so there is nothing to explain, permit or delete. Same reasoning as
+/// the dashboard section: absent beats empty.
+bool healthSettingsShown(Health health) {
+  return health.isSupported && health.status == HealthStoreStatus.available;
 }

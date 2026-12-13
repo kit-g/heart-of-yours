@@ -53,6 +53,7 @@ class _ExportDataPageState extends State<ExportDataPage> with LoadingState<Expor
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(exportData),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),
@@ -65,64 +66,67 @@ class _ExportDataPageState extends State<ExportDataPage> with LoadingState<Expor
           final width = math.min(constraints.maxWidth, readableWidth);
           return Align(
             alignment: Alignment.topCenter,
-            child: SizedBox(
-              width: width,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  Text(exportExplainer),
-                  const SizedBox(height: 12),
-                  Text(
-                    exportNoHealthData,
-                    style: textTheme.bodySmall,
-                  ),
-                  // the no-account dialog's last line, once — this is the one
-                  // place an anonymous session can act on it
-                  if (isAnonymous) ...[
+            child: _InkInset(
+              inset: constraints.maxWidth - width,
+              child: SizedBox(
+                width: width,
+                child: ListView(
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    Text(exportExplainer),
                     const SizedBox(height: 12),
                     Text(
-                      noAccountBodyLose,
+                      exportNoHealthData,
                       style: textTheme.bodySmall,
                     ),
+                    // the no-account dialog's last line, once — this is the one
+                    // place an anonymous session can act on it
+                    if (isAnonymous) ...[
+                      const SizedBox(height: 12),
+                      Text(
+                        noAccountBodyLose,
+                        style: textTheme.bodySmall,
+                      ),
+                    ],
+                    const SizedBox(height: 24),
+                    ValueListenableBuilder<bool>(
+                      valueListenable: loader,
+                      builder: (_, loading, _) {
+                        return switch (loading) {
+                          true => Column(
+                            children: [
+                              const LinearProgressIndicator(),
+                              const SizedBox(height: 8),
+                              Text(
+                                exportInFlight,
+                                style: textTheme.bodySmall,
+                                textAlign: TextAlign.center,
+                              ),
+                            ],
+                          ),
+                          false => Column(
+                            crossAxisAlignment: .start,
+                            children: [
+                              _FormatAction(
+                                key: AppKeys.exportJson,
+                                label: exportAsJson,
+                                hint: exportJsonHint,
+                                onPressed: () => _export(context, .json),
+                              ),
+                              const SizedBox(height: 16),
+                              _FormatAction(
+                                key: AppKeys.exportCsv,
+                                label: exportAsCsv,
+                                hint: exportCsvHint,
+                                onPressed: () => _export(context, .csv),
+                              ),
+                            ],
+                          ),
+                        };
+                      },
+                    ),
                   ],
-                  const SizedBox(height: 24),
-                  ValueListenableBuilder<bool>(
-                    valueListenable: loader,
-                    builder: (_, loading, _) {
-                      return switch (loading) {
-                        true => Column(
-                          children: [
-                            const LinearProgressIndicator(),
-                            const SizedBox(height: 8),
-                            Text(
-                              exportInFlight,
-                              style: textTheme.bodySmall,
-                              textAlign: TextAlign.center,
-                            ),
-                          ],
-                        ),
-                        false => Column(
-                          crossAxisAlignment: .start,
-                          children: [
-                            _FormatAction(
-                              key: AppKeys.exportJson,
-                              label: exportAsJson,
-                              hint: exportJsonHint,
-                              onPressed: () => _export(context, .json),
-                            ),
-                            const SizedBox(height: 16),
-                            _FormatAction(
-                              key: AppKeys.exportCsv,
-                              label: exportAsCsv,
-                              hint: exportCsvHint,
-                              onPressed: () => _export(context, .csv),
-                            ),
-                          ],
-                        ),
-                      };
-                    },
-                  ),
-                ],
+                ),
               ),
             ),
           );

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/utils/weeks.dart';
 import 'package:heart/presentation/routes/profile/profile.dart';
 import 'package:heart/presentation/routes/settings/settings.dart';
+import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
@@ -52,6 +53,10 @@ void main() {
     final semantics = tester.ensureSemantics();
     final preferences = await pumpToSettings(tester);
     final l = L.of(tester.element(find.byType(SettingsPage)));
+    // this window has room for the list beside its page (#897), where the
+    // week's row is on Units
+    await tester.tap(find.byKey(AppKeys.unitsRow));
+    await tester.pumpTimes();
     final row = find.ancestor(of: find.text(l.firstWeekday), matching: find.byType(Row)).first;
     await tester.ensureVisible(row);
 

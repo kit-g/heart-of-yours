@@ -58,6 +58,7 @@ class _WhatsNewPageState extends State<WhatsNewPage> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: _impliesBack(context),
         title: Text(whatsNew),
         bottom: const PreferredSize(
           preferredSize: Size.fromHeight(56),
@@ -106,16 +107,19 @@ class _Releases extends StatelessWidget {
         final width = math.min(constraints.maxWidth, readableWidth);
         return Align(
           alignment: .topCenter,
-          child: SizedBox(
-            width: width,
-            child: ListView.separated(
-              padding: const .all(16),
-              itemCount: releases.length,
-              separatorBuilder: (_, _) => const SizedBox(height: 12),
-              itemBuilder: (_, index) {
-                final release = releases[index];
-                return _ReleaseCard(release: release, isCurrent: identical(release, current), onFeature: onFeature);
-              },
+          child: _InkInset(
+            inset: constraints.maxWidth - width,
+            child: SizedBox(
+              width: width,
+              child: ListView.separated(
+                padding: const .all(16),
+                itemCount: releases.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 12),
+                itemBuilder: (_, index) {
+                  final release = releases[index];
+                  return _ReleaseCard(release: release, isCurrent: identical(release, current), onFeature: onFeature);
+                },
+              ),
             ),
           ),
         );

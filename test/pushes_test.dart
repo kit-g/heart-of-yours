@@ -709,7 +709,8 @@ void main() {
 
         expect(find.byKey(const ValueKey('pushTopic-coaching.workout_digest')), findsOneWidget);
         expect(find.byKey(const ValueKey('pushPerson-c1')), findsNothing);
-        expect(find.text('People'), findsNothing);
+        // on the page: beside it, Settings' list has a People row of its own
+        expect(find.descendant(of: find.byType(PushSettingsPage), matching: find.text('People')), findsNothing);
       });
     });
 

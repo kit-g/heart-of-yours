@@ -64,6 +64,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 part 'account.dart';
 part 'api_tokens.dart';
+part 'appearance.dart';
 part 'avatar.dart';
 part 'preset_picker.dart';
 part 'push_settings.dart';
@@ -78,6 +79,8 @@ part 'people.dart';
 part 'picker_grouping.dart';
 part 'rest_timers.dart';
 part 'restore.dart';
+part 'split.dart';
 part 'theme_mode_picker.dart';
+part 'units.dart';
 part 'warmup_scheme.dart';
 part 'whats_new.dart';
