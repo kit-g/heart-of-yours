@@ -2,6 +2,7 @@ import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'set_kind.dart';
 import 'side_pairs.dart';
 
 /// Reads "last time" as of a moment: each exercise's sets from the last
@@ -153,34 +154,34 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   ///
   /// On an exercise done one side at a time a side is a kind too (#549): the
   /// second left set against last time's second left set, so a pair shows
-  /// each side its own number. When last time held no set of that side, the
-  /// set is matched as though it had none, against the rows no side of
-  /// today's claims, counting only the sets matched that way: a row is never
-  /// shown against two of today's sets.
+  /// each side its own number. A side last time held no set of is matched
+  /// as a set on both sides, against last time's rows on both sides; a set
+  /// on both sides is never matched against one side's row, which would show
+  /// one side's number unmarked as the whole. Each set is matched from the
+  /// sets before it alone, so marking a later set never moves an earlier
+  /// row's number.
   Map<String, dynamic>? matching(WorkoutExercise exercise, int index) {
     final set = exercise.elementAt(index);
-    final kind = _Kind.of(set.setType);
-    final side = markedSide(set);
+    final kind = SetKind.of(set.setType);
     final rows = _of(exercise.exercise.id)
-        ?.where((row) => _Kind.of(SetType.lenient(row['set_type'] as String?)) == kind);
+        ?.where((row) => SetKind.of(SetType.lenient(row['set_type'] as String?)) == kind);
     if (rows == null) return null;
-    final kin = exercise.where((each) => _Kind.of(each.setType) == kind);
-    // the sides today's sets of this kind have rows of their own for
-    final claimed = {
-      for (final each in kin)
-        if (markedSide(each) case final SetSides side when rows.any((row) => _sideOf(row) == side)) side,
+    // a stored side means nothing on an exercise done on both sides at once
+    final oneSided = exercise.exercise.oneSided;
+    SetSides? sideOf(Map<String, dynamic> row) => switch (oneSided) {
+      true => _sideOf(row),
+      false => null,
     };
-    final earlier = exercise.take(index).where((each) => _Kind.of(each.setType) == kind);
-    return switch (side) {
-      final SetSides side when claimed.contains(side) =>
-        rows
-            .where((row) => _sideOf(row) == side)
-            .elementAtOrNull(earlier.where((each) => markedSide(each) == side).length),
-      _ =>
-        rows
-            .where((row) => !claimed.contains(_sideOf(row)))
-            .elementAtOrNull(earlier.where((each) => !claimed.contains(markedSide(each))).length),
+    final held = {for (final row in rows) ?sideOf(row)};
+    // the side whose rows a set of today's reads: its own, when last time
+    // held any, otherwise none, the rows on both sides
+    SetSides? pool(ExerciseSet each) => switch (markedSide(each)) {
+      final SetSides side when held.contains(side) => side,
+      _ => null,
     };
+    final mine = pool(set);
+    final earlier = exercise.take(index).where((each) => SetKind.of(each.setType) == kind && pool(each) == mine);
+    return rows.where((row) => sideOf(row) == mine).elementAtOrNull(earlier.length);
   }
 
   /// A stored row's side, for an exercise done one side at a time.
@@ -208,19 +209,4 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   /// never done. A grouped picker pictures each group by the one done most
   /// (#711).
   int timesDone(ExerciseId exerciseId) => _sessions[exerciseId] ?? 0;
-}
-
-/// What [PreviousExercises.matching] matches a set within.
-enum _Kind {
-  warmup,
-  drop,
-  working;
-
-  static _Kind of(SetType type) {
-    return switch (type) {
-      .warmup => warmup,
-      .drop => drop,
-      .normal || .failure => working,
-    };
-  }
 }

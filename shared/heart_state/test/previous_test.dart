@@ -233,6 +233,30 @@ void main() {
           expect(previous.matching(today, 3), isNull);
         });
 
+        test("a side last time never had reads nothing of the other side's", () async {
+          final previous = await last([
+            {'weight': 12, 'reps': 10, 'sides': 'left'},
+            {'weight': 12, 'reps': 9, 'sides': 'left'},
+          ]);
+          final today = sided([.right, .right]);
+
+          expect(previous.matching(today, 0), isNull);
+          expect(previous.matching(today, 1), isNull);
+        });
+
+        test("a set on both sides never reads one side's row, and a later mark moves no earlier row", () async {
+          final previous = await last([
+            {'weight': 12, 'reps': 10, 'sides': 'left'},
+            {'weight': 12, 'reps': 8, 'sides': 'right'},
+          ]);
+          final today = sided([.both, .both]);
+          expect(previous.matching(today, 0), isNull);
+
+          today.elementAt(1).sides = .left;
+          expect(previous.matching(today, 0), isNull);
+          expect(previous.matching(today, 1)?['reps'], 10);
+        });
+
         test('on an exercise done on both sides at once a stored side is no kind', () async {
           final previous = await last([
             {'weight': 12, 'reps': 10, 'sides': 'right'},

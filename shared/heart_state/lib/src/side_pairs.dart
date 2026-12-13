@@ -1,5 +1,7 @@
 import 'package:heart_models/heart_models.dart';
 
+import 'set_kind.dart';
+
 /// Left and right read as one (#549): on an exercise done one side at a time,
 /// a set marked for one side and the set straight after it marked for the
 /// other are one pair, in either order. A side's set with no partner, an
@@ -13,17 +15,17 @@ extension SidePairs on Iterable<ExerciseSet> {
   List<SideLine> get sideLines {
     return fold(<SideLine>[], (lines, set) {
       return switch ((lines.lastOrNull, markedSide(set))) {
-        (SideLine(:final single?, other: null), final SetSides side)
-            when markedSide(single) == side.opposite && _sameKind(single.setType, set.setType) =>
+        (SideLine(_single: final single?, other: null), final SetSides side)
+            when markedSide(single) == side.opposite && SetKind.of(single.setType) == SetKind.of(set.setType) =>
           [...lines.take(lines.length - 1), SideLine(single, set)],
-        _ => [...lines, SideLine(set, null)],
+        _ => [...lines, SideLine(set)],
       };
     });
   }
 
   /// The line [set] reads in.
   SideLine lineOf(ExerciseSet set) {
-    return sideLines.firstWhere((line) => line.contains(set), orElse: () => SideLine(set, null));
+    return sideLines.firstWhere((line) => line._contains(set), orElse: () => SideLine(set));
   }
 }
 
@@ -32,10 +34,10 @@ final class SideLine {
   final ExerciseSet first;
   final ExerciseSet? other;
 
-  const new(this.first, this.other);
+  const new(this.first, [this.other]);
 
   /// The set when this line is one set, null for a pair.
-  ExerciseSet? get single => switch (other) {
+  ExerciseSet? get _single => switch (other) {
     null => first,
     ExerciseSet() => null,
   };
@@ -52,7 +54,7 @@ final class SideLine {
     ExerciseSet() => null,
   };
 
-  bool contains(ExerciseSet set) => identical(first, set) || identical(other, set);
+  bool _contains(ExerciseSet set) => identical(first, set) || identical(other, set);
 
   ExerciseSet? _side(SetSides side) {
     return [first, ?other].where((set) => markedSide(set) == side).firstOrNull;
@@ -67,19 +69,6 @@ SetSides? markedSide(ExerciseSet set) {
   return switch (set.sides) {
     .both => null,
     .left || .right => set.sides,
-  };
-}
-
-/// Whether two sets are one kind for pairing: a warm-up with a warm-up, a
-/// drop with a drop, and a working set with a working one, failure or not, as
-/// Previous counts them.
-bool _sameKind(SetType one, SetType two) => _kind(one) == _kind(two);
-
-SetType _kind(SetType type) {
-  return switch (type) {
-    .normal || .failure => .normal,
-    .warmup => .warmup,
-    .drop => .drop,
   };
 }
 

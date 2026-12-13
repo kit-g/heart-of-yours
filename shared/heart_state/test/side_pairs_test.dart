@@ -21,7 +21,7 @@ void main() {
     ]) {
       final [line] = sets.sideLines;
       expect((line.left, line.right), isNot((null, null)));
-      expect(line.single, isNull);
+      expect(line.other, isNotNull);
       expect(line.left, same(left));
       expect(line.right, same(right));
       expect(line.side, isNull);
@@ -32,12 +32,12 @@ void main() {
     final lines = [set(.left), set(.right), set(.left)].sideLines;
 
     expect(lines, hasLength(2));
-    expect(lines.last.single, isNotNull);
+    expect(lines.last.other, isNull);
     expect(lines.last.side, SetSides.left);
   });
 
   test('two sets of one side are two lines', () {
-    expect([set(.left), set(.left)].sideLines.map((line) => line.single), everyElement(isNotNull));
+    expect([set(.left), set(.left)].sideLines.map((line) => line.other), everyElement(isNull));
   });
 
   test('sets on both sides, and sides of different kinds, never pair', () {
@@ -61,7 +61,8 @@ void main() {
     final extra = set(.both);
     final sets = [extra, right, left];
 
-    expect(sets.lineOf(left).contains(right), isTrue);
-    expect(sets.lineOf(extra).single, same(extra));
+    expect(sets.lineOf(left).right, same(right));
+    expect(sets.lineOf(extra).first, same(extra));
+    expect(sets.lineOf(extra).other, isNull);
   });
 }
