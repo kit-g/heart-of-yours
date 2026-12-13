@@ -6526,9 +6526,9 @@
   "setSidesRight": "Right side only",
   "@setSidesRight": {"description": "Choice in a set's number popup and its spoken value: the set was done on the right side only", "type": "text", "placeholders": {}},
   "setSidesLeftLetter": "L",
-  "@setSidesLeftLetter": {"description": "One letter for the left side: on the popup's choice and as a small mark by the set's number", "type": "text", "placeholders": {}},
+  "@setSidesLeftLetter": {"description": "One letter for the left side: on the popup's choice, as a small mark by the set's number, and inside the side marks where sets are summarised (setSidesPairMark, setSidesOneMark)", "type": "text", "placeholders": {}},
   "setSidesRightLetter": "R",
-  "@setSidesRightLetter": {"description": "One letter for the right side: on the popup's choice and as a small mark by the set's number", "type": "text", "placeholders": {}},
+  "@setSidesRightLetter": {"description": "One letter for the right side: on the popup's choice, as a small mark by the set's number, and inside the side marks where sets are summarised (setSidesPairMark, setSidesOneMark)", "type": "text", "placeholders": {}},
   "setSidesFeature": "One-side sets",
   "@setSidesFeature": {"description": "Name of the opt-in feature in Settings › Features: marking a set as done on one side only (#624)", "type": "text", "placeholders": {}},
   "setSidesSubtitle": "Mark a set of a one-sided exercise as left or right only. Its volume counts that side once.",
@@ -6702,5 +6702,9 @@
   "programSessionsMissing": "This program's sessions didn't load.",
   "@programSessionsMissing": { "description": "On a program's card on the Workout tab when sessions of the program could not be read; a Retry button follows", "type": "text", "placeholders": {} },
   "deleteWorkoutFailed": "Couldn't delete the workout. Try again.",
-  "@deleteWorkoutFailed": { "description": "Snackbar when deleting a workout failed on the device; the workout stays in History", "type": "text", "placeholders": {} }
+  "@deleteWorkoutFailed": { "description": "Snackbar when deleting a workout failed on the device; the workout stays in History", "type": "text", "placeholders": {} },
+  "setSidesPairMark": "({left}/{right})",
+  "@setSidesPairMark": { "description": "After a left set and a right set summarised as one line in History, Previous and the exercise page, e.g. '12 kg x 10 / 9 (L/R)': the left side's numbers come first. {left} and {right} are setSidesLeftLetter and setSidesRightLetter (#549)", "type": "text", "placeholders": { "left": { "type": "String" }, "right": { "type": "String" } } },
+  "setSidesOneMark": "({side})",
+  "@setSidesOneMark": { "description": "After a set done on one side only, summarised in History, Previous and the exercise page, e.g. '12 kg x 10 (L)'. {side} is setSidesLeftLetter or setSidesRightLetter (#549)", "type": "text", "placeholders": { "side": { "type": "String" } } }
 }
