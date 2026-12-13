@@ -65,6 +65,10 @@ enum BackfillStatus {
 ///
 /// So the fix is not to warn the user, it is to stop being a prefix.
 ///
+/// The workout change feed (#885) now brings the whole account too, on its
+/// first read from the beginning, and every change after; this run predates
+/// it, and still settles a device the feed has not yet walked.
+///
 /// **The mark, not the endpoint, decides whether to work.** `GET
 /// /accounts/summary` is not polled: a launch under a marked uid makes no
 /// request at all, and an unmarked one makes exactly one — which answers both
