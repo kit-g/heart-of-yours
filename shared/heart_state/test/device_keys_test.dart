@@ -1653,6 +1653,39 @@ void main() {
       expect(opened, everyElement(isA<Refused>()));
     });
 
+    test('a message from someone who deleted their account opens as theirs, by its key (#899)', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final sealed = await coach.seal(thread, 'see you monday');
+      await coach.share(thread, userId: 'sam');
+      await student.receive();
+
+      // the server names no sender once the account is gone
+      final opened = await student.open(thread, [
+        (id: 'm1', senderId: null, content: sealed.content, commitment: sealed.commitment),
+      ]);
+
+      expect(opened.single, isA<Opened>().having((each) => each.senderId, 'sender', 'dana'));
+      expect((opened.single as Opened).text, 'see you monday');
+    });
+
+    test('a key of someone who has left, missing here, is asked of nobody and said not to be coming (#899)', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final sealed = await coach.seal(thread, 'see you monday');
+      server.calls.clear();
+
+      final items = [(id: 'm1', senderId: null, content: sealed.content, commitment: sealed.commitment)];
+      await student.ask(thread, items);
+
+      expect(server.calls, isEmpty);
+      expect(await student.open(thread, items), [isA<Locked>().having((each) => each.awaited, 'awaited', isFalse)]);
+    });
+
     test('a device removed after holding the key: the next message seals under a new one it never gets', () async {
       final phone = device('dana');
       final tablet = device('dana');

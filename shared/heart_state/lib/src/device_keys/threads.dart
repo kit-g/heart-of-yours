@@ -6,7 +6,8 @@ typedef SealedMessage = ({String content, String commitment});
 
 /// One stored thread item, as opening it needs it: [senderId] is who the
 /// server says sent it, which has to be whoever shared the key it was sealed
-/// under.
+/// under. None for someone who has since deleted their account (#899): the
+/// key says who it was.
 typedef ThreadCiphertext = ({String id, String? senderId, String content, String commitment});
 
 /// A device asked this one for keys of [threadId]'s: [deviceId] is the device
@@ -29,6 +30,10 @@ sealed class OpenedMessage {
 final class Opened extends OpenedMessage {
   final String text;
 
+  /// Who sealed it: whoever shared the key it opened under, which the
+  /// server's word for the sender, when it has one, matches.
+  final String senderId;
+
   /// The key that proves [text] against the item's commitment.
   final String frankingKey;
 
@@ -37,7 +42,7 @@ final class Opened extends OpenedMessage {
   /// Null for a key from before devices were kept.
   final String? deviceId;
 
-  const new({required this.text, required this.frankingKey, this.deviceId});
+  const new({required this.text, required this.senderId, required this.frankingKey, this.deviceId});
 }
 
 /// Sealed under a key that hasn't reached this device yet: it opens once it
@@ -507,9 +512,13 @@ extension _Threads on DeviceKeys {
     final envelope = _ThreadEnvelope.decode(item.content);
     if (envelope == null) return const Refused();
     final key = inbound.keys[envelope.sessionId];
-    if (key == null) return Locked(awaited: !unpassable.contains(envelope.sessionId));
-    // sealed under a key someone else shared: not what its sender said
-    if (key.from != item.senderId) return const Refused();
+    // a key of someone who has since left comes from nobody: no device of
+    // theirs is listed to vouch for one passed on (#899)
+    if (key == null) return Locked(awaited: item.senderId != null && !unpassable.contains(envelope.sessionId));
+    // sealed under a key someone else shared: not what its sender said. With
+    // no sender, as for someone who deleted their account, the key alone
+    // says who wrote it (#899)
+    if (item.senderId case final String sender when sender != key.from) return const Refused();
     try {
       final opened = run.sealbox.openFromThread(key.inbound, envelope.ciphertext);
       final position = (opened.sessionId, opened.messageIndex);
@@ -518,6 +527,7 @@ extension _Threads on DeviceKeys {
       final franked = Sealbox.openFranked(inner: opened.plaintext, commitment: item.commitment);
       return Opened(
         text: franked.plaintext,
+        senderId: key.from,
         frankingKey: franked.frankingKey,
         // the device that handed the key over as its own, or the one a
         // passed-on key's proof names
@@ -564,17 +574,14 @@ extension _Threads on DeviceKeys {
       null => true,
     };
 
-    // sender → the keys of theirs this device lacks
-    final lacking = {
+    // sender → the keys of theirs this device lacks; none asked for someone
+    // who deleted their account (#899), whose keys nobody can vouch for now
+    final lacking = <String, Set<String>>{
       for (final sender in items.map((item) => item.senderId).nonNulls.toSet())
         sender: {
           for (final item in items)
-            if ((item.senderId, _ThreadEnvelope.decode(item.content))
-                case (
-                  final String from,
-                  _ThreadEnvelope(:final sessionId),
-                )
-                when from == sender && !inbound.keys.containsKey(sessionId))
+            if (_ThreadEnvelope.decode(item.content) case _ThreadEnvelope(:final sessionId)
+                when item.senderId == sender && !inbound.keys.containsKey(sessionId))
               sessionId,
         },
     };
