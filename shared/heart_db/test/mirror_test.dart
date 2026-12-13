@@ -273,4 +273,54 @@ void main() {
       expect(await local.owedWorkoutDeletes(other), {'0198d9-theirs'});
     });
   });
+
+  group('the place in the workout change feed, and the copies it found out of date (#885)', () {
+    test('the cursor is kept per uid, replaced, and forgotten on null', () async {
+      expect(await local.getWorkoutFeedCursor(user), isNull, reason: 'a first read starts from the beginning');
+
+      await local.storeWorkoutFeedCursor(user, 'c1');
+      await local.storeWorkoutFeedCursor(user, 'c2');
+      await local.storeWorkoutFeedCursor(other, 'theirs');
+
+      expect(await local.getWorkoutFeedCursor(user), 'c2');
+      expect(await local.getWorkoutFeedCursor(other), 'theirs');
+
+      await local.storeWorkoutFeedCursor(user, null);
+
+      expect(await local.getWorkoutFeedCursor(user), isNull);
+      expect(await local.getWorkoutFeedCursor(other), 'theirs');
+    });
+
+    test('an out-of-date copy is kept per uid until it is settled', () async {
+      await local.markWorkoutsOutdated(['0198d1-newer', '0198d2-newer'], user);
+      await local.markWorkoutsOutdated(['0198d1-newer'], user);
+      await local.markWorkoutsOutdated(['0198d9-theirs'], other);
+      // the table is shared, and these are not among them
+      await local.oweWorkoutDelete('0198d3-gone', user);
+      await local.storeWorkoutFeedCursor(user, 'c1');
+
+      expect(await local.outdatedWorkouts(user), {'0198d1-newer', '0198d2-newer'});
+
+      await local.settleOutdatedWorkouts(['0198d1-newer', '0198d7-never-marked'], user);
+
+      expect(await local.outdatedWorkouts(user), {'0198d2-newer'});
+      expect(await local.outdatedWorkouts(other), {'0198d9-theirs'});
+      expect(await local.owedWorkoutDeletes(user), {'0198d3-gone'});
+      expect(await local.getWorkoutFeedCursor(user), 'c1');
+    });
+
+    test('an erase takes the place and the marks of that uid only', () async {
+      await local.storeWorkoutFeedCursor(user, 'c1');
+      await local.storeWorkoutFeedCursor(other, 'theirs');
+      await local.markWorkoutsOutdated(['0198d1-newer'], user);
+      await local.markWorkoutsOutdated(['0198d9-theirs'], other);
+
+      await local.eraseUser(user);
+
+      expect(await local.getWorkoutFeedCursor(user), isNull);
+      expect(await local.outdatedWorkouts(user), isEmpty);
+      expect(await local.getWorkoutFeedCursor(other), 'theirs');
+      expect(await local.outdatedWorkouts(other), {'0198d9-theirs'});
+    });
+  });
 }

@@ -115,6 +115,89 @@ mixin _Mirror on _LocalDatabase {
     return {for (final row in rows) (row['table_name'] as String).substring(prefix.length)};
   }
 
+  /// The `syncs` key under which [userId]'s place in the workout change feed
+  /// is kept (#885), per uid as the backfill mark is: a second account on
+  /// this device reads its own feed from the beginning.
+  static String _workoutFeedKey(String userId) => 'workout_feed:$userId';
+
+  /// Where [userId]'s next read of the workout change feed starts: the
+  /// server's cursor as it gave it, null before a first read. It says the
+  /// mirror has taken every change up to there, so it is kept with the rows
+  /// it describes, and goes when they do.
+  Future<String?> getWorkoutFeedCursor(String userId) async {
+    final rows = await _db.query(
+      _syncs,
+      columns: ['version'],
+      where: 'table_name = ?',
+      whereArgs: [_workoutFeedKey(userId)],
+    );
+    return switch (rows) {
+      [{'version': final String cursor}] => cursor,
+      _ => null,
+    };
+  }
+
+  /// Keeps [cursor] as [userId]'s place in the feed, or forgets the place
+  /// when null: the next read then starts from the beginning.
+  Future<void> storeWorkoutFeedCursor(String userId, String? cursor) async {
+    switch (cursor) {
+      case final String cursor:
+        await _db.insert(
+          _syncs,
+          {
+            'table_name': _workoutFeedKey(userId),
+            'version': cursor,
+            'synced_at': DateTime.now().toUtc().toIso8601String(),
+          },
+          conflictAlgorithm: .replace,
+        );
+      case null:
+        await _db.delete(_syncs, where: 'table_name = ?', whereArgs: [_workoutFeedKey(userId)]);
+    }
+  }
+
+  /// The `syncs` key under which a workout's copy here is known to be out of
+  /// date (#885). Per uid; the id ends the key.
+  static String _outdatedKey(String userId, [String workoutId = '']) => 'workout_outdated:$userId:$workoutId';
+
+  /// The server changed [workoutIds] in a shape this build cannot read: what
+  /// is held of them, if anything, is older than the server's copy, and a
+  /// build that can read it should ask for it again.
+  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId) async {
+    final at = DateTime.now().toUtc().toIso8601String();
+    final batch = _db.batch();
+    for (final workoutId in workoutIds) {
+      batch.insert(
+        _syncs,
+        {'table_name': _outdatedKey(userId, workoutId), 'synced_at': at},
+        conflictAlgorithm: .replace,
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// A readable copy of [workoutIds] has been taken, or they are gone.
+  Future<void> settleOutdatedWorkouts(Iterable<String> workoutIds, String userId) async {
+    final batch = _db.batch();
+    for (final workoutId in workoutIds) {
+      batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_outdatedKey(userId, workoutId)]);
+    }
+    await batch.commit(noResult: true);
+  }
+
+  /// Ids of [userId]'s workouts whose copy here is out of date.
+  Future<Set<String>> outdatedWorkouts(String userId) async {
+    final prefix = _outdatedKey(userId);
+    final rows = await _db.query(
+      _syncs,
+      columns: ['table_name'],
+      // substr, not LIKE: a uid is not a pattern
+      where: 'substr(table_name, 1, ?) = ?',
+      whereArgs: [prefix.length, prefix],
+    );
+    return {for (final row in rows) (row['table_name'] as String).substring(prefix.length)};
+  }
+
   /// What this device holds for [userId], collection by collection.
   Future<AccountSummary> mirrorSummary(String userId) async {
     // one statement, one round trip: a scalar subquery per column, in the
