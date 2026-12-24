@@ -1,0 +1,54 @@
+{
+ "lines": [
+  "OHP 40 kg 5/5/4",
+  "Dips 10/8/8"
+ ],
+ "exercises": [
+  {
+   "name": "OHP",
+   "sets": [
+    {
+     "reps": 5,
+     "weight": 40,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 40,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 4,
+     "weight": 40,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Dips",
+   "sets": [
+    {
+     "reps": 10,
+     "weight": null,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 8,
+     "weight": null,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 8,
+     "weight": null,
+     "unit": "none",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

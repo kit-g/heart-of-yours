@@ -1,0 +1,37 @@
+{
+ "lines": [
+  "Squat 120 x 3",
+  "Squat 125 x 2",
+  "Leg press 200 x 12"
+ ],
+ "exercises": [
+  {
+   "name": "Squat",
+   "sets": [
+    {
+     "reps": 3,
+     "weight": 120,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 2,
+     "weight": 125,
+     "unit": "none",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Leg press",
+   "sets": [
+    {
+     "reps": 12,
+     "weight": 200,
+     "unit": "none",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

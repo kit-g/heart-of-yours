@@ -1,0 +1,49 @@
+{
+ "lines": [
+  "Deadlift 225 lb x 5",
+  "Deadlift 245 lb x 3",
+  "Row 135 lb 3x8"
+ ],
+ "exercises": [
+  {
+   "name": "Deadlift",
+   "sets": [
+    {
+     "reps": 5,
+     "weight": 225,
+     "unit": "lb",
+     "seconds": null
+    },
+    {
+     "reps": 3,
+     "weight": 245,
+     "unit": "lb",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Row",
+   "sets": [
+    {
+     "reps": 8,
+     "weight": 135,
+     "unit": "lb",
+     "seconds": null
+    },
+    {
+     "reps": 8,
+     "weight": 135,
+     "unit": "lb",
+     "seconds": null
+    },
+    {
+     "reps": 8,
+     "weight": 135,
+     "unit": "lb",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

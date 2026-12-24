@@ -1,0 +1,61 @@
+{
+ "lines": [
+  "WOD",
+  "Front squat 3x5 @ 70",
+  "Pull-ups 4x6"
+ ],
+ "exercises": [
+  {
+   "name": "Front squat",
+   "sets": [
+    {
+     "reps": 5,
+     "weight": 70,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 70,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 70,
+     "unit": "none",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Pull-ups",
+   "sets": [
+    {
+     "reps": 6,
+     "weight": null,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 6,
+     "weight": null,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 6,
+     "weight": null,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 6,
+     "weight": null,
+     "unit": "none",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

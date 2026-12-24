@@ -1,0 +1,27 @@
+name: askbox
+description: "On-device text recognition and language models: capabilities, typed answers checked against a schema, and evals. Knows nothing about any app."
+version: 0.0.1
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  pigeon: ^29.0.1
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.askbox.askbox
+        pluginClass: AskboxPlugin
+      ios:
+        pluginClass: AskboxPlugin

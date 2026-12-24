@@ -1,0 +1,72 @@
+{
+ "lines": [
+  "Incline DB press 22.5 x 10 x 3",
+  "Cable fly 15 x 12 x 2",
+  "Plank 3 x 60s"
+ ],
+ "exercises": [
+  {
+   "name": "Incline DB press",
+   "sets": [
+    {
+     "reps": 10,
+     "weight": 22.5,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 10,
+     "weight": 22.5,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 10,
+     "weight": 22.5,
+     "unit": "none",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Cable fly",
+   "sets": [
+    {
+     "reps": 12,
+     "weight": 15,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 12,
+     "weight": 15,
+     "unit": "none",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Plank",
+   "sets": [
+    {
+     "reps": null,
+     "weight": null,
+     "unit": "none",
+     "seconds": 60
+    },
+    {
+     "reps": null,
+     "weight": null,
+     "unit": "none",
+     "seconds": 60
+    },
+    {
+     "reps": null,
+     "weight": null,
+     "unit": "none",
+     "seconds": 60
+    }
+   ]
+  }
+ ]
+}

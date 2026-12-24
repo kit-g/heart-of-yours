@@ -1,0 +1,33 @@
+{
+ "lines": [
+  "Squat",
+  "100 x 5",
+  "100 x 5",
+  "105 x 3"
+ ],
+ "exercises": [
+  {
+   "name": "Squat",
+   "sets": [
+    {
+     "reps": 5,
+     "weight": 100,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 100,
+     "unit": "none",
+     "seconds": null
+    },
+    {
+     "reps": 3,
+     "weight": 105,
+     "unit": "none",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

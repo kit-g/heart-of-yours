@@ -1,0 +1,114 @@
+{
+ "lines": [
+  "1. Back squat 5x5 100kg",
+  "2. Bench 5x5 75kg",
+  "3. Row 5x5 60kg"
+ ],
+ "exercises": [
+  {
+   "name": "Back squat",
+   "sets": [
+    {
+     "reps": 5,
+     "weight": 100,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 100,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 100,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 100,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 100,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Bench",
+   "sets": [
+    {
+     "reps": 5,
+     "weight": 75,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 75,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 75,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 75,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 75,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Row",
+   "sets": [
+    {
+     "reps": 5,
+     "weight": 60,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 60,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 60,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 60,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 60,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

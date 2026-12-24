@@ -1,0 +1,565 @@
+{
+ "task": "handwritten-workout",
+ "pipeline": "image+model",
+ "device": {
+  "platform": "ios",
+  "os": "Version 27.2 (Build 24B8117)",
+  "capabilities": {
+   "model": "available",
+   "modelName": "AFM 3 Core",
+   "contextTokens": 4096,
+   "schemaEnforced": true,
+   "images": true,
+   "textRecognition": true,
+   "textEngine": "Vision accurate"
+  }
+ },
+ "at": "2026-12-24T23:19:10.899696Z",
+ "score": 0.731,
+ "exact": "5/10",
+ "failed": 0,
+ "medianMs": {
+  "generate": 5455.273499999999,
+  "total": 5460.5255
+ },
+ "cases": [
+  {
+   "id": "01-bench-sets",
+   "score": 1.0,
+   "exact": true,
+   "timingsMs": {
+    "generate": 5632.723,
+    "total": 5639.059
+   },
+   "answer": {
+    "exercises": [
+     {
+      "name": "Bench press",
+      "groups": [
+       {
+        "reps": [
+         8
+        ],
+        "weight": 60,
+        "seconds": null,
+        "unit": "kg",
+        "sets": 3
+       }
+      ]
+     },
+     {
+      "name": "Lat pulldown",
+      "groups": [
+       {
+        "sets": 3,
+        "weight": 50,
+        "seconds": null,
+        "unit": "kg",
+        "reps": [
+         10
+        ]
+       }
+      ]
+     }
+    ],
+    "unsure": []
+   }
+  },
+  {
+   "id": "02-squat-pyramid",
+   "score": 1.0,
+   "exact": true,
+   "timingsMs": {
+    "generate": 4955.46,
+    "total": 4958.929
+   },
+   "answer": {
+    "exercises": [
+     {
+      "name": "Squat",
+      "groups": [
+       {
+        "unit": "none",
+        "reps": [
+         5
+        ],
+        "weight": 100,
+        "sets": 1,
+        "seconds": null
+       },
+       {
+        "reps": [
+         5
+        ],
+        "weight": 100,
+        "seconds": null,
+        "unit": "none",
+        "sets": 1
+       },
+       {
+        "sets": 1,
+        "reps": [
+         3
+        ],
+        "weight": 105,
+        "seconds": null,
+        "unit": "none"
+       }
+      ]
+     }
+    ],
+    "unsure": []
+   }
+  },
+  {
+   "id": "03-ohp-slashes",
+   "score": 1.0,
+   "exact": true,
+   "timingsMs": {
+    "generate": 5153.511,
+    "total": 5156.119
+   },
+   "answer": {
+    "unsure": [],
+    "exercises": [
+     {
+      "groups": [
+       {
+        "weight": 40,
+        "unit": "kg",
+        "reps": [
+         5,
+         5,
+         4
+        ],
+        "seconds": null,
+        "sets": 3
+       }
+      ],
+      "name": "OHP"
+     },
+     {
+      "name": "Dips",
+      "groups": [
+       {
+        "seconds": null,
+        "unit": "none",
+        "sets": 3,
+        "weight": null,
+        "reps": [
+         10,
+         8,
+         8
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "04-pounds",
+   "score": 0.636,
+   "exact": false,
+   "timingsMs": {
+    "generate": 6236.21,
+    "total": 6240.654
+   },
+   "answer": {
+    "unsure": [],
+    "exercises": [
+     {
+      "name": "Deadlift",
+      "groups": [
+       {
+        "sets": 1,
+        "reps": [
+         5
+        ],
+        "weight": 225,
+        "seconds": null,
+        "unit": "lb"
+       },
+       {
+        "sets": 1,
+        "weight": 245,
+        "unit": "lb",
+        "seconds": null,
+        "reps": [
+         3
+        ]
+       }
+      ]
+     },
+     {
+      "name": "ROW",
+      "groups": [
+       {
+        "unit": "lb",
+        "weight": 135,
+        "reps": [
+         8
+        ],
+        "sets": 1,
+        "seconds": null
+       }
+      ]
+     }
+    ]
+   },
+   "notes": [
+    "Row: set 2 missing",
+    "Row: set 3 missing"
+   ]
+  },
+  {
+   "id": "05-whiteboard",
+   "score": 1.0,
+   "exact": true,
+   "timingsMs": {
+    "generate": 5024.058,
+    "total": 5028.567
+   },
+   "answer": {
+    "unsure": [],
+    "exercises": [
+     {
+      "groups": [
+       {
+        "seconds": null,
+        "weight": 70,
+        "reps": [
+         5
+        ],
+        "unit": "none",
+        "sets": 3
+       }
+      ],
+      "name": "Front squat"
+     },
+     {
+      "name": "Pull-ups",
+      "groups": [
+       {
+        "unit": "none",
+        "seconds": null,
+        "weight": null,
+        "sets": 4,
+        "reps": [
+         6
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "06-rdl-commas",
+   "score": 1.0,
+   "exact": true,
+   "timingsMs": {
+    "generate": 5277.824,
+    "total": 5281.992
+   },
+   "answer": {
+    "exercises": [
+     {
+      "name": "RDL",
+      "groups": [
+       {
+        "seconds": null,
+        "unit": "kg",
+        "weight": 80,
+        "sets": 3,
+        "reps": [
+         10,
+         10,
+         9
+        ]
+       }
+      ]
+     },
+     {
+      "name": "Leg curl",
+      "groups": [
+       {
+        "reps": [
+         12,
+         12
+        ],
+        "unit": "kg",
+        "sets": 3,
+        "weight": 35,
+        "seconds": null
+       }
+      ]
+     }
+    ],
+    "unsure": []
+   }
+  },
+  {
+   "id": "07-three-lifts",
+   "score": 0.571,
+   "exact": false,
+   "timingsMs": {
+    "generate": 6901.374,
+    "total": 6905.321
+   },
+   "answer": {
+    "exercises": [
+     {
+      "groups": [
+       {
+        "weight": 22.5,
+        "reps": [
+         22,
+         5
+        ],
+        "sets": 3,
+        "seconds": null,
+        "unit": "lb"
+       }
+      ],
+      "name": "Incline DB press"
+     },
+     {
+      "groups": [
+       {
+        "unit": "lb",
+        "weight": 15,
+        "sets": 2,
+        "seconds": null,
+        "reps": [
+         15
+        ]
+       }
+      ],
+      "name": "Cable fly"
+     },
+     {
+      "name": "Plank",
+      "groups": [
+       {
+        "sets": 3,
+        "unit": "none",
+        "seconds": 60,
+        "reps": [
+         60
+        ],
+        "weight": null
+       }
+      ]
+     }
+    ],
+    "unsure": []
+   },
+   "notes": [
+    "Incline DB press set 1 reps: 22 for 10",
+    "Incline DB press set 1 unit: lb for none",
+    "Incline DB press set 2 reps: 5 for 10",
+    "Incline DB press set 2 unit: lb for none",
+    "Incline DB press: set 3 missing",
+    "Cable fly set 1 reps: 15 for 12",
+    "Cable fly set 1 unit: lb for none",
+    "Cable fly set 2 reps: 15 for 12",
+    "Cable fly set 2 unit: lb for none",
+    "Plank set 1 reps: 60 for null",
+    "Plank set 2 reps: 60 for null",
+    "Plank set 3 reps: 60 for null"
+   ]
+  },
+  {
+   "id": "08-snell-hard",
+   "score": 0.294,
+   "exact": false,
+   "timingsMs": {
+    "generate": 5230.849,
+    "total": 5235.622
+   },
+   "answer": {
+    "exercises": [
+     {
+      "groups": [
+       {
+        "sets": 1,
+        "unit": "kg",
+        "weight": 70,
+        "reps": [
+         5
+        ],
+        "seconds": null
+       }
+      ],
+      "name": "Bench Press"
+     },
+     {
+      "groups": [
+       {
+        "weight": 30,
+        "seconds": null,
+        "reps": [
+         10
+        ],
+        "sets": 1,
+        "unit": "kg"
+       }
+      ],
+      "name": "Barbell curl"
+     }
+    ],
+    "unsure": []
+   },
+   "notes": [
+    "Bench Press: set 2 missing",
+    "Bench Press: set 3 missing",
+    "Bench Press: set 4 missing",
+    "Bench Press: set 5 missing",
+    "Barbell curl: set 2 missing",
+    "Barbell curl: set 3 missing"
+   ]
+  },
+  {
+   "id": "09-crossed-out",
+   "score": 0.571,
+   "exact": false,
+   "timingsMs": {
+    "generate": 6809.719,
+    "total": 6813.734
+   },
+   "answer": {
+    "unsure": [],
+    "exercises": [
+     {
+      "name": "Squat",
+      "groups": [
+       {
+        "reps": [
+         3
+        ],
+        "weight": 120,
+        "sets": 3,
+        "seconds": null,
+        "unit": "none"
+       },
+       {
+        "sets": 1,
+        "reps": [
+         2
+        ],
+        "weight": 125,
+        "seconds": null,
+        "unit": "none"
+       }
+      ]
+     },
+     {
+      "groups": [
+       {
+        "weight": 200,
+        "reps": [
+         12
+        ],
+        "seconds": null,
+        "unit": "none",
+        "sets": 1
+       }
+      ],
+      "name": "Leg press"
+     },
+     {
+      "groups": [
+       {
+        "sets": 1,
+        "seconds": null,
+        "weight": 130,
+        "unit": "none",
+        "reps": [
+         1
+        ]
+       }
+      ],
+      "name": "Squat"
+     }
+    ]
+   },
+   "notes": [
+    "Squat set 2 reps: 3 for 2",
+    "Squat set 2 weight: 120 for 125",
+    "Squat: 2 sets too many",
+    "made up Squat"
+   ]
+  },
+  {
+   "id": "10-board-mixed",
+   "score": 0.238,
+   "exact": false,
+   "timingsMs": {
+    "generate": 6055.217,
+    "total": 6058.554
+   },
+   "answer": {
+    "unsure": [],
+    "exercises": [
+     {
+      "name": "Back squat",
+      "groups": [
+       {
+        "unit": "kg",
+        "reps": [
+         5
+        ],
+        "weight": 100,
+        "seconds": null,
+        "sets": 1
+       }
+      ]
+     },
+     {
+      "name": "Bench",
+      "groups": [
+       {
+        "sets": 1,
+        "weight": 75,
+        "unit": "kg",
+        "seconds": null,
+        "reps": [
+         5
+        ]
+       }
+      ]
+     },
+     {
+      "groups": [
+       {
+        "seconds": null,
+        "weight": 60,
+        "sets": 1,
+        "unit": "kg",
+        "reps": [
+         5
+        ]
+       }
+      ],
+      "name": "Row"
+     }
+    ]
+   },
+   "notes": [
+    "Back squat: set 2 missing",
+    "Back squat: set 3 missing",
+    "Back squat: set 4 missing",
+    "Back squat: set 5 missing",
+    "Bench: set 2 missing",
+    "Bench: set 3 missing",
+    "Bench: set 4 missing",
+    "Bench: set 5 missing",
+    "Row: set 2 missing",
+    "Row: set 3 missing",
+    "Row: set 4 missing",
+    "Row: set 5 missing"
+   ]
+  }
+ ]
+}

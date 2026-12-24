@@ -1,0 +1,55 @@
+{
+ "lines": [
+  "Mon 3 Nov",
+  "Bench press 60kg 3x8",
+  "Lat pulldown 50kg 3x10"
+ ],
+ "exercises": [
+  {
+   "name": "Bench press",
+   "sets": [
+    {
+     "reps": 8,
+     "weight": 60,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 8,
+     "weight": 60,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 8,
+     "weight": 60,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Lat pulldown",
+   "sets": [
+    {
+     "reps": 10,
+     "weight": 50,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 10,
+     "weight": 50,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 10,
+     "weight": 50,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

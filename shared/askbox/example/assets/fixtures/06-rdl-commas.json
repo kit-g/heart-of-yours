@@ -1,0 +1,48 @@
+{
+ "lines": [
+  "RDL 80kg: 10, 10, 9",
+  "Leg curl 35kg: 12, 12"
+ ],
+ "exercises": [
+  {
+   "name": "RDL",
+   "sets": [
+    {
+     "reps": 10,
+     "weight": 80,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 10,
+     "weight": 80,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 9,
+     "weight": 80,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Leg curl",
+   "sets": [
+    {
+     "reps": 12,
+     "weight": 35,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 12,
+     "weight": 35,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

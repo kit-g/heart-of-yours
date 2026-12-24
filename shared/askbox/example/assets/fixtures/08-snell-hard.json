@@ -1,0 +1,66 @@
+{
+ "lines": [
+  "Bench Press 70kg 5x5",
+  "Barbell curl 30kg 3x10"
+ ],
+ "exercises": [
+  {
+   "name": "Bench Press",
+   "sets": [
+    {
+     "reps": 5,
+     "weight": 70,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 70,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 70,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 70,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 5,
+     "weight": 70,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  },
+  {
+   "name": "Barbell curl",
+   "sets": [
+    {
+     "reps": 10,
+     "weight": 30,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 10,
+     "weight": 30,
+     "unit": "kg",
+     "seconds": null
+    },
+    {
+     "reps": 10,
+     "weight": 30,
+     "unit": "kg",
+     "seconds": null
+    }
+   ]
+  }
+ ]
+}

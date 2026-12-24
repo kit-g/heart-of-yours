@@ -1,0 +1,155 @@
+{
+ "task": "handwritten-workout",
+ "pipeline": "text",
+ "device": {
+  "platform": "android",
+  "os": "BE2A.250530.026.E1",
+  "capabilities": {
+   "model": "unavailable",
+   "reason": "deviceNotSupported",
+   "schemaEnforced": false,
+   "images": false,
+   "textRecognition": true,
+   "textEngine": "ML Kit Latin v2"
+  }
+ },
+ "at": "2026-12-24T23:23:47.200369Z",
+ "score": 0.887,
+ "exact": "2/10",
+ "failed": 0,
+ "medianMs": {
+  "recognize": 462.5185
+ },
+ "cases": [
+  {
+   "id": "01-bench-sets",
+   "score": 0.943,
+   "exact": false,
+   "timingsMs": {
+    "recognize": 1954.705
+   },
+   "answer": [
+    "Mon 3 NOV (0.56)",
+    "Beneh press Gokg 3x8 (0.56)",
+    "Lat pulldown 50kg 3x10 (0.59)"
+   ]
+  },
+  {
+   "id": "02-squat-pyramid",
+   "score": 0.966,
+   "exact": false,
+   "timingsMs": {
+    "recognize": 395.193
+   },
+   "answer": [
+    "Squat (0.70)",
+    "100 x 5 (0.65)",
+    "100 x 5 (0.54)",
+    "105 x3 (0.61)"
+   ]
+  },
+  {
+   "id": "03-ohp-slashes",
+   "score": 1.0,
+   "exact": true,
+   "timingsMs": {
+    "recognize": 690.538
+   },
+   "answer": [
+    "OHP 40 kg 5/5/4 (0.79)",
+    "Dips 10/8/8 (0.73)"
+   ]
+  },
+  {
+   "id": "04-pounds",
+   "score": 0.963,
+   "exact": false,
+   "timingsMs": {
+    "recognize": 1724.499
+   },
+   "answer": [
+    "Deadlift 225 lb x5 (0.56)",
+    "Deadlift 245 Lb x3 (0.53)",
+    "ROW 135 Lb 3X8 (0.59)"
+   ]
+  },
+  {
+   "id": "05-whiteboard",
+   "score": 0.973,
+   "exact": false,
+   "timingsMs": {
+    "recognize": 529.844
+   },
+   "answer": [
+    "WoD (0.51)",
+    "Front squat 3x5 e 70 (0.62)",
+    "Pull-ups 4x6 (0.62)"
+   ]
+  },
+  {
+   "id": "06-rdl-commas",
+   "score": 1.0,
+   "exact": true,
+   "timingsMs": {
+    "recognize": 332.752
+   },
+   "answer": [
+    "RDL 80kg: 10, 10, 9 (0.81)",
+    "Leg curl 35kg: 12, 12 (0.81)"
+   ]
+  },
+  {
+   "id": "07-three-lifts",
+   "score": 0.939,
+   "exact": false,
+   "timingsMs": {
+    "recognize": 546.19
+   },
+   "answer": [
+    "Incline DB pregs 225 x 10 x3 (0.71)",
+    "Cable fly 15x 12 x 2 (0.66)",
+    "plank 3 x 60s (0.60)"
+   ]
+  },
+  {
+   "id": "08-snell-hard",
+   "score": 0.605,
+   "exact": false,
+   "timingsMs": {
+    "recognize": 349.165
+   },
+   "answer": [
+    "Bench Bess 7Ohy oró (0.41)",
+    "Burbell uwlsOkg &e0 (0.37)"
+   ]
+  },
+  {
+   "id": "09-crossed-out",
+   "score": 0.696,
+   "exact": false,
+   "timingsMs": {
+    "recognize": 159.375
+   },
+   "answer": [
+    "Squat 120 x 3 (0.79)",
+    "Squat 125x 2 (0.72)",
+    "Leg pres 200 x 12 (0.83)",
+    "Squat 130*1 (0.56)"
+   ]
+  },
+  {
+   "id": "10-board-mixed",
+   "score": 0.789,
+   "exact": false,
+   "timingsMs": {
+    "recognize": 194.447
+   },
+   "answer": [
+    "1. Back squat Sx6 100ką (0.63)",
+    "2. Bench Sx6 75k9 (0.57)",
+    "3. Rou 5x6 6okkg (0.47)",
+    "5 (0.16)"
+   ]
+  }
+ ]
+}
