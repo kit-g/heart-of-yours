@@ -2568,7 +2568,8 @@ void main() {
       final followed = await following();
       remote.failing = true;
 
-      final skip = await programs.skip(followed, session: 's1');
+      // in the week [now] is in, not the day the suite runs on
+      final skip = await programs.skip(followed, session: 's1', at: now);
       expect(local.owed.map((each) => (each.row, each.id)), [(ProgramRow.skip, skip.id)]);
 
       remote.failing = false;
