@@ -75,6 +75,8 @@ void main() {
       remote: access,
     )..userId = 'u1';
     await exercises.init();
+    // the library behind what the device held (#915)
+    await exercises.refreshing;
 
     workouts = Workouts(service: MockWorkoutService(), remoteService: MockRemoteWorkoutService())..userId = 'u1';
   });
