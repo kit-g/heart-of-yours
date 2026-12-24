@@ -271,13 +271,19 @@ class ClientPrograms with ChangeNotifier, TemplateDrafting implements SignOutSta
 
   /// Changes the copy's own fields: name, note, weeks and days a week. A
   /// save that doesn't land is kept in [conflict].
-  Future<void> editFields(String studentId, Program fields) async {
+  Future<void> editFields(String studentId, Program fields) => _edit(studentId, fields, edit: .fields);
+
+  /// Changes how the copy's exercises grow (#765): [program] with its rules
+  /// as [rulesWith] makes them. Kept in [conflict] as [editFields] is.
+  Future<void> editGrowth(String studentId, Program program) => _edit(studentId, program, edit: .growth);
+
+  Future<void> _edit(String studentId, Program fields, {required ClientProgramEdit edit}) async {
     final programId = fields.id!;
     final base = _views[programId]?.program.revision ?? 0;
     try {
       await _service.editClientProgram(studentId, fields, baseRevision: base, changeId: uuidV7());
       _conflicts.remove(programId);
-      analytics?.clientProgramEdited(edit: .fields);
+      analytics?.clientProgramEdited(edit: edit);
     } catch (error, stacktrace) {
       _settle(
         programId,

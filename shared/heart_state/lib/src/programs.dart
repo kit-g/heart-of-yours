@@ -1138,6 +1138,34 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     }
   }
 
+  /// Sets how the occurrence [slot] of [exerciseId] grows in [program]
+  /// (#765), or how every occurrence does with [everywhere]: [rulesWith]'s
+  /// rules, saved as any edit of the program is. [slots] are the exercise's
+  /// occurrences in the program's sessions. A rule that grows a weight takes
+  /// its first base from the next session, unless the caller seeds one.
+  Future<Program> setRule(
+    Program program, {
+    required String exerciseId,
+    required String slot,
+    required Iterable<String> slots,
+    required GrowthRule? rule,
+    required bool everywhere,
+  }) {
+    final current = _programs[program.id] ?? program;
+    return update(
+      current.copyWith(
+        rules: rulesWith(
+          current,
+          exerciseId: exerciseId,
+          slot: slot,
+          slots: slots,
+          rule: rule,
+          everywhere: everywhere,
+        ),
+      ),
+    );
+  }
+
   /// Starts [program], a coach's copy that waits (#557), and stops following
   /// each of [replacing]: a new program from a coach replaces what the user
   /// is on. Starting needs the server, which holds the wait; it throws what
@@ -1673,41 +1701,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (actionsOf(id).any((action) => causedBy(action.workoutId))) return const [];
 
     try {
-      final (marks, workouts) = await (
-        _service.getProgramMarks(uid, id),
-        _service.getProgramWorkouts(uid, id),
-      ).wait;
-      final start = workout.start;
-      final starts = startsOf(workouts);
-
-      // the position as it stood at [moment], and with [plus] marked in it
-      ProgramPosition at(DateTime moment, {ProgramMark? plus}) {
-        return ProgramPosition.of(
-          program,
-          marks: [...marks.where((mark) => mark.at.isBefore(moment)), ?plus],
-          actions: actionsOf(id).where(
-            (action) => movedAt(action.workoutId, action.at, starts).isBefore(moment),
-          ),
-          now: moment,
-        );
-      }
-
-      final before = at(start);
-      final after = at(start, plus: ProgramMark.workout(workout));
-      final moves = growthOf(
-        program,
-        workout,
-        bases: currentBasesOf(id),
-        actions: _actions[id] ?? const [],
-        earlier: [
-          for (final each in workouts)
-            if (each.id != workout.id && each.start.isBefore(start)) (workout: each, lighter: at(each.start).lighter),
-        ],
-        before: before,
-        closesCycle: after.week > before.week,
-        session: session,
-        slots: slots,
-      );
+      final moves = await _movesOf(program, workout, uid: uid, session: session, slots: slots);
 
       // each move on its own: one that fails is reported and left out, and
       // the ones written before and after it still reach Done with their Keep
@@ -1724,6 +1718,98 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       onError?.call(e, stacktrace: s);
       // nothing was written: forget the answer, so asking again runs it again
       _grown.remove(workout.id);
+      return const [];
+    }
+  }
+
+  /// What the rules make of [workout] in [program], computed over the
+  /// program's history in the mirror and not yet written.
+  Future<List<GrowthMove>> _movesOf(
+    Program program,
+    Workout workout, {
+    required String uid,
+    Template? session,
+    Map<String, String>? slots,
+    List<Workout>? among,
+  }) async {
+    final id = program.id!;
+    final (marks, workouts) = await (
+      _service.getProgramMarks(uid, id),
+      switch (among) {
+        final List<Workout> among => Future.value(among),
+        null => _service.getProgramWorkouts(uid, id),
+      },
+    ).wait;
+    final start = workout.start;
+    final starts = startsOf(workouts);
+
+    // the position as it stood at [moment], and with [plus] marked in it
+    ProgramPosition at(DateTime moment, {ProgramMark? plus}) {
+      return ProgramPosition.of(
+        program,
+        marks: [...marks.where((mark) => mark.at.isBefore(moment)), ?plus],
+        actions: actionsOf(id).where(
+          (action) => movedAt(action.workoutId, action.at, starts).isBefore(moment),
+        ),
+        now: moment,
+      );
+    }
+
+    final before = at(start);
+    final after = at(start, plus: ProgramMark.workout(workout));
+    return growthOf(
+      program,
+      workout,
+      bases: currentBasesOf(id),
+      actions: _actions[id] ?? const [],
+      earlier: [
+        for (final each in workouts)
+          if (each.id != workout.id && each.start.isBefore(start)) (workout: each, lighter: at(each.start).lighter),
+      ],
+      before: before,
+      closesCycle: after.week > before.week,
+      session: session,
+      slots: slots,
+    );
+  }
+
+  /// Judges [workout] again once the user rated its sets (#765): "Rate them"
+  /// on the Done page, for an effort rule that held because sets had no
+  /// rating. Only the moves the finish didn't make, under an effort rule, and
+  /// only a grow: ratings that came late never cut. Nothing while a later
+  /// session of the program was judged against the held weight, or once the
+  /// base was changed by hand since: either already moved past it.
+  Future<List<GrowthMove>> rateHeld(Workout workout, {Template? session}) async {
+    final uid = userId;
+    final program = switch (workout.programId) {
+      final String id => _programs[id],
+      null => null,
+    };
+    final id = program?.id;
+    if (uid == null || program == null || id == null || !program.live) return const [];
+    try {
+      final workouts = await _service.getProgramWorkouts(uid, id);
+      if (workouts.any((each) => each.id != workout.id && each.start.isAfter(workout.start))) return const [];
+      final caused = {
+        for (final base in basesOf(id))
+          if (base.workoutId == workout.id) base.slot ?? base.exerciseId,
+        for (final action in actionsOf(id))
+          if (action.workoutId == workout.id) ?(action.slot ?? action.exercise),
+      };
+      final current = currentBasesOf(id);
+      final moves = await _movesOf(program, workout, uid: uid, session: session, among: workouts);
+      final written = <GrowthMove>[];
+      for (final move in moves) {
+        final key = move.slot ?? move.exerciseId;
+        if (move.step is! Grow || caused.contains(key)) continue;
+        if (program.ruleFor(move.exerciseId, slot: move.slot) is! EffortThenWeight) continue;
+        // set by hand after the session: the user's word stands
+        if (current[key] case ProgramBase(workoutId: null, :final at) when at.isAfter(workout.start)) continue;
+        written.add(await _write(move, programId: id, workoutId: workout.id));
+      }
+      return written;
+    } catch (e, s) {
+      onError?.call(e, stacktrace: s);
       return const [];
     }
   }
