@@ -65,7 +65,15 @@ void main() {
   });
 
   /// A session of [program] with every bench set made, on its Done page.
-  Future<void> finishSession(WidgetTester tester, {required FeatureAnswer programs, int reps = 5}) async {
+  Future<void> finishSession(
+    WidgetTester tester, {
+    required FeatureAnswer programs,
+    int reps = 5,
+    Map target = const {
+      'reps': {'min': 3},
+    },
+    double? rpe,
+  }) async {
     SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-programs': programs.name});
     await const TestAppHarness().pumpHeartApp(
       tester,
@@ -82,10 +90,8 @@ void main() {
     final context = tester.element(find.byType(MaterialApp));
     await Programs.of(context).init();
     final sets = WorkoutExercise(
-      starter: ExerciseSet(bench, weight: 100, reps: reps)
-        ..target = SetTarget.fromJson({
-          'reps': {'min': 3},
-        })
+      starter: ExerciseSet(bench, weight: 100, reps: reps, rpe: rpe)
+        ..target = SetTarget.fromJson(target)
         ..isCompleted = true,
     );
     await Workouts.of(context).startWorkout(
@@ -122,6 +128,45 @@ void main() {
     verify(db.deleteProgramBase(written.id)).called(1);
     expect(find.textContaining('Keeping'), findsOneWidget);
     expect(find.textContaining('Keep '), findsNothing);
+  });
+
+  group('an effort rule that held says why (#765)', () {
+    const asked = {
+      'reps': {'min': 5, 'max': 5},
+      'rir': 2,
+    };
+
+    void effort() {
+      final rated = program.copyWith(rules: {bench.id: const EffortThenWeight(step: 2.5)});
+      when(db.getPrograms(userId)).thenAnswer((_) async => [rated]);
+      when(api.getPrograms()).thenAnswer((_) async => [rated]);
+    }
+
+    testWidgets('a set left unrated, with the way to rate it', (tester) async {
+      effort();
+      await finishSession(tester, programs: .on, target: asked);
+
+      expect(find.byKey(AppKeys.doneProgramHeld(bench.id)), findsOneWidget);
+      expect(find.textContaining('again next time'), findsOneWidget);
+      expect(find.text("1 set has no rating, so it can't go up yet"), findsOneWidget);
+      expect(find.byKey(AppKeys.doneProgramRate(bench.id)), findsOneWidget);
+      verifyNever(db.storeProgramBase(any));
+    });
+
+    testWidgets('a set rated harder than asked', (tester) async {
+      effort();
+      await finishSession(tester, programs: .on, target: asked, rpe: 9);
+
+      expect(find.text('Set 1 was harder than planned: RPE 9 instead of 8'), findsOneWidget);
+      expect(find.byKey(AppKeys.doneProgramRate(bench.id)), findsNothing);
+    });
+
+    testWidgets('a hold short of the range says nothing, as before', (tester) async {
+      effort();
+      await finishSession(tester, programs: .on, target: asked, reps: 4);
+
+      expect(find.byKey(AppKeys.doneProgramHeld(bench.id)), findsNothing);
+    });
   });
 
   testWidgets("a stages rule's move says the next scheme, and Keep takes the stage back (#350)", (tester) async {

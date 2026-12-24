@@ -41,6 +41,32 @@ class WorkoutEditor extends StatefulWidget {
   State<WorkoutEditor> createState() => _WorkoutEditorState();
 }
 
+/// Judges [workout] again on ratings given after its finish (#765): an
+/// effort rule that held for want of them moves now, and says so, as a
+/// session logged after the fact does.
+void _rateHeld(BuildContext context, Workout workout) {
+  if (!programIdShown(context, workout.programId)) return;
+  final programs = Programs.of(context);
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final router = HeartRouter.of(context);
+  final l = L.of(context);
+  final session = switch (workout.templateId) {
+    final String id => Templates.of(context).lookup(id),
+    null => null,
+  };
+  Future<void> rate() async {
+    final moves = await programs.rateHeld(workout, session: session);
+    final program = programs.lookup(workout.programId ?? '');
+    if (program == null || moves.isEmpty) return;
+    messenger?.snack(
+      l.pastLogMovedProgram(program.name),
+      action: SnackBarAction(label: l.programOpen, onPressed: () => router.pushProgramOver(program.id!)),
+    );
+  }
+
+  unawaited(rate());
+}
+
 class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEditor> {
   final _focusNode = FocusNode();
   final _controller = TextEditingController();
@@ -199,6 +225,8 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
                                 case null:
                                   name();
                                   Workouts.of(context).editWorkout(workout);
+                                  // ratings given after the finish (#765)
+                                  _rateHeld(context, workout);
                                   // a flagged entry put right loses its flag sooner (#820)
                                   Provider.of<Anomalies?>(context, listen: false)?.entryChanged(workout.id);
                                   Navigator.of(context).pop();
