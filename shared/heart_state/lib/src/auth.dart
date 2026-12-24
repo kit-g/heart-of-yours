@@ -20,8 +20,29 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
   final AccountService _service;
 
   /// Called with the session token and uid once a user is in. The token is
-  /// null for an anonymous session: nothing of it may reach the server.
+  /// null for an anonymous session: nothing of it may reach the server. Null
+  /// for an account too when it can't be had within [tokenWait] (#915):
+  /// offline, or on a slow network, with a token over an hour old. The app
+  /// starts on what the device holds, and [onConnected] follows once the
+  /// token arrives.
   final Future<void> Function(String?, String?)? onEnter;
+
+  /// The account's token arrived after [onEnter] went ahead without one
+  /// (#915). It is on the client by now, through [onToken]: what start-up
+  /// would have read from the server is read now.
+  final void Function()? onConnected;
+
+  /// How long start-up waits for the account's token before it goes ahead on
+  /// the device's data alone. A token still valid is answered from Firebase's
+  /// cache, at once; one over an hour old is a round trip.
+  final Duration tokenWait;
+
+  /// The first wait before asking for a token again, after one that didn't
+  /// come; each wait after doubles, up to [_longestTokenRetry]. Coming back
+  /// to the app asks at once ([registerAgain]).
+  final Duration tokenRetry;
+
+  static const _longestTokenRetry = Duration(minutes: 5);
 
   /// Called with the session's token when Firebase refreshes it under a
   /// session already entered: the client's copy is replaced, and nothing is
@@ -138,6 +159,9 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
     this.onUserChange,
     this.onError,
     this.onEnter,
+    this.onConnected,
+    this.tokenWait = const Duration(seconds: 2),
+    this.tokenRetry = const Duration(seconds: 15),
     this.onToken,
     this.onErase,
     this.onLink,
@@ -200,6 +224,8 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
     }
 
     final starting = Completer<void>();
+    // a token owed to the session this one replaces is owed to nobody
+    if (_tokenOwed != session) _forgetToken();
     _entered = session;
     _starting = starting.future;
     // whether the app was started up for it; a registration that fails after
@@ -223,10 +249,19 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
           await onEnter?.call(null, uid);
           started = true;
         case fb.User user:
-          await onEnter?.call(await user.getIdToken(), user.uid);
+          // the device's data needn't wait for the server's word on the
+          // session (#915): past [tokenWait], start-up goes ahead without it
+          final asked = user.getIdToken();
+          final token = await _within(asked);
+          await onEnter?.call(token, user.uid);
           started = true;
           if (_disposed) return;
-          await _register(user.uid);
+          switch (token) {
+            case String():
+              await _register(user.uid);
+            case null:
+              _oweToken(session, user, asked);
+          }
         case null:
           await ensureSession();
           // the gate is decided on this answer (see the router), and the
@@ -276,7 +311,11 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
       notifyListeners();
     }
     if (user.isAnonymous) return;
-    if (await user.getIdToken() case final String token) onToken?.call(token);
+    if (await user.getIdToken() case final String token) {
+      // Firebase brought the token a start-up went ahead without
+      if (_tokenOwed == _sessionOf(user)) return _connected(user, token);
+      onToken?.call(token);
+    }
     if (_disposed) return;
     if (changed || !entitlementsKnown) await _register(user.uid);
   }
@@ -336,6 +375,9 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
   /// Firebase's next word about the user, up to an hour away. Its entitlements
   /// (coaching among them) are unknown until it does.
   Future<void> registerAgain() async {
+    // the token a start-up went without, perhaps to be had now: asked at
+    // once rather than at the next retry, and its arrival registers
+    if (_tokenOwed != null) return _askToken();
     if (entitlementsKnown) return;
     if (_user?.id case final String uid) {
       try {
@@ -357,6 +399,92 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
   /// The run starting [_entered] up, while it is out.
   Future<void>? _starting;
 
+  /// The session whose start-up went ahead without its token (#915), while
+  /// the token is still owed: asked again until it comes, the session
+  /// changes, or Firebase brings it ([_refresh]).
+  ({String uid, bool anonymous})? _tokenOwed;
+
+  /// The next ask for an owed token, and how long the one after waits.
+  Timer? _tokenTimer;
+  Duration? _tokenBackoff;
+
+  /// An ask for the owed token is out.
+  bool _askingToken = false;
+
+  /// [asked], waited for no longer than [tokenWait]: null past it, or when it
+  /// fails. A late answer or failure is taken by [_oweToken].
+  Future<String?> _within(Future<String?> asked) async {
+    try {
+      return await asked.timeout(tokenWait);
+    } catch (_) {
+      // offline, or a refresh that failed: the session starts without it
+      return null;
+    }
+  }
+
+  /// [session] started up without its token: [asked] may still bring it, and
+  /// failing that it is asked again, later and later.
+  void _oweToken(({String uid, bool anonymous})? session, fb.User user, Future<String?> asked) {
+    if (session == null || _entered != session) return;
+    _tokenOwed = session;
+    _tokenBackoff = tokenRetry;
+    unawaited(_takeToken(session, user, asked));
+  }
+
+  /// Asks for the owed token now, if no ask is out.
+  Future<void> _askToken() async {
+    final (session, user) = (_tokenOwed, _firebase.currentUser);
+    if (session == null || user == null || _sessionOf(user) != session) return;
+    _tokenTimer?.cancel();
+    _tokenTimer = null;
+    await _takeToken(session, user, user.getIdToken());
+  }
+
+  /// Takes what [asked] brings for [session]: the token is handed over,
+  /// or, failing that, asked for again after the next wait.
+  Future<void> _takeToken(({String uid, bool anonymous}) session, fb.User user, Future<String?> asked) async {
+    if (_askingToken) return;
+    _askingToken = true;
+    String? token;
+    try {
+      token = await asked;
+    } catch (_) {
+      // still unreachable; the next ask follows
+    } finally {
+      _askingToken = false;
+    }
+    if (_disposed || _tokenOwed != session || _entered != session) return;
+    if (token != null) return _connected(user, token);
+    final wait = _tokenBackoff ?? tokenRetry;
+    _tokenBackoff = switch (wait * 2) {
+      final next when next > _longestTokenRetry => _longestTokenRetry,
+      final next => next,
+    };
+    _tokenTimer?.cancel();
+    _tokenTimer = Timer(wait, () {
+      _tokenTimer = null;
+      unawaited(_askToken());
+    });
+  }
+
+  /// The owed token is in: the client takes it, the app reads what it would
+  /// have at start-up, and the account is registered.
+  Future<void> _connected(fb.User user, String token) async {
+    _forgetToken();
+    onToken?.call(token);
+    onConnected?.call();
+    if (_disposed) return;
+    await _register(user.uid);
+  }
+
+  /// No token is owed any more: it came, or the session it was owed to ended.
+  void _forgetToken() {
+    _tokenOwed = null;
+    _tokenBackoff = null;
+    _tokenTimer?.cancel();
+    _tokenTimer = null;
+  }
+
   /// The Firebase subscription, held so [dispose] can end it.
   StreamSubscription<fb.User?>? _users;
 
@@ -365,6 +493,7 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
   @override
   void dispose() {
     _disposed = true;
+    _forgetToken();
     _users?.cancel();
     super.dispose();
   }
