@@ -1,6 +1,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert' show jsonEncode;
 import 'dart:math';
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -51,6 +52,7 @@ import 'package:heart/presentation/widgets/selection_controls.dart';
 import 'package:heart/presentation/widgets/setting_picker.dart' show SettingSwitcher;
 import 'package:heart/presentation/widgets/vector.dart';
 import 'package:heart/presentation/widgets/whole_words.dart';
+import 'package:heart/presentation/widgets/workout/growth_measure.dart';
 import 'package:heart/presentation/widgets/workout/previous_scope.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart' hide Health;
@@ -68,6 +70,7 @@ part 'exercise_note.dart';
 part 'program_base.dart';
 part 'record_marks.dart';
 part 'feedback.dart';
+part 'growth_picker.dart';
 part 'keys.dart';
 part 'live_records.dart';
 part 'plan.dart';

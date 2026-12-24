@@ -28,6 +28,8 @@ import 'package:heart/presentation/widgets/person_name.dart';
 import 'package:heart/presentation/widgets/program_card.dart';
 import 'package:heart/presentation/widgets/program_progress.dart';
 import 'package:heart/presentation/widgets/workout/past_workout.dart';
+import 'package:heart/presentation/widgets/workout/workout_detail.dart'
+    show baseLine, reserveLine, ruleLine, showGrowthPicker;
 import 'package:heart/presentation/widgets/shared_program.dart';
 import 'package:heart/presentation/widgets/responsive/master_detail.dart';
 import 'package:heart/presentation/widgets/responsive/metrics.dart';

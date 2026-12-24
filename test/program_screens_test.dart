@@ -929,6 +929,70 @@ void main() {
       expect(find.text('Working weight: 70 lbs'), findsOneWidget);
     });
 
+    testWidgets('every exercise says how it grows, and a rule picked is saved for each session it is in (#765)', (
+      tester,
+    ) async {
+      answer(.on);
+      withProgram();
+      await openWorkoutTab(tester);
+      await tester.tap(find.descendant(of: find.byKey(AppKeys.programBand('p1')), matching: find.text('Split')));
+      await tester.pumpTimes();
+
+      final row = find.byKey(AppKeys.programGrowthRow(bench.id));
+      await scrollTo(tester, row);
+      expect(find.descendant(of: row, matching: find.text('As written')), findsOneWidget);
+
+      await tester.tap(row);
+      await tester.pumpTimes();
+      expect(find.text('How Bench Press grows'), findsOneWidget);
+      // the other session it is in, named
+      expect(find.text('Also in Pull'), findsOneWidget);
+
+      await tester.tapByKey(WorkoutDetailKeys.growthKind('effort'));
+      await tester.pumpTimes();
+      // ratings are off, and the pick turns them on
+      expect(find.textContaining('Choosing this turns on set ratings.'), findsOneWidget);
+      expect(find.byKey(WorkoutDetailKeys.growthWeek(4)), findsOneWidget);
+
+      await tester.tapByKey(WorkoutDetailKeys.growthDone);
+      await tester.pumpTimes();
+
+      final saved = verify(db.storeProgram(captureAny, userId)).captured.last as Program;
+      expect(saved.rules.keys, [bench.id]);
+      expect(saved.rules[bench.id], isA<EffortThenWeight>().having((rule) => rule.rir, 'rir', [3, 2, 1, 0]));
+      expect(Preferences.of(tester.element(find.byType(MaterialApp))).isOn(.rpe), isTrue);
+      expect(find.text('Reps in reserve by week: 3, 2, 1, 0'), findsOneWidget);
+    });
+
+    testWidgets("a rule that can't move an exercise is greyed, with why (#765)", (tester) async {
+      final pullUp = Exercise(name: 'Pull-up', category: .repsOnly, target: .back);
+      Template session(String id, int order, String name) {
+        final draft = Template.empty(id: id, order: order, folder: folder)
+          ..name = name
+          ..add(pullUp);
+        return Template.fromJson({...draft.toMap(), 'programId': 'p1'});
+      }
+
+      answer(.on);
+      withProgram();
+      when(db.getTemplates(userId)).thenAnswer((_) async => [session('t1', 0, 'Push'), session('t2', 1, 'Pull')]);
+      await openWorkoutTab(tester);
+      await tester.tap(find.descendant(of: find.byKey(AppKeys.programBand('p1')), matching: find.text('Split')));
+      await tester.pumpTimes();
+
+      final row = find.byKey(AppKeys.programGrowthRow(pullUp.id));
+      await scrollTo(tester, row);
+      await tester.tap(row);
+      await tester.pumpTimes();
+
+      for (final kind in ['everySession', 'rangeTopped', 'effort']) {
+        expect(tester.widget<ListTile>(find.byKey(WorkoutDetailKeys.growthKind(kind))).enabled, isFalse);
+      }
+      expect(find.text('For lifts logged by weight and reps'), findsNWidgets(3));
+      expect(find.text('For timed and distance work'), findsOneWidget);
+      expect(tester.widget<ListTile>(find.byKey(WorkoutDetailKeys.growthKind('asWritten'))).enabled, isTrue);
+    });
+
     testWidgets('How it grows says when the program goes lighter', (tester) async {
       final lighter = program.copyWith(deload: const Deload(every: 4));
       answer(.on);

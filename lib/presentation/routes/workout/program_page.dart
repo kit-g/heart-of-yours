@@ -637,10 +637,6 @@ class _Rail extends CustomPainter {
   }
 }
 
-/// How each exercise grows (#350 sets the rules): its rule in a sentence, and
-/// where its base has been, under the program's lighter weeks if it keeps
-/// any. Absent while it has none of these, which is a program made from a
-/// folder until the user gives it rules.
 /// What the program is heading for (#353): the goals it implies and the
 /// user's own it grows, each with where it lands at this pace. Derived goals
 /// are never stored: at the end, one not reached can be kept as a goal, and a
@@ -776,6 +772,12 @@ class _ProgramGoals extends StatelessWidget {
   }
 }
 
+/// How each exercise grows (#350 sets the rules, #765 lets the user pick
+/// them): every exercise of the program's sessions, its rule in a sentence,
+/// "As written" without one, and where its base has been. Each row opens the
+/// rule picker, but on a coach's copy that waits, which is theirs to start
+/// and not to change. Absent while the sessions hold nothing and there are no
+/// lighter weeks to say.
 class _Growth extends StatelessWidget {
   final Program program;
 
@@ -787,60 +789,110 @@ class _Growth extends StatelessWidget {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final programs = Programs.watch(context);
     final exercises = Exercises.of(context);
+    final templates = Templates.watch(context);
     final bases = programs.basesOf(program.id!);
     final current = programs.currentBasesOf(program.id!);
-    // an occurrence with a rule or a base of its own (heart-api#256) reads as
-    // itself: the exercise its session holds there, and which session
-    final occurrences = {
-      for (final session in Templates.watch(context).sessionsOf(program))
-        for (final exercise in session) exercise.id: (exercise: exercise.exercise, session: session.name),
-    };
-    final keys = {...program.rules.keys, for (final base in bases) base.slot ?? base.exerciseId};
+    final sessions = templates.sessionsOf(program);
+    final entries = growthEntries(
+      program,
+      sessions,
+      baseKeys: [for (final base in bases) ?base.slot],
+      lookup: exercises.lookup,
+    );
     final deload = program.deload;
-    if (keys.isEmpty && deload == null) return const SizedBox.shrink();
+    if (entries.isEmpty && deload == null) return const SizedBox.shrink();
     final percent = NumberFormat.percentPattern(Localizations.localeOf(context).toString());
     final style = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
+    String sessionName(String id) => switch (templates.lookup(id)?.name) {
+      final String name when name.isNotEmpty => name,
+      _ => copy.template,
+    };
 
     return Padding(
       padding: const .only(top: 24),
       child: Column(
-        crossAxisAlignment: .start,
-        spacing: 12,
+        key: AppKeys.programGrowth,
+        crossAxisAlignment: .stretch,
+        spacing: 4,
         children: [
           Text(copy.programGrowth, style: textTheme.titleSmall),
           // the program's own lighter weeks, scheduled whatever the exercise
           if (deload case Deload(:final every, :final load, :final volume))
             Text(copy.programDeload(every, percent.format(load), percent.format(volume)), style: style),
-          for (final key in keys)
-            if (occurrences[key] ?? (exercise: exercises.lookup(key), session: null) case (
-              exercise: final Exercise exercise,
-              :final session,
-            ))
-              _GrowthRow(
-                exercise: exercise,
-                session: session,
-                // the weight it grows from, and the user's say over it
-                base: current[key]?.value,
-                onEditBase: switch (hasWeightBase(program.rules[key] ?? program.rules[exercise.id])) {
-                  true => (value) => programs.setBase(
-                    program,
-                    exerciseId: exercise.id,
-                    slot: key == exercise.id ? null : key,
-                    value: value,
-                  ),
-                  false => null,
-                },
-                editKey: key,
-                rule: program.rules[key] ?? program.rules[exercise.id],
-                history: [
-                  for (final base in bases)
-                    if ((base.slot ?? base.exerciseId) == key) base.value,
-                ],
-                style: style,
-              ),
+          for (final entry in entries)
+            _GrowthRow(
+              exercise: entry.exercise,
+              session: switch ((entry.own, entry.sessionId)) {
+                (true, final String id) => sessionName(id),
+                _ => null,
+              },
+              // the weight it grows from, and the user's say over it
+              base: current[entry.key]?.value,
+              onEditBase: switch (hasWeightBase(program.ruleFor(entry.exercise.id, slot: entry.slot))) {
+                true => (value) => programs.setBase(
+                  program,
+                  exerciseId: entry.exercise.id,
+                  slot: entry.own ? entry.key : null,
+                  value: value,
+                ),
+                false => null,
+              },
+              onTap: switch (program.waits) {
+                true => null,
+                false => () => _pick(context, entry, base: current[entry.key]?.value, sessionName: sessionName),
+              },
+              editKey: entry.key,
+              rule: program.ruleFor(entry.exercise.id, slot: entry.slot),
+              history: [
+                for (final base in bases)
+                  if ((base.slot ?? base.exerciseId) == entry.key) base.value,
+              ],
+              style: style,
+            ),
         ],
       ),
     );
+  }
+
+  /// Asks how [entry] grows, and keeps the answer (#765): a rule that reads
+  /// ratings turns them on, and a weight with nothing to grow from takes the
+  /// user's own heaviest working set, as a program's start does.
+  Future<void> _pick(
+    BuildContext context,
+    GrowthEntry entry, {
+    required num? base,
+    required String Function(String id) sessionName,
+  }) async {
+    final programs = Programs.of(context);
+    final preferences = Preferences.of(context);
+    final exercises = Exercises.of(context);
+    final slot = entry.slot ?? entry.key;
+    final pick = await showGrowthPicker(
+      context,
+      exercise: entry.exercise,
+      rule: program.ruleFor(entry.exercise.id, slot: entry.slot),
+      elsewhere: entry.elsewhere.map(sessionName).toList(),
+      everywhere: !entry.own,
+      base: base,
+    );
+    if (pick == null) return;
+    if (pick.rule is EffortThenWeight && !preferences.isOn(.rpe)) {
+      preferences.setFeature(.rpe, on: true, source: .growthRule);
+    }
+    final saved = await programs.setRule(
+      programs.lookup(program.id!) ?? program,
+      exerciseId: entry.exercise.id,
+      slot: slot,
+      slots: entry.slots,
+      rule: pick.rule,
+      everywhere: pick.everywhere,
+    );
+    final key = pick.everywhere ? entry.exercise.id : slot;
+    if (!growsWeightBase(pick.rule) || programs.currentBasesOf(program.id!).containsKey(key)) return;
+    final history = [for (final act in await exercises.getExerciseHistory(entry.exercise, pageSize: 10)) ...act];
+    if (suggestedBase(pick.rule, history) case final num value) {
+      await programs.setBase(saved, exerciseId: entry.exercise.id, slot: pick.everywhere ? null : slot, value: value);
+    }
   }
 }
 
@@ -861,6 +913,9 @@ class _GrowthRow extends StatelessWidget {
   /// Sets [base] by hand, as a weight in kilograms; null where the rule grows
   /// no weight.
   final void Function(num)? onEditBase;
+
+  /// Opens the rule picker; null where the rule is not the user's to change.
+  final VoidCallback? onTap;
   final String editKey;
 
   const new({
@@ -871,27 +926,15 @@ class _GrowthRow extends StatelessWidget {
     required this.style,
     this.base,
     this.onEditBase,
+    this.onTap,
     required this.editKey,
   });
 
   @override
   Widget build(BuildContext context) {
     final copy = L.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final measure = GrowthMeasure.of(context, exercise, rule);
-    final line = switch (rule) {
-      null || NoGrowth() => copy.ruleAsWritten,
-      AddWeight(:final step) => copy.ruleAddWeight(measure.format(step)),
-      Ladder(:final top) => copy.ruleLadder(top),
-      RangeThenWeight(:final step) => copy.ruleRangeThenWeight(measure.format(step)),
-      EffortThenWeight(:final step) => copy.ruleEffortThenWeight(measure.format(step)),
-      Longer(:final step) => copy.ruleLonger(measure.format(step)),
-      ShareOfMax(:final step) => copy.ruleShareOfMax(measure.format(step)),
-      Stages(:final stages, :final step) => copy.ruleStages(
-        stages.map((stage) => stage.scheme).join(' → '),
-        measure.format(step),
-      ),
-    };
-
     final percent = NumberFormat.percentPattern(Localizations.localeOf(context).toString());
     final misses = switch (rule) {
       AddWeight(:final miss) ||
@@ -901,19 +944,44 @@ class _GrowthRow extends StatelessWidget {
       Stages(:final miss) when miss.cut > 0 => copy.ruleStagesCut(percent.format(miss.cut)),
       _ => null,
     };
+    final name = switch (session) {
+      final String session => copy.ruleOccurrence(exercise.name, session),
+      null => exercise.name,
+    };
 
-    return Column(
+    final said = Column(
       crossAxisAlignment: .start,
       spacing: 2,
       children: [
-        Text(switch (session) {
-          final String session => copy.ruleOccurrence(exercise.name, session),
-          null => exercise.name,
-        }, style: Theme.of(context).textTheme.titleSmall),
-        Text(line, style: style),
+        Text(name, style: textTheme.titleSmall),
+        Text(ruleLine(context, exercise, rule), style: style),
+        if (reserveLine(context, rule) case final String weeks) Text(weeks, style: style),
         if (rule?.amrap.isNotEmpty ?? false) Text(copy.ruleAmrap, style: style),
         if (misses != null) Text(misses, style: style),
         if (history.isNotEmpty) Text(history.map(measure.format).join(' → '), style: style),
+      ],
+    );
+
+    return Column(
+      crossAxisAlignment: .stretch,
+      children: [
+        switch (onTap) {
+          final VoidCallback onTap => InkWell(
+            key: AppKeys.programGrowthRow(editKey),
+            onTap: onTap,
+            customBorder: GoEasyRow.shape,
+            child: Padding(
+              padding: const .symmetric(vertical: 8),
+              child: Row(
+                children: [
+                  Expanded(child: said),
+                  Icon(Icons.chevron_right_rounded, color: colorScheme.onSurfaceVariant),
+                ],
+              ),
+            ),
+          ),
+          null => Padding(padding: const .symmetric(vertical: 8), child: said),
+        },
         if (onEditBase case final edit?)
           Row(
             children: [
@@ -921,7 +989,7 @@ class _GrowthRow extends StatelessWidget {
                 child: Text(switch (base) {
                   final num base => baseLine(context, exercise, rule, base),
                   null => copy.programBaseUnset,
-                }, style: Theme.of(context).textTheme.bodyMedium),
+                }, style: textTheme.bodyMedium),
               ),
               IconButton(
                 key: WorkoutDetailKeys.programBaseEdit(editKey),
