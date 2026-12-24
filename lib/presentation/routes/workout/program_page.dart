@@ -975,7 +975,11 @@ class _GrowthRow extends StatelessWidget {
               child: Row(
                 children: [
                   Expanded(child: said),
-                  Icon(Icons.chevron_right_rounded, color: colorScheme.onSurfaceVariant),
+                  // on the line of the rows above's chevrons
+                  Padding(
+                    padding: const .only(right: 8),
+                    child: Icon(Icons.chevron_right_rounded, color: colorScheme.onSurfaceVariant),
+                  ),
                 ],
               ),
             ),

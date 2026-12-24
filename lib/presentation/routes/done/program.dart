@@ -316,8 +316,9 @@ class _HoldRow extends StatelessWidget {
     return Padding(
       key: AppKeys.doneProgramHeld(exercise.id),
       padding: const .only(top: 8),
+      // flush with the moves above it
       child: Column(
-        crossAxisAlignment: .start,
+        crossAxisAlignment: .stretch,
         spacing: 2,
         children: [
           Text(
@@ -326,8 +327,8 @@ class _HoldRow extends StatelessWidget {
           ),
           Text(reason, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
           if (why case Unrated(:final count))
-            Padding(
-              padding: const .only(top: 4),
+            Align(
+              alignment: .centerLeft,
               child: QuietButton(
                 key: AppKeys.doneProgramRate(exercise.id),
                 plain: true,
