@@ -27,10 +27,10 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
   /// token arrives.
   final Future<void> Function(String?, String?)? onEnter;
 
-  /// The account's token arrived after [onEnter] went ahead without one
-  /// (#915). It is on the client by now, through [onToken]: what start-up
+  /// The account [uid]'s token arrived after [onEnter] went ahead without
+  /// one (#915). It is on the client by now, through [onToken]: what start-up
   /// would have read from the server is read now.
-  final void Function()? onConnected;
+  final void Function(String uid)? onConnected;
 
   /// How long start-up waits for the account's token before it goes ahead on
   /// the device's data alone. A token still valid is answered from Firebase's
@@ -317,7 +317,8 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
       onToken?.call(token);
     }
     if (_disposed) return;
-    if (changed || !entitlementsKnown) await _register(user.uid);
+    final out = _registering?.$1 == user.uid;
+    if (changed || (!entitlementsKnown && !out)) await _register(user.uid);
   }
 
   /// A run of [_onUserChanged] that failed: a request that never reached the
@@ -348,7 +349,19 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
   /// (#683). The gate is the client's 426 hook's to raise, and it closes the
   /// remote leg ([RemoteAccess.outdated]) until an update relaunches the app,
   /// whose first registration, on Firebase's replay of the same user, lands.
-  Future<void> _register(String uid) async {
+  Future<void> _register(String uid) {
+    final running = _registerOnce(uid);
+    _registering = (uid, running);
+    return running.whenComplete(() {
+      if (_registering?.$2 == running) _registering = null;
+    });
+  }
+
+  /// The registration out, and for whom: a late token's (#915), which
+  /// Firebase's report of the same refresh needn't send again.
+  (String, Future<void>)? _registering;
+
+  Future<void> _registerOnce(String uid) async {
     final user = _user;
     if (user == null || !_mayRegister) return;
     try {
@@ -408,8 +421,8 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
   Timer? _tokenTimer;
   Duration? _tokenBackoff;
 
-  /// An ask for the owed token is out.
-  bool _askingToken = false;
+  /// The session an ask for the owed token is out for.
+  ({String uid, bool anonymous})? _askingFor;
 
   /// [asked], waited for no longer than [tokenWait]: null past it, or when it
   /// fails. A late answer or failure is taken by [_oweToken].
@@ -431,30 +444,40 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
     unawaited(_takeToken(session, user, asked));
   }
 
-  /// Asks for the owed token now, if no ask is out.
+  /// Asks for the owed token now, if no ask is out for it.
   Future<void> _askToken() async {
     final (session, user) = (_tokenOwed, _firebase.currentUser);
     if (session == null || user == null || _sessionOf(user) != session) return;
+    if (_askingFor == session) return;
     _tokenTimer?.cancel();
     _tokenTimer = null;
     await _takeToken(session, user, user.getIdToken());
   }
 
   /// Takes what [asked] brings for [session]: the token is handed over,
-  /// or, failing that, asked for again after the next wait.
+  /// or, failing that, asked for again after the next wait. Nothing it runs
+  /// into is thrown: nobody awaits it but a timer or a return to the app.
   Future<void> _takeToken(({String uid, bool anonymous}) session, fb.User user, Future<String?> asked) async {
-    if (_askingToken) return;
-    _askingToken = true;
+    _askingFor = session;
     String? token;
     try {
       token = await asked;
     } catch (_) {
       // still unreachable; the next ask follows
     } finally {
-      _askingToken = false;
+      if (_askingFor == session) _askingFor = null;
     }
     if (_disposed || _tokenOwed != session || _entered != session) return;
-    if (token != null) return _connected(user, token);
+    if (token != null) {
+      try {
+        await _connected(user, token);
+      } catch (error, stacktrace) {
+        // the token is in; a registration that failed is tried again on
+        // coming back ([registerAgain])
+        onError?.call(error, stacktrace: stacktrace);
+      }
+      return;
+    }
     final wait = _tokenBackoff ?? tokenRetry;
     _tokenBackoff = switch (wait * 2) {
       final next when next > _longestTokenRetry => _longestTokenRetry,
@@ -472,14 +495,18 @@ class Auth with ChangeNotifier implements SignOutStateSentry, SettingsAccount {
   Future<void> _connected(fb.User user, String token) async {
     _forgetToken();
     onToken?.call(token);
-    onConnected?.call();
+    onConnected?.call(user.uid);
     if (_disposed) return;
+    // the remote leg is open: whoever waits on it reads now, whatever the
+    // registration below makes of it
+    notifyListeners();
     await _register(user.uid);
   }
 
   /// No token is owed any more: it came, or the session it was owed to ended.
   void _forgetToken() {
     _tokenOwed = null;
+    _askingFor = null;
     _tokenBackoff = null;
     _tokenTimer?.cancel();
     _tokenTimer = null;

@@ -177,6 +177,14 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> get historyShown => (_localHistory ??= Completer<void>()).future;
   Completer<void>? _localHistory;
 
+  /// History has something to show: what the device holds, or the server's
+  /// first page where it held nothing.
+  void _shown() {
+    historyInitialized = true;
+    final shown = _localHistory ??= Completer<void>();
+    if (!shown.isCompleted) shown.complete();
+  }
+
   /// Workouts requested per history page from the backend.
   static const _historyPageSize = 20;
 
@@ -1435,21 +1443,22 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         _merge(local ?? const []);
       });
       if (userId != id) return;
-      await _step(
-        () => _localService.getWorkoutGallery(userId: id).then<void>((gallery) {
-          if (userId == id) _progress.addAll(gallery);
-        }),
-      );
+      await _step(() async {
+        final gallery = await _localService.getWorkoutGallery(userId: id);
+        if (userId == id) _progress.addAll(gallery);
+      });
       if (userId != id) return;
       // with no server to page from, the mirror is the whole history
       if (!_remote.allowed) _hasMoreHistory = false;
       // History shows what the device holds now, and the server's page
-      // lands over it (#915): offline, or on a slow network, it never waits
-      historyInitialized = true;
-      final shown = _localHistory ??= Completer<void>();
-      if (!shown.isCompleted) shown.complete();
+      // lands over it (#915): offline, or on a slow network, it never waits.
+      // An empty mirror that has a server to ask is no answer yet, though: a
+      // new device would say "no workouts" until the page came.
+      if (_workouts.isNotEmpty || !_remote.allowed) _shown();
       notifyListeners();
 
+      // the first page is out: an older one asked meanwhile would be this one
+      _loadingMoreHistory = true;
       await _step(() async {
         final workouts = await _getRemoteHistory(id);
         if (workouts != null && userId == id) {
@@ -1459,6 +1468,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         }
       });
       if (userId != id) return;
+      _loadingMoreHistory = false;
+      _shown();
 
       // heal workouts stranded locally by an earlier failed network save
       await _step(syncPendingWorkouts);

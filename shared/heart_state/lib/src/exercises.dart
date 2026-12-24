@@ -413,7 +413,15 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // with nothing held, waits for them.
     if (_exercises.values.any((each) => !each.isMine)) {
       _settle(true);
-      _refreshing = _refresh(owner, left);
+      // one at a time: a second init meanwhile (a token that came late) joins
+      // it, and its own leg reads with whatever access there is by then
+      if (_refreshing == null) {
+        final refreshing = _refresh(owner, left);
+        _refreshing = refreshing;
+        refreshing.whenComplete(() {
+          if (identical(_refreshing, refreshing)) _refreshing = null;
+        });
+      }
       return true;
     }
     final synced = await _awaitLibrary(owner);
