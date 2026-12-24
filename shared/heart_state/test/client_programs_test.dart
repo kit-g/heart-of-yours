@@ -7,6 +7,11 @@ import 'test_utils.dart';
 /// One copy on the server, with revisions as the server keeps them.
 class _Server implements ClientProgramService {
   var programRevision = 0;
+
+  /// The client's days and rules on the copy, as the server reads them.
+  var days = <int>[];
+  var rules = <String, dynamic>{};
+  final programWrites = <Program>[];
   final sessionRevisions = <String, int>{'s1': 0};
   final sessions = <String, Template>{};
   final changes = <ProgramChange>[];
@@ -39,6 +44,8 @@ class _Server implements ClientProgramService {
         'sessions': sessionRevisions.keys.toList(),
         'revision': programRevision,
         'sessionRevisions': sessionRevisions,
+        if (days.isNotEmpty) 'days': days,
+        'rules': rules,
       },
       'sessions': [
         for (final id in sessionRevisions.keys)
@@ -82,6 +89,7 @@ class _Server implements ClientProgramService {
   }) async {
     if (baseRevision != programRevision) throw refusedAs({'code': 'program_changed', 'revision': programRevision});
     programRevision++;
+    programWrites.add(program);
     return program;
   }
 
@@ -233,6 +241,35 @@ void main() {
     await programs.editFields('sam', programs.view('p1')!.program);
 
     expect(programs.conflict('p1')?.fields, isNotNull);
+  });
+
+  test("Keep mine makes the coach's growth pick again over the copy as it is now (#765)", () async {
+    await programs.open('sam', 'p1');
+    // the client changed their days and their own rule first
+    server
+      ..programRevision = 2
+      ..days = [1, 4]
+      ..rules = {
+        'row': {'kind': 'addWeight', 'step': 2.5},
+      };
+
+    await programs.editGrowth(
+      'sam',
+      'p1',
+      exerciseId: 'squat',
+      slot: 'slot-a',
+      slots: const ['slot-a'],
+      rule: const RangeThenWeight(step: 5),
+      everywhere: true,
+    );
+    expect(programs.conflict('p1'), isNotNull);
+
+    await programs.keepMine('sam', 'p1');
+
+    final sent = server.programWrites.single;
+    expect(sent.days, {1, 4}, reason: "the client's days stay theirs");
+    expect(sent.rules.keys, unorderedEquals(['row', 'squat']));
+    expect(sent.rules['squat'], isA<RangeThenWeight>());
   });
 
   test('putting a change back reads the copy again', () async {
