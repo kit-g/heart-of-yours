@@ -153,14 +153,9 @@ mixin _RosterRoutes on Requests, _ExerciseNaming {
   }) async {
     final (json, _) = await put(
       Router.clientProgram(studentId, program.id!),
-      body: {
-        'name': program.name,
-        'note': ?program.note,
-        'weeks': program.weeks,
-        'perWeek': program.perWeek,
-        'baseRevision': baseRevision,
-        'changeId': changeId,
-      },
+      // the server replaces the program's own fields whole: one left out,
+      // its rules or its days, would be cleared
+      body: {...program.toMap(), 'baseRevision': baseRevision, 'changeId': changeId},
     );
     return Program.fromJson(json);
   }
