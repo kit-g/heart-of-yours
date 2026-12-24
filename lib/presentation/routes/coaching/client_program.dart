@@ -334,7 +334,7 @@ class _ClientGrowth extends StatelessWidget {
   Future<void> _pick(
     BuildContext context,
     GrowthEntry entry, {
-    required num? base,
+    num? base,
     required String Function(String id) sessionName,
   }) async {
     final programs = ClientPrograms.of(context);
@@ -346,18 +346,19 @@ class _ClientGrowth extends StatelessWidget {
       elsewhere: entry.elsewhere.map(sessionName).toList(),
       everywhere: !entry.own,
       base: base,
+      distance: growsDistanceIn(view.sessions, entry),
       forClient: true,
     );
     if (pick == null) return;
-    final rules = rulesWith(
-      program,
+    await programs.editGrowth(
+      client.studentId,
+      program.id!,
       exerciseId: entry.exercise.id,
       slot: entry.slot ?? entry.key,
       slots: entry.slots,
       rule: pick.rule,
       everywhere: pick.everywhere,
     );
-    await programs.editGrowth(client.studentId, program.copyWith(rules: rules));
   }
 }
 

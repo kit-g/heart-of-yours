@@ -80,9 +80,23 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
     super.initState();
 
     _notifier = _WorkoutNotifier(widget.copy, logging: _logging);
+    _unrated = _unratedIn(widget.copy);
     _workouts = Workouts.of(context)..addListener(_onWorkouts);
     _keepTrack();
   }
+
+  /// The sets that had no rating when the editor opened: a save that rates
+  /// one of them judges the session again (#765).
+  late Set<String> _unrated;
+
+  static Set<String> _unratedIn(Workout workout) => {
+    for (final exercise in workout)
+      for (final set in exercise)
+        if (set.rpe == null) set.id,
+  };
+
+  bool get _ratedSince =>
+      workout.any((exercise) => exercise.any((set) => set.rpe != null && _unrated.contains(set.id)));
 
   /// The logs being filled in, for [leavingUnsavedLog].
   static final _logs = <_WorkoutEditorState>{};
@@ -114,6 +128,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
     if (widget.copy.id != oldWidget.copy.id) {
       _notifier.dispose();
       _notifier = _WorkoutNotifier(widget.copy, logging: _logging);
+      _unrated = _unratedIn(widget.copy);
       // its own name, not the last one's
       _controller.text = widget.copy.name ?? '';
     }
@@ -226,7 +241,7 @@ class _WorkoutEditorState extends State<WorkoutEditor> with HasHaptic<WorkoutEdi
                                   name();
                                   Workouts.of(context).editWorkout(workout);
                                   // ratings given after the finish (#765)
-                                  _rateHeld(context, workout);
+                                  if (_ratedSince) _rateHeld(context, workout);
                                   // a flagged entry put right loses its flag sooner (#820)
                                   Provider.of<Anomalies?>(context, listen: false)?.entryChanged(workout.id);
                                   Navigator.of(context).pop();

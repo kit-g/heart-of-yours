@@ -653,6 +653,12 @@ void main() {
     testWidgets('one tap sets the next session aside, the band moves on, and Undo takes it back', (tester) async {
       answer(.on);
       withProgram();
+      // a session a week each: three a week from two sessions goes round
+      // them since heart_models' weeks fill (from 2026-12-15), and Push would
+      // owe a second place
+      final twice = Program.fromJson({...program.toMap(), 'perWeek': 2});
+      when(db.getPrograms(userId)).thenAnswer((_) async => [twice]);
+      when(api.getPrograms()).thenAnswer((_) async => [twice]);
       await openWorkoutTab(tester);
 
       await tester.tapByKey(AppKeys.programNotToday('p1'));

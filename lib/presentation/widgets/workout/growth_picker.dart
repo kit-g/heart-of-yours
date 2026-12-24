@@ -58,12 +58,24 @@ String? reserveLine(BuildContext context, GrowthRule? rule) {
 
 String _reserveText(num rir) => NumberFormat('#.#').format(rir);
 
+/// Whether a [Longer] rule picked for [entry] grows its sets' distance rather
+/// than their time: as its occurrence's first set in [sessions] reads, else a
+/// carry's.
+bool growsDistanceIn(Iterable<Template> sessions, GrowthEntry entry) {
+  final occurrence = sessions.expand((session) => session).where((each) => each.id == entry.slot).firstOrNull;
+  return switch (occurrence?.firstOrNull) {
+    final ExerciseSet set => longerGrowsDistance(set),
+    null => entry.exercise.category == .weightedDistance,
+  };
+}
+
 /// Asks how [exercise] grows, from [rule], its rule now. [elsewhere] names
 /// the program's other sessions it is in, which "Also in" offers, and
 /// [everywhere] is where the rule is kept now. [base] is the weight it grows
 /// from, said under the title. [forClient] is a coach picking for a
-/// client, whose ratings are theirs to turn on. Null when the sheet was
-/// closed on the rule it opened with.
+/// client, whose ratings are theirs to turn on. [distance] is whether a
+/// [Longer] rule would grow the sets' distance, not their time. Null when the
+/// sheet was closed on the rule it opened with.
 Future<GrowthPick?> showGrowthPicker(
   BuildContext context, {
   required Exercise exercise,
@@ -72,6 +84,7 @@ Future<GrowthPick?> showGrowthPicker(
   required bool everywhere,
   num? base,
   bool forClient = false,
+  bool distance = false,
 }) {
   return showModalBottomSheet<GrowthPick>(
     context: context,
@@ -87,6 +100,7 @@ Future<GrowthPick?> showGrowthPicker(
       everywhere: everywhere,
       base: base,
       forClient: forClient,
+      distance: distance,
     ),
   );
 }
@@ -98,6 +112,7 @@ class _GrowthPicker extends StatefulWidget {
   final bool everywhere;
   final num? base;
   final bool forClient;
+  final bool distance;
 
   const new({
     required this.exercise,
@@ -106,6 +121,7 @@ class _GrowthPicker extends StatefulWidget {
     required this.everywhere,
     required this.base,
     required this.forClient,
+    required this.distance,
   });
 
   @override
@@ -161,7 +177,7 @@ class _GrowthPickerState extends State<_GrowthPicker> {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final muted = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
     final exercise = widget.exercise;
-    final steps = _Steps.of(context, exercise);
+    final steps = _Steps.of(context, exercise, distance: widget.distance);
 
     return SafeArea(
       child: ValueListenableBuilder<_Draft>(
@@ -286,7 +302,7 @@ class _GrowthPickerState extends State<_GrowthPicker> {
           _ => switch (kind) {
             .asWritten => null,
             .longer => steps.lengthDefault,
-            _ => steps.weightDefault,
+            .everySession || .rangeTopped || .effort => steps.weightDefault,
           },
         },
         rir: draft.rir,
@@ -304,12 +320,17 @@ class _GrowthPickerState extends State<_GrowthPicker> {
       .asWritten => null,
       .everySession || .rangeTopped || .effort => switch (category) {
         .assistedBodyWeight => copy.growNotAssisted,
-        _ when _takesWeight(category) => null,
-        _ => copy.growNeedsWeightReps,
+        .barbell || .dumbbell || .machine || .weightedBodyWeight => null,
+        .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => copy.growNeedsWeightReps,
       },
       .longer => switch (category) {
         .cardio || .duration || .weightedDuration || .weightedDistance => null,
-        _ => copy.growNeedsLength,
+        .barbell ||
+        .dumbbell ||
+        .machine ||
+        .weightedBodyWeight ||
+        .assistedBodyWeight ||
+        .repsOnly => copy.growNeedsLength,
       },
     };
   }
@@ -347,7 +368,12 @@ class _GrowthPickerState extends State<_GrowthPicker> {
   void _done(BuildContext context, _Draft draft, _Steps steps) {
     final navigator = Navigator.of(context);
     final rule = _ruleOf(draft, steps);
-    final same = jsonEncode(rule?.toMap()) == jsonEncode(widget.rule?.toMap());
+    // "As written" either way, kept or not, is the same answer
+    String? said(GrowthRule? rule) => switch (rule) {
+      null || NoGrowth() => null,
+      final GrowthRule rule => jsonEncode(rule.toMap()),
+    };
+    final same = said(rule) == said(widget.rule);
     if (same && draft.everywhere == widget.everywhere) {
       navigator.pop();
       return;
@@ -384,7 +410,9 @@ class _Steps {
     required this.length,
   });
 
-  factory of(BuildContext context, Exercise exercise) {
+  /// [distance] is whether a [Longer] rule grows the sets' distance rather
+  /// than their time, as `longerGrowsDistance` reads the sets.
+  factory of(BuildContext context, Exercise exercise, {required bool distance}) {
     final preferences = Preferences.of(context);
     final override = Exercises.of(context).unitFor(exercise.id);
     final weights = switch (override ?? preferences.weightUnit) {
@@ -393,19 +421,34 @@ class _Steps {
         for (final pounds in const [1, 2.5, 5, 10, 20]) pounds.asKilograms,
       ],
     };
-    final distance = override ?? preferences.distanceUnit;
-    final lengths = switch (exercise.category) {
-      .cardio => switch (distance) {
-        .metric => const <num>[0.1, 0.25, 0.5, 1, 2],
-        .imperial => [
-          for (final miles in const [0.1, 0.25, 0.5, 1]) miles.asKilometers,
-        ],
-      },
+    final unit = override ?? preferences.distanceUnit;
+    final copy = L.of(context);
+    final (List<num> lengths, String Function(num) shown) = switch ((distance, exercise.category)) {
       // a carry's distance, in metres or yards
-      .weightedDistance => [
-        for (final shown in const [5, 10, 20, 50]) preferences.shortDistanceStored(shown, unit: override),
-      ],
-      _ => const <num>[5, 10, 15, 30, 60],
+      (true, .weightedDistance) => (
+        [
+          for (final shown in const [5, 10, 20, 50]) preferences.shortDistanceStored(shown, unit: override),
+        ],
+        (value) =>
+            '${preferences.shortDistance(value, unit: override)} ${switch (unit) {
+              .imperial => copy.yardsShort,
+              .metric => copy.metresShort,
+            }}',
+      ),
+      (true, _) => (
+        switch (unit) {
+          .metric => const <num>[0.1, 0.25, 0.5, 1, 2],
+          .imperial => [
+            for (final miles in const [0.1, 0.25, 0.5, 1]) miles.asKilometers,
+          ],
+        },
+        (value) =>
+            '${preferences.distance(value, unit: override)} ${switch (unit) {
+              .imperial => copy.milesPlural,
+              .metric => copy.km,
+            }}',
+      ),
+      (false, _) => (const <num>[5, 10, 15, 30, 60], (value) => '${value.round()} ${copy.sec}'),
     };
     return _Steps._(
       weights: weights,
@@ -417,7 +460,7 @@ class _Steps {
           }],
       lengthDefault: lengths[1],
       weight: GrowthMeasure.of(context, exercise, null),
-      length: GrowthMeasure.of(context, exercise, const Longer(step: 0)),
+      length: GrowthMeasure(shown),
     );
   }
 }
@@ -623,7 +666,7 @@ class _Weeks extends StatelessWidget {
       context: context,
       position: position,
       items: [
-        for (var reserve = 0; reserve <= _most; reserve++)
+        for (final reserve in List.generate(_most + 1, (each) => each))
           PopupMenuItem(
             key: WorkoutDetailKeys.growthReserve(reserve),
             value: reserve,

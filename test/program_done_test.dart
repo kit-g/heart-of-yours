@@ -151,6 +151,13 @@ void main() {
       expect(find.text("1 set has no rating, so it can't go up yet"), findsOneWidget);
       expect(find.byKey(AppKeys.doneProgramRate(bench.id)), findsOneWidget);
       verifyNever(db.storeProgramBase(any));
+
+      // ratings off, the way to rate is the yes to them
+      final preferences = Preferences.of(tester.element(find.byType(MaterialApp)));
+      expect(preferences.isOn(.rpe), isFalse);
+      await tester.tapByKey(AppKeys.doneProgramRate(bench.id));
+      await tester.pumpTimes();
+      expect(preferences.isOn(.rpe), isTrue);
     });
 
     testWidgets('a set rated harder than asked', (tester) async {

@@ -25,6 +25,10 @@ class _ProgramBlockState extends State<_ProgramBlock> {
   /// The moves taken back with "Keep", which stay on the page, said as kept.
   final _kept = ValueNotifier<Set<GrowthMove>>(const {});
 
+  /// Why the effort rules held what they held (#765), asked once the moves
+  /// are in: the same run of the rules answers both.
+  Future<List<ProgramHold>>? _held;
+
   @override
   void dispose() {
     _kept.dispose();
@@ -97,8 +101,17 @@ class _ProgramBlockState extends State<_ProgramBlock> {
                         // and why a weight the reps earned held, once the
                         // moves are in: only when the ratings held it (#765)
                         if (moves != null)
-                          for (final hold in _holds(context, program, moves))
-                            _HoldRow(hold: hold, onRate: widget.onRate),
+                          FutureBuilder<List<ProgramHold>>(
+                            future: _held ??= programs.heldBy(widget.workout.id),
+                            builder: (context, held) {
+                              return Column(
+                                children: [
+                                  for (final hold in held.data ?? const <ProgramHold>[])
+                                    if (_heldRow(context, program, hold) case final Widget row) row,
+                                ],
+                              );
+                            },
+                          ),
                       ],
                     );
                   },
@@ -122,36 +135,29 @@ class _ProgramBlockState extends State<_ProgramBlock> {
     );
   }
 
-  /// The effort rules that held [widget.workout]'s exercises on its ratings:
-  /// each group of sets as the rules judged it, by the slot it was kept for
-  /// or by the exercise, with no move of its own among [moves].
-  List<_Hold> _holds(BuildContext context, Program program, List<GrowthMove> moves) {
-    final programs = Programs.of(context);
-    final workout = widget.workout;
-    final session = switch (workout.templateId) {
-      final String id => Templates.of(context).lookup(id),
-      null => null,
-    };
-    final bases = programs.currentBasesOf(program.id!);
-    final slots = slotsOf(workout, session);
-    final moved = {for (final move in moves) move.slot ?? move.exerciseId};
-    final groups = <String, ({Exercise exercise, String? slot, List<ExerciseSet> sets})>{};
-    for (final exercise in workout) {
-      final slot = slots[exercise.id];
-      final own = slot != null && (program.rules.containsKey(slot) || bases.containsKey(slot));
-      final key = own ? slot : exercise.exercise.id;
-      final held = groups[key];
-      groups[key] = (exercise: exercise.exercise, slot: own ? slot : null, sets: [...?held?.sets, ...exercise]);
-    }
-    return [
-      for (final MapEntry(:key, value: (:exercise, :slot, :sets)) in groups.entries)
-        if (!moved.contains(key))
-          if ((effortHold(program.ruleFor(exercise.id, slot: slot), sets), bases[key]?.value) case (
-            final EffortHold why,
-            final num base,
-          ))
-            (exercise: exercise, rule: program.ruleFor(exercise.id, slot: slot), base: base, why: why),
-    ];
+  /// [hold] in words, with the weight it held at; null when the exercise or
+  /// its base can't be named.
+  Widget? _heldRow(BuildContext context, Program program, ProgramHold hold) {
+    final exercise =
+        widget.workout.map((each) => each.exercise).where((each) => each.id == hold.exerciseId).firstOrNull ??
+        Exercises.of(context).lookup(hold.exerciseId);
+    final base = Programs.of(context).currentBasesOf(program.id!)[hold.key]?.value;
+    if (exercise == null || base == null) return null;
+    return _HoldRow(
+      hold: (
+        key: hold.key,
+        exercise: exercise,
+        rule: program.ruleFor(hold.exerciseId, slot: hold.slot),
+        base: base,
+        why: hold.why,
+      ),
+      onRate: () {
+        // the rule reads ratings: rating its sets is the yes to them
+        final preferences = Preferences.of(context);
+        if (!preferences.isOn(.rpe)) preferences.setFeature(.rpe, on: true, source: .growthRule);
+        widget.onRate();
+      },
+    );
   }
 
   Future<void> _keep(Programs programs, GrowthMove move) async {
@@ -288,7 +294,7 @@ class _MoveRow extends StatelessWidget {
 }
 
 /// An effort rule that held a weight on the session's ratings (#765).
-typedef _Hold = ({Exercise exercise, GrowthRule? rule, num base, EffortHold why});
+typedef _Hold = ({String key, Exercise exercise, GrowthRule? rule, num base, EffortHold why});
 
 /// The weight that holds, and why: a set rated harder than asked, or sets
 /// left unrated, with the way to rate them.
@@ -302,7 +308,7 @@ class _HoldRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final copy = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    final (:exercise, :rule, :base, :why) = hold;
+    final (:key, :exercise, :rule, :base, :why) = hold;
     final rpe = NumberFormat('#.#');
     final reason = switch (why) {
       HarderThanPlanned(:final number, rpe: final rated, :final asked) => copy.doneProgramHarder(
@@ -314,7 +320,7 @@ class _HoldRow extends StatelessWidget {
     };
 
     return Padding(
-      key: AppKeys.doneProgramHeld(exercise.id),
+      key: AppKeys.doneProgramHeld(key),
       padding: const .only(top: 8),
       // flush with the moves above it
       child: Column(
@@ -330,7 +336,7 @@ class _HoldRow extends StatelessWidget {
             Align(
               alignment: .centerLeft,
               child: QuietButton(
-                key: AppKeys.doneProgramRate(exercise.id),
+                key: AppKeys.doneProgramRate(key),
                 plain: true,
                 onPressed: onRate,
                 child: Text(copy.doneProgramRate(count)),

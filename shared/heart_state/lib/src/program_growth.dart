@@ -169,6 +169,14 @@ List<GrowthMove> growthOf(
       }
       continue;
     }
+    // and a length its first from the shortest set it held (#765): what
+    // every set has to hold next time before it grows
+    if (base == null && rule is Longer) {
+      if (firstLength(group.sets) case final num first) {
+        moves.add(GrowthMove(exerciseId: group.exerciseId, slot: group.slot, before: null, step: Grow(first)));
+      }
+      continue;
+    }
 
     final step = Progression.next(
       rule: rule,
@@ -323,6 +331,31 @@ bool growsWeightBase(GrowthRule? rule) {
   };
 }
 
+/// Where a [Longer] rule starts an exercise from its first session's [sets]:
+/// the shortest working set, in the measure the rule grows (a distance where
+/// the set's target names one or it is a carry, else a duration). Null with
+/// none done.
+num? firstLength(Iterable<ExerciseSet> sets) {
+  return sets
+      .where((set) => set.isCompleted && set.setType != .warmup && !(set.target?.supplemental ?? false))
+      .map((set) => longerGrowsDistance(set) ? set.distance : set.duration)
+      .nonNulls
+      .where((length) => length > 0)
+      .fold<num?>(null, (least, length) => least == null || length < least ? length : least);
+}
+
+/// Whether a [Longer] rule grows [set]'s distance rather than its duration,
+/// as heart_models' `Progression` reads it (its `growsDistance`, which the
+/// package keeps to itself): the measure its target names, else a carry's.
+/// A run with no target grows its time.
+bool longerGrowsDistance(ExerciseSet set) {
+  return switch ((set.target?[.distance], set.target?[.duration])) {
+    (final TargetRange _, _) => true,
+    (null, final TargetRange _) => false,
+    _ => set.category == .weightedDistance,
+  };
+}
+
 /// Where [rule] would start an exercise from the user's own [sets] of it, as
 /// a test session would: a share-of-max rule takes 90% of the best Brzycki
 /// estimate; a working weight, the heaviest working set. Null with nothing
@@ -387,7 +420,8 @@ sealed class EffortHold {
   const new();
 }
 
-/// Set [number] (counting the exercise's working sets from 1) was rated
+/// Set [number] (as the set list numbers it: plain sets from 1, a drop or a
+/// failure set taking the number of the set before it) was rated
 /// [rpe], harder than the [asked] RPE its reps in reserve make.
 final class HarderThanPlanned extends EffortHold {
   final int number;
@@ -430,28 +464,57 @@ final class Unrated extends EffortHold {
 /// rating would not change it.
 EffortHold? effortHold(GrowthRule? rule, Iterable<ExerciseSet> sets, {num? byWeek}) {
   if (rule is! EffortThenWeight) return null;
-  final working = sets
-      .where((set) => set.isCompleted && set.setType != .warmup && !(set.target?.supplemental ?? false))
-      .toList();
-  if (working.isEmpty) return null;
+  bool working(ExerciseSet set) => set.isCompleted && set.setType != .warmup && !(set.target?.supplemental ?? false);
+  final done = sets.where(working).toList();
+  if (done.isEmpty) return null;
   bool atTop(ExerciseSet set) {
     final reps = set.target?[.reps];
     final aim = reps?.max ?? reps?.min;
     return aim == null || (set.reps ?? 0) >= aim;
   }
 
-  if (!working.every(atTop)) return null;
+  if (!done.every(atTop)) return null;
   num? asked(ExerciseSet set) => switch (set.target?.rir ?? (set.setType == .normal ? byWeek : null)) {
     final num rir => min(rir, EffortThenWeight.mostReserve),
     null => null,
   };
-  for (final (index, set) in working.indexed) {
+  // numbered as the set list numbers them
+  var number = 0;
+  for (final set in sets) {
+    if (set.setType == .normal) number++;
+    if (!working(set)) continue;
     if ((asked(set), set.rpe) case (final num rir, final double rpe) when 10 - rpe < rir) {
-      return HarderThanPlanned(number: index + 1, rpe: rpe, asked: 10 - rir);
+      return HarderThanPlanned(number: max(number, 1), rpe: rpe, asked: 10 - rir);
     }
   }
-  final unrated = working.where((set) => asked(set) != null && set.rpe == null).length;
+  final unrated = done.where((set) => asked(set) != null && set.rpe == null).length;
   return unrated > 0 ? Unrated(unrated) : null;
+}
+
+/// An effort rule's hold of one exercise of a session, keyed as its base is.
+typedef ProgramHold = ({String key, String exerciseId, String? slot, EffortHold why});
+
+/// Why [workout]'s effort rules held the exercises they held on its ratings
+/// ([effortHold]), as [growthOf] groups them; none for a key in [moved], and
+/// none at all for a test session or one of a lighter week ([before]), which
+/// hold whatever the ratings say.
+List<ProgramHold> effortHolds(
+  Program program,
+  Workout workout, {
+  required Map<String, ProgramBase> bases,
+  required ProgramPosition before,
+  required Set<String> moved,
+  Template? session,
+  Map<String, String>? slots,
+}) {
+  if (before.lighter || program.tests.containsKey(workout.templateId)) return const [];
+  return [
+    for (final group in _groups(program, workout, session: session, bases: bases, slots: slots))
+      if (!moved.contains(group.key))
+        if (program.ruleFor(group.exerciseId, slot: group.slot) case final EffortThenWeight rule)
+          if (effortHold(rule, group.sets, byWeek: rule.reserveOf(before.week)) case final EffortHold why)
+            (key: group.key, exerciseId: group.exerciseId, slot: group.slot, why: why),
+  ];
 }
 
 /// One row of a program's "How it grows" (#765): an exercise of its
@@ -469,10 +532,13 @@ final class GrowthEntry {
   /// The session [slot] is in.
   final String? sessionId;
 
-  /// Every occurrence of the exercise in the sessions, in order.
+  /// The occurrences of the exercise a rule set "everywhere" from this row
+  /// reaches, in order: every one from an occurrence's own row, and from the
+  /// exercise's row the ones without a rule or base of their own.
   final List<String> slots;
 
-  /// The other sessions the exercise is in, without [sessionId]'s, in order.
+  /// The other sessions those occurrences are in, without [sessionId]'s, in
+  /// order: what "Also in" names.
   final List<String> elsewhere;
 
   const new({
@@ -503,18 +569,23 @@ List<GrowthEntry> growthEntries(
     for (final session in sessions)
       for (final WorkoutExercise(id: slot, :exercise) in session) (slot: slot, exercise: exercise, session: session.id),
   ];
-  List<String> slotsOf(String exerciseId) => [
+  // an occurrence of its own is left out of the exercise's row: a rule set
+  // there for the other sessions is not one set over its own
+  bool shared(({String slot, Exercise exercise, String session}) each, String exerciseId, {required bool own}) =>
+      each.exercise.id == exerciseId && (own || !kept.contains(each.slot));
+  List<String> slotsOf(String exerciseId, {required bool own}) => [
     for (final each in occurrences)
-      if (each.exercise.id == exerciseId) each.slot,
+      if (shared(each, exerciseId, own: own)) each.slot,
   ];
-  List<String> sessionsBut(String exerciseId, String session) => {
+  List<String> sessionsBut(String exerciseId, String session, {required bool own}) => {
     for (final each in occurrences)
-      if (each.exercise.id == exerciseId && each.session != session) each.session,
+      if (shared(each, exerciseId, own: own) && each.session != session) each.session,
   }.toList();
 
   final entries = <String, GrowthEntry>{};
   for (final (:slot, :exercise, :session) in occurrences) {
-    final key = kept.contains(slot) ? slot : exercise.id;
+    final own = kept.contains(slot);
+    final key = own ? slot : exercise.id;
     entries.putIfAbsent(
       key,
       () => GrowthEntry(
@@ -522,8 +593,8 @@ List<GrowthEntry> growthEntries(
         exercise: exercise,
         slot: slot,
         sessionId: session,
-        slots: slotsOf(exercise.id),
-        elsewhere: sessionsBut(exercise.id, session),
+        slots: slotsOf(exercise.id, own: own),
+        elsewhere: sessionsBut(exercise.id, session, own: own),
       ),
     );
   }

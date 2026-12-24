@@ -529,6 +529,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     _orphanSkips.clear();
     _owed.clear();
     _grown.clear();
+    _holds.clear();
+    _heldAnswers.clear();
     _heldRevision = null;
     _history.clear();
     _conflicts.clear();
@@ -1557,7 +1559,16 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     Map<String, String>? slots,
     Future<void>? after,
   }) {
-    return _grown[workout.id] ??= _grow(workout, session: session, slots: slots, after: after);
+    if (_grown[workout.id] case final Future<List<GrowthMove>> running) return running;
+    final running = _grown[workout.id] = _grow(workout, session: session, slots: slots, after: after);
+    // and what it held, for whoever asked before it ran
+    unawaited(
+      running.whenComplete(() {
+        final held = _heldAnswers[workout.id] ??= Completer();
+        if (!held.isCompleted) held.complete(_holds[workout.id] ?? const []);
+      }),
+    );
+    return running;
   }
 
   /// Moves this person's programs by the workouts their coach logged for
@@ -1677,6 +1688,15 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   /// it never ran on this launch.
   Future<List<GrowthMove>>? grownBy(String workoutId) => _grown[workoutId];
 
+  /// Why [grow]'s run on [workoutId] held what its effort rules held on the
+  /// session's ratings (#765): read with the slots and the position the
+  /// rules read.
+  /// Waits for it when it hasn't: the Done page asks as the finish starts.
+  Future<List<ProgramHold>> heldBy(String workoutId) => (_heldAnswers[workoutId] ??= Completer()).future;
+
+  final _holds = <String, List<ProgramHold>>{};
+  final _heldAnswers = <String, Completer<List<ProgramHold>>>{};
+
   Future<List<GrowthMove>> _grow(
     Workout workout, {
     Template? session,
@@ -1701,7 +1721,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (actionsOf(id).any((action) => causedBy(action.workoutId))) return const [];
 
     try {
-      final moves = await _movesOf(program, workout, uid: uid, session: session, slots: slots);
+      final (:moves, :holds) = await _judge(program, workout, uid: uid, session: session, slots: slots);
+      _holds[workout.id] = holds;
 
       // each move on its own: one that fails is reported and left out, and
       // the ones written before and after it still reach Done with their Keep
@@ -1723,8 +1744,9 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   }
 
   /// What the rules make of [workout] in [program], computed over the
-  /// program's history in the mirror and not yet written.
-  Future<List<GrowthMove>> _movesOf(
+  /// program's history in the mirror and not yet written, and why its effort
+  /// rules held what they held.
+  Future<({List<GrowthMove> moves, List<ProgramHold> holds})> _judge(
     Program program,
     Workout workout, {
     required String uid,
@@ -1757,10 +1779,11 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
     final before = at(start);
     final after = at(start, plus: ProgramMark.workout(workout));
-    return growthOf(
+    final bases = currentBasesOf(id);
+    final moves = growthOf(
       program,
       workout,
-      bases: currentBasesOf(id),
+      bases: bases,
       actions: _actions[id] ?? const [],
       earlier: [
         for (final each in workouts)
@@ -1771,6 +1794,16 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       session: session,
       slots: slots,
     );
+    final holds = effortHolds(
+      program,
+      workout,
+      bases: bases,
+      before: before,
+      moved: {for (final move in moves) move.slot ?? move.exerciseId},
+      session: session,
+      slots: slots,
+    );
+    return (moves: moves, holds: holds);
   }
 
   /// Judges [workout] again once the user rated its sets (#765): "Rate them"
@@ -1797,15 +1830,28 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
           if (action.workoutId == workout.id) ?(action.slot ?? action.exercise),
       };
       final current = currentBasesOf(id);
-      final moves = await _movesOf(program, workout, uid: uid, session: session, among: workouts);
+      final (:moves, holds: _) = await _judge(program, workout, uid: uid, session: session, among: workouts);
+      // a lift the finish dropped an occurrence of can't be told apart by
+      // its place any more: its occurrences' own moves are left alone
+      bool ambiguous(String exerciseId) {
+        bool same(WorkoutExercise each) => each.exercise.id == exerciseId;
+        return workout.where(same).length < (session?.where(same).length ?? 0);
+      }
+
       final written = <GrowthMove>[];
       for (final move in moves) {
         final key = move.slot ?? move.exerciseId;
         if (move.step is! Grow || caused.contains(key)) continue;
         if (program.ruleFor(move.exerciseId, slot: move.slot) is! EffortThenWeight) continue;
+        if (move.slot != null && ambiguous(move.exerciseId)) continue;
         // set by hand after the session: the user's word stands
         if (current[key] case ProgramBase(workoutId: null, :final at) when at.isAfter(workout.start)) continue;
-        written.add(await _write(move, programId: id, workoutId: workout.id));
+        // each on its own, as a finish writes them
+        try {
+          written.add(await _write(move, programId: id, workoutId: workout.id));
+        } catch (e, s) {
+          onError?.call(e, stacktrace: s);
+        }
       }
       return written;
     } catch (e, s) {

@@ -275,7 +275,7 @@ class _TargetFormState extends State<_TargetForm> {
               _any: Text(l.setTargetReserveAny),
               // a half a program asked for stays among them
               if (!whole && reserve != _any) reserve: Text(NumberFormat('#.#').format(reserve)),
-              for (var each = 0; each <= _Weeks._most; each++)
+              for (final each in List.generate(_Weeks._most + 1, (each) => each))
                 each: Semantics(label: l.planReserve(each), excludeSemantics: true, child: Text('$each')),
             },
             onValueChanged: (picked) => _reserve.value = picked ?? _any,

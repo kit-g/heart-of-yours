@@ -860,7 +860,7 @@ class _Growth extends StatelessWidget {
   Future<void> _pick(
     BuildContext context,
     GrowthEntry entry, {
-    required num? base,
+    num? base,
     required String Function(String id) sessionName,
   }) async {
     final programs = Programs.of(context);
@@ -874,6 +874,7 @@ class _Growth extends StatelessWidget {
       elsewhere: entry.elsewhere.map(sessionName).toList(),
       everywhere: !entry.own,
       base: base,
+      distance: growsDistanceIn(Templates.of(context).sessionsOf(program), entry),
     );
     if (pick == null) return;
     if (pick.rule is EffortThenWeight && !preferences.isOn(.rpe)) {

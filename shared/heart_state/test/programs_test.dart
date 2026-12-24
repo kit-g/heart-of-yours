@@ -1919,6 +1919,45 @@ void main() {
         expect(programs.currentBasesOf('p1')['squat']?.value, 100);
       });
 
+      test('the finish says why the ratings held, and nothing once they let it grow', () async {
+        await follow(growing({'squat': effort}), bases: [base(100)]);
+        final unrated = session('w1', DateTime.utc(2026, 10, 5), [rated(5), rated(5, rpe: 8)]);
+        local.workouts['p1'] = [unrated];
+
+        expect(await programs.grow(unrated), isEmpty);
+        final [hold] = await programs.heldBy('w1');
+        expect((hold.key, hold.why), ('squat', const Unrated(1)));
+
+        final grown = session('w2', DateTime.utc(2026, 10, 7), [rated(5, rpe: 8)]);
+        local.workouts['p1'] = [unrated, grown];
+        expect(await programs.grow(grown), hasLength(1));
+        expect(await programs.heldBy('w2'), isEmpty);
+      });
+
+      test('a length picked on the page takes its first base from the first session, then grows', () async {
+        const plank = {'id': 'plank', 'name': 'Plank', 'category': 'Duration', 'target': 'Core'};
+        await follow(growing({'plank': const Longer(step: 10)}));
+        Workout held(String id, DateTime start, List<int> seconds) => done(
+          id,
+          start: start,
+          exercises: [
+            {
+              'id': 'we-${ids++}',
+              'exercise': plank,
+              'sets': [
+                for (final each in seconds) {...logged(), 'duration': each},
+              ],
+            },
+          ],
+        );
+        final first = held('w1', DateTime.utc(2026, 10, 5), [60, 45]);
+        local.workouts['p1'] = [first];
+
+        final [move] = await programs.grow(first);
+        expect(move.step, const Grow(45));
+        expect(programs.currentBasesOf('p1')['plank']?.value, 45);
+      });
+
       test('ratings given later never cut, and a rule that reads none moves nothing', () async {
         await follow(growing({'squat': const RangeThenWeight(step: 2.5)}), bases: [base(100)]);
         final workout = session('w1', DateTime.utc(2026, 10, 5), [rated(5, rpe: 8)]);
@@ -2635,8 +2674,9 @@ void main() {
       final followed = await following();
       remote.failing = true;
 
-      // on the day the position is read: one taken on the real clock lands
-      // after it, and the position reads it as not taken yet
+      // on the day the position is read, in the week it reads: one taken on
+      // the real clock opens a later week, which fills (heart_models, from
+      // 2026-12-15) and is still owed a place
       final skip = await programs.skip(followed, session: 's1', at: DateTime.utc(2026, 10, 7, 8));
       expect(local.owed.map((each) => (each.row, each.id)), [(ProgramRow.skip, skip.id)]);
 

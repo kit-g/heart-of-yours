@@ -103,6 +103,15 @@ void main() {
       expect(effortHold(effort, [set(rir: null)]), isNull, reason: 'asked for none');
     });
 
+    test('the set named is numbered as the set list numbers it: a drop takes no number of its own', () {
+      final drop = ExerciseSet(bench, reps: 5, weight: 50, setType: .drop, target: SetTarget(const {}))
+        ..isCompleted = true;
+      expect(
+        effortHold(effort, [set(rpe: 8), drop, set(rpe: 9)]),
+        const HarderThanPlanned(number: 2, rpe: 9, asked: 8),
+      );
+    });
+
     test("a plain set without a target's effort is asked the week's", () {
       expect(effortHold(effort, [set(rir: null)], byWeek: 1), const Unrated(1));
       expect(
@@ -110,5 +119,49 @@ void main() {
         const HarderThanPlanned(number: 1, rpe: 9.5, asked: 9),
       );
     });
+  });
+
+  group('growthEntries', () {
+    Template session(String id, String name, List<(String, Exercise)> slots) {
+      return Template.fromJson({
+        'id': id,
+        'name': name,
+        'order': 0,
+        'exercises': [
+          for (final (slot, exercise) in slots) {'id': slot, 'exercise': exercise.toMap(), 'sets': const []},
+        ],
+      });
+    }
+
+    final bench = Exercise.fromJson({'id': 'bench', 'name': 'Bench', 'category': 'Barbell', 'target': 'Chest'});
+    final push = session('a', 'Push', [('slot-a', bench)]);
+    final pull = session('b', 'Pull', [('slot-b', bench)]);
+
+    test("the exercise's row reaches and names only the sessions without a rule of their own", () {
+      final [own, shared] = growthEntries(program({'slot-a': effort}), [push, pull]);
+
+      expect((own.key, own.own), ('slot-a', true));
+      expect(own.elsewhere, ['b']);
+      expect(own.slots, ['slot-a', 'slot-b']);
+      expect((shared.key, shared.own), ('bench', false));
+      expect(shared.elsewhere, isEmpty, reason: "Pull's Also in would take Push's own rule away");
+      expect(shared.slots, ['slot-b']);
+    });
+
+    test('with no rule of their own, one row names the other session', () {
+      final [entry] = growthEntries(program(const {}), [push, pull]);
+
+      expect(entry.key, 'bench');
+      expect(entry.elsewhere, ['b']);
+      expect(entry.slots, ['slot-a', 'slot-b']);
+    });
+  });
+
+  test('a length starts from the shortest set held', () {
+    final plank = Exercise.fromJson({'id': 'plank', 'name': 'Plank', 'category': 'Duration', 'target': 'Core'});
+    ExerciseSet held(int seconds) => ExerciseSet(plank, duration: seconds)..isCompleted = true;
+
+    expect(firstLength([held(60), held(45), held(50)]), 45);
+    expect(firstLength(const []), isNull);
   });
 }

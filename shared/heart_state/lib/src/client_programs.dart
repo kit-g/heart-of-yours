@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'analytics.dart';
 import 'coaching.dart' show CoachingStatus;
+import 'program_growth.dart' show rulesWith;
 import 'program_plan.dart';
 import 'programs.dart' show ProgramLife;
 import 'remote.dart';
@@ -61,7 +62,23 @@ final class ProgramConflict {
   /// The program's fields as the coach wanted them, when those were the edit.
   final Program? fields;
 
-  const new({required this.programId, this.session, this.fields, this.unsent = false, this.refused = false});
+  /// The coach's change made again over the copy as it is now: what Keep
+  /// mine sends, so what the client changed since stays theirs. Null with a
+  /// [session].
+  final Program Function(Program current)? redo;
+
+  /// Which kind of edit it was, for what Keep mine reports.
+  final ClientProgramEdit edit;
+
+  const new({
+    required this.programId,
+    this.session,
+    this.fields,
+    this.redo,
+    this.edit = .session,
+    this.unsent = false,
+    this.refused = false,
+  });
 }
 
 /// Whether [local], folded on this device, is where the server says the
@@ -271,17 +288,54 @@ class ClientPrograms with ChangeNotifier, TemplateDrafting implements SignOutSta
 
   /// Changes the copy's own fields: name, note, weeks and days a week. A
   /// save that doesn't land is kept in [conflict].
-  Future<void> editFields(String studentId, Program fields) => _edit(studentId, fields, edit: .fields);
+  Future<void> editFields(String studentId, Program fields) {
+    return _edit(
+      studentId,
+      fields.id!,
+      edit: .fields,
+      fields: fields,
+      redo: (current) => Program.fromJson({
+        ...current.toMap(),
+        'name': fields.name,
+        'note': fields.note,
+        'weeks': fields.weeks,
+        'perWeek': fields.perWeek,
+      }),
+    );
+  }
 
-  /// Changes how the copy's exercises grow (#765): [program] with its rules
-  /// as [rulesWith] makes them. Kept in [conflict] as [editFields] is.
-  Future<void> editGrowth(String studentId, Program program) => _edit(studentId, program, edit: .growth);
+  /// Sets how the occurrence [slot] of [exerciseId] grows in the copy
+  /// [programId] (#765), as [rulesWith] keeps it. Kept in [conflict] as
+  /// [editFields] is, and made again over the copy as it is then.
+  Future<void> editGrowth(
+    String studentId,
+    String programId, {
+    required String exerciseId,
+    required String slot,
+    required Iterable<String> slots,
+    required GrowthRule? rule,
+    required bool everywhere,
+  }) {
+    Program redo(Program current) => current.copyWith(
+      rules: rulesWith(current, exerciseId: exerciseId, slot: slot, slots: slots, rule: rule, everywhere: everywhere),
+    );
+    return _edit(studentId, programId, edit: .growth, redo: redo);
+  }
 
-  Future<void> _edit(String studentId, Program fields, {required ClientProgramEdit edit}) async {
-    final programId = fields.id!;
-    final base = _views[programId]?.program.revision ?? 0;
+  /// Writes [redo] over the copy as this device read it last.
+  Future<void> _edit(
+    String studentId,
+    String programId, {
+    required ClientProgramEdit edit,
+    required Program Function(Program current) redo,
+    Program? fields,
+  }) async {
+    final current = _views[programId]?.program ?? fields;
+    if (current == null) return;
+    final program = redo(current);
+    final base = current.revision;
     try {
-      await _service.editClientProgram(studentId, fields, baseRevision: base, changeId: uuidV7());
+      await _service.editClientProgram(studentId, program, baseRevision: base, changeId: uuidV7());
       _conflicts.remove(programId);
       analytics?.clientProgramEdited(edit: edit);
     } catch (error, stacktrace) {
@@ -289,8 +343,14 @@ class ClientPrograms with ChangeNotifier, TemplateDrafting implements SignOutSta
         programId,
         error,
         stacktrace,
-        ({required unsent, required refused}) =>
-            ProgramConflict(programId: programId, fields: fields, unsent: unsent, refused: refused),
+        ({required unsent, required refused}) => ProgramConflict(
+          programId: programId,
+          fields: fields ?? program,
+          redo: redo,
+          edit: edit,
+          unsent: unsent,
+          refused: refused,
+        ),
       );
     }
     await open(studentId, programId);
@@ -311,8 +371,9 @@ class ClientPrograms with ChangeNotifier, TemplateDrafting implements SignOutSta
     switch (conflict) {
       case ProgramConflict(:final Template session):
         await _writeSession(studentId, programId, session);
-      case ProgramConflict(:final Program fields):
-        await editFields(studentId, fields);
+      // the change made again over the copy as it is now
+      case ProgramConflict(:final redo?, :final edit):
+        await _edit(studentId, programId, edit: edit, redo: redo);
       default:
         break;
     }
