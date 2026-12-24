@@ -272,6 +272,7 @@ void main() {
 
       final activeBefore = sut.activeWorkout!;
       await sut.finishActiveWorkout();
+      await sut.sending;
 
       // saveWorkout notifies twice (pre/post remote round-trip);
       // clearing active notifies once more.
@@ -360,6 +361,51 @@ void main() {
       // cancel always tries the remote cleanup (errors swallowed).
       verify(remote.deleteWorkout(id)).called(1);
     });
+
+    test('a cancel is done on the device before the server hears of it (#916)', () async {
+      await sut.startWorkout(source: .blank, name: 'Arms');
+      final id = sut.activeWorkout!.id;
+      final told = Completer<bool>();
+      when(remote.deleteWorkout(id)).thenAnswer((_) => told.future);
+      addTearDown(() => reset(remote));
+
+      await sut.cancelActiveWorkout();
+
+      // a new workout can start: nothing waits on the server
+      expect(sut.activeWorkout, isNull);
+      verify(local.deleteWorkout(id)).called(1);
+      told.complete(true);
+      await sut.sending;
+      verify(remote.deleteWorkout(id)).called(1);
+    });
+
+    test(
+      'an edit is in the mirror before the server answers, and an earlier answer never lands over a later edit (#916)',
+      () async {
+        clearInteractions(local);
+        final first = Workout(name: 'Push')..finish(DateTime.timestamp());
+        final answer = Completer<Workout>();
+        when(remote.editWorkout(any)).thenAnswer((_) => answer.future);
+        addTearDown(() {
+          reset(remote);
+          clearInteractions(local);
+        });
+
+        await sut.editWorkout(first);
+        // kept, unsynced, should the app be killed now
+        verify(local.finishWorkout(first, 'u1')).called(1);
+
+        final second = Workout.fromJson({...first.toMap(), 'name': 'Push, renamed'});
+        when(remote.editWorkout(any)).thenAnswer((_) async => second);
+        await sut.editWorkout(second);
+
+        answer.complete(first);
+        await sut.sending;
+        expect(sut.lookup(first.id)?.name, 'Push, renamed');
+        verify(local.storeWorkoutHistory([second], 'u1')).called(1);
+        verifyNever(local.storeWorkoutHistory([first], 'u1'));
+      },
+    );
 
     test('deleteWorkout removes by id, notifies, local+remote delete', () async {
       // prepare a workout in cache
@@ -957,29 +1003,35 @@ void main() {
     });
 
     group('finishing reports what landed', () {
-      test('gives back the server\'s copy, under the id the app minted', () async {
-        // anything that refers to the session afterwards — a goal rung crediting
-        // it, most of all — uses the id it came back with; the server keeps the
-        // one it was sent (heart-api#66), so that is the local id, now synced
-        await sut.startWorkout(source: .blank, name: 'Chest');
-        final localId = sut.activeWorkout!.id;
-        final confirmed = Workout.fromJson({
-          'id': localId,
-          'start': DateTime.utc(2026, 8, 11).toIso8601String(),
-          'end': DateTime.utc(2026, 8, 11, 1).toIso8601String(),
-          'exercises': [],
-        });
-        when(remote.saveWorkout(any)).thenAnswer((_) async => confirmed);
+      test(
+        'gives back the device\'s copy at once, under the id the app minted, and the server\'s follows (#916)',
+        () async {
+          // anything that refers to the session afterwards — a goal rung crediting
+          // it, most of all — uses the id it came back with; the server keeps the
+          // one it was sent (heart-api#66), so that is the local id, now synced
+          await sut.startWorkout(source: .blank, name: 'Chest');
+          final localId = sut.activeWorkout!.id;
+          final confirmed = Workout.fromJson({
+            'id': localId,
+            'start': DateTime.utc(2026, 8, 11).toIso8601String(),
+            'end': DateTime.utc(2026, 8, 11, 1).toIso8601String(),
+            'exercises': [],
+          });
+          when(remote.saveWorkout(any)).thenAnswer((_) async => confirmed);
 
-        final finished = await sut.finishActiveWorkout();
+          final finished = await sut.finishActiveWorkout();
 
-        expect(finished?.id, localId);
-        expect(finished?.synced, isTrue);
-        // the finish, then the server's copy: each written before it is said
-        expect(sut.historyRevision, 2);
-        expect(await sut.finishing, isNotNull);
-        verifyNever(local.deleteWorkout(any));
-      });
+          expect(finished?.id, localId);
+          // finished on the device: the server's word is behind it
+          expect(finished?.synced, isFalse);
+          await sut.sending;
+          expect(sut.lookup(localId)?.synced, isTrue);
+          // the finish, then the server's copy: each written before it is said
+          expect(sut.historyRevision, 2);
+          expect(await sut.finishing, isNotNull);
+          verifyNever(local.deleteWorkout(any));
+        },
+      );
 
       test('falls back to the local copy when the push fails', () async {
         // the workout is still real and still finished; only the server has
@@ -1113,23 +1165,43 @@ void main() {
       });
     }
 
-    test('patches, stores the returned workout, and notifies', () async {
+    /// A finished workout History holds, an hour earlier than [start].
+    Future<Workout> held(Workouts sut) async {
+      final workout = patched()
+        ..start = start.subtract(const Duration(hours: 1))
+        ..end = end.subtract(const Duration(hours: 1));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [workout]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      await sut.initHistory();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => <Workout>[]);
       clearInteractions(local);
       clearInteractions(remote);
+      return workout;
+    }
+
+    test('moves the times on the device at once, owed, then takes the patched copy (#916)', () async {
+      final workout = await held(sut);
       final result = patched();
+      final answer = Completer<Workout>();
       when(
         remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
-      ).thenAnswer((_) async => result);
+      ).thenAnswer((_) => answer.future);
 
       var notified = 0;
       sut.addListener(() => notified++);
 
       final returned = await sut.editWorkoutTimes('w1', start: start, end: end);
 
-      expect(returned, same(result));
+      // shown and kept before the server answers
+      expect(returned, same(workout));
+      expect((returned?.start, returned?.end), (start, end));
+      verify(local.finishWorkout(workout, 'u1')).called(1);
+      expect(notified, greaterThanOrEqualTo(1));
+
+      answer.complete(result);
+      await sut.sending;
       expect(sut.lookup('w1'), same(result));
       verify(local.storeWorkoutHistory([result], 'u1')).called(1);
-      expect(notified, greaterThanOrEqualTo(1));
     });
 
     test('is a no-op returning null when neither start nor end is given', () async {
@@ -1144,26 +1216,36 @@ void main() {
       verifyNever(local.storeWorkoutHistory(any, any));
     });
 
-    test('returns null and reports the error when the patch fails', () async {
-      clearInteractions(local);
-      clearInteractions(remote);
+    test('a patch that fails keeps the move, owed to the next sync, and reports it (#916)', () async {
       final boom = Exception('boom');
-      when(
-        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
-      ).thenThrow(boom);
-
       Object? reported;
       final sut = Workouts(
         service: local,
         remoteService: remote,
         onError: (error, {stacktrace}) => reported = error,
       )..userId = 'u1';
+      final workout = await held(sut);
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenThrow(boom);
 
       final returned = await sut.editWorkoutTimes('w1', end: end);
+      await sut.sending;
 
-      expect(returned, isNull);
+      expect(returned?.end, end);
+      expect(sut.lookup('w1')?.end, end);
       expect(reported, same(boom));
+      // the unsynced write a sync sends, and no synced one over it
+      verify(local.finishWorkout(workout, 'u1')).called(1);
       verifyNever(local.storeWorkoutHistory(any, any));
+    });
+
+    test('nothing held by that id is nothing to move', () async {
+      clearInteractions(remote);
+      expect(await sut.editWorkoutTimes('elsewhere', end: end), isNull);
+      verifyNever(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      );
     });
   });
 
@@ -2227,6 +2309,7 @@ void main() {
       when(remote.editWorkout(any)).thenAnswer((_) async => emptied);
 
       await sut.editWorkout(emptied);
+      await sut.sending;
 
       verifyInOrder([
         local.deleteWorkout('w1'),
@@ -2287,6 +2370,7 @@ void main() {
       when(remote.editWorkout(any)).thenAnswer((_) async => newer);
 
       await sut.editWorkout(newer);
+      await sut.sending;
 
       verifyNever(local.deleteWorkout(any));
       verify(local.storeWorkoutHistory([newer], 'u1')).called(1);
@@ -2297,6 +2381,7 @@ void main() {
       when(remote.editWorkout(any)).thenAnswer((_) async => full);
 
       await sut.editWorkout(full);
+      await sut.sending;
 
       verifyNever(local.deleteWorkout(any));
       verify(local.storeWorkoutHistory([full], 'u1')).called(1);

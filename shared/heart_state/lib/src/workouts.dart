@@ -125,6 +125,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     _edited.clear();
     _activeWorkoutId = null;
     _pausedAt = null;
+    _writes.clear();
     userId = null;
     historyInitialized = false;
     _historyCursor = null;
@@ -700,15 +701,17 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     );
   }
 
-  /// Returns the workout as it ended up — the server's copy where the push
-  /// landed, the local one where it did not.
+  /// Returns the workout as the device now holds it: in the mirror and in
+  /// History, unsynced. Nothing here waits on the server (#916). The push
+  /// follows behind ([sending]), and its copy replaces this one when it
+  /// lands, unless the workout was edited meanwhile.
   ///
   /// The server keeps the id the app minted (heart-api#66), so the two copies
   /// share it; what differs is `synced`, and whatever the server filled in.
   ///
-  /// With the remote leg closed the local copy is the result, left unsynced
-  /// exactly like a save that met a dead network — [syncPendingWorkouts] picks
-  /// it up once there is an account to push it to.
+  /// With the remote leg closed, or a push that met a dead network, the local
+  /// copy stays unsynced, and [syncPendingWorkouts] picks it up once there is
+  /// an account and a network to push it to.
   ///
   /// [plan] is kept with the mirror's row, before anything is sent: it is the
   /// account's that saved it, however long the server takes.
@@ -720,25 +723,49 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (plan != null) await _keepPlan(active.id, uid, plan);
 
     _workouts[active.id] = active;
+    final written = _wrote(active.id);
     _historyWritten();
 
     if (!_remote.allowed) return active;
+    _behind(_push(active, uid, written));
+    return active;
+  }
 
+  /// [active] to the server, and the server's copy into the mirror and
+  /// History, if [written] is still the last write of it.
+  Future<void> _push(Workout active, String uid, int written) async {
     try {
       final saved = await _remoteService.saveWorkout(active);
+      if (userId != uid || !_isLast(active.id, written)) return;
       _absorb([saved]);
-      if (userId case String id) {
-        await _localService.storeWorkoutHistory([saved], id);
-      }
+      await _localService.storeWorkoutHistory([saved], uid);
       _historyWritten();
       // the workout is there now, so its plan can follow
       await sendWorkoutPlans();
-      return saved;
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
-      return active;
     }
   }
+
+  /// The writes to the server still out, behind what the device already
+  /// shows (#916). For tests, and whatever must know they landed.
+  @visibleForTesting
+  Future<void> get sending => Future.wait<void>([..._sending]);
+  final _sending = <Future<void>>{};
+
+  void _behind(Future<void> write) {
+    _sending.add(write);
+    write.whenComplete(() => _sending.remove(write));
+  }
+
+  /// How many times each workout was written on the device this session: an
+  /// answer from the server for an earlier write must not land over a later
+  /// one.
+  final _writes = <String, int>{};
+
+  int _wrote(String workoutId) => _writes[workoutId] = (_writes[workoutId] ?? 0) + 1;
+
+  bool _isLast(String workoutId, int written) => _writes[workoutId] == written;
 
   /// Puts [workout], one that already happened, into this user's history: a
   /// workout logged after the fact (#530) rather than lived through. It was
@@ -813,33 +840,43 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     };
   }
 
+  /// The edit lands in memory and the mirror first, owed to the server
+  /// (#916): an app killed while the request is out keeps it, and
+  /// [syncPendingWorkouts] sends it if this one doesn't land.
   Future<void> editWorkout(Workout workout) async {
     analytics?.workoutEdited(field: .sets);
     _workouts[workout.id] = workout;
+    final written = _wrote(workout.id);
     notifyListeners();
 
-    if (!_remote.allowed) return _storeLocally(workout);
+    // The one empty copy that is authoritative: the user took every set out.
+    // The mirror keeps a workout's exercises whenever a copy arrives without
+    // any — that is what stops a shallow payload stripping it
+    // (heart-of-yours#85) — so an edit that emptied it has to say so by
+    // dropping the row, children and all, before the empty one is written.
+    if (userId != null && !_carriesDetail(workout)) {
+      await _localService.deleteWorkout(workout.id);
+    }
+    await _storeLocally(workout);
 
+    if (!_remote.allowed) return;
+    final uid = userId;
+    if (uid == null) return;
+    _behind(_pushEdit(workout, uid, written));
+  }
+
+  Future<void> _pushEdit(Workout workout, String uid, int written) async {
     final Workout edited;
     try {
       edited = await _remoteService.editWorkout(workout);
     } catch (error, stacktrace) {
-      // A refused or unreachable edit still happened on the device; the
-      // editor does not wait on this, so a throw would only surface as a crash.
+      // A refused or unreachable edit still happened on the device, and is
+      // owed: the mirror's row stays unsynced.
       onError?.call(error, stacktrace: stacktrace);
-      return _storeLocally(workout);
+      return;
     }
-    if (userId case String id) {
-      // The one empty copy that is authoritative: the user took every set
-      // out. The mirror keeps a workout's exercises whenever a copy arrives
-      // without any — that is what stops a shallow payload stripping it
-      // (heart-of-yours#85) — so an edit that emptied it has to say so by
-      // dropping the row, children and all, before the empty one is written.
-      if (!_carriesDetail(workout)) {
-        await _localService.deleteWorkout(workout.id);
-      }
-      await _localService.storeWorkoutHistory([edited], id);
-    }
+    if (userId != uid || !_isLast(workout.id, written)) return;
+    await _localService.storeWorkoutHistory([edited], uid);
     _absorb([edited]);
     if (edited.id != workout.id) {
       _workouts.remove(workout.id);
@@ -860,38 +897,42 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     _historyWritten();
   }
 
-  /// Updates a finished workout's [start] and/or [end] through the dedicated
-  /// times PATCH endpoint, replacing the local copy with the server's
-  /// authoritative one. Returns the updated workout, or null if nothing was
-  /// requested or the request failed (reported via [onError]).
+  /// Moves a finished workout's [start] and/or [end]. The mirror's copy is
+  /// edited in place and shown at once (#916), owed to the server; the
+  /// dedicated times PATCH follows behind, and its copy replaces this one
+  /// when it lands. One that doesn't land stays owed: the row is unsynced, and
+  /// [syncPendingWorkouts] sends the whole workout, its times with it.
   ///
-  /// With the remote leg closed the mirror's copy is edited in place instead.
+  /// Returns the workout as the device now holds it, or null if nothing was
+  /// requested or there is no such workout here.
   Future<Workout?> editWorkoutTimes(String workoutId, {DateTime? start, DateTime? end}) async {
     analytics?.workoutEdited(field: .times);
     if (start == null && end == null) return null;
-    if (!_remote.allowed) {
-      final workout = _workouts[workoutId];
-      if (workout == null) return null;
-      if (start != null) workout.start = start;
-      if (end != null) workout.end = end;
-      // what the server does to a PATCH that moves either end
-      if (workout.end case DateTime end) {
-        workout.pauses = _clipPauses(workout.pauses, workout.start, end);
-      }
-      await _storeLocally(workout);
-      return workout;
+    final workout = _workouts[workoutId];
+    if (workout == null) return null;
+    if (start != null) workout.start = start;
+    if (end != null) workout.end = end;
+    // what the server does to a PATCH that moves either end
+    if (workout.end case DateTime end) {
+      workout.pauses = _clipPauses(workout.pauses, workout.start, end);
     }
+    final written = _wrote(workoutId);
+    await _storeLocally(workout);
+    final uid = userId;
+    if (!_remote.allowed || uid == null) return workout;
+    _behind(_patchTimes(workoutId, uid, written, start: start, end: end));
+    return workout;
+  }
+
+  Future<void> _patchTimes(String workoutId, String uid, int written, {DateTime? start, DateTime? end}) async {
     try {
       final patched = await _remoteService.patchWorkout(workoutId, start: start, end: end);
+      if (userId != uid || !_isLast(workoutId, written)) return;
       _absorb([patched]);
-      if (userId case String id) {
-        await _localService.storeWorkoutHistory([patched], id);
-      }
+      await _localService.storeWorkoutHistory([patched], uid);
       _historyWritten();
-      return patched;
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
-      return null;
     }
   }
 
@@ -909,7 +950,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _workouts.remove(id);
       try {
         await _localService.deleteWorkout(id);
-        await _deleteWorkout(id);
+        // gone here: the server is told behind it, and a delete it can't be
+        // told of is owed (#916)
+        _behind(_deleteWorkout(id));
       } catch (error, stacktrace) {
         onError?.call(error, stacktrace: stacktrace);
       }

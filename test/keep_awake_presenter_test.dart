@@ -200,10 +200,12 @@ void main() {
     when(remote.saveWorkout(any)).thenAnswer((_) => saving.future);
     final finishing = workouts.finishActiveWorkout();
     await tester.pump();
-    expect(workouts.hasActiveWorkout, isTrue);
+    // the server hasn't answered, and the screen is let go
+    expect(saving.isCompleted, isFalse);
     expect(calls, [true, false]);
     saving.complete(Workout());
     await finishing;
+    await workouts.sending;
   });
 
   testWidgets('signing out mid-workout releases once the next session loads', (tester) async {

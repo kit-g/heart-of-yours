@@ -62,6 +62,7 @@ void main() {
     final revision = sut.historyRevision;
 
     final saved = await sut.logWorkout(past());
+    await sut.sending;
 
     expect(saved.start, start);
     expect(saved.end, end);
