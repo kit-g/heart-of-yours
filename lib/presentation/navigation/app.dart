@@ -655,6 +655,8 @@ class HeartApp extends StatelessWidget {
               ),
               // Firebase refreshed the token under a running session
               onToken: api.reauthenticate,
+              // the token a start-up went without, now on the client (#915)
+              onConnected: () => _connected(context),
               // "Erase my data": the anonymous session's store is this
               // device's alone, so the wipe is the local database's to do
               onErase: db.eraseUser,
@@ -1297,8 +1299,10 @@ Future<void> _initApp(
     // done (see RemoteAccess.replaying). An anonymous session owes nothing.
     final upsync = Upsync.of(context);
     final backfill = Backfill.of(context);
-    final owed = switch ((sessionToken, userId)) {
-      (String _, String uid) => await upsync.restore(uid),
+    // An account's, token or not: the ledger is on the device, and a start-up
+    // that went ahead without its token (#915) still owes the replay first.
+    final owed = switch ((RemoteAccess.of(context).account, userId)) {
+      (true, String uid) => await upsync.restore(uid),
       _ => false,
     };
     if (!context.mounted) return;
@@ -1496,15 +1500,18 @@ Future<void> _initTrainingData({
       for (final read in [templatesRead, programsRead, historyRead]) read.then<void>((_) {}, onError: (_) {}),
     ]).whenComplete(onOpened);
   }
+  // both read training data straight out of that mirror, so they are only
+  // correct once it has been filled
+  void readMirror() {
+    previous.init();
+    stats.init();
+  }
+
+  // first over what the device holds, without waiting for the server's page
+  // (#915), and again below once that has landed
+  workouts.historyShown.then<void>((_) => readMirror());
   return historyRead.then<void>(
     (_) async {
-      // both read training data straight out of that mirror, so they are only
-      // correct once it has been filled
-      void readMirror() {
-        previous.init();
-        stats.init();
-      }
-
       readMirror();
       // and again once the change feed, read after the list, lands with
       // anything (#885): a first read walks the whole account
@@ -1575,6 +1582,21 @@ Future<void> _catchUp(
     stats.init();
   } catch (error, stacktrace) {
     onError?.call(error, stacktrace: stacktrace);
+  }
+}
+
+/// The token a start-up went without is on the client (#915): what it would
+/// have read from the server is read now. A replay still owed goes first, as
+/// at any start-up, and its end pulls the rest ([_resync]); otherwise the
+/// pull is now.
+void _connected(BuildContext context) {
+  if (!context.mounted) return;
+  final upsync = Upsync.of(context);
+  switch ((RemoteAccess.of(context).replaying, Auth.of(context).user?.id)) {
+    case (true, final String uid):
+      upsync.run(uid);
+    case _:
+      _resync(context, upsync);
   }
 }
 
