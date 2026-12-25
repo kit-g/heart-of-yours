@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:heart/presentation/navigation/pushes.dart' show coachingSpaceRuns;
+import 'package:heart_models/heart_models.dart' show User;
 import 'package:heart_state/heart_state.dart';
 
 /// Keeps [Coaching] in step with the two coaching switches (#566): it reads
@@ -83,6 +86,10 @@ class _CoachingPresenterState extends State<CoachingPresenter> {
   void _sync() {
     final (preferences, auth) = (_preferences, _auth);
     if (preferences == null || auth == null || !preferences.isInitialized) return;
+    // the server's word on coaching, kept for the next cold start (#918)
+    if ((auth.user, auth.entitlementsKnown) case (final User user, true)) {
+      unawaited(preferences.setLastMayCoach(user.id, user.mayCoach));
+    }
     _reportRole();
     // a link kept while the person made an account: before the switches,
     // since following a first invitation is how Your coach gets turned on
