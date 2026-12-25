@@ -237,6 +237,21 @@ void main() {
       );
 
       test(
+        'an edit is written unsynced, and keeps the sets nobody ticked (#916)',
+        () async {
+          final w = workout(finished: true);
+          const userId = 'user-123';
+          when(batch.commit(noResult: true)).thenAnswer((_) async => []);
+
+          await local.storeWorkoutEdit(w, userId);
+
+          verify(batch.commit(noResult: true)).called(1);
+          verify(batch.rawInsert(sql.upsertWorkout, any)).called(1);
+          verifyNever(txn.rawDelete(sql.removeUnfinished, any));
+        },
+      );
+
+      test(
         'finishWorkout throws if batch commit fails',
         () async {
           final w = workout(finished: true);

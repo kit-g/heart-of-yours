@@ -106,7 +106,7 @@ flutter {
 dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     // ShortcutManagerCompat, for the launcher's template shortcuts (#286)
-    implementation 'androidx.core:core:1.19.1'
+    implementation 'androidx.core:core:1.20.0'
     // App Functions (#289): the assistant calls the app's functions in-process
     // on Android 16+; the compiler generates the service and its metadata
     implementation 'androidx.appfunctions:appfunctions:1.0.0'
@@ -124,7 +124,7 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
     // org.json on the JVM, for the plans' tests; on the device it is the platform's
-    testImplementation 'org.json:json:20260814'
+    testImplementation 'org.json:json:20261213'
     // the functions called through the platform, on an Android 16 emulator
     androidTestImplementation 'androidx.test.ext:junit:1.7.0'
     androidTestImplementation 'androidx.test:runner:1.7.0' // the version a plugin pins on the main classpath

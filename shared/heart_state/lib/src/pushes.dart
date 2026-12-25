@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:heart_models/heart_models.dart';
@@ -6,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'coaching.dart';
 import 'remote.dart';
+import 'snapshots.dart';
 
 /// What the server does with the push client (heart-of-yours#567, #554).
 ///
@@ -137,8 +139,8 @@ enum PushDelivery {
 /// The push client's state: whether this device is registered with the
 /// server, and what reaches the account, topic by topic and person by person.
 ///
-/// Server-only, like `Coaching`: the settings are the server's to keep, and
-/// the screen draws them from its answer, so a topic this build has never
+/// The server's, like `Coaching`, with their last copy kept on the device for
+/// a cold start (#918): the screen draws them from the server's answer, so a topic this build has never
 /// heard of still shows and changes. Nothing here runs until the app turns the
 /// push client on, which it does only with a coaching switch on.
 class Pushes with ChangeNotifier implements SignOutStateSentry {
@@ -146,7 +148,70 @@ class Pushes with ChangeNotifier implements SignOutStateSentry {
   final RemoteAccess _remote;
   final void Function(dynamic error, {dynamic stacktrace})? onError;
 
-  new({required this._service, RemoteAccess? remote, this.onError}) : _remote = remote ?? RemoteAccess();
+  new({required this._service, RemoteAccess? remote, this.onError, LocalSnapshotService? snapshots})
+    : _remote = remote ?? RemoteAccess(),
+      _snapshot = Snapshot(snapshots, 'pushes', onError: onError);
+
+  /// The last settings read, kept for a cold start (#918).
+  final Snapshot _snapshot;
+
+  /// The account the settings are read for: keyed on it, the last copy shows
+  /// at once, before the server is asked.
+  String? get userId => _userId;
+  String? _userId;
+
+  set userId(String? id) {
+    _userId = id;
+    if (id != null) _restore(id);
+  }
+
+  Future<void> _restore(String id) async {
+    final rows = await _snapshot.read(id, PushSettings.fromJson);
+    if (_userId != id || _topics.isNotEmpty || _status == .loaded) return;
+    if (rows case [final settings, ...]) {
+      _topics.addAll(settings.topics);
+      _people.addAll(settings.forPeople);
+      _restored = true;
+      notifyListeners();
+    }
+  }
+
+  void _keepCopy() {
+    if (_userId case final String id) {
+      unawaited(
+        _snapshot.keep(id, [
+          PushSettings(topics: [..._topics], forPeople: [..._people]).toMap(),
+        ]),
+      );
+    }
+  }
+
+  /// Bumped by every change made here: a read that began before one is out
+  /// of date by the time it lands.
+  int _changes = 0;
+
+  /// Whether what is shown is the last copy kept on the device (#918), and
+  /// not yet the server's word: a page whose read or write goes by a row
+  /// reads the server first.
+  bool get restored => _restored;
+  bool _restored = false;
+
+  /// Whether a copy is due: what is held changed since the server's read,
+  /// and is kept once this turn of changes is done.
+  bool _keepDue = false;
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    // the server's word, and every change made to it here since: kept, so a
+    // cold start shows what was last true, not the last read
+    if (_status != .loaded || _userId == null || _keepDue) return;
+    _keepDue = true;
+    scheduleMicrotask(() {
+      _keepDue = false;
+      if (_status == .loaded) _keepCopy();
+    });
+  }
 
   static Pushes of(BuildContext context) => Provider.of<Pushes>(context, listen: false);
 
@@ -236,9 +301,21 @@ class Pushes with ChangeNotifier implements SignOutStateSentry {
   Future<void> load() async {
     if (!_remote.allowed) return;
     _status = .loading;
+    final reader = _userId;
+    final changes = _changes;
     notifyListeners();
     try {
       final PushSettings(:topics, :forPeople) = await _service.getPushSettings();
+      // a read for an account no longer keyed is not this one's (#918)
+      if (_userId != reader) return;
+      _restored = false;
+      // one changed here while the read was out: what it set stands, and the
+      // next read brings the rest
+      if (_changes != changes) {
+        _status = .loaded;
+        notifyListeners();
+        return;
+      }
       _topics
         ..clear()
         ..addAll(topics);
@@ -261,6 +338,7 @@ class Pushes with ChangeNotifier implements SignOutStateSentry {
     final was = _topics[index];
     if (was.delivery == delivery) return;
     // through its own map, so a field a later heart_models adds is carried
+    _changes++;
     _topics[index] = PushSetting.fromJson({...was.toMap(), 'delivery': delivery});
     notifyListeners();
     try {
@@ -276,6 +354,7 @@ class Pushes with ChangeNotifier implements SignOutStateSentry {
   /// lets them follow the topic again. Optimistic like [set].
   Future<void> setFor(String topic, String connectionId, String? delivery) async {
     final was = [..._people];
+    _changes++;
     _people.removeWhere((each) => each.topic == topic && each.connectionId == connectionId);
     if (delivery case final String delivery) {
       _people.add((topic: topic, connectionId: connectionId, delivery: delivery));

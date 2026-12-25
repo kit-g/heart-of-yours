@@ -1,3 +1,5 @@
+import 'dart:io' show SocketException;
+
 import 'dart:async';
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
@@ -148,6 +150,22 @@ void main() {
 
     expect(find.byKey(AppKeys.coachingButton), findsNothing);
     verifyNever(api.getConnections());
+  });
+
+  testWidgets('a coach offline has the way in from the first frame, as the server last said (#918)', (tester) async {
+    // the server out of reach: the account's copy never arrives this launch
+    when(api.registerAccount(any)).thenThrow(const SocketException('offline'));
+    await pump(tester, {'feature-coachPeople': 'on', 'mayCoach-muffin': true});
+
+    expect(find.byKey(AppKeys.coachingButton), findsOneWidget);
+  });
+
+  testWidgets("the server's word on coaching is kept for the next cold start (#918)", (tester) async {
+    account(coach: true);
+    await pump(tester, {'feature-coachPeople': 'on'});
+
+    final context = tester.element(find.byType(ProfilePage));
+    expect(Preferences.of(context).lastMayCoach('muffin'), isTrue);
   });
 
   testWidgets('on for a coach: the button opens the space, and the way back returns to Profile', (tester) async {

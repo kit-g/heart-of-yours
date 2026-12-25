@@ -60,6 +60,7 @@ export 'src/stats.dart';
 export 'src/set_stopwatch.dart';
 export 'src/skip_snapshots.dart';
 export 'src/skips.dart';
+export 'src/snapshots.dart';
 export 'src/supersets.dart';
 export 'src/template_drafting.dart';
 export 'src/templates.dart';

@@ -58,7 +58,11 @@ class _ClientProgramBodyState extends State<_ClientProgramBody> {
     final roster = Roster.of(context);
     final programs = ClientPrograms.of(context);
     final preferences = Preferences.of(context);
-    if (roster.client(widget.connectionId) == null) await roster.load();
+    // a row from the last copy (#918) may be old: the roster is read first
+    if (roster.client(widget.connectionId) == null || roster.status != .loaded) await roster.load();
+    // and a look goes by a row the server just gave, never one left from
+    // before: it would clear a change no card ever showed
+    if (roster.status != .loaded) return;
     if (roster.client(widget.connectionId) case final ClientSummary client) {
       await programs.open(client.studentId, widget.programId);
       if (programs.status(widget.programId) != .loaded) return;

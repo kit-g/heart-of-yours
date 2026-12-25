@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flutter/widgets.dart';
 import 'package:heart/presentation/navigation/pushes.dart' show coachingSpaceRuns;
+import 'package:heart_models/heart_models.dart' show User;
 import 'package:heart_state/heart_state.dart';
 
 /// Keeps [Coaching] in step with the two coaching switches (#566): it reads
@@ -83,6 +86,10 @@ class _CoachingPresenterState extends State<CoachingPresenter> {
   void _sync() {
     final (preferences, auth) = (_preferences, _auth);
     if (preferences == null || auth == null || !preferences.isInitialized) return;
+    // the server's word on coaching, kept for the next cold start (#918)
+    if ((auth.user, auth.entitlementsKnown) case (final User user, true)) {
+      unawaited(preferences.setLastMayCoach(user.id, user.mayCoach));
+    }
     _reportRole();
     // a link kept while the person made an account: before the switches,
     // since following a first invitation is how Your coach gets turned on
@@ -142,8 +149,9 @@ class _CoachingPresenterState extends State<CoachingPresenter> {
   /// coached with Your coach on and a coach live or paused. Null with no
   /// account. Says nothing until each side it reports is settled, so a launch
   /// never reports a role away and back: the session, the entitlements for
-  /// the coaching side (until the server's copy arrives, a coach reads as one
-  /// who may not), and the connections for the coached side.
+  /// the coaching side (until the server's copy arrives, a coach reads as
+  /// what it last said, #918, which is no answer yet), and the connections
+  /// for the coached side.
   void _reportRole() {
     final (preferences, auth, coaching) = (_preferences, _auth, _coaching);
     if (preferences == null || auth == null || coaching == null) return;

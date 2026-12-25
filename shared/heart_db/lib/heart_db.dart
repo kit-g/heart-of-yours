@@ -74,6 +74,7 @@ part 'src/parts/moves.dart';
 part 'src/parts/programs.dart';
 part 'src/parts/skip_snapshots.dart';
 part 'src/parts/skips.dart';
+part 'src/parts/snapshots.dart';
 part 'src/parts/stats.dart';
 part 'src/parts/template_folders.dart';
 part 'src/parts/templates.dart';

@@ -8,7 +8,7 @@ import 'package:heart/presentation/routes/messages/messages.dart' show coachName
 import 'package:heart/presentation/widgets/cheer.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/push_note.dart';
-import 'package:heart_models/heart_models.dart' show Program, Thread;
+import 'package:heart_models/heart_models.dart' show Program, Thread, User;
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
@@ -61,13 +61,20 @@ bool coachingRuns(Preferences preferences, Auth auth) {
 /// account that may coach. The one rule the space's ways in, the presenter
 /// and [coachingRuns] all read.
 bool coachingSpaceRuns(Preferences preferences, Auth auth) {
-  return preferences.isOn(.coachPeople) && (auth.user?.mayCoach ?? false);
+  if (!preferences.isOn(.coachPeople)) return false;
+  return switch ((auth.user, auth.entitlementsKnown)) {
+    (final User user, true) => user.mayCoach,
+    // until the server's copy arrives, what it said last time (#918)
+    (final User user, false) when !auth.isAnonymous => preferences.lastMayCoach(user.id),
+    _ => false,
+  };
 }
 
-/// Whether [coachingRuns]'s answer can be acted on. A coach with only Coach
-/// people on reads as one who may not coach from the sign-in until the
-/// server's copy of the account arrives, and that is no reason to drop the
-/// token: the answer waits for the entitlements.
+/// Whether [coachingRuns]'s answer can be acted on. Until the server's copy
+/// of the account arrives, a coach with only Coach people on reads as what
+/// the server last said (#918), which may be no word at all on a new device,
+/// and that is no reason to drop the token: the answer waits for the
+/// entitlements.
 bool _pushesDecided(Preferences preferences, Auth auth) {
   final account = auth.user != null && !auth.isAnonymous;
   return !account || auth.entitlementsKnown || !preferences.isOn(.coachPeople) || preferences.isOn(.yourCoach);

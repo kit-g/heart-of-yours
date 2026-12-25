@@ -353,6 +353,32 @@ void main() {
       expect(find.byKey(AppKeys.libraryOpenYours), findsOneWidget);
     });
 
+    testWidgets('a folder the server can\'t be reached for leaves the sessions unfiled, and it starts (#917)', (
+      tester,
+    ) async {
+      answer(.on);
+      when(
+        api.createFolder(userId: anyNamed('userId'), folder: anyNamed('folder')),
+      ).thenThrow(const SocketException('offline'));
+      await openFirstSteps(tester);
+      await tester.tapByKey(AppKeys.libraryStart);
+      await tester.pumpTimes();
+      for (final day in ['Monday', 'Thursday']) {
+        await tester.tap(find.bySemanticsLabel(day));
+      }
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.libraryStartDaysStart);
+      await tester.pumpTimes();
+
+      final program = verify(db.storeProgram(captureAny, userId)).captured.last as Program;
+      expect(program.source, 'first_steps');
+      final sessions = verify(db.storeTemplates(captureAny, userId: userId)).captured.last as Iterable<Template>;
+      expect(sessions.map((session) => session.folderId).toSet(), {null});
+      // and its page is open
+      await scrollTo(tester, find.byKey(AppKeys.programAbout));
+      expect(find.byKey(AppKeys.programAbout), findsOneWidget);
+    });
+
     testWidgets('waving the days away starts nothing', (tester) async {
       answer(.on);
       await openFirstSteps(tester);
