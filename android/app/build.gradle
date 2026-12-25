@@ -106,7 +106,7 @@ flutter {
 dependencies {
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.5'
     // ShortcutManagerCompat, for the launcher's template shortcuts (#286)
-    implementation 'androidx.core:core:1.19.1'
+    implementation 'androidx.core:core:1.20.0'
     // App Functions (#289): the assistant calls the app's functions in-process
     // on Android 16+; the compiler generates the service and its metadata
     implementation 'androidx.appfunctions:appfunctions:1.0.0'
