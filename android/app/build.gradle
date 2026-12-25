@@ -124,7 +124,7 @@ dependencies {
 
     testImplementation 'junit:junit:4.13.2'
     // org.json on the JVM, for the plans' tests; on the device it is the platform's
-    testImplementation 'org.json:json:20260814'
+    testImplementation 'org.json:json:20261213'
     // the functions called through the platform, on an Android 16 emulator
     androidTestImplementation 'androidx.test.ext:junit:1.7.0'
     androidTestImplementation 'androidx.test:runner:1.7.0' // the version a plugin pins on the main classpath
