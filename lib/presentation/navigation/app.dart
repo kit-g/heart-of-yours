@@ -29,6 +29,7 @@ import 'package:heart/core/utils/connected_apps.dart';
 import 'package:heart/core/utils/form_factor.dart';
 import 'package:heart/core/utils/library.dart';
 import 'package:heart/core/utils/roster.dart';
+import 'package:heart/core/utils/snapshots.dart';
 import 'package:heart/core/utils/backfill.dart';
 import 'package:heart/core/utils/exercises.dart';
 import 'package:heart/core/utils/day_plans.dart';
@@ -425,6 +426,8 @@ class HeartApp extends StatelessWidget {
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
             analytics: analytics,
+            // the last connections read, shown at a cold start (#918)
+            snapshots: LocalSnapshots(db),
           ),
         ),
         // The push client's registration and settings (#567, #554):
@@ -434,6 +437,7 @@ class HeartApp extends StatelessWidget {
             service: RemotePushes(api),
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
+            snapshots: LocalSnapshots(db),
           ),
         ),
         // This device's encryption keys and what carries them (#555): made and
@@ -510,6 +514,7 @@ class HeartApp extends StatelessWidget {
             analytics: analytics,
             // the copies sent to a client come with their record
             onPrograms: (studentId, programs) => ClientPrograms.of(context).keepManaged(studentId, programs),
+            snapshots: LocalSnapshots(db),
           ),
         ),
         // Reactions to workouts (#580): server-only, read when a coaching
@@ -532,6 +537,7 @@ class HeartApp extends StatelessWidget {
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
             analytics: analytics,
+            snapshots: LocalSnapshots(db),
           ),
         ),
         ChangeNotifierProvider<Health>(

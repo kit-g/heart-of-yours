@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:heart_models/heart_models.dart';
@@ -6,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'analytics.dart';
 import 'remote.dart';
+import 'snapshots.dart';
 
 /// What the server does with an account's connections and hidden workouts
 /// (heart-of-yours#552).
@@ -104,10 +106,13 @@ enum CoachingStatus {
 /// The account's coaching connections, both ways, and the workouts it keeps
 /// out of every connection's view.
 ///
-/// Server-only, deliberately, like `ApiTokens`: who may read what is the
-/// server's to decide, and a copy here would be one more place to go stale.
-/// Nothing reads until [load] is called, which the app does only with a
-/// coaching feature on, so with both off nothing goes over the wire.
+/// The server's to decide, like `ApiTokens`: who may read what is never
+/// settled here. The last copy is kept on the device all the same (#918),
+/// keyed by [userId], so a cold start shows it before the server is asked;
+/// it is [restored] until a read lands, and nothing that replaces a whole
+/// list on the server is sent from it. Nothing reads until [load] is called,
+/// which the app does only with a coaching feature on, so with both off
+/// nothing goes over the wire.
 ///
 /// [Connection.role] is this account's own side: a coach sees `coach` on each
 /// client, and a student sees `student` on their coach.
@@ -122,6 +127,61 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
 
   final _connections = <Connection>[];
   final _hidden = <String, DateTime>{};
+
+  /// The last connections read, kept for a cold start (#918).
+  final Snapshot _snapshot;
+
+  /// The account the connections are read for: keyed on it, the last copy
+  /// shows at once, before the server is asked.
+  String? get userId => _userId;
+  String? _userId;
+
+  set userId(String? id) {
+    _userId = id;
+    if (id != null) _restore(id);
+  }
+
+  Future<void> _restore(String id) async {
+    final rows = await _snapshot.read(id, Connection.fromJson);
+    // a read of the server's that landed first, or another session's, wins
+    if (rows == null || _userId != id || _connections.isNotEmpty || _status == .loaded) return;
+    _connections.addAll(rows);
+    _restored = true;
+    notifyListeners();
+  }
+
+  /// Forgets every last copy [userId]'s coaching lists kept on the device
+  /// (#918): the connections, the roster, the library, the push settings.
+  /// For an account being deleted.
+  Future<void> forgetCopies(String userId) => _snapshot.forgetAll(userId);
+
+  void _keepCopy() {
+    if (_userId case final String id) unawaited(_snapshot.keep(id, _connections.map((each) => each.toMap())));
+  }
+
+  /// Whether what is shown is the last copy kept on the device (#918), and
+  /// not yet the server's word: a page whose read or write goes by a row
+  /// reads the server first.
+  bool get restored => _restored;
+  bool _restored = false;
+
+  /// Whether a copy is due: what is held changed since the server's read,
+  /// and is kept once this turn of changes is done.
+  bool _keepDue = false;
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    // the server's word, and every change made to it here since: kept, so a
+    // cold start shows what was last true, not the last read
+    if (_status != .loaded || _userId == null || _keepDue) return;
+    _keepDue = true;
+    scheduleMicrotask(() {
+      _keepDue = false;
+      if (_status == .loaded) _keepCopy();
+    });
+  }
+
   final _invitations = <Invitation>[];
   final _blocks = <BlockedPerson>[];
   bool _blocksRead = false;
@@ -133,7 +193,9 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     RemoteAccess? remote,
     this.onError,
     this.analytics,
-  }) : _remote = remote ?? RemoteAccess();
+    LocalSnapshotService? snapshots,
+  }) : _remote = remote ?? RemoteAccess(),
+       _snapshot = Snapshot(snapshots, 'connections', onError: onError);
 
   static Coaching of(BuildContext context) => Provider.of<Coaching>(context, listen: false);
 
@@ -202,9 +264,13 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) return;
     _status = .loading;
     final began = ++_clock;
+    // the account it is read for: one keyed since is not this read's (#918)
+    final reader = _userId;
     notifyListeners();
     try {
       final (connections, hidden) = await (_service.getConnections(), _service.getHiddenWorkouts()).wait;
+      if (_userId != reader) return;
+      _restored = false;
       _connections
         ..clear()
         ..addAll(connections);
@@ -253,6 +319,10 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     write = (_sharing[id] ?? Future<void>.value())
         .then((_) {}, onError: (_) {})
         .then((_) async {
+          // the server replaces the whole list: never sent from the last copy
+          // kept on the device (#918), which may be old (#583)
+          if (_restored) await load();
+          if (_restored) throw StateError('the connections are not read');
           final latest = _connections.where((each) => each.connectionId == id).firstOrNull ?? coach;
           final answered = await _service.setConnectionShares(id, {
             ...latest.shares.where((share) => share != which.name),

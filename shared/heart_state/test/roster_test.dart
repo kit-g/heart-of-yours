@@ -136,6 +136,22 @@ void main() {
     expect(server.reads, 0);
   });
 
+  test('the roster last read shows at a cold start, before the server is asked (#918)', () async {
+    final store = _Snapshots();
+    server.clients.addAll([
+      _client('muffin', reasons: ['note']),
+      _client('biscuit'),
+    ]);
+    roster = Roster(service: server, snapshots: store)..userId = 'coach';
+    await roster.load();
+    await pumpEventQueue();
+
+    final next = Roster(service: server, snapshots: store, remote: RemoteAccess(allowed: false))..userId = 'coach';
+    await pumpEventQueue();
+    expect(next.clients.map((each) => each.name), ['muffin', 'biscuit']);
+    expect(next.clients.first.reasons, ['note']);
+  });
+
   test('reads every page, in the order the server sorts', () async {
     server.clients.addAll([
       _client('muffin', reasons: ['note']),
@@ -665,4 +681,18 @@ void main() {
       expect(server.workoutReads, 0);
     });
   });
+}
+
+/// The last copies (#918), in memory.
+class _Snapshots implements LocalSnapshotService {
+  final kept = <(String, String), String>{};
+
+  @override
+  Future<String?> getSnapshot(String userId, String kind) async => kept[(userId, kind)];
+
+  @override
+  Future<void> storeSnapshot(String userId, String kind, String json) async => kept[(userId, kind)] = json;
+
+  @override
+  Future<void> forgetSnapshots(String userId) async => kept.removeWhere((key, _) => key.$1 == userId);
 }

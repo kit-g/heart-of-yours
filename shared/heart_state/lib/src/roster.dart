@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'analytics.dart';
 import 'coaching.dart' show CoachingStatus;
 import 'remote.dart';
+import 'snapshots.dart';
 import 'workout_review.dart';
 import 'workouts.dart' show LoggedAfter;
 
@@ -118,8 +119,10 @@ extension TrainingDays on ClientSummary {
 /// A coach's clients, sorted by who may need a word, and the feed of what
 /// they did.
 ///
-/// Server-only, as [Coaching] is, and read only when the Clients tab opens,
-/// which exists only with Coach people on.
+/// The server's, as [Coaching] is, with its last copy kept on the device for
+/// a cold start (#918), and read only when the Clients tab opens, which
+/// exists only with Coach people on. A page that goes by a row reads the
+/// roster first while the row is only [restored].
 class Roster with ChangeNotifier implements SignOutStateSentry {
   final RosterService _service;
   final RemoteAccess _remote;
@@ -133,6 +136,56 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   final DateTime Function() _now;
 
   final _clients = <ClientSummary>[];
+
+  /// The last roster read, kept for a cold start (#918).
+  late final Snapshot _snapshot = Snapshot(_snapshots, 'roster', onError: onError);
+  final LocalSnapshotService? _snapshots;
+
+  /// The coach the roster is read for: keyed on them, the last copy shows at
+  /// once, before the server is asked.
+  String? get userId => _userId;
+  String? _userId;
+
+  set userId(String? id) {
+    _userId = id;
+    if (id != null) _restore(id);
+  }
+
+  Future<void> _restore(String id) async {
+    final rows = await _snapshot.read(id, ClientSummary.fromJson);
+    if (rows == null || _userId != id || _clients.isNotEmpty || _status == .loaded) return;
+    _clients.addAll(rows);
+    _restored = true;
+    notifyListeners();
+  }
+
+  void _keepCopy() {
+    if (_userId case final String id) unawaited(_snapshot.keep(id, _clients.map((each) => each.toMap())));
+  }
+
+  /// Whether what is shown is the last copy kept on the device (#918), and
+  /// not yet the server's word: a page whose read or write goes by a row
+  /// reads the server first.
+  bool get restored => _restored;
+  bool _restored = false;
+
+  /// Whether a copy is due: what is held changed since the server's read,
+  /// and is kept once this turn of changes is done.
+  bool _keepDue = false;
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    // the server's word, and every change made to it here since: kept, so a
+    // cold start shows what was last true, not the last read
+    if (_status != .loaded || _userId == null || _keepDue) return;
+    _keepDue = true;
+    scheduleMicrotask(() {
+      _keepDue = false;
+      if (_status == .loaded) _keepCopy();
+    });
+  }
+
   final _former = <ClientSummary>[];
   final _feed = <CoachFeedItem>[];
   final _records = <String, _Record>{};
@@ -154,6 +207,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     this.analytics,
     this.onPrograms,
     DateTime Function()? now,
+    this._snapshots,
   }) : _remote = remote ?? RemoteAccess(),
        _now = now ?? DateTime.now;
 
@@ -384,9 +438,13 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) return;
     _status = .loading;
     final began = ++_clock;
+    final reader = _userId;
     notifyListeners();
     try {
       final all = await _every(_service.getClients);
+      // a read for an account no longer keyed is not this one's (#918)
+      if (_userId != reader) return;
+      _restored = false;
       _clients
         ..clear()
         ..addAll(all);

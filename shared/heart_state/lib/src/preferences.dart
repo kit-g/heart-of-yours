@@ -17,6 +17,7 @@ import 'rest_defaults.dart';
 import 'screen_choices.dart';
 
 const _baseColor = 'baseColor';
+const _mayCoach = 'mayCoach';
 const _themeMode = 'themeMode';
 const _weightUnit = 'weightUnit';
 const _distanceUnit = 'distanceUnit';
@@ -425,6 +426,16 @@ class Preferences with ChangeNotifier {
     return .metric;
   }
 
+  /// Whether the server last said [userId] may coach (#918): what a cold
+  /// start goes by until the server's copy of the account arrives, so a
+  /// coach's Coaching tab is there from the first frame, offline too.
+  bool lastMayCoach(String userId) => _prefs?.getBool('$_mayCoach-$userId') ?? false;
+
+  Future<void> setLastMayCoach(String userId, bool may) async {
+    if (lastMayCoach(userId) == may) return;
+    await _prefs?.setBool('$_mayCoach-$userId', may);
+  }
+
   Future<bool>? setBaseColor(String? userId, String? hex) {
     if (userId == null) return null;
     final key = '$_baseColor-$userId';
@@ -559,6 +570,7 @@ class Preferences with ChangeNotifier {
     await Future.wait([
       for (final key in [
         '$_baseColor-$userId',
+        '$_mayCoach-$userId',
         '$_healthInviteDismissed-$userId',
         '$_healthAsked-$userId',
         '$_notificationsReminderDismissed-$userId',

@@ -437,6 +437,12 @@ class _AccountManagementPageState extends State<AccountManagementPage>
         // deleted account's history must not stay on screen in the anonymous
         // session that follows
         onScheduled: () {
+          // the last copies of the account's people (#918), on the device
+          // alone: gone with it, as what the server holds goes
+          if (Auth.of(context).user?.id case final String uid) {
+            unawaited(Coaching.of(context).forgetCopies(uid));
+            unawaited(Preferences.of(context).forgetUser(uid));
+          }
           AppTheme.of(context).onSignOut();
           clearUserState(context);
         },

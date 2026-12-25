@@ -135,6 +135,27 @@ void main() {
     expect([for (final each in library.programs) each.name], unorderedEquals(['Strength block', 'Hypertrophy']));
   });
 
+  test('the list last read shows at a cold start, before the server is asked (#918)', () async {
+    final store = _Snapshots();
+    server
+      ..bodies.addAll({
+        'a': {'name': 'Strength block'},
+      })
+      ..versions.addAll({'a': 1});
+    library = CoachLibrary(service: server, exerciseOf: exerciseOf, snapshots: store)..userId = 'coach';
+    await library.load();
+    await pumpEventQueue();
+
+    final next = CoachLibrary(
+      service: server,
+      exerciseOf: exerciseOf,
+      snapshots: store,
+      remote: RemoteAccess(allowed: false),
+    )..userId = 'coach';
+    await pumpEventQueue();
+    expect([for (final each in next.programs) (each.id, each.name, each.version)], [('a', 'Strength block', 1)]);
+  });
+
   test('a library that cannot be read says so', () async {
     server.refuse = const ServerFailed();
     await library.load();
@@ -415,4 +436,18 @@ void main() {
     expect(library.editable, isNull);
     expect(library.status, CoachingStatus.idle);
   });
+}
+
+/// The last copies (#918), in memory.
+class _Snapshots implements LocalSnapshotService {
+  final kept = <(String, String), String>{};
+
+  @override
+  Future<String?> getSnapshot(String userId, String kind) async => kept[(userId, kind)];
+
+  @override
+  Future<void> storeSnapshot(String userId, String kind, String json) async => kept[(userId, kind)] = json;
+
+  @override
+  Future<void> forgetSnapshots(String userId) async => kept.removeWhere((key, _) => key.$1 == userId);
 }
