@@ -7,14 +7,26 @@ bool hasWeightBase(GrowthRule? rule) => growsWeightBase(rule);
 
 /// The base [rule] holds for [exercise] in words: "Training max: 60 kg" for a
 /// share-of-max rule, "Assistance: 20 kg" on assisted work, whose weight is
-/// help (heart-api#563), "Working weight: 60 kg" otherwise.
+/// help (heart-api#563), "Working weight: 60 kg" for the other weights; reps
+/// added and a length as their rule measures them, "+2 reps".
 String baseLine(BuildContext context, Exercise exercise, GrowthRule? rule, num value) {
   final copy = L.of(context);
+  if (rule?.grows case .reps || .length) return GrowthMeasure.of(context, exercise, rule).format(value);
   final weight = _BaseUnit.of(context, exercise).format(value);
-  return switch ((rule, exercise.category)) {
-    (ShareOfMax(), _) => copy.programBaseTrainingMax(weight),
-    (_, .assistedBodyWeight) => copy.programBaseAssistance(weight),
-    _ => copy.programBaseWorking(weight),
+  return switch (rule) {
+    ShareOfMax() => copy.programBaseTrainingMax(weight),
+    _ => switch (exercise.category) {
+      .assistedBodyWeight => copy.programBaseAssistance(weight),
+      .barbell ||
+      .dumbbell ||
+      .machine ||
+      .weightedBodyWeight ||
+      .repsOnly ||
+      .cardio ||
+      .duration ||
+      .weightedDistance ||
+      .weightedDuration => copy.programBaseWorking(weight),
+    },
   };
 }
 
@@ -104,7 +116,15 @@ class _BaseEditorState extends State<_BaseEditor> {
   num? _parsed(String text) {
     final least = switch (widget.exercise.category) {
       .assistedBodyWeight => 0,
-      _ => double.minPositive,
+      .barbell ||
+      .dumbbell ||
+      .machine ||
+      .weightedBodyWeight ||
+      .repsOnly ||
+      .cardio ||
+      .duration ||
+      .weightedDistance ||
+      .weightedDuration => double.minPositive,
     };
     return switch (num.tryParse(text.trim().replaceAll(',', '.'))) {
       final num value when value >= least && value < 2000 => value,
@@ -117,10 +137,20 @@ class _BaseEditorState extends State<_BaseEditor> {
     final copy = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final name = widget.exercise.name;
-    final kind = switch ((widget.rule, widget.exercise.category)) {
-      (ShareOfMax(), _) => copy.programTrainingMax,
-      (_, .assistedBodyWeight) => copy.programAssistance,
-      _ => copy.programWorkingWeight,
+    final kind = switch (widget.rule) {
+      ShareOfMax() => copy.programTrainingMax,
+      _ => switch (widget.exercise.category) {
+        .assistedBodyWeight => copy.programAssistance,
+        .barbell ||
+        .dumbbell ||
+        .machine ||
+        .weightedBodyWeight ||
+        .repsOnly ||
+        .cardio ||
+        .duration ||
+        .weightedDistance ||
+        .weightedDuration => copy.programWorkingWeight,
+      },
     };
     final note = switch ((widget.seeding, widget.value)) {
       (true, num()) => copy.programBaseSeedFromHistory,

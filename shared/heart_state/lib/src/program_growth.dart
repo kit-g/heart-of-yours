@@ -364,21 +364,23 @@ bool longerGrowsDistance(ExerciseSet set) {
 /// the least help one was done with (heart-api#563). Null with nothing to go
 /// on.
 num? suggestedBase(GrowthRule? rule, Iterable<ExerciseSet> sets) {
-  final done = sets.where((set) => set.isCompleted && set.setType != .warmup && (set.weight ?? 0) > 0);
-  final assisted = done.firstOrNull?.category == .assistedBodyWeight;
+  final working = sets.where((set) => set.isCompleted && set.setType != .warmup);
+  final assisted = working.firstOrNull?.category == .assistedBodyWeight;
+  // a set done with no help is help of none; with no weight, no load to start from
+  final weights = [
+    for (final set in working)
+      if (set.weight case final double weight when weight > 0) weight else if (assisted) 0,
+  ];
   return switch (rule) {
     ShareOfMax() => Progression.test(sets, share: .9, rule: rule),
-    _ =>
-      done
-          .map((set) => set.weight!)
-          .fold<num?>(
-            null,
-            (best, weight) => switch ((best, assisted)) {
-              (null, _) => weight,
-              (final num best, true) => min(best, weight),
-              (final num best, false) => max(best, weight),
-            },
-          ),
+    _ => weights.fold<num?>(
+      null,
+      (best, weight) => switch ((best, assisted)) {
+        (null, _) => weight,
+        (final num best, true) => min(best, weight),
+        (final num best, false) => max(best, weight),
+      },
+    ),
   };
 }
 
@@ -400,6 +402,36 @@ num? startingBase(GrowthRule? rule, {required Iterable<ExerciseSet> history, req
     .weight => suggestedBase(rule, history) ?? suggestedBase(rule, asDone(planned)),
     .length => firstLength(history) ?? firstLength(asDone(planned)),
   };
+}
+
+/// The bases of [exerciseId] that [after]'s rules would misread (heart_models'
+/// `BaseMeasure`): each held in [bases] under the exercise or one of [slots]
+/// whose rule grows another measure in [after] than it did in [before]. A
+/// stored base doesn't say what it is a number of, so 60 kilograms would be
+/// read as 60 more reps. Each needs a first base in the new measure, which
+/// it names.
+///
+/// One whose rule was "As written" is taken to be of the measure the new
+/// rule grows, unless that is reps: a weight left behind is likelier than a
+/// count of reps, and reps added can always start again from none.
+List<({String key, String? slot, BaseMeasure measure})> misreadBases(
+  Program before,
+  Program after, {
+  required Map<String, ProgramBase> bases,
+  required String exerciseId,
+  required Iterable<String> slots,
+}) {
+  BaseMeasure? grows(Program program, String key) => switch (key == exerciseId) {
+    true => program.rules[exerciseId]?.grows,
+    false => program.ruleFor(exerciseId, slot: key)?.grows,
+  };
+  return [
+    for (final key in {exerciseId, ...slots})
+      if (bases.containsKey(key))
+        if ((grows(before, key), grows(after, key)) case (final was, final BaseMeasure now)
+            when was != now && (was != null || now == .reps))
+          (key: key, slot: key == exerciseId ? null : key, measure: now),
+  ];
 }
 
 /// [program]'s rules once [rule] is how the occurrence [slot] of [exerciseId]

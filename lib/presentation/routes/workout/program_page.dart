@@ -662,10 +662,13 @@ class _ProgramGoals extends StatelessWidget {
     final sessionsDone = programs.sessionsDone(id);
     final feed = (program: program, position: position, bases: bases, sessionsDone: sessionsDone);
 
-    final implied = impliedGoals(program, bases: bases, held: goals.all);
+    final assisted = assistedIn(context);
+    final implied = impliedGoals(program, bases: bases, held: goals.all, assisted: assisted);
+    // a lift whose weight is help grows the other way (heart-api#563)
     final grown = [
       for (final goal in goals.all)
-        if (goal.cadence == null && program.rules.containsKey(goal.exerciseId)) goal,
+        if (goal.cadence == null && program.rules.containsKey(goal.exerciseId) && !assisted(goal.exerciseId ?? ''))
+          goal,
     ];
     final trained = {
       for (final session in sessions)
@@ -843,15 +846,20 @@ class _Growth extends StatelessWidget {
               },
               editKey: entry.key,
               rule: program.ruleFor(entry.exercise.id, slot: entry.slot),
-              history: [
-                for (final base in bases)
-                  if ((base.slot ?? base.exerciseId) == entry.key) base.value,
-              ],
+              history: _since(bases.where((base) => (base.slot ?? base.exerciseId) == entry.key).toList()),
               style: style,
             ),
         ],
       ),
     );
+  }
+
+  /// Where [bases] have been, oldest first, from the last one set by hand: a
+  /// rule picked in another measure starts there (#765), and what came
+  /// before is a number of something else.
+  static List<num> _since(List<ProgramBase> bases) {
+    final from = bases.lastIndexWhere((base) => base.workoutId == null && base.actionId == null);
+    return [for (final base in bases.skip(max(from, 0))) base.value];
   }
 
   /// Asks how [entry] grows, and keeps the answer (#765): a rule that reads
@@ -881,43 +889,80 @@ class _Growth extends StatelessWidget {
     if (pick.rule is EffortThenWeight && !preferences.isOn(.rpe)) {
       preferences.setFeature(.rpe, on: true, source: .growthRule);
     }
+    if (!context.mounted) return;
     final current = programs.lookup(program.id!) ?? program;
-    final key = pick.everywhere ? entry.exercise.id : slot;
-    // what the base kept under [key] is a number of, before the pick
-    final was = current.ruleFor(entry.exercise.id, slot: pick.everywhere ? null : slot)?.grows;
-    final planned = [
+    final exerciseId = entry.exercise.id;
+    final key = pick.everywhere ? exerciseId : slot;
+    final bases = programs.currentBasesOf(program.id!);
+    final after = current.copyWith(
+      rules: rulesWith(
+        current,
+        exerciseId: exerciseId,
+        slot: slot,
+        slots: entry.slots,
+        rule: pick.rule,
+        everywhere: pick.everywhere,
+      ),
+    );
+    // a base kept in another measure would be misread, 60 kg as 60 more
+    // reps: the new rule's first one goes with it, wherever one is held
+    final misread = misreadBases(current, after, bases: bases, exerciseId: exerciseId, slots: entry.slots);
+    // and a weight with none starts from the user's own sets
+    final seeds = pick.rule?.grows == .weight && !bases.containsKey(key);
+    if (misread.isEmpty && !seeds) {
+      await programs.setRule(
+        current,
+        exerciseId: exerciseId,
+        slot: slot,
+        slots: entry.slots,
+        rule: pick.rule,
+        everywhere: pick.everywhere,
+      );
+      return;
+    }
+
+    final history = [for (final act in await exercises.getExerciseHistory(entry.exercise, pageSize: 10)) ...act];
+    List<ExerciseSet> planned(String? at) => [
       for (final session in sessions)
         for (final exercise in session)
-          if (exercise.id == slot) ...exercise,
+          if (exercise.id == (at ?? slot)) ...exercise,
     ];
+    final firsts = <({String? slot, num value})>[];
+    for (final (key: _, :slot, measure: _) in misread) {
+      final rule = after.ruleFor(exerciseId, slot: slot);
+      final value = switch (startingBase(rule, history: history, planned: planned(slot))) {
+        final num value => value,
+        // a weight with nothing to start from is asked for; a length starts
+        // from its first session
+        null when rule?.grows == .weight && context.mounted => await showProgramBaseEditor(
+          context,
+          exercise: entry.exercise,
+          rule: rule,
+          value: null,
+          seeding: true,
+        ),
+        null => null,
+      };
+      // no weight to start from, no change: the old one would be misread
+      if (value == null && rule?.grows == .weight) return;
+      if (value != null) firsts.add((slot: slot, value: value));
+    }
+    if (seeds && !misread.any((each) => each.key == key)) {
+      if (suggestedBase(pick.rule, history) case final num value) {
+        firsts.add((slot: pick.everywhere ? null : slot, value: value));
+      }
+    }
+
     final saved = await programs.setRule(
-      programs.lookup(program.id!) ?? program,
-      exerciseId: entry.exercise.id,
+      current,
+      exerciseId: exerciseId,
       slot: slot,
       slots: entry.slots,
       rule: pick.rule,
       everywhere: pick.everywhere,
     );
-    final grows = pick.rule?.grows;
-    final held = programs.currentBasesOf(program.id!).containsKey(key);
-    // a base kept in another measure would be misread, 60 kg as 60 more
-    // reps: the new rule's first one goes with it. Without one, a weight
-    // starts from the user's own sets, and reps added and a length need none
-    // until their first session
-    final seeds = switch ((grows, held)) {
-      (null, _) => false,
-      (final BaseMeasure grows, true) => grows != was,
-      (.weight, false) => true,
-      (.reps || .length, false) => false,
-    };
-    if (!seeds) return;
-    final history = [for (final act in await exercises.getExerciseHistory(entry.exercise, pageSize: 10)) ...act];
-    final value = switch (held) {
-      true => startingBase(pick.rule, history: history, planned: planned),
-      false => suggestedBase(pick.rule, history),
-    };
-    if (value case final num value) {
-      await programs.setBase(saved, exerciseId: entry.exercise.id, slot: pick.everywhere ? null : slot, value: value);
+    for (final (:slot, :value) in firsts) {
+      await programs.setBase(saved, exerciseId: exerciseId, slot: slot, value: value);
     }
   }
 }

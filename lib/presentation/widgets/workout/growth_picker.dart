@@ -107,7 +107,8 @@ bool growsDistanceIn(Iterable<Template> sessions, GrowthEntry entry) {
 /// the program's other sessions it is in, which "Also in" offers, and
 /// [everywhere] is where the rule is kept now. [base] is the weight it grows
 /// from, said under the title. [forClient] is a coach picking for a
-/// client, whose ratings are theirs to turn on. [distance] is whether a
+/// client, whose ratings are theirs to turn on, and [fixed] the measure
+/// their base is kept in, which the coach's pick can't change. [distance] is whether a
 /// [Longer] rule would grow the sets' distance, not their time. Null when the
 /// sheet was closed on the rule it opened with.
 Future<GrowthPick?> showGrowthPicker(
@@ -119,6 +120,7 @@ Future<GrowthPick?> showGrowthPicker(
   num? base,
   bool forClient = false,
   bool distance = false,
+  BaseMeasure? fixed,
 }) {
   return showModalBottomSheet<GrowthPick>(
     context: context,
@@ -135,6 +137,7 @@ Future<GrowthPick?> showGrowthPicker(
       base: base,
       forClient: forClient,
       distance: distance,
+      fixed: fixed,
     ),
   );
 }
@@ -148,6 +151,10 @@ class _GrowthPicker extends StatefulWidget {
   final bool forClient;
   final bool distance;
 
+  /// The measure a coach can't move a client's exercise off: their base is
+  /// kept in it, and only their app can start it over in another.
+  final BaseMeasure? fixed;
+
   const new({
     required this.exercise,
     required this.rule,
@@ -156,6 +163,7 @@ class _GrowthPicker extends StatefulWidget {
     required this.base,
     required this.forClient,
     required this.distance,
+    required this.fixed,
   });
 
   @override
@@ -316,32 +324,18 @@ class _GrowthPickerState extends State<_GrowthPicker> {
           .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => copy.growAsWrittenSets,
         },
       ),
-      .everySession => (
-        switch (assisted) {
-          true => copy.growEverySessionAssisted,
-          false => copy.growEverySession,
-        },
-        copy.growEverySessionHint,
-      ),
-      .rangeTopped => (
-        switch (assisted) {
-          true => copy.growRangeToppedAssisted,
-          false => copy.growRangeTopped,
-        },
-        copy.growRangeToppedHint,
-      ),
-      .effort => (
-        switch (assisted) {
-          true => copy.growEffortAssisted,
-          false => copy.growEffort,
-        },
-        copy.growEffortHint,
-      ),
+      .everySession => (assisted ? copy.growEverySessionAssisted : copy.growEverySession, copy.growEverySessionHint),
+      .rangeTopped => (assisted ? copy.growRangeToppedAssisted : copy.growRangeTopped, copy.growRangeToppedHint),
+      .effort => (assisted ? copy.growEffortAssisted : copy.growEffort, copy.growEffortHint),
       .moreReps => (copy.growMoreReps, copy.growMoreRepsHint),
       .longer => (copy.growLonger, copy.growLongerHint),
     };
-    // a rule that can't move the exercise is greyed, with why (#765)
-    final refusal = _refusal(copy, kind, category);
+    // a rule that can't move the exercise is greyed, with why (#765); so is
+    // one a coach can't move a client's base onto
+    final refusal = switch (widget.fixed) {
+      final BaseMeasure fixed when kind.measure != null && kind.measure != fixed => copy.growClientMeasure,
+      _ => _refusal(copy, kind, category),
+    };
     final picked = draft.kind == kind;
 
     return ListTile(

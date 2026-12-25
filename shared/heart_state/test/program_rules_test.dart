@@ -189,4 +189,58 @@ void main() {
       expect(startingBase(const NoGrowth(), history: [done(bench, 60)], planned: const []), isNull);
     });
   });
+
+  group('misreadBases', () {
+    ProgramBase held(String key) =>
+        ProgramBase(id: 'b-$key', programId: 'p1', exerciseId: 'bench', value: 60, at: DateTime.utc(2026, 10, 1));
+    const reps = MoreReps(step: 1);
+
+    test('a weight moved onto reps needs a first base of reps, under the exercise and each occurrence holding one', () {
+      final misread = misreadBases(
+        program({'bench': step, 'slot-b': step}),
+        program({'bench': reps}),
+        bases: {'bench': held('bench'), 'slot-b': held('slot-b')},
+        exerciseId: 'bench',
+        slots: const ['slot-a', 'slot-b'],
+      );
+      expect(misread.map((each) => (each.key, each.slot, each.measure)), [
+        ('bench', null, BaseMeasure.reps),
+        ('slot-b', 'slot-b', BaseMeasure.reps),
+      ]);
+    });
+
+    test('nothing to start over in the same measure, without a base, or back from as written to a weight', () {
+      expect(
+        misreadBases(
+          program({'bench': step}),
+          program({'bench': const RangeThenWeight(step: 5)}),
+          bases: {'bench': held('bench')},
+          exerciseId: 'bench',
+          slots: const [],
+        ),
+        isEmpty,
+      );
+      expect(
+        misreadBases(
+          program({'bench': step}),
+          program({'bench': reps}),
+          bases: const {},
+          exerciseId: 'bench',
+          slots: const [],
+        ),
+        isEmpty,
+      );
+      expect(
+        misreadBases(
+          program(const {}),
+          program({'bench': step}),
+          bases: {'bench': held('bench')},
+          exerciseId: 'bench',
+          slots: const [],
+        ),
+        isEmpty,
+        reason: 'as written kept the weight it had',
+      );
+    });
+  });
 }

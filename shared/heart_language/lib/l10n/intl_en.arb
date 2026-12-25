@@ -6832,5 +6832,13 @@
   "ruleMissesAssisted": "{after} short sessions in a row add {cut} more assistance",
   "@ruleMissesAssisted": {"description": "How a growth rule on assisted work handles misses, under the rule's line: after this many sessions in a row under the target, the help goes up by a share, such as '3 short sessions in a row add 10% more assistance'", "type": "text", "placeholders": {"after": {"type": "int"}, "cut": {}}},
   "programBaseUnsetAssisted": "No assistance yet: its first session sets it",
-  "@programBaseUnsetAssisted": {"description": "Program page, under a weight rule on assisted work with no help set yet: the first session sets it", "type": "text", "placeholders": {}}
+  "@programBaseUnsetAssisted": {"description": "Program page, under a weight rule on assisted work with no help set yet: the first session sets it", "type": "text", "placeholders": {}},
+  "growClientMeasure": "Counts something else. They can switch it themselves.",
+  "@growClientMeasure": {"description": "Growth rule picker on a coach's client's program: why a rule is greyed out. It would count reps where the exercise counts weight, or the other way round, and only the client's app can set where it starts", "type": "text", "placeholders": {}},
+  "doneProgramStarts": "{exercise}: {to} from next time",
+  "@doneProgramStarts": {"description": "Workout Done page, a program's growth: the first session of a rule set where it starts, such as 'Assisted Dip: 20 kg from next time'", "type": "text", "placeholders": {"exercise": {}, "to": {}}},
+  "doneProgramUnratedAssisted": "{count, plural, =1{1 set has no rating, so the assistance can't come down yet} other{{count} sets have no rating, so the assistance can't come down yet}}",
+  "@doneProgramUnratedAssisted": {"description": "Workout Done page, why the help on assisted work stayed: sets that ask for an effort weren't rated", "type": "text", "placeholders": {"count": {"type": "int"}}},
+  "doneProgramMoreRepsCapped": "{exercise}: more reps next time, up to {top} a set",
+  "@doneProgramMoreRepsCapped": {"description": "Workout Done page, a program's growth: the more-reps rule added reps, each set held to its top", "type": "text", "placeholders": {"exercise": {}, "top": {"type": "int"}}}
 }

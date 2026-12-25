@@ -75,7 +75,7 @@ class _GoalsCardState extends State<GoalsCard> {
     _revision = context.select<Stats, int>((stats) => stats.revision);
     // what a running program implies, beside what the user set (#353)
     final feeds = programFeeds(context);
-    final implied = impliedBy(feeds, state.all);
+    final implied = impliedBy(feeds, state.all, assisted: assistedIn(context));
 
     // Nothing to turn to, so nothing offers to: the button appears with the
     // first achieved goal and goes with the last.

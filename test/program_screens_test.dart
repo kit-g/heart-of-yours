@@ -1032,6 +1032,40 @@ void main() {
       expect(find.text('Stops at 12 reps'), findsOneWidget);
     });
 
+    testWidgets('a weight moved onto more reps starts its reps over, not 60 more (#765)', (tester) async {
+      final growing = program.copyWith(rules: {bench.id: const AddWeight(step: 2.5)});
+      final base = ProgramBase(
+        id: 'b1',
+        programId: 'p1',
+        exerciseId: bench.id,
+        value: 60,
+        at: DateTime.utc(2026, 10, 1),
+      );
+      answer(.on);
+      withProgram();
+      when(db.getPrograms(userId)).thenAnswer((_) async => [growing]);
+      when(api.getPrograms()).thenAnswer((_) async => [growing]);
+      when(db.getProgramBases(userId, programId: anyNamed('programId'))).thenAnswer((_) async => [base]);
+      when(api.getProgramBases(any)).thenAnswer((_) async => [base]);
+      when(db.storeProgramBase(any)).thenAnswer((_) async {});
+      await openWorkoutTab(tester);
+      await tester.tap(find.descendant(of: find.byKey(AppKeys.programBand('p1')), matching: find.text('Split')));
+      await tester.pumpTimes();
+
+      final row = find.byKey(AppKeys.programGrowthRow(bench.id));
+      await scrollTo(tester, row);
+      await tester.tap(row);
+      await tester.pumpTimes();
+      await tester.tapByKey(WorkoutDetailKeys.growthKind('moreReps'));
+      await tester.pumpTimes();
+      await tester.tapByKey(WorkoutDetailKeys.growthDone);
+      await tester.pumpTimes();
+
+      final written = verify(db.storeProgramBase(captureAny)).captured.last as ProgramBase;
+      expect((written.exerciseId, written.value), (bench.id, 0));
+      expect(find.text('No reps added'), findsOneWidget, reason: 'the history starts over with it');
+    });
+
     testWidgets('a weight rule on assisted work takes help away, and says so (#765)', (tester) async {
       final dip = Exercise(name: 'Assisted Dip', category: .assistedBodyWeight, target: .chest);
       await openPicker(tester, dip);
