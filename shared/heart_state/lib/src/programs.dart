@@ -519,6 +519,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   @override
   void onSignOut() {
     userId = null;
+    _writes.clear();
     _loaded = false;
     _skipsSettled = false;
     _programs.clear();
@@ -928,20 +929,43 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       await _owe(.session, sessionId, .edited, programId: id);
     }
     _programs[id] = local;
+    final written = _wrote(id);
     notifyListeners();
     await onSessionsChanged?.call();
 
     if (!_remote.allowed) return local;
-
-    try {
-      final row = await _push(local, uid, sessions: filed);
-      await _settle(.program, id);
-      return row;
-    } catch (e, s) {
-      onError?.call(e, stacktrace: s);
-      return local;
-    }
+    // the device has it, owed: the form closes on that, not on the server
+    // (#917), and the push lands behind it
+    _behind(() async {
+      try {
+        await _push(local, uid, sessions: filed);
+        // an edit since is owed under the same mark, and settles with its own send
+        if (_isLast(id, written)) await _settle(.program, id);
+      } catch (e, s) {
+        onError?.call(e, stacktrace: s);
+      }
+    }());
+    return local;
   }
+
+  /// What was written here and is still on its way to the server (#917). For
+  /// tests.
+  @visibleForTesting
+  Future<void> get writing => Future.wait<void>([..._writing]);
+  final _writing = <Future<void>>{};
+
+  void _behind(Future<void> write) {
+    _writing.add(write);
+    write.whenComplete(() => _writing.remove(write));
+  }
+
+  /// How many times each program was written here this session (#917): an
+  /// answer for an earlier write must not settle what a later one owes.
+  final _writes = <String, int>{};
+
+  int _wrote(String programId) => _writes[programId] = (_writes[programId] ?? 0) + 1;
+
+  bool _isLast(String programId, int written) => _writes[programId] == written;
 
   /// Creates [program] on the server with [sessions], and keeps its copy.
   ///
@@ -958,12 +982,12 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       for (final session in sessions)
         if (!row.sessions.contains(session.id)) session,
     ];
-    if (left.isEmpty) return _keep(row, uid);
+    if (left.isEmpty) return _keep(row, uid, sent: program);
 
     final programId = row.id ?? program.id;
-    if (programId == null) return _keep(row, uid);
+    if (programId == null) return _keep(row, uid, sent: program);
     await Future.wait(left.map((session) => _step(() => _file(session, programId, uid))));
-    return _keep(Program.fromJson({...row.toMap(), 'sessions': program.sessions}), uid);
+    return _keep(Program.fromJson({...row.toMap(), 'sessions': program.sessions}), uid, sent: program);
   }
 
   /// Files [session] under [programId] on the server, and keeps its copy.
@@ -1045,6 +1069,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (edited) await _owe(.program, id, .edited, programId: id);
     await _owe(.session, session.id, .edited, programId: id);
     _programs[id] = local;
+    _wrote(id);
     notifyListeners();
     await onSessionsChanged?.call();
 
@@ -1093,6 +1118,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     // template kept
     await _owe(.session, session.id, .deleted, programId: id);
     _programs[id] = local;
+    _wrote(id);
     notifyListeners();
     await onSessionsChanged?.call();
 
@@ -1124,18 +1150,33 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     await _service.storeProgram(program, uid);
     await _owe(.program, id, .edited, programId: id);
     _programs[id] = program;
+    final written = _wrote(id);
     notifyListeners();
 
     if (!_remote.allowed) return program;
-
-    try {
-      final row = await _sendEdit(program, uid);
-      await _settle(.program, id);
-      return row;
-    } catch (e, s) {
-      onError?.call(e, stacktrace: s);
-      return program;
+    // A coach's copy is sent from the revision it was read at (#558): the
+    // next edit needs this one's answer, so it waits for it, as two people
+    // coordinating may.
+    if (program.coachId != null) {
+      try {
+        final row = await _sendEdit(program, uid);
+        await _settle(.program, id);
+        return row;
+      } catch (e, s) {
+        onError?.call(e, stacktrace: s);
+        return program;
+      }
     }
+    // owed and shown: the server is told behind it (#917)
+    _behind(() async {
+      try {
+        await _sendEdit(program, uid);
+        if (_isLast(id, written)) await _settle(.program, id);
+      } catch (e, s) {
+        onError?.call(e, stacktrace: s);
+      }
+    }());
+    return program;
   }
 
   /// Starts [program], a coach's copy that waits (#557), and stops following
@@ -1850,7 +1891,11 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   }
 
   /// Keeps the server's [row] in place of the local copy.
-  Future<Program> _keep(Program row, String uid) async {
+  /// Keeps [row], the server's answer for [sent], unless the program was
+  /// written here again while [sent] was on its way (#917): the newer write
+  /// is the device's truth, still owed, and its own send's answer follows.
+  Future<Program> _keep(Program row, String uid, {Program? sent}) async {
+    if (sent != null && !identical(_programs[sent.id], sent)) return row;
     await _service.storeProgram(row, uid);
     if (row.id case final String id) _programs[id] = row;
     notifyListeners();
@@ -2080,7 +2125,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   Future<Program> _sendEdit(Program program, String uid) async {
     return switch (program.coachId) {
       String() => _editCoached(program, uid, changeId: _changeIds[(ProgramRow.program, program.id!)] ??= uuidV7()),
-      null => _keep(await _remoteService.editProgram(program), uid),
+      null => _keep(await _remoteService.editProgram(program), uid, sent: program),
     };
   }
 
@@ -2093,6 +2138,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       return await _keep(
         await _remoteService.editProgram(program, baseRevision: program.revision, changeId: changeId),
         uid,
+        sent: program,
       );
     } catch (error) {
       if (!isProgramChanged(error)) rethrow;
