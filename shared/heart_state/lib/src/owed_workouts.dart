@@ -1,3 +1,5 @@
+import 'package:heart_models/heart_models.dart';
+
 /// What this device still owes the server about its finished workouts, as the
 /// store knows it: an edit that could not be sent leaves its row unsynced, and
 /// a delete that could not be sent leaves a note where the row was.
@@ -8,6 +10,11 @@
 abstract interface class LocalOwedWorkoutService {
   /// Ids of [userId]'s finished workouts the server has not confirmed.
   Future<Set<String>> unsentWorkouts(String userId);
+
+  /// [workout], edited here, is the device's truth until the server has it:
+  /// its row written unsynced, every set kept as it stands, unticked ones
+  /// too (#916).
+  Future<void> oweWorkoutEdit(Workout workout, String userId);
 
   /// [workoutId] is gone here and the server could not be told.
   Future<void> oweWorkoutDelete(String workoutId, String userId);

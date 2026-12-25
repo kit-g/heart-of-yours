@@ -122,7 +122,10 @@ Future<void> logToHistory(BuildContext context, Workout workout, {WorkoutPlan? p
     final l = L.of(context);
     final router = HeartRouter.of(context);
     Future<void> grow() async {
-      final moves = await programs.growPast(workout, among: among, session: session, slots: slots, after: saving);
+      // a program's steps are refused for a workout the server hasn't got
+      // (#916): they wait for the push, not only the save
+      final landed = saving.then((saved) => workouts.landed(saved.id));
+      final moves = await programs.growPast(workout, among: among, session: session, slots: slots, after: landed);
       final program = programs.lookup(workout.programId ?? '');
       if (program == null || moves.every((move) => move.base == null && move.action == null)) return;
       messenger?.snack(
@@ -147,6 +150,8 @@ Future<void> logToHistory(BuildContext context, Workout workout, {WorkoutPlan? p
   // aggregation predates it, so it is rebuilt first
   await stats.init();
   final lensSets = sharedLensSets(stats.getLensSets);
+  // credited to a workout the server has, or it refuses the credit (#916)
+  await workouts.landed(saved.id);
   await goals.observeProgress(
     (goal) => currentGoalValue(
       goal,

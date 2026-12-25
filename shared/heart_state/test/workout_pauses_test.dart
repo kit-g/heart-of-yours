@@ -300,6 +300,7 @@ void main() {
     when(remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'))).thenAnswer((_) async => shallow);
 
     await sut.editWorkoutTimes('w1', end: DateTime.utc(2026, 10, 3, 19));
+    await sut.sending;
 
     final kept = sut.lookup('w1')!;
     expect(kept.single.single.id, 's1');

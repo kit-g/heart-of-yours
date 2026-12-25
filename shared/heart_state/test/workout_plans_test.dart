@@ -111,6 +111,7 @@ void main() {
     final id = workouts.activeWorkout!.id;
 
     await workouts.saveWorkout(workouts.activeWorkout!);
+    await workouts.sending;
 
     expect(server.received[id]?.plan, plan.plan);
     expect(store.sent, {id});
@@ -127,6 +128,7 @@ void main() {
       ..isCompleted = true;
 
     final saved = await workouts.logWorkout(past, plan: plan);
+    await workouts.sending;
 
     expect(store.plans[saved.id], plan.plan);
     expect(server.received[saved.id]?.plan, plan.plan);
@@ -172,6 +174,7 @@ void main() {
     server.refuse = StateError('offline');
 
     await workouts.saveWorkout(workouts.activeWorkout!);
+    await workouts.sending;
     expect(store.sent, isEmpty);
     expect(errors, isNotEmpty);
 

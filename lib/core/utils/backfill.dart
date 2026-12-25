@@ -50,6 +50,9 @@ class LocalOwedWorkouts implements LocalOwedWorkoutService {
   Future<Set<String>> unsentWorkouts(String userId) => _db.unsentWorkouts(userId);
 
   @override
+  Future<void> oweWorkoutEdit(Workout workout, String userId) => _db.storeWorkoutEdit(workout, userId);
+
+  @override
   Future<void> oweWorkoutDelete(String workoutId, String userId) => _db.oweWorkoutDelete(workoutId, userId);
 
   @override
