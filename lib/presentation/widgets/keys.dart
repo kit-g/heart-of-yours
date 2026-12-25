@@ -450,6 +450,11 @@ abstract final class AppKeys {
 
   /// A program's goals on its page (#353): what it implies, and what it grows.
   static const programGoals = Key('Programs.goals');
+  static const programGrowth = Key('Programs.growth');
+  static const coachingCopyGrowth = Key('Coaching.copy.growth');
+  static Key doneProgramHeld(String exerciseId) => Key('Done.program.held.$exerciseId');
+  static Key doneProgramRate(String exerciseId) => Key('Done.program.rate.$exerciseId');
+  static Key programGrowthRow(String key) => Key('Programs.growth.$key');
   static Key programGoalKeep(String? goalId) => Key('Programs.goals.keep.$goalId');
   static const programAgain = Key('Programs.again');
   static const goEasyRow = Key('Programs.goEasy');
