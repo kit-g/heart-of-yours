@@ -95,6 +95,7 @@ class LocalDatabase extends _LocalDatabase
         _Programs,
         _SkipSnapshots,
         _Skips,
+        _Snapshots,
         _Stats,
         _TrainingTotals,
         _TemplateFolders,
