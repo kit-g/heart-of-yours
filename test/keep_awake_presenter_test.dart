@@ -200,8 +200,8 @@ void main() {
     when(remote.saveWorkout(any)).thenAnswer((_) => saving.future);
     final finishing = workouts.finishActiveWorkout();
     await tester.pump();
-    // the server hasn't answered, and the screen is let go
-    expect(saving.isCompleted, isFalse);
+    // the server hasn't answered, and the workout is over and the screen let go
+    expect(workouts.hasActiveWorkout, isFalse);
     expect(calls, [true, false]);
     saving.complete(Workout());
     await finishing;

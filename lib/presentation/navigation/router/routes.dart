@@ -1118,10 +1118,10 @@ RouteBase _workoutDoneRoute() {
             // the goals live goal notes judge, read and folded the same way
             final judge = goalJudge(context);
 
-            // The id the server settled on, not the one this device saved
-            // under: `saveWorkout` adopts the server's when they differ, and
-            // crediting a rung with the pre-save id had the server reject the
-            // attribution outright — it was an id it had never seen.
+            // The device's copy, under the id the app minted, which the
+            // server keeps (heart-api#66). Finishing resolves before the
+            // server has it (#916): the rung is credited once the push is
+            // through, or the server refuses a workout it has never seen.
             final finished = await workouts.finishing ?? workout;
             // the aggregation predates the workout that just landed
             await stats.init();
@@ -1134,6 +1134,7 @@ RouteBase _workoutDoneRoute() {
             // goal notes make as the sets are ticked (#625), so the two agree
             final crossed = goalCrossings(judge.goals, (goal) => priors[goal], finished, fold: judge.fold);
             // this screen is the one place that knows which session earned it
+            await workouts.landed(finished.id);
             return goals.stampCrossed(crossed, achievedBy: finished.id);
           },
           // Same contract as the goals: wait out the write, then ask which

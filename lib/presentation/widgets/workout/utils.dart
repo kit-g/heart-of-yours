@@ -525,9 +525,9 @@ Future<void> finishWorkout(BuildContext context, Workouts workouts, {DateTime? a
 
   // **The session this device holds, not the one the finish resolves to.**
   //
-  // `finishActiveWorkout` completes with the server's copy, because the server
-  // mints the id anything referring to the session afterwards must use. Its
-  // embedded exercises are not the catalogue's, though: they arrive without the
+  // `finishActiveWorkout` completes with the device's copy (#916), and the
+  // server's replaces it in History once the push lands. A server copy's
+  // embedded exercises are not the catalogue's: they arrive without the
   // library's health annotation, so reading the activity off them labelled
   // every swim `other` in the Health app. Caught on a simulator, with the
   // annotation sitting correctly in the local catalogue the whole time.
@@ -593,7 +593,10 @@ Future<void> finishWorkout(BuildContext context, Workouts workouts, {DateTime? a
   // here rather than on the Done page so a finish nobody watches still moves
   // the program; Done reads the answer back. Off, the program stays as it was
   if (grows case (:final workout, :final template)) {
-    Programs.of(context).grow(workout, session: template, slots: slots, after: finishing);
+    // the steps it takes are refused for a workout the server hasn't got: they
+    // wait for the push, not only the finish (#916)
+    final landed = finishing.then((done) => workouts.landed(done?.id ?? workout.id));
+    Programs.of(context).grow(workout, session: template, slots: slots, after: landed);
   }
 
   // "last time" and the picker's recency both read the finished session out

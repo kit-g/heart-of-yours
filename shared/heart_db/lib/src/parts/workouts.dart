@@ -258,6 +258,17 @@ mixin _Workouts on _LocalDatabase implements GalleryService, WorkoutService {
     );
   }
 
+  /// An edit of a finished workout, the device's truth until the server has
+  /// it (#916): the row unsynced, as a finish writes it, but every set kept
+  /// as it stands, unticked ones too, which a finish drops.
+  Future<void> storeWorkoutEdit(Workout workout, String userId) {
+    return _db.transaction((txn) async {
+      final batch = txn.batch();
+      _storeWorkout(batch, workout, userId, synced: false, replaceExercises: true);
+      await batch.commit(noResult: true);
+    });
+  }
+
   @override
   Future<void> startExercise(String workoutId, WorkoutExercise exercise) {
     return _db.transaction<void>(

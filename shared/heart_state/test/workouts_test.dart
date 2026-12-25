@@ -353,6 +353,7 @@ void main() {
       final id = sut.activeWorkout!.id;
 
       await sut.cancelActiveWorkout();
+      await sut.sending;
 
       expect(sut.activeWorkout, isNull);
       expect(probe.notifications, 1);
@@ -407,12 +408,38 @@ void main() {
       },
     );
 
+    test('one deleted while its finish is out stays deleted, and the delete follows the create (#916)', () async {
+      await sut.startWorkout(source: .blank, name: 'Arms');
+      final id = sut.activeWorkout!.id;
+      final pushed = Completer<Workout>();
+      final order = <String>[];
+      when(remote.saveWorkout(any)).thenAnswer((invocation) {
+        order.add('save');
+        return pushed.future;
+      });
+      when(remote.deleteWorkout(id)).thenAnswer((_) async {
+        order.add('delete');
+        return true;
+      });
+      addTearDown(() => reset(remote));
+
+      final finished = await sut.finishActiveWorkout();
+      await sut.deleteWorkout(id).timeout(const Duration(milliseconds: 50), onTimeout: () {});
+      pushed.complete(finished!);
+      await sut.sending;
+      await pumpEventQueue();
+
+      expect(sut.lookup(id), isNull);
+      expect(order, ['save', 'delete']);
+    });
+
     test('deleteWorkout removes by id, notifies, local+remote delete', () async {
       // prepare a workout in cache
       await sut.startWorkout(source: .blank, name: 'Temp');
       final id = sut.activeWorkout!.id;
       // switch off active so deleteWorkout path is different from cancel
       await sut.cancelActiveWorkout();
+      await sut.sending;
 
       final probe = ListenerProbe()..attach(sut);
 
@@ -1167,9 +1194,21 @@ void main() {
 
     /// A finished workout History holds, an hour earlier than [start].
     Future<Workout> held(Workouts sut) async {
-      final workout = patched()
-        ..start = start.subtract(const Duration(hours: 1))
-        ..end = end.subtract(const Duration(hours: 1));
+      // with its sets: a copy without any is a stripped one, the server's to move
+      final workout = models.Workout.fromJson({
+        ...patched().toMap(),
+        'start': start.subtract(const Duration(hours: 1)).toIso8601String(),
+        'end': end.subtract(const Duration(hours: 1)).toIso8601String(),
+        'exercises': [
+          {
+            'id': 'w1-ex',
+            'exercise': bench.toMap(),
+            'sets': [
+              {'id': 'w1-set', 'weight': 60, 'reps': 5, 'completed': true},
+            ],
+          },
+        ],
+      });
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [workout]);
       when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
       await sut.initHistory();
@@ -1200,7 +1239,9 @@ void main() {
 
       answer.complete(result);
       await sut.sending;
-      expect(sut.lookup('w1'), same(result));
+      // the server's times over the held copy, whose sets stay
+      expect(sut.lookup('w1')?.end, result.end);
+      expect(sut.lookup('w1'), isNotEmpty);
       verify(local.storeWorkoutHistory([result], 'u1')).called(1);
     });
 
@@ -1238,6 +1279,39 @@ void main() {
       // the unsynced write a sync sends, and no synced one over it
       verify(local.finishWorkout(workout, 'u1')).called(1);
       verifyNever(local.storeWorkoutHistory(any, any));
+    });
+
+    test('a move the server refuses is taken back, not owed for ever (#916)', () async {
+      final workout = await held(sut);
+      final was = workout.end;
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenThrow(refusedAs({'code': 'invalid_times'}, status: 400));
+
+      await sut.editWorkoutTimes('w1', end: end);
+      await sut.sending;
+
+      expect(sut.lookup('w1')?.end, was);
+      verifyNever(local.storeWorkoutHistory(any, any));
+    });
+
+    test('a stripped copy waits for the server, and is never owed empty (#916)', () async {
+      final stripped = patched();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [stripped]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      await sut.initHistory();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => <Workout>[]);
+      clearInteractions(local);
+      final result = patched();
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((_) async => result);
+
+      final returned = await sut.editWorkoutTimes('w1', end: end);
+
+      expect(returned, isNotNull);
+      verifyNever(local.finishWorkout(any, any));
+      verify(local.storeWorkoutHistory([result], 'u1')).called(1);
     });
 
     test('nothing held by that id is nothing to move', () async {
@@ -2784,6 +2858,12 @@ class _Owed implements LocalOwedWorkoutService {
 
   @override
   Future<Set<String>> unsentWorkouts(String userId) async => await unsentAnswer ?? {...unsent};
+
+  /// Edits written as owed, in order.
+  final edits = <Workout>[];
+
+  @override
+  Future<void> oweWorkoutEdit(Workout workout, String userId) async => edits.add(workout);
 
   @override
   Future<void> oweWorkoutDelete(String workoutId, String userId) async => deletes.add(workoutId);
