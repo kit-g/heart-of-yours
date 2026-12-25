@@ -563,6 +563,32 @@ void main() {
         expect(ranged.first.first.target?[.reps], const TargetRange(min: 8, max: 10));
       });
 
+      testWidgets('with ratings on, a set asks for reps in reserve, and its number says so (#765)', (tester) async {
+        final ranged = template(id: 't1', order: 0, name: 'Push Day');
+        ranged.first.first.target = SetTarget({.reps: const TargetRange(min: 8, max: 12)});
+        when(db.getTemplates(userId)).thenAnswer((_) async => [ranged]);
+        await openEditor(tester);
+
+        await openTarget(tester);
+        expect(find.text('Reps in reserve'), findsNothing, reason: 'ratings are off');
+        await tester.tap(find.text('Save').last);
+        await tester.pumpAndSettle();
+
+        Preferences.of(tester.element(find.byType(MaterialApp))).setFeature(.rpe, on: true);
+        await tester.pumpAndSettle();
+        await openTarget(tester);
+        expect(find.text('Reps in reserve'), findsOneWidget);
+        await tester.tap(find.descendant(of: find.byKey(WorkoutDetailKeys.targetReserve), matching: find.text('2')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Save').last);
+        await tester.pumpAndSettle();
+
+        expect(ranged.first.first.target?.rir, 2);
+        expect(ranged.first.first.target?[.reps], const TargetRange(min: 8, max: 12));
+        expect(find.byKey(WorkoutDetailKeys.setReserveMark(ranged.first.first.id)), findsOneWidget);
+        expect(find.text('R2'), findsOneWidget);
+      });
+
       testWidgets('No target takes it away', (tester) async {
         final ranged = template(id: 't1', order: 0, name: 'Push Day');
         ranged.first.first.target = SetTarget({.reps: const TargetRange(min: 8)});

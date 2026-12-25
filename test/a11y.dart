@@ -71,6 +71,7 @@ enum _Screen {
   workout,
   programs,
   programPage,
+  growthPicker,
   newProgram,
   programWorkout,
   replaceScopeDialog,
@@ -677,6 +678,14 @@ final _matrix = <(_Screen, _Guideline, String?)>[
     _Guideline.iosTapTarget,
     'the set number and the set-row buttons share the 32pt row height (lib/presentation/widgets/workout/set_item.dart), and the menu\'s help buttons are compact (set_type.dart) — visual-density change, out of scope',
   ),
+  // How an exercise of a program grows (#765): the rule picker over the
+  // program's page, the effort rule picked with its weeks unfolded
+  // (lib/presentation/widgets/workout/growth_picker.dart).
+  (_Screen.growthPicker, _Guideline.labeledTapTarget, null),
+  (_Screen.growthPicker, _Guideline.textContrastLight, null),
+  (_Screen.growthPicker, _Guideline.textContrastDark, null),
+  (_Screen.growthPicker, _Guideline.androidTapTarget, null),
+  (_Screen.growthPicker, _Guideline.iosTapTarget, null),
   // A template set's target dialog over the template's editor, the reps
   // aimed at 6 to 10 (lib/presentation/widgets/workout/target.dart).
   (_Screen.setTargetDialog, _Guideline.labeledTapTarget, null),
@@ -2395,6 +2404,7 @@ void a11y({required int shard}) {
         ).thenAnswer((_) async {});
       case _Screen.programs ||
           _Screen.programPage ||
+          _Screen.growthPicker ||
           _Screen.newProgram ||
           _Screen.historyNotToday ||
           _Screen.programLibrary ||
@@ -2434,6 +2444,7 @@ void a11y({required int shard}) {
             _Screen.historyFilterTemplates when invocation.positionalArguments.single == null => <Template>[],
             _Screen.programs ||
             _Screen.programPage ||
+            _Screen.growthPicker ||
             _Screen.historyNotToday ||
             _Screen.historyFilterTemplates ||
             _Screen.notTodayOffer ||
@@ -2454,6 +2465,7 @@ void a11y({required int shard}) {
           // the tab with a coach's program waiting beside it (#557)
           _Screen.programs => [_program, _sent],
           _Screen.programPage ||
+          _Screen.growthPicker ||
           _Screen.historyNotToday ||
           _Screen.historyFilterTemplates ||
           _Screen.skipPage => [_program],
@@ -2840,6 +2852,7 @@ void a11y({required int shard}) {
         await tester.tapByKey(AppKeys.workoutStack);
       case _Screen.programs ||
           _Screen.programPage ||
+          _Screen.growthPicker ||
           _Screen.newProgram ||
           _Screen.historyNotToday ||
           _Screen.programLibrary ||
@@ -2865,6 +2878,14 @@ void a11y({required int shard}) {
         switch (screen) {
           case _Screen.programPage:
             await tester.tap(find.descendant(of: find.byKey(AppKeys.programBand('p1')), matching: find.text('Split')));
+          case _Screen.growthPicker:
+            await tester.tap(find.descendant(of: find.byKey(AppKeys.programBand('p1')), matching: find.text('Split')));
+            await tester.pumpTimes();
+            final row = find.byKey(AppKeys.programGrowthRow(_bench.id));
+            await tester.scrollUntilVisible(row, 200, scrollable: find.byType(Scrollable).first);
+            await tester.tap(row);
+            await tester.pumpTimes();
+            await tester.tapByKey(WorkoutDetailKeys.growthKind('effort'));
           case _Screen.newProgram:
             await tester.tapByKey(AppKeys.programsFromFolder);
             await tester.pumpTimes();

@@ -209,6 +209,7 @@ class _CopyView extends StatelessWidget {
               },
             ),
           ),
+        _ClientGrowth(view: view, client: client, mayChange: mayChange),
         _Heading(l.coachingCopyHistory),
         if (changes.isEmpty)
           Padding(
@@ -260,6 +261,104 @@ class _CopyView extends StatelessWidget {
       reportToSentry(error, stacktrace: stacktrace);
       messenger.snack(l.coachingCopyRemoveFailed);
     }
+  }
+}
+
+/// How each exercise of the copy grows (#765), as the client's own program
+/// page says it, each row opening the rule picker while the copy is the
+/// coach's to change. A save that doesn't land is kept as a conflict, as an
+/// edit of the copy's fields is.
+class _ClientGrowth extends StatelessWidget {
+  final CoachProgramView view;
+  final ClientSummary client;
+  final bool mayChange;
+
+  const new({required this.view, required this.client, required this.mayChange});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final program = view.program;
+    final bases = currentBases(view.bases);
+    final entries = growthEntries(
+      program,
+      view.sessions,
+      baseKeys: [for (final base in view.bases) ?base.slot],
+      lookup: Exercises.of(context).lookup,
+    );
+    if (entries.isEmpty) return const SizedBox.shrink();
+    final muted = textTheme.bodyMedium?.copyWith(color: colorScheme.onSurfaceVariant);
+    String sessionName(String id) => switch (view.sessions.where((each) => each.id == id).firstOrNull?.name) {
+      final String name when name.isNotEmpty => name,
+      _ => l.template,
+    };
+
+    return Column(
+      key: AppKeys.coachingCopyGrowth,
+      crossAxisAlignment: .stretch,
+      children: [
+        Padding(
+          padding: const .fromLTRB(16, 16, 16, 4),
+          child: Text(l.programGrowth, style: textTheme.titleMedium),
+        ),
+        for (final entry in entries)
+          ListTile(
+            key: AppKeys.programGrowthRow(entry.key),
+            title: Text(switch ((entry.own, entry.sessionId)) {
+              (true, final String id) => l.ruleOccurrence(entry.exercise.name, sessionName(id)),
+              _ => entry.exercise.name,
+            }),
+            subtitle: Text(
+              [
+                ruleLine(context, entry.exercise, program.ruleFor(entry.exercise.id, slot: entry.slot)),
+                ?reserveLine(context, program.ruleFor(entry.exercise.id, slot: entry.slot)),
+                if (bases[entry.key]?.value case final num base)
+                  baseLine(context, entry.exercise, program.ruleFor(entry.exercise.id, slot: entry.slot), base),
+              ].join('\n'),
+              style: muted,
+            ),
+            trailing: switch (mayChange) {
+              true => const Icon(Icons.chevron_right_rounded),
+              false => null,
+            },
+            onTap: switch (mayChange) {
+              true => () => _pick(context, entry, base: bases[entry.key]?.value, sessionName: sessionName),
+              false => null,
+            },
+          ),
+      ],
+    );
+  }
+
+  Future<void> _pick(
+    BuildContext context,
+    GrowthEntry entry, {
+    num? base,
+    required String Function(String id) sessionName,
+  }) async {
+    final programs = ClientPrograms.of(context);
+    final program = view.program;
+    final pick = await showGrowthPicker(
+      context,
+      exercise: entry.exercise,
+      rule: program.ruleFor(entry.exercise.id, slot: entry.slot),
+      elsewhere: entry.elsewhere.map(sessionName).toList(),
+      everywhere: !entry.own,
+      base: base,
+      distance: growsDistanceIn(view.sessions, entry),
+      forClient: true,
+    );
+    if (pick == null) return;
+    await programs.editGrowth(
+      client.studentId,
+      program.id!,
+      exerciseId: entry.exercise.id,
+      slot: entry.slot ?? entry.key,
+      slots: entry.slots,
+      rule: pick.rule,
+      everywhere: pick.everywhere,
+    );
   }
 }
 
