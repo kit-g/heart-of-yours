@@ -19,6 +19,7 @@ import 'package:heart/presentation/widgets/workout/growth_measure.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+import 'package:intl/intl.dart' show NumberFormat;
 import 'package:material_ui/material_ui.dart';
 
 part 'counter.dart';
@@ -30,6 +31,9 @@ part 'records.dart';
 class WorkoutDone extends StatelessWidget {
   final Workout? workout;
   final VoidCallback onQuit;
+
+  /// Opens the workout, to rate the sets an effort rule held for (#765).
+  final VoidCallback onRate;
   final Future<int> Function() workoutsThisWeekCallback;
 
   /// The rungs this session earned. Resolved here rather than passed in
@@ -53,6 +57,7 @@ class WorkoutDone extends StatelessWidget {
     required this.recordsCallback,
     required this.growthCallback,
     required this.onQuit,
+    required this.onRate,
   });
 
   @override
@@ -143,7 +148,7 @@ class WorkoutDone extends StatelessWidget {
                           _Achievements(callback: achievementsCallback),
                           _Records(callback: recordsCallback),
                           if (workout case Workout(programId: String _) && final workout)
-                            _ProgramBlock(workout: workout, callback: growthCallback),
+                            _ProgramBlock(workout: workout, callback: growthCallback, onRate: onRate),
                           const SizedBox(height: 72),
                           if (workout case Workout workout)
                             WorkoutItem(

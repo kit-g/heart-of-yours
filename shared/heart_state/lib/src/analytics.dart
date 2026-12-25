@@ -213,7 +213,11 @@ enum FeatureSwitchSource {
   settings('settings'),
 
   /// An offer left unanswered, which became a no at the next launch.
-  lapsed('lapsed');
+  lapsed('lapsed'),
+
+  /// A growth rule that reads ratings, picked for a program's exercise
+  /// (#765): the pick is the yes to rating sets.
+  growthRule('growth_rule');
 
   final String id;
 
@@ -242,6 +246,9 @@ enum ClientProgramEdit {
   /// A session written, new or over an old one.
   session('session'),
   sessionDeleted('session_deleted'),
+
+  /// How an exercise of it grows (#765).
+  growth('growth'),
 
   /// A change put back.
   reverted('reverted');

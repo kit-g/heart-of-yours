@@ -23,6 +23,20 @@ class WorkoutDetailKeys {
   static const programBaseField = Key('WorkoutDetail.programBase.field');
   static const programBaseSave = Key('WorkoutDetail.programBase.save');
   static Key programBaseEdit(String key) => Key('WorkoutDetail.programBase.edit.$key');
+  static const growthPicker = Key('WorkoutDetail.growth');
+  static Key growthKind(String kind) => Key('WorkoutDetail.growth.kind.$kind');
+  static const growthEverywhere = Key('WorkoutDetail.growth.everywhere');
+  static const growthDone = Key('WorkoutDetail.growth.done');
+  static const growthStep = Key('WorkoutDetail.growth.step');
+  static const growthStepSmaller = Key('WorkoutDetail.growth.step.smaller');
+  static const growthStepBigger = Key('WorkoutDetail.growth.step.bigger');
+  static const growthByWeek = Key('WorkoutDetail.growth.byWeek');
+  static Key growthWeek(int week) => Key('WorkoutDetail.growth.week.$week');
+  static const growthAddWeek = Key('WorkoutDetail.growth.addWeek');
+  static Key growthReserve(int reserve) => Key('WorkoutDetail.growth.reserve.$reserve');
+  static const growthRemoveWeek = Key('WorkoutDetail.growth.removeWeek');
+  static const targetReserve = Key('WorkoutDetail.target.reserve');
+  static Key setReserveMark(String setId) => Key('WorkoutDetail.setReserveMark.$setId');
   static const addExercises = Key('WorkoutDetail.addExercises');
 
   /// The picker's ⋯ (#827), and New exercise in its menu.
