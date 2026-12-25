@@ -9,35 +9,66 @@ part of 'workout_detail.dart';
 typedef GrowthPick = ({GrowthRule? rule, bool everywhere});
 
 /// The rules the picker offers, in its order.
-enum _Kind { asWritten, everySession, rangeTopped, effort, longer }
+enum _Kind { asWritten, everySession, rangeTopped, effort, moreReps, longer }
+
+/// What a kind's step is a number of, which a step carries across.
+extension on _Kind? {
+  BaseMeasure? get measure => switch (this) {
+    null || _Kind.asWritten => null,
+    _Kind.everySession || _Kind.rangeTopped || _Kind.effort => .weight,
+    _Kind.moreReps => .reps,
+    _Kind.longer => .length,
+  };
+}
 
 /// A rule picked in the sheet, being shaped there.
 ///
 /// [kind] is null while a library program's rule stands as it came: none of
 /// the five is picked until one is.
-typedef _Draft = ({_Kind? kind, num? step, List<num> rir, bool byWeek, bool everywhere});
+///
+/// [top] is where a more-reps rule stops, null for nowhere.
+typedef _Draft = ({_Kind? kind, num? step, List<num> rir, bool byWeek, int? top, bool everywhere});
 
-/// [draft] with what is given changed.
-_Draft _changed(_Draft draft, {_Kind? kind, num? step, List<num>? rir, bool? byWeek, bool? everywhere}) {
+/// [draft] with what is given changed; [top] a function, as null is a top.
+_Draft _changed(
+  _Draft draft, {
+  _Kind? kind,
+  num? step,
+  List<num>? rir,
+  bool? byWeek,
+  int? Function()? top,
+  bool? everywhere,
+}) {
   return (
     kind: kind ?? draft.kind,
     step: step ?? draft.step,
     rir: rir ?? draft.rir,
     byWeek: byWeek ?? draft.byWeek,
+    top: switch (top) {
+      final int? Function() top => top(),
+      null => draft.top,
+    },
     everywhere: everywhere ?? draft.everywhere,
   );
 }
 
-/// The rule [exercise] grows by in words, as the program's page says it.
+/// The rule [exercise] grows by in words, as the program's page says it. On
+/// assisted work, whose weight is help, a step takes help away
+/// (heart-api#563), and the words say so.
 String ruleLine(BuildContext context, Exercise exercise, GrowthRule? rule) {
   final copy = L.of(context);
   final measure = GrowthMeasure.of(context, exercise, rule);
+  final assisted = exercise.category == .assistedBodyWeight;
   return switch (rule) {
     null || NoGrowth() => copy.ruleAsWritten,
+    AddWeight(:final step) when assisted => copy.ruleAddWeightAssisted(measure.format(step)),
     AddWeight(:final step) => copy.ruleAddWeight(measure.format(step)),
     Ladder(:final top) => copy.ruleLadder(top),
+    RangeThenWeight(:final step) when assisted => copy.ruleRangeThenWeightAssisted(measure.format(step)),
     RangeThenWeight(:final step) => copy.ruleRangeThenWeight(measure.format(step)),
+    EffortThenWeight(:final step) when assisted => copy.ruleEffortThenWeightAssisted(measure.format(step)),
     EffortThenWeight(:final step) => copy.ruleEffortThenWeight(measure.format(step)),
+    MoreReps(:final step) => copy.ruleMoreReps(step),
     Longer(:final step) => copy.ruleLonger(measure.format(step)),
     ShareOfMax(:final step) => copy.ruleShareOfMax(measure.format(step)),
     Stages(:final stages, :final step) => copy.ruleStages(
@@ -47,11 +78,14 @@ String ruleLine(BuildContext context, Exercise exercise, GrowthRule? rule) {
   };
 }
 
-/// The effort an effort rule asks by week, in a line: "Reps in reserve by
-/// week: 3, 2, 1, 0". Null for any other rule, and one asking per set.
-String? reserveLine(BuildContext context, GrowthRule? rule) {
+/// What a rule says under its line: the effort an effort rule asks by week,
+/// "Reps in reserve by week: 3, 2, 1, 0", or where a more-reps rule stops,
+/// "Stops at 12 reps". Null for any other rule, and for one that says
+/// neither.
+String? ruleDetailLine(BuildContext context, GrowthRule? rule) {
   return switch (rule) {
     EffortThenWeight(:final rir) when rir.isNotEmpty => L.of(context).growRuleByWeek(rir.map(_reserveText).join(', ')),
+    MoreReps(:final int top) => L.of(context).ruleMoreRepsTop(top),
     _ => null,
   };
 }
@@ -140,6 +174,7 @@ class _GrowthPickerState extends State<_GrowthPicker> {
       RangeThenWeight(:final step) => (.rangeTopped, step),
       EffortThenWeight(:final step) => (.effort, step),
       Longer(:final step) => (.longer, step),
+      MoreReps(:final step) => (.moreReps, step),
       ShareOfMax() || Stages() || Ladder() => (null, null),
     };
     final (kind, step) = opened;
@@ -154,6 +189,10 @@ class _GrowthPickerState extends State<_GrowthPicker> {
       byWeek: switch (widget.rule) {
         EffortThenWeight(:final rir) => rir.isNotEmpty,
         _ => true,
+      },
+      top: switch (widget.rule) {
+        MoreReps(:final top) => top,
+        _ => null,
       },
       everywhere: widget.everywhere,
     );
@@ -266,17 +305,39 @@ class _GrowthPickerState extends State<_GrowthPicker> {
     final copy = L.of(context);
     final ThemeData(:colorScheme) = Theme.of(context);
     final category = widget.exercise.category;
+    // assisted work's weight is help: a step takes it away (heart-api#563)
+    final assisted = category == .assistedBodyWeight;
     final (title, hint) = switch (kind) {
       .asWritten => (
         copy.ruleAsWritten,
-        switch (_takesWeight(category)) {
-          true => copy.growAsWrittenWeight,
-          false => copy.growAsWrittenSets,
+        switch (category) {
+          .assistedBodyWeight => copy.growAsWrittenAssisted,
+          .barbell || .dumbbell || .machine || .weightedBodyWeight => copy.growAsWrittenWeight,
+          .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => copy.growAsWrittenSets,
         },
       ),
-      .everySession => (copy.growEverySession, copy.growEverySessionHint),
-      .rangeTopped => (copy.growRangeTopped, copy.growRangeToppedHint),
-      .effort => (copy.growEffort, copy.growEffortHint),
+      .everySession => (
+        switch (assisted) {
+          true => copy.growEverySessionAssisted,
+          false => copy.growEverySession,
+        },
+        copy.growEverySessionHint,
+      ),
+      .rangeTopped => (
+        switch (assisted) {
+          true => copy.growRangeToppedAssisted,
+          false => copy.growRangeTopped,
+        },
+        copy.growRangeToppedHint,
+      ),
+      .effort => (
+        switch (assisted) {
+          true => copy.growEffortAssisted,
+          false => copy.growEffort,
+        },
+        copy.growEffortHint,
+      ),
+      .moreReps => (copy.growMoreReps, copy.growMoreRepsHint),
       .longer => (copy.growLonger, copy.growLongerHint),
     };
     // a rule that can't move the exercise is greyed, with why (#765)
@@ -296,32 +357,38 @@ class _GrowthPickerState extends State<_GrowthPicker> {
       },
       onTap: () => _draft.value = (
         kind: kind,
-        // a weight's step carries across the weight rules; a length's is its own
-        step: switch ((draft.step, _isLength(draft.kind) == _isLength(kind))) {
+        // a weight's step carries across the weight rules; a length's and a
+        // number of reps' are their own
+        step: switch ((draft.step, draft.kind.measure == kind.measure)) {
           (final num step, true) when draft.kind != .asWritten => step,
           _ => switch (kind) {
             .asWritten => null,
             .longer => steps.lengthDefault,
+            .moreReps => _Steps.reps.first,
             .everySession || .rangeTopped || .effort => steps.weightDefault,
           },
         },
         rir: draft.rir,
         byWeek: draft.byWeek,
+        top: draft.top,
         everywhere: draft.everywhere,
       ),
     );
   }
 
   /// Why [kind] can't move an exercise of [category]; null when it can.
-  /// Assisted work's weight is help, and a step would add more of it
-  /// (heart-api#563).
   String? _refusal(L copy, _Kind kind, Category category) {
     return switch (kind) {
       .asWritten => null,
+      // on assisted work a step takes help away (heart-api#563)
       .everySession || .rangeTopped || .effort => switch (category) {
-        .assistedBodyWeight => copy.growNotAssisted,
-        .barbell || .dumbbell || .machine || .weightedBodyWeight => null,
+        .barbell || .dumbbell || .machine || .weightedBodyWeight || .assistedBodyWeight => null,
         .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => copy.growNeedsWeightReps,
+      },
+      // whatever logs reps, reps alone above all (heart-api#562)
+      .moreReps => switch (category) {
+        .repsOnly || .barbell || .dumbbell || .machine || .weightedBodyWeight || .assistedBodyWeight => null,
+        .cardio || .duration || .weightedDistance || .weightedDuration => copy.growNeedsReps,
       },
       .longer => switch (category) {
         .cardio || .duration || .weightedDuration || .weightedDistance => null,
@@ -335,8 +402,6 @@ class _GrowthPickerState extends State<_GrowthPicker> {
     };
   }
 
-  bool _isLength(_Kind? kind) => kind == .longer;
-
   /// The rule [draft] makes: the one it opened with, its step and weeks
   /// changed, so what this build can't set (a miss rule, an AMRAP table)
   /// stays as it was.
@@ -345,6 +410,7 @@ class _GrowthPickerState extends State<_GrowthPicker> {
       (AddWeight(), .everySession) ||
       (RangeThenWeight(), .rangeTopped) ||
       (EffortThenWeight(), .effort) ||
+      (MoreReps(), .moreReps) ||
       (Longer(), .longer) => {...widget.rule!.toMap()},
       _ => const <String, dynamic>{},
     };
@@ -362,6 +428,12 @@ class _GrowthPickerState extends State<_GrowthPicker> {
         if (draft.byWeek) 'rir': draft.rir,
       }),
       .longer => GrowthRule.fromJson({...kept, 'kind': Longer.key, 'step': draft.step ?? steps.lengthDefault}),
+      .moreReps => GrowthRule.fromJson({
+        ...{...kept}..remove('top'),
+        'kind': MoreReps.key,
+        'step': (draft.step ?? _Steps.reps.first).round(),
+        'top': ?draft.top,
+      }),
     };
   }
 
@@ -382,18 +454,15 @@ class _GrowthPickerState extends State<_GrowthPicker> {
   }
 }
 
-/// Whether a lift of [category] carries a working weight a rule can grow, as
-/// `Programs` reads it when a session joins.
-bool _takesWeight(Category category) {
-  return switch (category) {
-    .barbell || .dumbbell || .machine || .weightedBodyWeight => true,
-    .assistedBodyWeight || .repsOnly || .cardio || .duration || .weightedDistance || .weightedDuration => false,
-  };
-}
-
 /// The steps the stepper goes through for an exercise, stored (kilograms,
 /// seconds, kilometres) and as shown.
 class _Steps {
+  /// A more-reps rule's steps, in reps.
+  static const reps = <num>[1, 2, 3, 4, 5];
+
+  /// Where a more-reps rule can stop, in reps: a top under the first is none.
+  static const tops = <int>[5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50];
+
   final List<num> weights;
   final List<num> lengths;
   final num weightDefault;
@@ -487,14 +556,10 @@ class _Shaping extends StatelessWidget {
     final copy = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final muted = textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
-    final length = draft.kind == .longer;
-    final choices = switch (length) {
-      true => steps.lengths,
-      false => steps.weights,
-    };
-    final measure = switch (length) {
-      true => steps.length,
-      false => steps.weight,
+    final (choices, measure) = switch (draft.kind.measure) {
+      .length => (steps.lengths, steps.length),
+      .reps => (_Steps.reps, GrowthMeasure((value) => copy.growReps(value.round()))),
+      .weight || null => (steps.weights, steps.weight),
     };
     final step = draft.step ?? choices.first;
     // one that came with the rule stays among them, in its place
@@ -540,6 +605,18 @@ class _Shaping extends StatelessWidget {
               ),
             ],
           ),
+          if (draft.kind == .moreReps) ...[
+            _Top(
+              top: draft.top,
+              onChanged: (top) => onChanged(_changed(draft, top: () => top)),
+            ),
+            // a client on an app before it does the exercise as written
+            if (forClient) Text(copy.growClientVersionNew, style: muted),
+          ],
+          // on assisted work a client on an app before the steps took help
+          // away would get more of it (heart-api#563)
+          if (forClient && exercise.category == .assistedBodyWeight && draft.kind.measure == .weight)
+            Text(copy.growClientAssisted, style: muted),
           if (draft.kind == .effort) ...[
             Row(
               spacing: 12,
@@ -570,6 +647,65 @@ class _Shaping extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Where a more-reps rule stops: none, or one of [_Steps.tops], stepped
+/// through with − and +; − at the lowest takes the top away.
+class _Top extends StatelessWidget {
+  final int? top;
+  final ValueChanged<int?> onChanged;
+
+  const new({required this.top, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = L.of(context);
+    final ThemeData(:textTheme) = Theme.of(context);
+    const tops = _Steps.tops;
+    // one that came with the rule stays among them, in its place
+    final list = {...tops, ?top}.toList()..sort();
+    final at = switch (top) {
+      final int top => list.indexOf(top),
+      null => -1,
+    };
+
+    return Row(
+      children: [
+        Expanded(child: Text(copy.growTop)),
+        IconButton(
+          key: WorkoutDetailKeys.growthTopLower,
+          tooltip: copy.growTopLower,
+          icon: const Icon(Icons.remove_rounded),
+          onPressed: switch (at) {
+            -1 => null,
+            0 => () => onChanged(null),
+            _ => () => onChanged(list[at - 1]),
+          },
+        ),
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 64),
+          child: Text(
+            switch (top) {
+              final int top => copy.growReps(top),
+              null => copy.growNoTop,
+            },
+            key: WorkoutDetailKeys.growthTop,
+            textAlign: .center,
+            style: textTheme.titleSmall,
+          ),
+        ),
+        IconButton(
+          key: WorkoutDetailKeys.growthTopHigher,
+          tooltip: copy.growTopHigher,
+          icon: const Icon(Icons.add_rounded),
+          onPressed: switch (at < list.length - 1) {
+            true => () => onChanged(list[at + 1]),
+            false => null,
+          },
+        ),
+      ],
     );
   }
 }

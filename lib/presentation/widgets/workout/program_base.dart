@@ -6,12 +6,14 @@ part of 'workout_detail.dart';
 bool hasWeightBase(GrowthRule? rule) => growsWeightBase(rule);
 
 /// The base [rule] holds for [exercise] in words: "Training max: 60 kg" for a
-/// share-of-max rule, "Working weight: 60 kg" otherwise.
+/// share-of-max rule, "Assistance: 20 kg" on assisted work, whose weight is
+/// help (heart-api#563), "Working weight: 60 kg" otherwise.
 String baseLine(BuildContext context, Exercise exercise, GrowthRule? rule, num value) {
   final copy = L.of(context);
   final weight = _BaseUnit.of(context, exercise).format(value);
-  return switch (rule) {
-    ShareOfMax() => copy.programBaseTrainingMax(weight),
+  return switch ((rule, exercise.category)) {
+    (ShareOfMax(), _) => copy.programBaseTrainingMax(weight),
+    (_, .assistedBodyWeight) => copy.programBaseAssistance(weight),
     _ => copy.programBaseWorking(weight),
   };
 }
@@ -97,10 +99,15 @@ class _BaseEditorState extends State<_BaseEditor> {
     super.dispose();
   }
 
-  /// The number typed, in the shown unit; null unless it is a weight.
+  /// The number typed, in the shown unit; null unless it is a weight. No
+  /// help at all is help an assisted exercise can come down to.
   num? _parsed(String text) {
+    final least = switch (widget.exercise.category) {
+      .assistedBodyWeight => 0,
+      _ => double.minPositive,
+    };
     return switch (num.tryParse(text.trim().replaceAll(',', '.'))) {
-      final num value when value > 0 && value < 2000 => value,
+      final num value when value >= least && value < 2000 => value,
       _ => null,
     };
   }
@@ -110,8 +117,9 @@ class _BaseEditorState extends State<_BaseEditor> {
     final copy = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final name = widget.exercise.name;
-    final kind = switch (widget.rule) {
-      ShareOfMax() => copy.programTrainingMax,
+    final kind = switch ((widget.rule, widget.exercise.category)) {
+      (ShareOfMax(), _) => copy.programTrainingMax,
+      (_, .assistedBodyWeight) => copy.programAssistance,
       _ => copy.programWorkingWeight,
     };
     final note = switch ((widget.seeding, widget.value)) {

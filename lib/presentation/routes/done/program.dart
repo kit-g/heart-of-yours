@@ -199,6 +199,11 @@ class _MoveRow extends StatelessWidget {
 
     final line = switch (move.step) {
       Grow(:final value) when move.isTest => copy.doneProgramTested(exercise.name, measure.format(value)),
+      // reps added to every set (heart-api#562): how many more this time
+      Grow(:final value) when rule is MoreReps => copy.doneProgramMoreReps(
+        exercise.name,
+        (value - (move.before ?? 0)).round(),
+      ),
       Grow(:final value) => switch (move.before) {
         final num before => copy.doneProgramMoved(exercise.name, measure.format(before), measure.format(value)),
         null => copy.doneProgramTested(exercise.name, measure.format(value)),

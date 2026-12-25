@@ -1958,6 +1958,63 @@ void main() {
         expect(programs.currentBasesOf('p1')['plank']?.value, 45);
       });
 
+      test('more reps needs no first base: the first session it makes adds its step (heart-api#562)', () async {
+        const pullUp = {'id': 'pull', 'name': 'Pull-up', 'category': 'Reps Only', 'target': 'Back'};
+        await follow(growing({'pull': const MoreReps(step: 1, top: 12)}));
+        final workout = done(
+          'w1',
+          start: DateTime.utc(2026, 10, 5),
+          exercises: [
+            {
+              'id': 'we-${ids++}',
+              'exercise': pullUp,
+              'sets': [
+                for (final _ in [1, 2])
+                  logged(
+                    reps: 8,
+                    target: const {
+                      'reps': {'min': 8, 'max': 8},
+                    },
+                  ),
+              ],
+            },
+          ],
+        );
+        local.workouts['p1'] = [workout];
+
+        final [move] = await programs.grow(workout);
+        expect((move.before, move.step), (null, const Grow(1)));
+        expect(programs.currentBasesOf('p1')['pull']?.value, 1);
+      });
+
+      test('a weight rule on assisted work takes help away (heart-api#563)', () async {
+        const dip = {'id': 'dip', 'name': 'Assisted dip', 'category': 'Assisted Body Weight', 'target': 'Chest'};
+        await follow(growing({'dip': const AddWeight(step: 2.5)}), bases: [base(20, exerciseId: 'dip')]);
+        final workout = done(
+          'w1',
+          start: DateTime.utc(2026, 10, 5),
+          exercises: [
+            {
+              'id': 'we-${ids++}',
+              'exercise': dip,
+              'sets': [
+                logged(
+                  reps: 8,
+                  weight: 20,
+                  target: const {
+                    'reps': {'min': 8, 'max': 8},
+                  },
+                ),
+              ],
+            },
+          ],
+        );
+        local.workouts['p1'] = [workout];
+
+        final [move] = await programs.grow(workout);
+        expect(move.step, const Grow(17.5));
+      });
+
       test('ratings given later never cut, and a rule that reads none moves nothing', () async {
         await follow(growing({'squat': const RangeThenWeight(step: 2.5)}), bases: [base(100)]);
         final workout = session('w1', DateTime.utc(2026, 10, 5), [rated(5, rpe: 8)]);

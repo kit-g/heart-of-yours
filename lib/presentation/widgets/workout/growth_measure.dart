@@ -56,6 +56,8 @@ class GrowthMeasure {
         .assistedBodyWeight ||
         .repsOnly => GrowthMeasure(seconds),
       },
+      // the reps added to every set (heart-api#562)
+      MoreReps() => GrowthMeasure((value) => copy.growRepsAdded(value.round())),
       // a ladder keeps no base: there is nothing of its to measure
       null ||
       NoGrowth() ||

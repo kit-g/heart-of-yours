@@ -866,6 +866,7 @@ class _Growth extends StatelessWidget {
     final programs = Programs.of(context);
     final preferences = Preferences.of(context);
     final exercises = Exercises.of(context);
+    final sessions = Templates.of(context).sessionsOf(program);
     final slot = entry.slot ?? entry.key;
     final pick = await showGrowthPicker(
       context,
@@ -874,12 +875,21 @@ class _Growth extends StatelessWidget {
       elsewhere: entry.elsewhere.map(sessionName).toList(),
       everywhere: !entry.own,
       base: base,
-      distance: growsDistanceIn(Templates.of(context).sessionsOf(program), entry),
+      distance: growsDistanceIn(sessions, entry),
     );
     if (pick == null) return;
     if (pick.rule is EffortThenWeight && !preferences.isOn(.rpe)) {
       preferences.setFeature(.rpe, on: true, source: .growthRule);
     }
+    final current = programs.lookup(program.id!) ?? program;
+    final key = pick.everywhere ? entry.exercise.id : slot;
+    // what the base kept under [key] is a number of, before the pick
+    final was = current.ruleFor(entry.exercise.id, slot: pick.everywhere ? null : slot)?.grows;
+    final planned = [
+      for (final session in sessions)
+        for (final exercise in session)
+          if (exercise.id == slot) ...exercise,
+    ];
     final saved = await programs.setRule(
       programs.lookup(program.id!) ?? program,
       exerciseId: entry.exercise.id,
@@ -888,10 +898,25 @@ class _Growth extends StatelessWidget {
       rule: pick.rule,
       everywhere: pick.everywhere,
     );
-    final key = pick.everywhere ? entry.exercise.id : slot;
-    if (!growsWeightBase(pick.rule) || programs.currentBasesOf(program.id!).containsKey(key)) return;
+    final grows = pick.rule?.grows;
+    final held = programs.currentBasesOf(program.id!).containsKey(key);
+    // a base kept in another measure would be misread, 60 kg as 60 more
+    // reps: the new rule's first one goes with it. Without one, a weight
+    // starts from the user's own sets, and reps added and a length need none
+    // until their first session
+    final seeds = switch ((grows, held)) {
+      (null, _) => false,
+      (final BaseMeasure grows, true) => grows != was,
+      (.weight, false) => true,
+      (.reps || .length, false) => false,
+    };
+    if (!seeds) return;
     final history = [for (final act in await exercises.getExerciseHistory(entry.exercise, pageSize: 10)) ...act];
-    if (suggestedBase(pick.rule, history) case final num value) {
+    final value = switch (held) {
+      true => startingBase(pick.rule, history: history, planned: planned),
+      false => suggestedBase(pick.rule, history),
+    };
+    if (value case final num value) {
       await programs.setBase(saved, exerciseId: entry.exercise.id, slot: pick.everywhere ? null : slot, value: value);
     }
   }
@@ -956,7 +981,7 @@ class _GrowthRow extends StatelessWidget {
       children: [
         Text(name, style: textTheme.titleSmall),
         Text(ruleLine(context, exercise, rule), style: style),
-        if (reserveLine(context, rule) case final String weeks) Text(weeks, style: style),
+        if (ruleDetailLine(context, rule) case final String weeks) Text(weeks, style: style),
         if (rule?.amrap.isNotEmpty ?? false) Text(copy.ruleAmrap, style: style),
         if (misses != null) Text(misses, style: style),
         if (history.isNotEmpty) Text(history.map(measure.format).join(' → '), style: style),

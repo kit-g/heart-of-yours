@@ -312,7 +312,7 @@ class _ClientGrowth extends StatelessWidget {
             subtitle: Text(
               [
                 ruleLine(context, entry.exercise, program.ruleFor(entry.exercise.id, slot: entry.slot)),
-                ?reserveLine(context, program.ruleFor(entry.exercise.id, slot: entry.slot)),
+                ?ruleDetailLine(context, program.ruleFor(entry.exercise.id, slot: entry.slot)),
                 if (bases[entry.key]?.value case final num base)
                   baseLine(context, entry.exercise, program.ruleFor(entry.exercise.id, slot: entry.slot), base),
               ].join('\n'),

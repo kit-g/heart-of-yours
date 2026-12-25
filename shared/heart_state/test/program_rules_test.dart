@@ -164,4 +164,29 @@ void main() {
     expect(firstLength([held(60), held(45), held(50)]), 45);
     expect(firstLength(const []), isNull);
   });
+
+  group('where a rule starts (heart-api#562, #563)', () {
+    final dip = Exercise.fromJson({
+      'id': 'dip',
+      'name': 'Assisted dip',
+      'category': 'Assisted Body Weight',
+      'target': 'Chest',
+    });
+    final bench = Exercise.fromJson({'id': 'bench', 'name': 'Bench', 'category': 'Barbell', 'target': 'Chest'});
+    ExerciseSet done(Exercise exercise, double weight) =>
+        ExerciseSet(exercise, weight: weight, reps: 8)..isCompleted = true;
+
+    test('assisted work starts from the least help it was done with', () {
+      expect(suggestedBase(step, [done(dip, 30), done(dip, 20), done(dip, 25)]), 20);
+      expect(suggestedBase(step, [done(bench, 30), done(bench, 40)]), 40);
+    });
+
+    test('a rule of another measure starts afresh: none added for reps, the sets for a weight', () {
+      const reps = MoreReps(step: 1);
+      expect(startingBase(reps, history: const [], planned: const []), 0);
+      expect(startingBase(step, history: const [], planned: [ExerciseSet(bench, weight: 50, reps: 5)]), 50);
+      expect(startingBase(step, history: [done(bench, 60)], planned: [ExerciseSet(bench, weight: 50, reps: 5)]), 60);
+      expect(startingBase(const NoGrowth(), history: [done(bench, 60)], planned: const []), isNull);
+    });
+  });
 }
