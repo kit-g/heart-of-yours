@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'analytics.dart';
 import 'coaching.dart' show CoachingStatus;
 import 'remote.dart';
+import 'snapshots.dart';
 import 'workout_review.dart';
 import 'workouts.dart' show LoggedAfter;
 
@@ -133,6 +134,28 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   final DateTime Function() _now;
 
   final _clients = <ClientSummary>[];
+
+  /// The last roster read, kept for a cold start (#918).
+  late final Snapshot _snapshot = Snapshot(_snapshots, 'roster', onError: onError);
+  final LocalSnapshotService? _snapshots;
+
+  /// The coach the roster is read for: keyed on them, the last copy shows at
+  /// once, before the server is asked.
+  String? get userId => _userId;
+  String? _userId;
+
+  set userId(String? id) {
+    _userId = id;
+    if (id != null) _restore(id);
+  }
+
+  Future<void> _restore(String id) async {
+    final rows = await _snapshot.read(id);
+    if (rows == null || _userId != id || _clients.isNotEmpty || _status == .loaded) return;
+    _clients.addAll(rows.map(ClientSummary.fromJson));
+    notifyListeners();
+  }
+
   final _former = <ClientSummary>[];
   final _feed = <CoachFeedItem>[];
   final _records = <String, _Record>{};
@@ -154,6 +177,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     this.analytics,
     this.onPrograms,
     DateTime Function()? now,
+    this._snapshots,
   }) : _remote = remote ?? RemoteAccess(),
        _now = now ?? DateTime.now;
 
@@ -392,6 +416,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
         ..addAll(all);
       _renameSince(began);
       _status = .loaded;
+      if (_userId case final String id) unawaited(_snapshot.keep(id, _clients.map((each) => each.toMap())));
       _readAt = _now();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);

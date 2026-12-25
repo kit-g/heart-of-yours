@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:heart_models/heart_models.dart';
@@ -6,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'analytics.dart';
 import 'remote.dart';
+import 'snapshots.dart';
 
 /// What the server does with an account's connections and hidden workouts
 /// (heart-of-yours#552).
@@ -122,6 +124,28 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
 
   final _connections = <Connection>[];
   final _hidden = <String, DateTime>{};
+
+  /// The last connections read, kept for a cold start (#918).
+  final Snapshot _snapshot;
+
+  /// The account the connections are read for: keyed on it, the last copy
+  /// shows at once, before the server is asked.
+  String? get userId => _userId;
+  String? _userId;
+
+  set userId(String? id) {
+    _userId = id;
+    if (id != null) _restore(id);
+  }
+
+  Future<void> _restore(String id) async {
+    final rows = await _snapshot.read(id);
+    // a read of the server's that landed first, or another session's, wins
+    if (rows == null || _userId != id || _connections.isNotEmpty || _status == .loaded) return;
+    _connections.addAll(rows.map(Connection.fromJson));
+    notifyListeners();
+  }
+
   final _invitations = <Invitation>[];
   final _blocks = <BlockedPerson>[];
   bool _blocksRead = false;
@@ -133,7 +157,9 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
     RemoteAccess? remote,
     this.onError,
     this.analytics,
-  }) : _remote = remote ?? RemoteAccess();
+    LocalSnapshotService? snapshots,
+  }) : _remote = remote ?? RemoteAccess(),
+       _snapshot = Snapshot(snapshots, 'connections', onError: onError);
 
   static Coaching of(BuildContext context) => Provider.of<Coaching>(context, listen: false);
 
@@ -226,6 +252,7 @@ class Coaching with ChangeNotifier implements SignOutStateSentry {
         ..clear()
         ..addEntries(hidden.map((each) => MapEntry(each.id, each.at)));
       _status = .loaded;
+      if (_userId case final String id) unawaited(_snapshot.keep(id, _connections.map((each) => each.toMap())));
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       _status = .failed;

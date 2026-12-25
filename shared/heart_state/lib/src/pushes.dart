@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:heart_models/heart_models.dart';
@@ -6,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'coaching.dart';
 import 'remote.dart';
+import 'snapshots.dart';
 
 /// What the server does with the push client (heart-of-yours#567, #554).
 ///
@@ -146,7 +148,33 @@ class Pushes with ChangeNotifier implements SignOutStateSentry {
   final RemoteAccess _remote;
   final void Function(dynamic error, {dynamic stacktrace})? onError;
 
-  new({required this._service, RemoteAccess? remote, this.onError}) : _remote = remote ?? RemoteAccess();
+  new({required this._service, RemoteAccess? remote, this.onError, LocalSnapshotService? snapshots})
+    : _remote = remote ?? RemoteAccess(),
+      _snapshot = Snapshot(snapshots, 'pushes', onError: onError);
+
+  /// The last settings read, kept for a cold start (#918).
+  final Snapshot _snapshot;
+
+  /// The account the settings are read for: keyed on it, the last copy shows
+  /// at once, before the server is asked.
+  String? get userId => _userId;
+  String? _userId;
+
+  set userId(String? id) {
+    _userId = id;
+    if (id != null) _restore(id);
+  }
+
+  Future<void> _restore(String id) async {
+    final rows = await _snapshot.read(id);
+    if (_userId != id || _topics.isNotEmpty || _status == .loaded) return;
+    if (rows case [final settings, ...]) {
+      final PushSettings(:topics, :forPeople) = PushSettings.fromJson(settings);
+      _topics.addAll(topics);
+      _people.addAll(forPeople);
+      notifyListeners();
+    }
+  }
 
   static Pushes of(BuildContext context) => Provider.of<Pushes>(context, listen: false);
 
@@ -246,6 +274,9 @@ class Pushes with ChangeNotifier implements SignOutStateSentry {
         ..clear()
         ..addAll(forPeople);
       _status = .loaded;
+      if (_userId case final String id) {
+        unawaited(_snapshot.keep(id, [PushSettings(topics: topics, forPeople: forPeople).toMap()]));
+      }
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       _status = .failed;

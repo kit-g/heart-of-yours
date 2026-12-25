@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:heart_models/heart_models.dart';
@@ -7,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'analytics.dart';
 import 'coaching.dart' show CoachingStatus;
 import 'remote.dart';
+import 'snapshots.dart';
 import 'template_drafting.dart';
 
 /// What the server does with a coach's library (heart-of-yours#557). Like
@@ -222,7 +224,29 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
     RemoteAccess? remote,
     this.onError,
     this.analytics,
-  }) : _remote = remote ?? RemoteAccess();
+    LocalSnapshotService? snapshots,
+  }) : _remote = remote ?? RemoteAccess(),
+       _snapshot = Snapshot(snapshots, 'library', onError: onError);
+
+  /// The last library list read, kept for a cold start (#918).
+  final Snapshot _snapshot;
+
+  /// The coach the library is read for: keyed on them, the last copy shows
+  /// at once, before the server is asked.
+  String? get userId => _userId;
+  String? _userId;
+
+  set userId(String? id) {
+    _userId = id;
+    if (id != null) _restore(id);
+  }
+
+  Future<void> _restore(String id) async {
+    final rows = await _snapshot.read(id);
+    if (rows == null || _userId != id || _programs.isNotEmpty || _status == .loaded) return;
+    _programs.addAll(rows.map(CoachProgram.fromJson));
+    notifyListeners();
+  }
 
   static CoachLibrary of(BuildContext context) => Provider.of<CoachLibrary>(context, listen: false);
 
@@ -276,6 +300,7 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
         ..clear()
         ..addAll(all..sort(_byChange));
       _status = .loaded;
+      if (_userId case final String id) unawaited(_snapshot.keep(id, _programs.map((each) => each.toMap())));
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       _status = .failed;
