@@ -55,6 +55,14 @@ Two traps worth knowing when driving the app: route builder closures are
 captured when `HeartRouter` is constructed, and an open dialog's page is
 cached by `ModalRoute` — changes to either need a hot restart, not a reload.
 
+## Local first
+For one person, the app never waits on the server for what the device has:
+screens show local data at once and refresh behind it, writes land on the
+device first and are owed when the server can't take them, and the launch
+never waits on the network. Only coordination between two people may wait,
+and even then the last copy shows first. The rule, and what to flag in
+review: `docs/local-first.md`.
+
 ## Accessibility
 Every interactive control announces itself — tooltip or semantic label, and
 labels are copy, so they go through the translations flow like any string.
