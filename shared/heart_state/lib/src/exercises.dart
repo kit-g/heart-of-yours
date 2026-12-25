@@ -721,24 +721,13 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       ]);
       // the session ended while an edit was sent (#671)
       if (userId != owner) return {};
-      // A mark on one of the device's own the account has never listed is a
-      // create that never reached it (#917): sent now. A mark on one the
-      // device no longer holds is nobody's to send.
+      // a mark on an exercise the account no longer has, or the device no
+      // longer holds, is nobody's to send
       if (owner case final String id) {
         final listed = {for (final each in list) each.id};
-        for (final each in _pending.keys.where((each) => !listed.contains(each)).toList()) {
-          switch (_exercises[each]) {
-            case final Exercise mine when mine.isMine:
-              try {
-                await _remoteService.makeExercise(mine);
-              } catch (error, stacktrace) {
-                if (_waits(error)) continue;
-                onError?.call(error, stacktrace: stacktrace);
-              }
-              await _markPending(each, id, null);
-            case _:
-              await _markPending(each, id, null);
-          }
+        bool held(ExerciseId each) => listed.contains(each) && _exercises.containsKey(each);
+        for (final gone in _pending.keys.where((each) => !held(each)).toList()) {
+          await _markPending(gone, id, null);
         }
       }
       // what was edited since the list was asked for is newer than the list
@@ -994,41 +983,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     if (note != null && note.length > ExercisePreference.maxNoteLength) throw ArgumentError('Note too long');
     final id = userId;
     if (!canPinNote || id == null) return;
-    // The device first (#917): kept and shown at once, owed until the server
-    // has it. A note the server can't be reached for stays owed, as one
-    // pinned with the remote leg closed does.
-    final service = _noteService!;
-    final before = _notes[exerciseId];
-    await service.store(exerciseId, id, note, pending: true);
+    // Publish only after success; a rejected pin must not look saved.
+    if (_remote.allowed) await _noteService!.sync(exerciseId, note);
+    await _noteService!.store(exerciseId, id, note, pending: !_remote.allowed);
     if (userId != id) return;
-    _show(exerciseId, note);
-    if (!_remote.allowed) return;
-    _behind(_syncNote(service, exerciseId, id, note, before: before));
-  }
-
-  /// [note] to the server. Refused, the pin is taken back to [before], and the
-  /// refusal reported: a rejected pin must not look saved.
-  Future<void> _syncNote(
-    ExerciseNoteService service,
-    String exerciseId,
-    String owner,
-    String? note, {
-    required String? before,
-  }) async {
-    try {
-      await service.sync(exerciseId, note);
-      await service.store(exerciseId, owner, note);
-    } catch (error, stacktrace) {
-      if (_waits(error)) return;
-      onError?.call(error, stacktrace: stacktrace);
-      // a later pin of the same exercise is not this one's to take back
-      if (userId != owner || _notes[exerciseId] != note) return;
-      await service.store(exerciseId, owner, before);
-      _show(exerciseId, before);
-    }
-  }
-
-  void _show(String exerciseId, String? note) {
     switch (note) {
       case String text:
         _notes[exerciseId] = text;
@@ -1156,41 +1114,14 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     return _service.storeExercises([exercise.copyWith(isMine: true)], userId: userId);
   }
 
-  /// A custom exercise is the user's own row, under its client-minted id.
-  ///
-  /// The server is asked first, because its refusal is the dialog's to show,
-  /// and a refused one is kept nowhere. One the server can't be reached for
-  /// is kept all the same (#917), marked pending like an edit made offline,
-  /// and the next sync of the account's own exercises makes it there
-  /// ([_syncOwn]). With the remote leg closed it simply lives here, and goes
-  /// up with the backup.
+  /// A custom exercise is the user's own row, so with the remote leg closed it
+  /// simply lives in the local catalog under its client-minted id.
   Future<void> makeExercise(Exercise exercise) async {
     analytics?.exerciseCreated();
-    final owner = userId;
-    var owed = false;
-    if (_remote.allowed) {
-      try {
-        await _remoteService.makeExercise(exercise);
-      } catch (error) {
-        if (_pendingService == null || owner == null || !_waits(error)) rethrow;
-        owed = true;
-      }
-    }
+    if (_remote.allowed) await _remoteService.makeExercise(exercise);
     _exercises[exercise.id] = exercise;
     await _storeLocalExercise(exercise);
-    if (owed && owner != null) await _markPending(exercise.id, owner, .named);
     notifyListeners();
-  }
-
-  /// What was written here and is still on its way to the server (#917). For
-  /// tests.
-  @visibleForTesting
-  Future<void> get writing => Future.wait<void>([..._writing]);
-  final _writing = <Future<void>>{};
-
-  void _behind(Future<void> write) {
-    _writing.add(write);
-    write.whenComplete(() => _writing.remove(write));
   }
 
   /// Saves an edit of an own exercise. A new name goes through the rename,
