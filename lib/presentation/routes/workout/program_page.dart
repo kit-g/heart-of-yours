@@ -662,10 +662,13 @@ class _ProgramGoals extends StatelessWidget {
     final sessionsDone = programs.sessionsDone(id);
     final feed = (program: program, position: position, bases: bases, sessionsDone: sessionsDone);
 
-    final implied = impliedGoals(program, bases: bases, held: goals.all);
+    final assisted = assistedIn(context);
+    final implied = impliedGoals(program, bases: bases, held: goals.all, assisted: assisted);
+    // a lift whose weight is help grows the other way (heart-api#563)
     final grown = [
       for (final goal in goals.all)
-        if (goal.cadence == null && program.rules.containsKey(goal.exerciseId)) goal,
+        if (goal.cadence == null && program.rules.containsKey(goal.exerciseId) && !assisted(goal.exerciseId ?? ''))
+          goal,
     ];
     final trained = {
       for (final session in sessions)
@@ -843,15 +846,20 @@ class _Growth extends StatelessWidget {
               },
               editKey: entry.key,
               rule: program.ruleFor(entry.exercise.id, slot: entry.slot),
-              history: [
-                for (final base in bases)
-                  if ((base.slot ?? base.exerciseId) == entry.key) base.value,
-              ],
+              history: _since(bases.where((base) => (base.slot ?? base.exerciseId) == entry.key).toList()),
               style: style,
             ),
         ],
       ),
     );
+  }
+
+  /// Where [bases] have been, oldest first, from the last one set by hand: a
+  /// rule picked in another measure starts there (#765), and what came
+  /// before is a number of something else.
+  static List<num> _since(List<ProgramBase> bases) {
+    final from = bases.lastIndexWhere((base) => base.workoutId == null && base.actionId == null);
+    return [for (final base in bases.skip(max(from, 0))) base.value];
   }
 
   /// Asks how [entry] grows, and keeps the answer (#765): a rule that reads
@@ -866,6 +874,7 @@ class _Growth extends StatelessWidget {
     final programs = Programs.of(context);
     final preferences = Preferences.of(context);
     final exercises = Exercises.of(context);
+    final sessions = Templates.of(context).sessionsOf(program);
     final slot = entry.slot ?? entry.key;
     final pick = await showGrowthPicker(
       context,
@@ -874,25 +883,86 @@ class _Growth extends StatelessWidget {
       elsewhere: entry.elsewhere.map(sessionName).toList(),
       everywhere: !entry.own,
       base: base,
-      distance: growsDistanceIn(Templates.of(context).sessionsOf(program), entry),
+      distance: growsDistanceIn(sessions, entry),
     );
     if (pick == null) return;
     if (pick.rule is EffortThenWeight && !preferences.isOn(.rpe)) {
       preferences.setFeature(.rpe, on: true, source: .growthRule);
     }
+    if (!context.mounted) return;
+    final current = programs.lookup(program.id!) ?? program;
+    final exerciseId = entry.exercise.id;
+    final key = pick.everywhere ? exerciseId : slot;
+    final bases = programs.currentBasesOf(program.id!);
+    final after = current.copyWith(
+      rules: rulesWith(
+        current,
+        exerciseId: exerciseId,
+        slot: slot,
+        slots: entry.slots,
+        rule: pick.rule,
+        everywhere: pick.everywhere,
+      ),
+    );
+    // a base kept in another measure would be misread, 60 kg as 60 more
+    // reps: the new rule's first one goes with it, wherever one is held
+    final misread = misreadBases(current, after, bases: bases, exerciseId: exerciseId, slots: entry.slots);
+    // and a weight with none starts from the user's own sets
+    final seeds = pick.rule?.grows == .weight && !bases.containsKey(key);
+    if (misread.isEmpty && !seeds) {
+      await programs.setRule(
+        current,
+        exerciseId: exerciseId,
+        slot: slot,
+        slots: entry.slots,
+        rule: pick.rule,
+        everywhere: pick.everywhere,
+      );
+      return;
+    }
+
+    final history = [for (final act in await exercises.getExerciseHistory(entry.exercise, pageSize: 10)) ...act];
+    List<ExerciseSet> planned(String? at) => [
+      for (final session in sessions)
+        for (final exercise in session)
+          if (exercise.id == (at ?? slot)) ...exercise,
+    ];
+    final firsts = <({String? slot, num value})>[];
+    for (final (key: _, :slot, measure: _) in misread) {
+      final rule = after.ruleFor(exerciseId, slot: slot);
+      final value = switch (startingBase(rule, history: history, planned: planned(slot))) {
+        final num value => value,
+        // a weight with nothing to start from is asked for; a length starts
+        // from its first session
+        null when rule?.grows == .weight && context.mounted => await showProgramBaseEditor(
+          context,
+          exercise: entry.exercise,
+          rule: rule,
+          value: null,
+          seeding: true,
+        ),
+        null => null,
+      };
+      // no weight to start from, no change: the old one would be misread
+      if (value == null && rule?.grows == .weight) return;
+      if (value != null) firsts.add((slot: slot, value: value));
+    }
+    if (seeds && !misread.any((each) => each.key == key)) {
+      if (suggestedBase(pick.rule, history) case final num value) {
+        firsts.add((slot: pick.everywhere ? null : slot, value: value));
+      }
+    }
+
     final saved = await programs.setRule(
-      programs.lookup(program.id!) ?? program,
-      exerciseId: entry.exercise.id,
+      current,
+      exerciseId: exerciseId,
       slot: slot,
       slots: entry.slots,
       rule: pick.rule,
       everywhere: pick.everywhere,
     );
-    final key = pick.everywhere ? entry.exercise.id : slot;
-    if (!growsWeightBase(pick.rule) || programs.currentBasesOf(program.id!).containsKey(key)) return;
-    final history = [for (final act in await exercises.getExerciseHistory(entry.exercise, pageSize: 10)) ...act];
-    if (suggestedBase(pick.rule, history) case final num value) {
-      await programs.setBase(saved, exerciseId: entry.exercise.id, slot: pick.everywhere ? null : slot, value: value);
+    for (final (:slot, :value) in firsts) {
+      await programs.setBase(saved, exerciseId: exerciseId, slot: slot, value: value);
     }
   }
 }
@@ -937,7 +1007,16 @@ class _GrowthRow extends StatelessWidget {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final measure = GrowthMeasure.of(context, exercise, rule);
     final percent = NumberFormat.percentPattern(Localizations.localeOf(context).toString());
+    // on assisted work a miss gives help back (heart-api#563)
+    final assisted = exercise.category == .assistedBodyWeight;
     final misses = switch (rule) {
+      AddWeight(:final miss) ||
+      RangeThenWeight(:final miss) ||
+      EffortThenWeight(:final miss) ||
+      ShareOfMax(:final miss) when miss.cut > 0 && assisted => copy.ruleMissesAssisted(
+        miss.after,
+        percent.format(miss.cut),
+      ),
       AddWeight(:final miss) ||
       RangeThenWeight(:final miss) ||
       EffortThenWeight(:final miss) ||
@@ -956,7 +1035,7 @@ class _GrowthRow extends StatelessWidget {
       children: [
         Text(name, style: textTheme.titleSmall),
         Text(ruleLine(context, exercise, rule), style: style),
-        if (reserveLine(context, rule) case final String weeks) Text(weeks, style: style),
+        if (ruleDetailLine(context, rule) case final String weeks) Text(weeks, style: style),
         if (rule?.amrap.isNotEmpty ?? false) Text(copy.ruleAmrap, style: style),
         if (misses != null) Text(misses, style: style),
         if (history.isNotEmpty) Text(history.map(measure.format).join(' → '), style: style),
@@ -993,6 +1072,7 @@ class _GrowthRow extends StatelessWidget {
               Expanded(
                 child: Text(switch (base) {
                   final num base => baseLine(context, exercise, rule, base),
+                  null when assisted => copy.programBaseUnsetAssisted,
                   null => copy.programBaseUnset,
                 }, style: textTheme.bodyMedium),
               ),

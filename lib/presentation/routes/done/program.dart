@@ -197,11 +197,25 @@ class _MoveRow extends StatelessWidget {
     final measure = GrowthMeasure.of(context, exercise, rule);
     String nameOf(String id) => exercises.lookup(id)?.name ?? id;
 
+    // where a more-reps rule stops, if anywhere
+    final top = switch (rule) {
+      MoreReps(:final top) => top,
+      _ => null,
+    };
     final line = switch (move.step) {
       Grow(:final value) when move.isTest => copy.doneProgramTested(exercise.name, measure.format(value)),
-      Grow(:final value) => switch (move.before) {
-        final num before => copy.doneProgramMoved(exercise.name, measure.format(before), measure.format(value)),
-        null => copy.doneProgramTested(exercise.name, measure.format(value)),
+      // reps added to every set (heart-api#562): how many more this time,
+      // and with a top, held there
+      Grow() when top != null => copy.doneProgramMoreRepsCapped(exercise.name, top),
+      Grow(:final value) when rule is MoreReps => copy.doneProgramMoreReps(
+        exercise.name,
+        (value - (move.before ?? 0)).round(),
+      ),
+      Grow(:final value) => switch ((move.before, rule)) {
+        (final num before, _) => copy.doneProgramMoved(exercise.name, measure.format(before), measure.format(value)),
+        (null, ShareOfMax()) => copy.doneProgramTested(exercise.name, measure.format(value)),
+        // where a weight, help or a length starts, from its first session
+        (null, _) => copy.doneProgramStarts(exercise.name, measure.format(value)),
       },
       Cut(:final value) => copy.doneProgramCut(exercise.name, measure.format(value)),
       Missed(:final streak) => copy.doneProgramMissed(exercise.name, streak, move.cutAfter ?? streak),
@@ -228,6 +242,8 @@ class _MoveRow extends StatelessWidget {
         final Stages rule => rule.stage(stage == 0 ? rule.stages.length - 1 : stage - 1).scheme,
         _ => null,
       },
+      // none added yet is nothing to keep: that one is an undo
+      (_, 0) when rule is MoreReps => null,
       (_, final num before) => measure.format(before),
       (_, null) => null,
     };
@@ -316,6 +332,8 @@ class _HoldRow extends StatelessWidget {
         rpe.format(rated),
         rpe.format(asked),
       ),
+      // on assisted work the step takes help away (heart-api#563)
+      Unrated(:final count) when exercise.category == .assistedBodyWeight => copy.doneProgramUnratedAssisted(count),
       Unrated(:final count) => copy.doneProgramUnrated(count),
     };
 

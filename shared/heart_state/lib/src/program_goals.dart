@@ -74,10 +74,13 @@ const _maxShare = .9;
 ///   set's weight.
 ///
 /// Health goals are never among them: a program grows lifts, not bodies.
+/// Nor is a lift [assisted] names: its weight is help, which the rule takes
+/// away, so a heavier top set is no goal of it (heart-api#563).
 List<ImpliedGoal> impliedGoals(
   Program program, {
   required Iterable<ProgramBase> bases,
   required Iterable<Goal> held,
+  bool Function(String exerciseId) assisted = _never,
 }) {
   final id = program.id;
   if (id == null) return const [];
@@ -106,23 +109,24 @@ List<ImpliedGoal> impliedGoals(
       ),
     if (program.weeks case final int weeks)
       for (final MapEntry(key: exerciseId, value: rule) in program.rules.entries)
-        if ((weeklyGain(rule), _metricOf(rule), _firstBase(bases, exerciseId))
-            case (
-              final num gain,
-              final GoalMetric metric,
-              final num first,
-            )
-            when !holds(metric, exerciseId: exerciseId))
-          if (_target(rule, first + gain * weeks) case final num target when target > _target(rule, first)!)
-            ImpliedGoal(
-              program: program,
-              goal: Goal(
-                id: 'program:$id:$exerciseId',
-                metric: metric,
-                exerciseId: exerciseId,
-                stages: [GoalStage(target: target, dueOn: end)],
+        if (!assisted(exerciseId))
+          if ((weeklyGain(rule), _metricOf(rule), _firstBase(bases, exerciseId))
+              case (
+                final num gain,
+                final GoalMetric metric,
+                final num first,
+              )
+              when !holds(metric, exerciseId: exerciseId))
+            if (_target(rule, first + gain * weeks) case final num target when target > _target(rule, first)!)
+              ImpliedGoal(
+                program: program,
+                goal: Goal(
+                  id: 'program:$id:$exerciseId',
+                  metric: metric,
+                  exerciseId: exerciseId,
+                  stages: [GoalStage(target: target, dueOn: end)],
+                ),
               ),
-            ),
   ];
 }
 
@@ -252,3 +256,5 @@ num? _firstBase(Iterable<ProgramBase> bases, String exerciseId) {
   if (own.isEmpty) return null;
   return own.reduce((a, b) => b.at.isBefore(a.at) ? b : a).value;
 }
+
+bool _never(String _) => false;
