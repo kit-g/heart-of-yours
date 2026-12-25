@@ -286,11 +286,26 @@ void main() {
       expect(await local.getSnapshot(user, 'roster'), '[2]');
       expect(await local.getSnapshot(user, 'connections'), '[3]');
 
+      // a uid differing only in case is another account's
+      final shouting = user.toUpperCase();
+      await local.storeSnapshot(shouting, 'roster', '[5]');
+
       await local.eraseUser(user);
 
+      expect(await local.getSnapshot(shouting, 'roster'), '[5]');
       expect(await local.getSnapshot(user, 'roster'), isNull);
       expect(await local.getSnapshot(user, 'connections'), isNull);
       expect(await local.getSnapshot(other, 'roster'), '[4]');
+    });
+
+    test("an account's deletion forgets its copies alone", () async {
+      await local.storeSnapshot(user, 'roster', '[1]');
+      await local.storeSnapshot(other, 'roster', '[2]');
+
+      await local.forgetSnapshots(user);
+
+      expect(await local.getSnapshot(user, 'roster'), isNull);
+      expect(await local.getSnapshot(other, 'roster'), '[2]');
     });
   });
 

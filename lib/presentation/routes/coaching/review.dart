@@ -30,7 +30,8 @@ class _WorkoutReviewPageState extends State<WorkoutReviewPage> {
   Future<WorkoutReview> _read() async {
     final roster = Roster.of(context);
     // opened from a link, before Clients ever read the roster
-    if (roster.client(widget.connectionId) == null) await roster.load();
+    // or with only the last copy's row (#918), which may be old
+    if (roster.client(widget.connectionId) == null || roster.status != .loaded) await roster.load();
     return switch (roster.client(widget.connectionId)) {
       final ClientSummary client => roster.review(client.studentId, widget.workoutId),
       null => throw StateError('no such client'),

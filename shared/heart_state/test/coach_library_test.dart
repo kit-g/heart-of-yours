@@ -447,4 +447,7 @@ class _Snapshots implements LocalSnapshotService {
 
   @override
   Future<void> storeSnapshot(String userId, String kind, String json) async => kept[(userId, kind)] = json;
+
+  @override
+  Future<void> forgetSnapshots(String userId) async => kept.removeWhere((key, _) => key.$1 == userId);
 }

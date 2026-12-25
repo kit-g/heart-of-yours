@@ -354,7 +354,8 @@ class _ThreadViewState extends State<ThreadView> {
     };
     if (roster == null || subjects.isEmpty) return;
     // opened from a push, before anything read the roster
-    if (roster.client(widget.connectionId) == null && roster.status == .idle) await roster.load();
+    // a row restored from the last copy (#918) is no read of the roster
+    if ((roster.client(widget.connectionId) == null || roster.restored) && roster.status == .idle) await roster.load();
     final client = roster.client(widget.connectionId);
     if (client == null) return;
     final id = client.studentId;

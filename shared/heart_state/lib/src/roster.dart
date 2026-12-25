@@ -119,8 +119,10 @@ extension TrainingDays on ClientSummary {
 /// A coach's clients, sorted by who may need a word, and the feed of what
 /// they did.
 ///
-/// Server-only, as [Coaching] is, and read only when the Clients tab opens,
-/// which exists only with Coach people on.
+/// The server's, as [Coaching] is, with its last copy kept on the device for
+/// a cold start (#918), and read only when the Clients tab opens, which
+/// exists only with Coach people on. A page that goes by a row reads the
+/// roster first while the row is only [restored].
 class Roster with ChangeNotifier implements SignOutStateSentry {
   final RosterService _service;
   final RemoteAccess _remote;
@@ -150,10 +152,38 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   }
 
   Future<void> _restore(String id) async {
-    final rows = await _snapshot.read(id);
+    final rows = await _snapshot.read(id, ClientSummary.fromJson);
     if (rows == null || _userId != id || _clients.isNotEmpty || _status == .loaded) return;
-    _clients.addAll(rows.map(ClientSummary.fromJson));
+    _clients.addAll(rows);
+    _restored = true;
     notifyListeners();
+  }
+
+  void _keepCopy() {
+    if (_userId case final String id) unawaited(_snapshot.keep(id, _clients.map((each) => each.toMap())));
+  }
+
+  /// Whether what is shown is the last copy kept on the device (#918), and
+  /// not yet the server's word: a page whose read or write goes by a row
+  /// reads the server first.
+  bool get restored => _restored;
+  bool _restored = false;
+
+  /// Whether a copy is due: what is held changed since the server's read,
+  /// and is kept once this turn of changes is done.
+  bool _keepDue = false;
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    // the server's word, and every change made to it here since: kept, so a
+    // cold start shows what was last true, not the last read
+    if (_status != .loaded || _userId == null || _keepDue) return;
+    _keepDue = true;
+    scheduleMicrotask(() {
+      _keepDue = false;
+      if (_status == .loaded) _keepCopy();
+    });
   }
 
   final _former = <ClientSummary>[];
@@ -408,15 +438,18 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) return;
     _status = .loading;
     final began = ++_clock;
+    final reader = _userId;
     notifyListeners();
     try {
       final all = await _every(_service.getClients);
+      // a read for an account no longer keyed is not this one's (#918)
+      if (_userId != reader) return;
+      _restored = false;
       _clients
         ..clear()
         ..addAll(all);
       _renameSince(began);
       _status = .loaded;
-      if (_userId case final String id) unawaited(_snapshot.keep(id, _clients.map((each) => each.toMap())));
       _readAt = _now();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);

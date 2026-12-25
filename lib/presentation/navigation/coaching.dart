@@ -149,8 +149,9 @@ class _CoachingPresenterState extends State<CoachingPresenter> {
   /// coached with Your coach on and a coach live or paused. Null with no
   /// account. Says nothing until each side it reports is settled, so a launch
   /// never reports a role away and back: the session, the entitlements for
-  /// the coaching side (until the server's copy arrives, a coach reads as one
-  /// who may not), and the connections for the coached side.
+  /// the coaching side (until the server's copy arrives, a coach reads as
+  /// what it last said, #918, which is no answer yet), and the connections
+  /// for the coached side.
   void _reportRole() {
     final (preferences, auth, coaching) = (_preferences, _auth, _coaching);
     if (preferences == null || auth == null || coaching == null) return;

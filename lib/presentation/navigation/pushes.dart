@@ -70,10 +70,11 @@ bool coachingSpaceRuns(Preferences preferences, Auth auth) {
   };
 }
 
-/// Whether [coachingRuns]'s answer can be acted on. A coach with only Coach
-/// people on reads as one who may not coach from the sign-in until the
-/// server's copy of the account arrives, and that is no reason to drop the
-/// token: the answer waits for the entitlements.
+/// Whether [coachingRuns]'s answer can be acted on. Until the server's copy
+/// of the account arrives, a coach with only Coach people on reads as what
+/// the server last said (#918), which may be no word at all on a new device,
+/// and that is no reason to drop the token: the answer waits for the
+/// entitlements.
 bool _pushesDecided(Preferences preferences, Auth auth) {
   final account = auth.user != null && !auth.isAnonymous;
   return !account || auth.entitlementsKnown || !preferences.isOn(.coachPeople) || preferences.isOn(.yourCoach);

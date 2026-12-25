@@ -195,8 +195,9 @@ enum DeliveryRefusal {
 /// own training, kept on the server as versioned documents, and sent as
 /// copies the clients own.
 ///
-/// Server-only, as [Roster] is, and read only when the Programs tab of the
-/// Coaching space opens. A session of a program is edited in the template
+/// The server's, as [Roster] is, with its last list kept on the device for a
+/// cold start (#918), and read only when the Programs tab of the Coaching
+/// space opens. A session of a program is edited in the template
 /// editor through [TemplateDrafting]; its save is a save of the program.
 ///
 /// A save that doesn't reach the server is kept here, and the program is
@@ -242,10 +243,38 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
   }
 
   Future<void> _restore(String id) async {
-    final rows = await _snapshot.read(id);
+    final rows = await _snapshot.read(id, CoachProgram.fromJson);
     if (rows == null || _userId != id || _programs.isNotEmpty || _status == .loaded) return;
-    _programs.addAll(rows.map(CoachProgram.fromJson));
+    _programs.addAll(rows);
+    _restored = true;
     notifyListeners();
+  }
+
+  void _keepCopy() {
+    if (_userId case final String id) unawaited(_snapshot.keep(id, _programs.map((each) => each.toMap())));
+  }
+
+  /// Whether what is shown is the last copy kept on the device (#918), and
+  /// not yet the server's word: a page whose read or write goes by a row
+  /// reads the server first.
+  bool get restored => _restored;
+  bool _restored = false;
+
+  /// Whether a copy is due: what is held changed since the server's read,
+  /// and is kept once this turn of changes is done.
+  bool _keepDue = false;
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    // the server's word, and every change made to it here since: kept, so a
+    // cold start shows what was last true, not the last read
+    if (_status != .loaded || _userId == null || _keepDue) return;
+    _keepDue = true;
+    scheduleMicrotask(() {
+      _keepDue = false;
+      if (_status == .loaded) _keepCopy();
+    });
   }
 
   static CoachLibrary of(BuildContext context) => Provider.of<CoachLibrary>(context, listen: false);
@@ -287,6 +316,7 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
   Future<void> load() async {
     if (!_remote.allowed) return;
     _status = .loading;
+    final reader = _userId;
     notifyListeners();
     try {
       final all = <CoachProgram>[];
@@ -296,11 +326,13 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
         all.addAll(page.items);
         cursor = page.cursor;
       } while (cursor != null);
+      // a read for an account no longer keyed is not this one's (#918)
+      if (_userId != reader) return;
+      _restored = false;
       _programs
         ..clear()
         ..addAll(all..sort(_byChange));
       _status = .loaded;
-      if (_userId case final String id) unawaited(_snapshot.keep(id, _programs.map((each) => each.toMap())));
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       _status = .failed;

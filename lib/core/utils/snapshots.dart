@@ -14,4 +14,7 @@ class LocalSnapshots implements LocalSnapshotService {
 
   @override
   Future<void> storeSnapshot(String userId, String kind, String json) => _db.storeSnapshot(userId, kind, json);
+
+  @override
+  Future<void> forgetSnapshots(String userId) => _db.forgetSnapshots(userId);
 }

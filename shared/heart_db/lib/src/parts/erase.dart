@@ -100,7 +100,11 @@ mixin _Erase on _LocalDatabase {
         // the next sign-in reads it again
         batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_Anomalies.anomaliesReadKey(userId)]);
         // the last copies of what only the server holds (#918)
-        batch.delete(_syncs, where: 'table_name LIKE ?', whereArgs: ['snapshot:$userId:%']);
+        batch.delete(
+          _syncs,
+          where: 'substr(table_name, 1, ?) = ?',
+          whereArgs: [_Snapshots.prefix(userId).length, _Snapshots.prefix(userId)],
+        );
         await batch.commit(noResult: true);
       },
     );

@@ -5,7 +5,9 @@ part of '../../heart_db.dart';
 /// server sent it, so a cold start shows it at once and the read behind it
 /// only refreshes. One JSON document per uid and kind, in `syncs`.
 mixin _Snapshots on _LocalDatabase {
-  static String _key(String userId, String kind) => 'snapshot:$userId:$kind';
+  static String prefix(String userId) => 'snapshot:$userId:';
+
+  static String _key(String userId, String kind) => '${prefix(userId)}$kind';
 
   /// [userId]'s last copy of [kind], as stored; null when there is none.
   Future<String?> getSnapshot(String userId, String kind) async {
@@ -19,6 +21,16 @@ mixin _Snapshots on _LocalDatabase {
       [{'version': final String json}] => json,
       _ => null,
     };
+  }
+
+  /// Forgets every copy [userId] kept: on an account's deletion, whose
+  /// connections and clients must not stay on the device after it.
+  Future<void> forgetSnapshots(String userId) {
+    return _db.delete(
+      _syncs,
+      where: 'substr(table_name, 1, ?) = ?',
+      whereArgs: [prefix(userId).length, prefix(userId)],
+    );
   }
 
   /// Keeps [json] as [userId]'s copy of [kind], over the last one.
