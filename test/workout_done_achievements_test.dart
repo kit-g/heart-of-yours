@@ -71,6 +71,7 @@ void main() {
           home: WorkoutDone(
             workout: null,
             onQuit: () {},
+            onRate: () {},
             workoutsThisWeekCallback: () async => 0,
             achievementsCallback: achievements,
             recordsCallback: records ?? () async => const [],
@@ -187,6 +188,7 @@ void main() {
           home: WorkoutDone(
             workout: null,
             onQuit: () {},
+            onRate: () {},
             workoutsThisWeekCallback: () async => 0,
             achievementsCallback: () async => const [],
             recordsCallback: () async => records,

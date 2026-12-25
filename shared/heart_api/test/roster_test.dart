@@ -439,6 +439,39 @@ void main() {
       );
     });
 
+    test("a copy's own fields go whole, its rules and days among them: the server replaces them all (#765)", () async {
+      final program = Program(
+        id: 'p1',
+        name: 'Strength block',
+        perWeek: 3,
+        days: const {1, 3},
+        rules: const {
+          'bench': EffortThenWeight(step: 2.5, rir: [2, 1]),
+        },
+      );
+      respond(
+        client: client,
+        method: 'PUT',
+        path: Router.clientProgram('sam', 'p1'),
+        statusCode: 200,
+        body: program.toMap(),
+      );
+
+      await api.editClientProgram('sam', program, baseRevision: 3, changeId: 'ch');
+
+      final body = verify(client.put(any, headers: anyNamed('headers'), body: captureAnyNamed('body'))).captured.single;
+      final sent = jsonDecode(body as String) as Map<String, dynamic>;
+      expect(sent['rules'], {
+        'bench': {
+          'kind': 'effortThenWeight',
+          'step': 2.5,
+          'rir': [2, 1],
+        },
+      });
+      expect(sent['days'], [1, 3]);
+      expect((sent['baseRevision'], sent['changeId']), (3, 'ch'));
+    });
+
     test('bringing copies up to date answers per connection', () async {
       respond(
         client: client,
