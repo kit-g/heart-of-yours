@@ -182,6 +182,12 @@ class _TargetFormState extends State<_TargetForm> {
     for (final column in SetColumn.of(widget.set.category)) _row(column),
   ];
 
+  /// The reps in reserve the set asks for (#765), [_any] for none; one asked
+  /// in halves by a program keeps its half until another is picked.
+  late final _reserve = ValueNotifier<num>(widget.set.target?.rir ?? _any);
+
+  static const _any = -1;
+
   _TargetRow _row(SetColumn column) {
     String shown(num value) => widget.cells.shown(column.measure, value);
     return switch (widget.set.target?[column.measure]) {
@@ -203,6 +209,7 @@ class _TargetFormState extends State<_TargetForm> {
     for (final row in _rows) {
       row.dispose();
     }
+    _reserve.dispose();
     super.dispose();
   }
 
@@ -221,6 +228,9 @@ class _TargetFormState extends State<_TargetForm> {
           l.setTargetOpenTop,
           style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
         ),
+        // an effort to stop at, for a set that counts reps, while the sets
+        // are rated: without ratings nothing could tell it was met
+        if (_asksReserve(context)) ..._reserveRow(context),
         Row(
           mainAxisAlignment: .end,
           spacing: 8,
@@ -242,6 +252,38 @@ class _TargetFormState extends State<_TargetForm> {
         ),
       ],
     );
+  }
+
+  bool _asksReserve(BuildContext context) {
+    final counts = SetColumn.of(widget.set.category).contains(SetColumn.reps);
+    return counts && (Preferences.of(context).isOn(.rpe) || widget.set.target?.rir != null);
+  }
+
+  List<Widget> _reserveRow(BuildContext context) {
+    final l = L.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    return [
+      Text(l.setTargetReserve),
+      ValueListenableBuilder<num>(
+        valueListenable: _reserve,
+        builder: (context, reserve, _) {
+          final whole = reserve == reserve.roundToDouble() && reserve <= _Weeks._most;
+          return SettingSwitcher<num>(
+            key: WorkoutDetailKeys.targetReserve,
+            value: reserve,
+            children: {
+              _any: Text(l.setTargetReserveAny),
+              // a half a program asked for stays among them
+              if (!whole && reserve != _any) reserve: Text(NumberFormat('#.#').format(reserve)),
+              for (final each in List.generate(_Weeks._most + 1, (each) => each))
+                each: Semantics(label: l.planReserve(each), excludeSemantics: true, child: Text('$each')),
+            },
+            onValueChanged: (picked) => _reserve.value = picked ?? _any,
+          );
+        },
+      ),
+      Text(l.setTargetReserveHint, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+    ];
   }
 
   Widget _fields(BuildContext context, _TargetRow row) {
@@ -329,6 +371,12 @@ class _TargetFormState extends State<_TargetForm> {
       row.error.value = !ok;
       valid = valid && ok;
       if (ok) target = target.withRange(measure, range);
+    }
+    if (_asksReserve(context)) {
+      target = target.withRir(switch (_reserve.value) {
+        _any => null,
+        final num reserve => reserve,
+      });
     }
     if (valid) Navigator.of(context).pop(target);
   }

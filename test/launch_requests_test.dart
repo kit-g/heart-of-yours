@@ -39,6 +39,11 @@ const _opening = [
   'GET /v1/templates?limit=100',
 ];
 
+/// What changed in the history since the place kept, the whole of it on a
+/// first launch (#885): read after the history's first page, and nothing
+/// waits for it.
+const _beside = ['GET /v1/workouts/changes'];
+
 /// What waits for those.
 const _afterwards = ['GET /v1/anomalies?limit=100'];
 
@@ -147,7 +152,7 @@ void main() {
   testWidgets('a launch reads each resource once, and writes the account once', (tester) async {
     await launch(tester);
 
-    expect([...sent]..sort(), [..._opening, ..._afterwards, 'PUT /v1/accounts']..sort());
+    expect([...sent]..sort(), [..._opening, ..._beside, ..._afterwards, 'PUT /v1/accounts']..sort());
   });
 
   testWidgets('what the opening page does not show waits for what it does', (tester) async {
@@ -157,6 +162,7 @@ void main() {
       [...sent]..sort(),
       [
         ..._opening,
+        ..._beside,
         ..._afterwards,
         ..._coaching,
         'PUT /v1/accounts',

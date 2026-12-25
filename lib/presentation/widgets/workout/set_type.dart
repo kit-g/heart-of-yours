@@ -99,16 +99,38 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
     };
 
     // the one side the set did, said quietly beside its number (#624)
-    final side = _markedSide(widget.set);
+    final side = markedSide(widget.set);
+    // and in a template, the effort its target asks for (#765)
+    final reserve = switch ((widget.onSetTarget, widget.set.target?.rir)) {
+      (_?, final num rir) => rir,
+      _ => null,
+    };
     final hangs = widget.drop == .middle || widget.drop == .last;
+    final marks = [
+      if (side case final SetSides side)
+        Text(
+          side.letters(l),
+          key: WorkoutDetailKeys.setSideMark(widget.set.id),
+          style: textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant, fontWeight: .w700),
+        ),
+      if (reserve case final num reserve)
+        Text(
+          l.setReserveMark(NumberFormat('#.#').format(reserve)),
+          key: WorkoutDetailKeys.setReserveMark(widget.set.id),
+          style: textTheme.labelSmall?.copyWith(color: colorScheme.primary, fontWeight: .w700),
+        ),
+    ];
     final numbered = SizedBox(
       width: _setColumnWidth,
       height: _fixedButtonHeight,
       child: Center(
-        child: switch (side) {
+        child: switch (marks) {
+          // a drop hanging off its set is the rail alone: no letter, no number
+          [] when hangs => const SizedBox.shrink(),
+          [] => label,
           // scaled down before it runs out of the column: two digits and a
           // letter at a large text size
-          final SetSides side => FittedBox(
+          _ => FittedBox(
             fit: .scaleDown,
             child: Row(
               mainAxisSize: .min,
@@ -117,17 +139,10 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
               children: [
                 // a drop on its rail says its side, and still no letter
                 if (!hangs) label,
-                Text(
-                  side.letters(l),
-                  key: WorkoutDetailKeys.setSideMark(widget.set.id),
-                  style: textTheme.labelSmall?.copyWith(color: colorScheme.onSurfaceVariant, fontWeight: .w700),
-                ),
+                ...marks,
               ],
             ),
           ),
-          // a drop hanging off its set is the rail alone: no letter, no number
-          null when hangs => const SizedBox.shrink(),
-          null => label,
         },
       ),
     );
@@ -175,10 +190,10 @@ class _SetTypeButtonState extends State<_SetTypeButton> with HasHaptic<_SetTypeB
       ),
     };
     // said after the set's kind, where a reader hears it
-    final sided = switch (side) {
-      final SetSides side => ', ${side.copy(l)}',
-      null => '',
-    };
+    final sided = [
+      if (side case final SetSides side) ', ${side.copy(l)}',
+      if (reserve case final num reserve) ', ${l.planReserve(reserve)}',
+    ].join();
 
     final onSetType = widget.onSetType;
     if (onSetType == null) {

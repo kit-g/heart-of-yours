@@ -39,6 +39,7 @@ import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/template_picker.dart';
 import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart/presentation/widgets/removable_chip.dart';
+import 'package:heart/presentation/widgets/side_lines.dart';
 import 'package:heart/presentation/widgets/part_of_program.dart';
 import 'package:heart/presentation/widgets/menu.dart';
 import 'package:heart/presentation/widgets/muscle_family.dart';

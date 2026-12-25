@@ -6,6 +6,7 @@ import 'package:heart_models/heart_models.dart' as models;
 import 'package:heart_state/src/analytics.dart';
 import 'package:heart_state/src/owed_workouts.dart';
 import 'package:heart_state/src/remote.dart';
+import 'package:heart_state/src/workout_feed.dart';
 import 'package:heart_state/src/workouts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
@@ -931,133 +932,28 @@ void main() {
       expect(probe2.notifications, 2);
     });
 
-    group('history reconciliation', () {
-      /// A workout as the server would hand it back: finished and synced.
-      /// A uuid v7 whose timestamp is [minted] — the axis the backend pages on
-      /// and the one the mirror's staleness check has to agree with. Written
-      /// out rather than generated so each test's ordering is on the page.
-      String v7(int minted) => '019e0000-${minted.toString().padLeft(4, '0')}-7000-8000-000000000000';
-
-      Workout fromServer({required String id, required DateTime start}) {
-        return Workout.fromJson({
-          'id': id,
-          'start': start.toIso8601String(),
-          'end': start.add(const Duration(hours: 1)).toIso8601String(),
-          'exercises': [],
-        });
-      }
-
-      /// Wires the local service over a mutable store, so a delete actually
-      /// removes the row — `syncPendingWorkouts` re-reads history immediately
-      /// after reconciling, and a static stub would hand the row straight back.
-      List<Workout> stubLocal(List<Workout> stored) {
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => List.of(stored));
-        when(local.deleteWorkout(any)).thenAnswer((invocation) async {
-          stored.removeWhere((each) => each.id == invocation.positionalArguments.first);
-        });
-        when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
-        when(
-          remote.getWorkoutGallery(cursor: anyNamed('cursor')),
-        ).thenAnswer((_) async => ProgressGalleryResponse.fromJson({'images': []}));
-        return stored;
-      }
-
-      test('drops a workout the server no longer has', () async {
-        // deleted on another device. storeWorkoutHistory only upserts, so
-        // nothing else would ever remove it from this one's mirror
-        final kept = fromServer(id: v7(10), start: DateTime(2026, 8, 5));
-        // minted after the page's floor, so the page speaks for it
-        final deletedElsewhere = fromServer(id: v7(20), start: DateTime(2026, 8, 6));
-
-        stubLocal([kept, deletedElsewhere]);
-        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => [kept]);
-
-        await sut.initHistory();
-
-        expect(sut.lookup(v7(20)), isNull);
-        expect(sut.lookup(v7(10)), isNotNull);
-        verify(local.deleteWorkout(v7(20))).called(1);
+    test('the newest page deletes nothing: a workout it does not list is the feed\'s to remove (#885)', () async {
+      // a page is the newest twenty the server could read; one it leaves out
+      // may be older by id, or a shape this build cannot read. Before the
+      // feed, absence from the page's range was taken for a delete
+      // elsewhere, and cost workouts the server still held (#113)
+      Workout held(String id) => Workout.fromJson({
+        'id': id,
+        'start': '2026-08-05T10:00:00.000Z',
+        'end': '2026-08-05T11:00:00.000Z',
+        'exercises': [],
       });
+      final listed = held('019e0000-0010-7000-8000-000000000000');
+      final unlisted = held('019e0000-0020-7000-8000-000000000000');
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [listed, unlisted]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => [listed]);
+      clearInteractions(local);
 
-      test('leaves history older than the page alone', () async {
-        // the page is the newest N; anything minted before its oldest member
-        // simply was not asked about, and absence is not evidence of deletion
-        final older = fromServer(id: v7(1), start: DateTime(2026, 1, 2));
-        final page = fromServer(id: v7(30), start: DateTime(2026, 8, 6));
+      await sut.initHistory();
 
-        stubLocal([older, page]);
-        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => [page]);
-
-        await sut.initHistory();
-
-        expect(sut.lookup(v7(1)), isNotNull);
-        verifyNever(local.deleteWorkout(v7(1)));
-      });
-
-      test('a backdated workout is not a deletion, however recent it reads', () async {
-        // The case that cost 481 rows (heart-of-yours#113): a Strong import and
-        // an upsync replay both mint every row *now* with starts spread over
-        // years, so id order and start order disagree. Bounding the sweep by
-        // `start` read this as "the page should have listed it" and deleted a
-        // workout the server still had.
-        final backdated = fromServer(id: v7(5), start: DateTime(2026, 8, 20));
-        final page = fromServer(id: v7(40), start: DateTime(2026, 8, 6));
-
-        stubLocal([backdated, page]);
-        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => [page]);
-
-        await sut.initHistory();
-
-        // its start is *after* the page's oldest, and it is still not stale:
-        // the page never reached down to where it was minted
-        expect(sut.lookup(v7(5)), isNotNull);
-        verifyNever(local.deleteWorkout(v7(5)));
-      });
-
-      test('leaves an unsynced workout alone', () async {
-        // a local write the server has not seen yet — the opposite of a
-        // deletion, and deleting it would lose the session outright
-        final pending = Workout(name: 'not pushed yet')..finish(DateTime(2026, 8, 7));
-        final page = fromServer(id: v7(30), start: DateTime(2026, 8, 6));
-
-        stubLocal([pending, page]);
-        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => [page]);
-        when(remote.saveWorkout(any)).thenAnswer((invocation) async => invocation.positionalArguments.first);
-
-        await sut.initHistory();
-
-        verifyNever(local.deleteWorkout(pending.id));
-      });
-
-      test('reconciles nothing when the page comes back empty', () async {
-        // an empty page is indistinguishable from a server answering wrongly,
-        // and the price of being wrong is every workout the user has
-        final local1 = fromServer(id: 'a', start: DateTime(2026, 8, 5));
-        final local2 = fromServer(id: 'b', start: DateTime(2026, 8, 6));
-
-        stubLocal([local1, local2]);
-        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => <Workout>[]);
-
-        await sut.initHistory();
-
-        expect(sut.lookup('a'), isNotNull);
-        expect(sut.lookup('b'), isNotNull);
-        verifyNever(local.deleteWorkout('a'));
-        verifyNever(local.deleteWorkout('b'));
-      });
-
-      test('reconciles nothing when the fetch failed', () async {
-        // a null page is an error, not an empty server
-        final held = fromServer(id: 'held', start: DateTime(2026, 8, 5));
-
-        stubLocal([held]);
-        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenThrow(Exception('offline'));
-
-        await sut.initHistory();
-
-        expect(sut.lookup('held'), isNotNull);
-        verifyNever(local.deleteWorkout('held'));
-      });
+      expect(sut.lookup(unlisted.id), isNotNull);
+      verifyNever(local.deleteWorkout(any));
     });
 
     group('finishing reports what landed', () {
@@ -1311,57 +1207,35 @@ void main() {
       expect(sut.lookup(w1.id), w1);
     });
 
-    test('coming back reads the newest page, at most once a minute, and paging carries on (#560)', () async {
-      final w1 = Workout(name: 'w1');
-      final w2 = Workout(name: 'w2');
-      whenFirstPage([w1], more: true);
-      whenPageAfter(w1.id, [w2], more: false);
-      await sut.initHistory();
-      clearInteractions(remote);
-      // one their coach logged while they were away
-      final logged = Workout(name: 'logged');
-      whenFirstPage([logged, w1], more: true);
-      final at = DateTime.utc(2026, 11, 14, 9);
-
-      expect(await sut.refreshHistory(now: at), isTrue, reason: 'a workout landed');
-      expect(await sut.refreshHistory(now: at.add(const Duration(seconds: 59))), isFalse);
-
-      expect(sut.lookup(logged.id), logged);
-      verify(local.storeWorkoutHistory([logged, w1], 'u1')).called(1);
-      verify(
-        remote.getWorkouts(
-          'u1',
-          pageSize: anyNamed('pageSize'),
-          since: argThat(isNull, named: 'since'),
-        ),
-      ).called(1);
-
-      await sut.loadMoreHistory();
-      expect(sut.lookup(w2.id), w2, reason: 'the next page is the one after the first, as before');
-
-      final again = await sut.refreshHistory(now: at.add(const Duration(minutes: 1)));
-      verify(
-        remote.getWorkouts(
-          'u1',
-          pageSize: anyNamed('pageSize'),
-          since: argThat(isNull, named: 'since'),
-        ),
-      ).called(1);
-      expect(again, isFalse, reason: 'the page only confirmed what is held');
-    });
-
     group('what the device still owes the server (#801)', () {
       late _Owed owed;
       late Workouts sut;
       late List<Object?> errors;
 
-      Workout on(String id, {String name = 'as the server has it', bool synced = true}) {
+      Workout on(String id, {String name = 'as the server has it', bool synced = true, bool detail = true}) {
         return Workout.fromJson({
           'id': id,
           'name': name,
           'start': '2026-09-01T10:00:00.000Z',
           'end': '2026-09-01T11:00:00.000Z',
-          'exercises': [],
+          'exercises': [
+            if (detail)
+              {
+                'id': '$id-ex',
+                'order': 0,
+                'started_at': '2026-09-01T10:00:00.000Z',
+                'exercise': bench.toMap(),
+                'sets': [
+                  {
+                    'id': '$id-set',
+                    'weight': 100,
+                    'reps': 5,
+                    'completed': true,
+                    'started_at': '2026-09-01T10:00:00.000Z',
+                  },
+                ],
+              },
+          ],
           'synced': synced ? 1 : 0,
         });
       }
@@ -1397,15 +1271,12 @@ void main() {
         verify(local.storeWorkoutHistory([other], 'u1')).called(1);
         verifyNever(local.storeWorkoutHistory(argThat(contains(stale)), any));
         expect(sut.lookup('02')?.name, 'edited here');
-
-        await sut.refreshHistory(now: DateTime.utc(2026, 12, 1));
-        verifyNever(local.storeWorkoutHistory(argThat(contains(stale)), any));
-        expect(sut.lookup('02')?.name, 'edited here');
       });
 
       test('a delete the server could not be told of is owed, kept out of every page, and sent again', () async {
         final doomed = on('02');
         final other = on('03');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => []);
         whenFirstPage([other, doomed], more: false);
         await sut.initHistory();
         when(remote.deleteWorkout('02')).thenThrow(Exception('offline'));
@@ -1415,7 +1286,7 @@ void main() {
         expect(owed.deletes, {'02'});
         // the server still lists it: it does not come back
         clearInteractions(local);
-        await sut.refreshHistory(now: DateTime.utc(2026, 12, 1));
+        await sut.initHistory();
         expect(sut.lookup('02'), isNull);
         verifyNever(local.storeWorkoutHistory(argThat(contains(doomed)), any));
         await sut.syncPendingWorkouts();
@@ -1496,19 +1367,500 @@ void main() {
         verifyNever(remote.editWorkout(any));
         expect(sut.lookup('02')?.name, 'finished offline');
       });
+    });
+
+    group('the workout change feed (#885)', () {
+      late _Owed owed;
+      late _Feed feed;
+      late Workouts sut;
+      late List<Object?> errors;
+
+      Workout on(String id, {String name = 'as the server has it', bool synced = true, bool detail = true}) {
+        return Workout.fromJson({
+          'id': id,
+          'name': name,
+          'start': '2026-09-01T10:00:00.000Z',
+          'end': '2026-09-01T11:00:00.000Z',
+          'exercises': [
+            if (detail)
+              {
+                'id': '$id-ex',
+                'order': 0,
+                'started_at': '2026-09-01T10:00:00.000Z',
+                'exercise': bench.toMap(),
+                'sets': [
+                  {
+                    'id': '$id-set',
+                    'weight': 100,
+                    'reps': 5,
+                    'completed': true,
+                    'started_at': '2026-09-01T10:00:00.000Z',
+                  },
+                ],
+              },
+          ],
+          'synced': synced ? 1 : 0,
+        });
+      }
+
+      WorkoutChangesPage changes({
+        List<Workout> workouts = const [],
+        List<String> deleted = const [],
+        List<Map> unread = const [],
+        String? cursor,
+        bool more = false,
+      }) {
+        return WorkoutChangesPage(
+          workouts: workouts,
+          deleted: [for (final id in deleted) (id: id, deletedAt: DateTime.utc(2026, 12, 1))],
+          unread: unread,
+          cursor: cursor,
+          hasMore: more,
+        );
+      }
+
+      void whenChanges(String? since, Object Function() answer) {
+        when(
+          remote.getWorkoutChanges(
+            since: argThat(equals(since), named: 'since'),
+            limit: anyNamed('limit'),
+          ),
+        ).thenAnswer(
+          (_) async => switch (answer()) {
+            final WorkoutChangesPage page => page,
+            final Object error => throw error,
+          },
+        );
+      }
+
+      void verifyAsked(String? since, int times) {
+        verify(
+          remote.getWorkoutChanges(
+            since: argThat(equals(since), named: 'since'),
+            limit: anyNamed('limit'),
+          ),
+        ).called(times);
+      }
+
+      /// A return to the app far enough after the last read to read again:
+      /// the throttle counts from the real clock, which [Workouts.initHistory]
+      /// reads by.
+      DateTime later(int minutes) => DateTime.now().add(Duration(minutes: minutes));
+
+      setUp(() {
+        owed = _Owed();
+        feed = _Feed();
+        errors = [];
+        // the mocks are the file's: counted from here
+        clearInteractions(local);
+        clearInteractions(remote);
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => []);
+        when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => <Workout>[]);
+        sut = Workouts(
+          service: local,
+          remoteService: remote,
+          owed: owed,
+          feed: feed,
+          remote: RemoteAccess(failures: testFailures),
+          onError: (error, {stacktrace}) => errors.add(error),
+        )..userId = 'u1';
+      });
+
+      test('coming back reads from the place kept, at most once a minute, and keeps the place past it', () async {
+        // one their coach logged while they were away
+        final logged = on('01', name: 'logged');
+        whenChanges(null, () => changes(workouts: [logged], cursor: 'c1'));
+        whenChanges('c1', () => changes(cursor: 'c1'));
+
+        expect(await sut.refreshHistory(now: later(1)), isTrue, reason: 'a workout landed');
+        expect(await sut.refreshHistory(now: later(1).add(const Duration(seconds: 59))), isFalse);
+
+        expect(sut.lookup('01')?.name, 'logged');
+        verify(local.storeWorkoutHistory([logged], 'u1')).called(1);
+        verifyAsked(null, 1);
+        expect(feed.cursor, 'c1');
+
+        expect(await sut.refreshHistory(now: later(2)), isFalse, reason: 'nothing changed since');
+        verifyAsked('c1', 1);
+        expect(feed.cursor, 'c1');
+        verifyNever(remote.getWorkouts(any, pageSize: anyNamed('pageSize'), since: anyNamed('since')));
+        expect(errors, isEmpty);
+      });
+
+      test('opening History reads the feed after the list\'s page, and paging carries on from that page', () async {
+        final w1 = on('019e0000-0002-7000-8000-000000000000', name: 'w1');
+        final w2 = on('019e0000-0001-7000-8000-000000000000', name: 'w2');
+        whenFirstPage([w1], more: true);
+        whenPageAfter(w1.id, [w2], more: false);
+        final logged = on('019e0000-0003-7000-8000-000000000000', name: 'logged');
+        whenChanges(null, () => changes(workouts: [logged, w1], cursor: 'c1'));
+
+        await sut.initHistory();
+        expect(sut.historyInitialized, isTrue);
+        expect(await sut.historyFollowed, isTrue, reason: 'the read lands after the list, unawaited');
+
+        expect(sut.lookup(logged.id), isNotNull);
+        verifyAsked(null, 1);
+        expect(sut.hasMoreHistory, isTrue, reason: 'the feed leaves paging alone');
+
+        await sut.loadMoreHistory();
+        expect(sut.lookup(w2.id), isNotNull, reason: 'the next page is the one after the list\'s first');
+      });
+
+      test('a changed workout replaces the copy held, and a deleted one goes, here and in the store', () async {
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [on('02', name: 'Push'), on('03')]);
+        whenChanges(null, () => changes(cursor: 'c0'));
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final renamed = on('02', name: 'Push, renamed by their coach');
+        whenChanges('c0', () => changes(workouts: [renamed], deleted: ['03'], cursor: 'c1'));
+
+        expect(await sut.refreshHistory(now: later(1)), isTrue);
+
+        expect(sut.lookup('02')?.name, 'Push, renamed by their coach');
+        verify(local.storeWorkoutHistory([renamed], 'u1')).called(1);
+        expect(sut.lookup('03'), isNull);
+        verify(local.deleteWorkout('03')).called(1);
+        expect(feed.cursor, 'c1');
+      });
+
+      test('the same copy again says nothing changed', () async {
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [on('02', name: 'Push')]);
+        whenChanges(null, () => changes(cursor: 'c0'));
+        await sut.initHistory();
+        await sut.historyFollowed;
+        whenChanges(
+          'c0',
+          () => changes(
+            workouts: [on('02', name: 'Push')],
+            cursor: 'c1',
+          ),
+        );
+
+        expect(await sut.refreshHistory(now: later(1)), isFalse);
+      });
+
+      test('pages follow while there are more, and a read cut short carries on from the last page taken', () async {
+        whenChanges(null, () => changes(workouts: [on('01')], cursor: 'c1', more: true));
+        whenChanges('c1', () => Exception('offline'));
+
+        expect(await sut.refreshHistory(now: later(1)), isTrue, reason: 'the first page landed');
+
+        expect(feed.cursor, 'c1');
+        expect(sut.lookup('01'), isNotNull);
+        expect(errors, hasLength(1));
+
+        whenChanges('c1', () => changes(workouts: [on('02')], cursor: 'c2'));
+        expect(await sut.refreshHistory(now: later(2)), isTrue);
+        expect(feed.cursor, 'c2');
+        expect(sut.lookup('02'), isNotNull);
+      });
+
+      test('a read that reached nothing is tried again on the next return, however soon', () async {
+        whenChanges(null, () => Exception('offline'));
+        expect(await sut.refreshHistory(now: later(1)), isFalse);
+
+        whenChanges(null, () => changes(workouts: [on('01')], cursor: 'c1'));
+        expect(await sut.refreshHistory(now: later(1).add(const Duration(seconds: 1))), isTrue);
+        expect(feed.cursor, 'c1');
+      });
+
+      test('a workout with an edit not yet sent is neither replaced nor deleted', () async {
+        when(local.getWorkoutHistory('u1')).thenAnswer(
+          (_) async => [on('02', name: 'edited here', synced: false), on('03', name: 'edited here', synced: false)],
+        );
+        owed.unsent.addAll({'02', '03'});
+        // the push is refused, so both edits are still owed after launch
+        when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+        final theirs = on('02');
+        whenChanges(null, () => changes(workouts: [theirs], deleted: ['03'], cursor: 'c1'));
+
+        await sut.initHistory();
+        await sut.historyFollowed;
+
+        verifyNever(local.storeWorkoutHistory(argThat(contains(theirs)), any));
+        verifyNever(local.deleteWorkout('03'));
+        expect(sut.lookup('02')?.name, 'edited here');
+        expect(sut.lookup('03')?.name, 'edited here');
+        expect(feed.cursor, 'c1', reason: 'the edit outranks what the server had; it is sent, not read again');
+      });
+
+      test('a delete the server was owed is settled by its own', () async {
+        owed.deletes.add('04');
+        whenChanges(null, () => changes(deleted: ['04'], cursor: 'c1'));
+        // still unreachable for the delete itself
+        when(remote.deleteWorkout('04')).thenThrow(Exception('offline'));
+
+        await sut.refreshHistory(now: later(1));
+
+        expect(owed.deletes, isEmpty);
+      });
+
+      test('a workout this build cannot read keeps its copy, out of date, asked for again by a later build', () async {
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [on('05', name: 'as it was')]);
+        whenChanges(null, () => changes(cursor: 'c0'));
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final unreadable = {'id': '05', 'start': 'a shape from a later build'};
+        whenChanges('c0', () => changes(unread: [unreadable], cursor: 'c1'));
+        whenChanges('c1', () => changes(cursor: 'c1'));
+
+        expect(await sut.refreshHistory(now: later(1)), isFalse);
+
+        expect(sut.lookup('05')?.name, 'as it was');
+        verifyNever(local.deleteWorkout('05'));
+        expect(feed.outdated, {'05'});
+        // this build just failed to read it: asking would get the same answer
+        await sut.refreshHistory(now: later(2));
+        verifyNever(
+          remote.getTargetWorkout(
+            requesterId: anyNamed('requesterId'),
+            targetUserId: anyNamed('targetUserId'),
+            workoutId: '05',
+          ),
+        );
+
+        // a newer build, still unable to read it: asked once, then not again
+        feed.upgrade();
+        when(
+          remote.getTargetWorkout(requesterId: 'u1', targetUserId: 'u1', workoutId: '05'),
+        ).thenThrow(const FormatException('still a later shape'));
+        await sut.refreshHistory(now: later(3));
+        await sut.refreshHistory(now: later(4));
+        verify(remote.getTargetWorkout(requesterId: 'u1', targetUserId: 'u1', workoutId: '05')).called(1);
+        expect(feed.outdated, {'05'});
+
+        // and a build that reads it
+        feed.upgrade();
+        final readable = on('05', name: 'as it is now');
+        when(
+          remote.getTargetWorkout(requesterId: 'u1', targetUserId: 'u1', workoutId: '05'),
+        ).thenAnswer((_) async => readable);
+
+        expect(await sut.refreshHistory(now: later(5)), isTrue);
+
+        expect(sut.lookup('05')?.name, 'as it is now');
+        expect(feed.outdated, isEmpty);
+      });
+
+      test('a later readable change, or a delete, settles a copy out of date', () async {
+        feed.outdated.addAll({'05', '06'});
+        whenChanges(null, () => changes(workouts: [on('05')], deleted: ['06'], cursor: 'c1'));
+        when(
+          remote.getTargetWorkout(
+            requesterId: anyNamed('requesterId'),
+            targetUserId: anyNamed('targetUserId'),
+            workoutId: anyNamed('workoutId'),
+          ),
+        ).thenThrow(const FormatException('never asked'));
+
+        await sut.refreshHistory(now: later(1));
+
+        expect(feed.outdated, isEmpty);
+        verifyNever(
+          remote.getTargetWorkout(
+            requesterId: anyNamed('requesterId'),
+            targetUserId: anyNamed('targetUserId'),
+            workoutId: anyNamed('workoutId'),
+          ),
+        );
+      });
+
+      test('a stale cursor starts the read over from the beginning, and is no error', () async {
+        feed.cursor = 'from-the-old-database';
+        whenChanges(
+          'from-the-old-database',
+          () => const ServerRefusal(status: 400, code: 'stale_cursor', method: 'GET', route: '/v1/workouts/changes'),
+        );
+        whenChanges(null, () => changes(workouts: [on('01')], cursor: 'c1'));
+
+        expect(await sut.refreshHistory(now: later(1)), isTrue);
+
+        verifyAsked(null, 1);
+        expect(feed.cursor, 'c1');
+        expect(errors, isEmpty);
+      });
+
+      test('a cursor refused for any other reason is reported, and the read starts over', () async {
+        feed.cursor = 'garbled';
+        whenChanges(
+          'garbled',
+          () => const ServerRefusal(status: 400, code: 'invalid_cursor', method: 'GET', route: '/v1/workouts/changes'),
+        );
+        whenChanges(null, () => changes(cursor: 'c1'));
+
+        await sut.refreshHistory(now: later(1));
+
+        expect(feed.cursor, 'c1');
+        expect(errors, hasLength(1));
+      });
+
+      test('nothing is read without an account to read it for', () async {
+        final sut = Workouts(
+          service: local,
+          remoteService: remote,
+          feed: feed,
+          remote: RemoteAccess(allowed: false),
+        )..userId = 'u1';
+
+        expect(await sut.refreshHistory(now: later(1)), isFalse);
+
+        verifyNever(remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')));
+      });
+
+      test('the list and what reads the mirror after it do not wait for the read', () async {
+        final page = Completer<WorkoutChangesPage>();
+        when(
+          remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')),
+        ).thenAnswer((_) => page.future);
+
+        await sut.initHistory();
+        expect(sut.historyInitialized, isTrue, reason: 'the first walk is still out');
+
+        var landed = false;
+        final followed = sut.historyFollowed.then((changed) => landed = changed);
+        await pumpEventQueue();
+        expect(landed, isFalse);
+
+        page.complete(changes(workouts: [on('01')], cursor: 'c1'));
+        await followed;
+        expect(landed, isTrue, reason: 'what reads the mirror reads it again now');
+        expect(sut.lookup('01'), isNotNull);
+      });
+
+      test('what was taken before the store threw is still said to have changed', () async {
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [on('03')]);
+        whenChanges(null, () => changes(cursor: 'c0'));
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final revision = sut.historyRevision;
+        when(local.deleteWorkout('03')).thenThrow(Exception('disk I/O error'));
+        whenChanges('c0', () => changes(deleted: ['03'], cursor: 'c1'));
+
+        expect(await sut.refreshHistory(now: later(1)), isTrue);
+
+        expect(sut.lookup('03'), isNull);
+        expect(sut.historyRevision, revision + 1);
+        expect(feed.cursor, 'c0', reason: 'the page was not taken whole');
+        expect(errors, hasLength(1));
+      });
+
+      test('a page the store keeps refusing is taken a workout at a time, and said once', () async {
+        final refused = on('01', name: 'refused');
+        final fine = on('02', name: 'fine');
+        whenChanges(null, () => changes(workouts: [refused, fine], cursor: 'c1'));
+        whenChanges('c1', () => changes(cursor: 'c1'));
+        when(local.storeWorkoutHistory(argThat(contains(refused)), 'u1')).thenThrow(Exception('CHECK constraint'));
+
+        for (final minutes in [1, 2]) {
+          await sut.refreshHistory(now: later(minutes));
+          expect(feed.cursor, isNull, reason: 'held before the page');
+        }
+        await sut.refreshHistory(now: later(3));
+
+        expect(feed.cursor, 'c1', reason: 'past it, the rest of the feed reaches the device');
+        expect(sut.lookup('02')?.name, 'fine');
+        expect(sut.lookup('01'), isNull);
+        expect(feed.outdated, {'01'});
+        expect(feed.due, {'01'}, reason: 'asked for again at the next read, whatever the build');
+        expect(errors, hasLength(1));
+      });
+
+      test("a read of the store that began before the feed's delete doesn't put it back", () async {
+        final snapshot = Completer<List<Workout>>();
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) => snapshot.future);
+        whenChanges(null, () => changes(deleted: ['03'], cursor: 'c1'));
+
+        final init = sut.initHistory();
+        expect(await sut.refreshHistory(now: later(1)), isFalse, reason: 'nothing held yet');
+        verify(local.deleteWorkout('03')).called(1);
+        snapshot.complete([on('03'), on('04')]);
+        await init;
+        await sut.historyFollowed;
+
+        expect(sut.lookup('03'), isNull);
+        expect(sut.lookup('04'), isNotNull);
+      });
+
+      test('a copy whose every exercise was taken out elsewhere lands empty', () async {
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [on('02')]);
+        whenChanges(null, () => changes(cursor: 'c0'));
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final emptied = on('02', detail: false);
+        whenChanges('c0', () => changes(workouts: [emptied], cursor: 'c1'));
+
+        expect(await sut.refreshHistory(now: later(1)), isTrue);
+
+        verifyInOrder([
+          local.deleteWorkout('02'),
+          local.storeWorkoutHistory([emptied], 'u1'),
+        ]);
+        expect(sut.lookup('02'), isEmpty);
+      });
+
+      test('a copy out of date stays so while an edit of it here is owed', () async {
+        feed.markWorkoutsOutdated(['02'], 'u1', retry: true);
+        owed.unsent.add('02');
+        whenChanges(null, () => changes(workouts: [on('02')], cursor: 'c1'));
+        when(
+          remote.getTargetWorkout(requesterId: 'u1', targetUserId: 'u1', workoutId: '02'),
+        ).thenAnswer((_) async => on('02'));
+
+        await sut.refreshHistory(now: later(1));
+
+        expect(feed.outdated, {'02'}, reason: 'the copy was not taken');
+      });
+
+      test('a delete of a row only the store holds is a change', () async {
+        feed.held.add('07');
+        whenChanges(null, () => changes(deleted: ['07'], cursor: 'c1'));
+
+        expect(await sut.refreshHistory(now: later(1)), isTrue);
+        verify(local.deleteWorkout('07')).called(1);
+      });
+
+      test("a walk of the last session ending doesn't free the next session's for a second", () async {
+        final first = Completer<WorkoutChangesPage>();
+        final second = Completer<WorkoutChangesPage>();
+        final pages = [first, second];
+        when(
+          remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')),
+        ).thenAnswer((_) => pages.removeAt(0).future);
+
+        final old = sut.refreshHistory(now: later(1));
+        await pumpEventQueue();
+        sut
+          ..onSignOut()
+          ..userId = 'u1';
+        final current = sut.refreshHistory(now: later(2));
+        await pumpEventQueue();
+        first.complete(changes(cursor: 'stale'));
+        await old;
+
+        // a return a while later, the session's walk still out
+        final again = sut.refreshHistory(now: later(10));
+        await pumpEventQueue();
+        verify(remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit'))).called(2);
+
+        second.complete(changes(cursor: 'c1'));
+        await (current, again).wait;
+      });
 
       test('a page that lands as the session ends is not taken into the next one', () async {
-        whenFirstPage([on('03')], more: false);
+        whenChanges(null, () => changes(workouts: [on('03')], cursor: 'c1'));
         final asked = Completer<Set<String>>();
         final slow = _Owed(unsentAnswer: asked.future);
         final sut = Workouts(
           service: local,
           remoteService: remote,
           owed: slow,
+          feed: feed,
           remote: RemoteAccess(failures: testFailures),
         )..userId = 'u1';
 
-        final refreshed = sut.refreshHistory(now: DateTime.utc(2026, 12, 1));
+        final refreshed = sut.refreshHistory(now: later(1));
         await pumpEventQueue();
         sut.onSignOut();
         asked.complete({});
@@ -1516,24 +1868,8 @@ void main() {
         expect(await refreshed, isFalse);
         expect(sut.lookup('03'), isNull);
         verifyNever(local.storeWorkoutHistory(any, any));
+        expect(feed.cursor, isNull, reason: 'the place is not moved past a page not taken');
       });
-    });
-
-    test('a workout changed elsewhere, same ids, still says the history changed (#801)', () async {
-      Workout named(String name) => Workout.fromJson({
-        'id': '02',
-        'name': name,
-        'start': '2026-09-01T10:00:00.000Z',
-        'end': '2026-09-01T11:00:00.000Z',
-        'exercises': [],
-        'synced': 1,
-      });
-      whenFirstPage([named('Push')], more: false);
-      await sut.initHistory();
-
-      whenFirstPage([named('Push, renamed by their coach')], more: false);
-      expect(await sut.refreshHistory(now: DateTime.utc(2026, 12, 1)), isTrue);
-      expect(await sut.refreshHistory(now: DateTime.utc(2026, 12, 2)), isFalse, reason: 'only confirmed');
     });
 
     test('initHistory stops when the backend reports no more (end of list)', () async {
@@ -2372,4 +2708,52 @@ class _Owed implements LocalOwedWorkoutService {
 
   @override
   Future<Set<String>> owedWorkoutDeletes(String userId) async => {...deletes};
+}
+
+/// Where the feed was left, and the copies it found out of date, in memory.
+class _Feed implements LocalWorkoutFeedService {
+  String? cursor;
+
+  /// Every copy marked out of date.
+  final outdated = <String>{};
+
+  /// Those due to be asked for again: to retry, or marked by another build.
+  final due = <String>{};
+
+  /// What the store holds, readable or not.
+  final held = <String>{};
+
+  /// A newer build is running: every mark is due.
+  void upgrade() => due.addAll(outdated);
+
+  @override
+  Future<String?> getWorkoutFeedCursor(String userId) async => cursor;
+
+  @override
+  Future<void> storeWorkoutFeedCursor(String userId, String? cursor) async => this.cursor = cursor;
+
+  @override
+  Future<void> markWorkoutsOutdated(Iterable<String> workoutIds, String userId, {bool retry = false}) async {
+    outdated.addAll(workoutIds);
+    switch (retry) {
+      case true:
+        due.addAll(workoutIds);
+      case false:
+        due.removeAll(workoutIds);
+    }
+  }
+
+  @override
+  Future<void> settleOutdatedWorkouts(Iterable<String> workoutIds, String userId) async {
+    outdated.removeAll(workoutIds);
+    due.removeAll(workoutIds);
+  }
+
+  @override
+  Future<Set<String>> outdatedWorkouts(String userId) async => {...due};
+
+  @override
+  Future<Set<String>> heldWorkouts(Iterable<String> workoutIds, String userId) async {
+    return workoutIds.toSet().intersection(held);
+  }
 }

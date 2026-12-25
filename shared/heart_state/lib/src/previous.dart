@@ -2,6 +2,9 @@ import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
+import 'set_kind.dart';
+import 'side_pairs.dart';
+
 /// Reads "last time" as of a moment: each exercise's sets from the last
 /// finished session that started before it.
 typedef PreviousSetsBefore = Future<Map<ExerciseId, List<Map<String, dynamic>>>> Function(
@@ -148,12 +151,45 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   /// along: the first drop against last time's first drop. Failure sets are
   /// working sets. Matching by position alone would line a warm-up up against
   /// a working set as soon as their counts differ.
+  ///
+  /// On an exercise done one side at a time a side is a kind too (#549): the
+  /// second left set against last time's second left set, so a pair shows
+  /// each side its own number. A side last time held no set of is matched
+  /// as a set on both sides, against last time's rows on both sides; a set
+  /// on both sides is never matched against one side's row, which would show
+  /// one side's number unmarked as the whole. Each set is matched from the
+  /// sets before it alone, so marking a later set never moves an earlier
+  /// row's number.
   Map<String, dynamic>? matching(WorkoutExercise exercise, int index) {
-    final kind = _Kind.of(exercise.elementAt(index).setType);
-    final ordinal = exercise.take(index).where((each) => _Kind.of(each.setType) == kind).length;
-    return _of(exercise.exercise.id)
-        ?.where((row) => _Kind.of(SetType.lenient(row['set_type'] as String?)) == kind)
-        .elementAtOrNull(ordinal);
+    final set = exercise.elementAt(index);
+    final kind = SetKind.of(set.setType);
+    final rows = _of(exercise.exercise.id)
+        ?.where((row) => SetKind.of(SetType.lenient(row['set_type'] as String?)) == kind);
+    if (rows == null) return null;
+    // a stored side means nothing on an exercise done on both sides at once
+    final oneSided = exercise.exercise.oneSided;
+    SetSides? sideOf(Map<String, dynamic> row) => switch (oneSided) {
+      true => _sideOf(row),
+      false => null,
+    };
+    final held = {for (final row in rows) ?sideOf(row)};
+    // the side whose rows a set of today's reads: its own, when last time
+    // held any, otherwise none, the rows on both sides
+    SetSides? pool(ExerciseSet each) => switch (markedSide(each)) {
+      final SetSides side when held.contains(side) => side,
+      _ => null,
+    };
+    final mine = pool(set);
+    final earlier = exercise.take(index).where((each) => SetKind.of(each.setType) == kind && pool(each) == mine);
+    return rows.where((row) => sideOf(row) == mine).elementAtOrNull(earlier.length);
+  }
+
+  /// A stored row's side, for an exercise done one side at a time.
+  static SetSides? _sideOf(Map<String, dynamic> row) {
+    return switch (SetSides.lenient(row['sides'] as String?)) {
+      .both => null,
+      final side && (.left || .right) => side,
+    };
   }
 
   Map<String, dynamic>? last(ExerciseId exerciseId) {
@@ -173,19 +209,4 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   /// never done. A grouped picker pictures each group by the one done most
   /// (#711).
   int timesDone(ExerciseId exerciseId) => _sessions[exerciseId] ?? 0;
-}
-
-/// What [PreviousExercises.matching] matches a set within.
-enum _Kind {
-  warmup,
-  drop,
-  working;
-
-  static _Kind of(SetType type) {
-    return switch (type) {
-      .warmup => warmup,
-      .drop => drop,
-      .normal || .failure => working,
-    };
-  }
 }

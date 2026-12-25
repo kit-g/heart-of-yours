@@ -304,7 +304,8 @@ mixin _Exercises on _LocalDatabase
         final grouped = rows.fold<Map<String, List<Map<String, dynamic>>>>(
           {},
           (acc, row) {
-            final converted = row.toCamel();
+            // the set reads its type under the stored name, which toCamel renames
+            final converted = {...row.toCamel(), 'set_type': row['set_type']};
             final workoutId = converted['workoutId'].toString();
             acc.putIfAbsent(workoutId, () => []).add(converted);
             return acc;

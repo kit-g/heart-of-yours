@@ -73,19 +73,12 @@ class WorkoutItem extends StatelessWidget {
     // the compact card names the volume or nothing: a best set on its line
     // would read as the whole session (#611)
     if (compact) return _compactCard(context, volume);
-    final (String heroValue, String heroLabel) = switch (volume) {
-      final String total => (total, l.totalVolume),
+    final (({String numbers, String? mark}) heroValue, String heroLabel) = switch (volume) {
+      final String total => ((numbers: total, mark: null), l.totalVolume),
       null => switch (workout.firstOrNull) {
-        null => ('-', l.totalVolume),
-        var exercise => (
-          _formatSet(
-            context,
-            _best(exercise),
-            Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
-            Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
-          ),
-          exercise.exercise.name,
-        ),
+        null => ((numbers: '-', mark: null), l.totalVolume),
+        // the same line the exercise's row reads, its side said (#549)
+        var exercise => (_result(context, exercise, drops: false), exercise.exercise.name),
       },
     };
     return Card(
@@ -153,7 +146,8 @@ class WorkoutItem extends StatelessWidget {
                   ),
                   Expanded(
                     child: _Stat(
-                      value: heroValue,
+                      value: heroValue.numbers,
+                      mark: heroValue.mark,
                       label: heroLabel,
                     ),
                   ),
@@ -191,24 +185,7 @@ class WorkoutItem extends StatelessWidget {
                               // the rest (#614)
                               ConstrainedBox(
                                 constraints: BoxConstraints(maxWidth: (constraints.maxWidth - 12) * _resultShare),
-                                child: Text(
-                                  _formatSet(
-                                        context,
-                                        _best(exercise),
-                                        Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.weightUnit,
-                                        Exercises.of(context).unitFor(exercise.exercise.id) ?? prefs.distanceUnit,
-                                      ) +
-                                      _dropsAfter(context, exercise, _best(exercise)),
-                                  maxLines: 1,
-                                  softWrap: false,
-                                  overflow: .ellipsis,
-                                  // the result column reads in full ink and lines up
-                                  // digit-for-digit
-                                  style: textTheme.bodySmall?.copyWith(
-                                    color: colorScheme.onSurface,
-                                    fontFeatures: const [FontFeature.tabularFigures()],
-                                  ),
-                                ),
+                                child: _ResultLine(parts: _result(context, exercise)),
                               ),
                             ],
                           ),
@@ -426,6 +403,36 @@ class WorkoutItem extends StatelessWidget {
     };
   }
 
+  /// The best set, said with its other side when it was one of a pair
+  /// (#549): "12 kg x 10 / 9 (L/R)", each side's drops after its own part
+  /// (#614) unless [drops] is false, as in the hero, which never said them.
+  /// The sides pair over the efforts, so a drop between them does not part
+  /// them.
+  static ({String numbers, String? mark}) _result(
+    BuildContext context,
+    WorkoutExercise exercise, {
+    bool drops = true,
+  }) {
+    final prefs = Preferences.of(context);
+    final unit = Exercises.of(context).unitFor(exercise.exercise.id);
+    final weightUnit = unit ?? prefs.weightUnit;
+    String format(ExerciseSet? set) => _formatSet(context, set, weightUnit, unit ?? prefs.distanceUnit);
+
+    return switch (_best(exercise)) {
+      final ExerciseSet best => sideLineParts(
+        L.of(context),
+        _done(exercise).where((set) => set.setType != .drop).lineOf(best),
+        format,
+        weight: (weight) => prefs.weight(weight, unit: weightUnit),
+        after: switch (drops) {
+          true => (set) => _dropsAfter(context, exercise, set),
+          false => null,
+        },
+      ),
+      null => (numbers: format(null), mark: null),
+    };
+  }
+
   /// The ticked drops of [best]'s effort, as the tail of its line: " → 8 x 8
   /// → 6 x 8", the unit said once, by the set itself. Nothing for a set with
   /// no drops, or one measured in anything but weight and reps.
@@ -477,9 +484,9 @@ class WorkoutItem extends StatelessWidget {
           .metric => l.km,
         };
         return switch ((set?.distance, set?.duration)) {
-          // e.g. 11 km / 10 min
+          // e.g. 11 km | 10 min: " / " parts the sides of a pair (#549)
           (double distance, int seconds) =>
-            '${Preferences.of(context).distance(distance, unit: distanceUnit)} $label / ${seconds.formatted(context)}',
+            '${Preferences.of(context).distance(distance, unit: distanceUnit)} $label | ${seconds.formatted(context)}',
           _ => '',
         };
       case .repsOnly:
@@ -503,9 +510,9 @@ class WorkoutItem extends StatelessWidget {
         };
         final prefs = Preferences.of(context);
         return switch ((set?.weight, set?.distance)) {
-          // e.g. 40 kg / 30 m
+          // e.g. 40 kg | 30 m
           (double kg, double km) =>
-            '${prefs.weight(kg, unit: weightUnit)} $weight / ${prefs.shortDistance(km, unit: distanceUnit)} $distance',
+            '${prefs.weight(kg, unit: weightUnit)} $weight | ${prefs.shortDistance(km, unit: distanceUnit)} $distance',
           _ => '',
         };
       case .weightedDuration:
@@ -514,9 +521,9 @@ class WorkoutItem extends StatelessWidget {
           .metric => l.kg,
         };
         return switch ((set?.weight, set?.duration)) {
-          // e.g. 20 kg / 1:00
+          // e.g. 20 kg | 1:00
           (double kg, int seconds) =>
-            '${Preferences.of(context).weight(kg, unit: weightUnit)} $label / ${seconds.formatted(context)}',
+            '${Preferences.of(context).weight(kg, unit: weightUnit)} $label | ${seconds.formatted(context)}',
           _ => '',
         };
       case null:
@@ -535,25 +542,31 @@ class WorkoutItem extends StatelessWidget {
 }
 
 /// One number worth reading at a glance, in the preset's display face, with
-/// a quiet label under it.
+/// a quiet label under it. A side [mark] after it is kept whole when the
+/// number is cut short (#549).
 class _Stat extends StatelessWidget {
   final String value;
+  final String? mark;
   final String label;
 
-  const new({required this.value, required this.label});
+  const new({required this.value, this.mark, required this.label});
 
   @override
   Widget build(BuildContext context) {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final style = textTheme.headlineMedium?.copyWith(fontSize: 17, color: colorScheme.tertiary);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 2,
       children: [
-        Text(
-          value,
-          style: textTheme.headlineMedium?.copyWith(fontSize: 17, color: colorScheme.tertiary),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        Row(
+          spacing: 4,
+          children: [
+            Flexible(
+              child: Text(value, style: style, maxLines: 1, softWrap: false, overflow: TextOverflow.ellipsis),
+            ),
+            if (mark case final String mark) Text(mark, style: style, maxLines: 1, softWrap: false),
+          ],
         ),
         Text(
           label.toUpperCase(),
@@ -667,6 +680,35 @@ class _ExercisePills extends StatelessWidget {
           false => RecordPills(kinds: kinds.toList()),
         };
       },
+    );
+  }
+}
+
+/// An exercise's result on the card: the numbers cut short when the row is
+/// narrow, the side mark after them kept whole, so a pair never loses the
+/// letters that say which number is which side (#549).
+class _ResultLine extends StatelessWidget {
+  final ({String numbers, String? mark}) parts;
+
+  const new({required this.parts});
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    // the result column reads in full ink and lines up digit-for-digit
+    final style = textTheme.bodySmall?.copyWith(
+      color: colorScheme.onSurface,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+    return Row(
+      mainAxisSize: .min,
+      spacing: 4,
+      children: [
+        Flexible(
+          child: Text(parts.numbers, maxLines: 1, softWrap: false, overflow: .ellipsis, style: style),
+        ),
+        if (parts.mark case final String mark) Text(mark, maxLines: 1, softWrap: false, style: style),
+      ],
     );
   }
 }
