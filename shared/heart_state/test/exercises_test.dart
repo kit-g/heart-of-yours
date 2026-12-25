@@ -97,11 +97,14 @@ void main() {
     expect(notes.values, isEmpty);
   });
 
-  test('failed signed-in pin leaves local default intact', () async {
+  test('a pin the server can\'t be reached for is shown at once, and kept (#917)', () async {
     await sut.setNote('bench', 'Original');
+    await sut.writing;
     notes.fails = true;
-    await expectLater(sut.setNote('bench', 'Changed'), throwsStateError);
-    expect(sut.noteFor('bench'), 'Original');
+    await sut.setNote('bench', 'Changed');
+    expect(sut.noteFor('bench'), 'Changed');
+    await sut.writing;
+    expect(sut.noteFor('bench'), 'Changed');
     await expectLater(sut.setNote('bench', 'x' * 201), throwsArgumentError);
     sut.onSignOut();
     expect(sut.noteFor('bench'), isNull);
@@ -1169,6 +1172,30 @@ void main() {
     });
 
     tearDown(() => access.account = true);
+
+    test('one made offline is kept, marked, and made on the server by the next sync (#917)', () async {
+      final made = Exercise.fromJson({
+        'id': 'own-2',
+        'name': 'Sled Drag',
+        'category': 'Barbell',
+        'target': 'Legs',
+        'own': 1,
+      });
+      when(remote.makeExercise(any)).thenThrow(offline);
+
+      await sut.makeExercise(made);
+      // kept, though the server couldn't be reached
+      expect(sut.lookup(made.id), isNotNull);
+      expect(pending.marked['u1'], {made.id: PendingExerciseEdit.named});
+
+      // back: the account's list doesn't have it, so it is made there
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      await sut.sendPendingEdits();
+
+      verify(remote.makeExercise(made)).called(greaterThanOrEqualTo(1));
+      expect(pending.marked['u1'], isEmpty);
+      expect(sut.lookup(made.id), isNotNull);
+    });
 
     test('a rename sticks, is marked, and reaches the server on the next sync', () async {
       renames.failure = offline;
