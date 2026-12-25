@@ -73,7 +73,7 @@ abstract interface class DeviceCalendar {
 final class EventideCalendar implements DeviceCalendar {
   final Eventide _eventide;
 
-  new([Eventide? eventide]) : _eventide = eventide ?? Eventide();
+  new([Eventide? eventide]) : _eventide = eventide ?? const Eventide();
 
   @override
   Future<List<CalendarChoice>> calendars() {
