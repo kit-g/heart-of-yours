@@ -551,8 +551,15 @@ class _LibraryProgramPageState extends State<LibraryProgramPage> {
       if (program.copy(resolve: resolve, tag: tag) == null) {
         throw StateError('no session of ${program.key} resolves');
       }
+      // a folder needs the server (it mints the id): one that can't be made
+      // now leaves the sessions unfiled, and the program starts anyway (#917)
       if (remote.allowed) {
-        folder = await templates.createFolder(_freeFolderName(templates, program.name.of(tag)));
+        try {
+          folder = await templates.createFolder(_freeFolderName(templates, program.name.of(tag)));
+        } catch (e, s) {
+          // offline is no fault of the app's: only an answer is worth a report
+          if (remote.failureOf(e) == .answered) reportToSentry(e, stacktrace: s);
+        }
       }
       final made = program.copy(resolve: resolve, tag: tag, folder: folder, order: order)!;
 
