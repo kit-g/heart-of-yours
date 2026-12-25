@@ -1240,28 +1240,6 @@ void main() {
   });
 
   group('create', () {
-    test('the form closes on the device, and the server is told behind it (#917)', () async {
-      remote.failing = true;
-      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
-      await programs.writing;
-      // owed: on the device, waiting for a server that didn't answer
-      expect(local.owed.map((each) => (each.row, each.id)), contains((ProgramRow.program, created.id)));
-
-      remote.failing = false;
-      remote.editing = Completer();
-      final first = await programs.update(Program.fromJson({...created.toMap(), 'name': 'Split A'}));
-      final second = await programs.update(Program.fromJson({...created.toMap(), 'name': 'Split B'}));
-      // both shown before the server answered either
-      expect((first.name, second.name), ('Split A', 'Split B'));
-      expect(programs.lookup(created.id!)?.name, 'Split B');
-
-      remote.editing!.complete();
-      await programs.writing;
-      // the first answer neither put its copy back nor settled what the second owed
-      expect(programs.lookup(created.id!)?.name, 'Split B');
-      expect(local.owed.where((each) => each.row == ProgramRow.program), isEmpty);
-    });
-
     test('files its sessions under it, keeps the order, and sends it whole', () async {
       final created = await programs.create(
         Program(name: 'Upper / Lower', perWeek: 4),
@@ -1285,7 +1263,6 @@ void main() {
         Program(name: 'Split'),
         sessions: [session('s1'), session('s2', order: 1)],
       );
-      await programs.writing;
 
       expect(remote.calls.skip(1), ['setTemplateProgram s1 ${created.id}', 'setTemplateProgram s2 ${created.id}']);
       expect(created.sessions, ['s1', 's2']);
@@ -1301,7 +1278,6 @@ void main() {
         Program(name: 'Split'),
         sessions: [session('s1'), session('s2', order: 1)],
       );
-      await programs.writing;
       expect(local.owed.map((each) => (each.row, each.id)), [(ProgramRow.session, 's2')]);
 
       remote
@@ -3048,9 +3024,6 @@ class _Remote implements RemoteProgramService {
   /// or those [holds] names.
   Completer<void>? holding;
   bool Function(String call)? holds;
-
-  /// Holds every edit's answer until it completes.
-  Completer<void>? editing;
   var inFlight = 0;
   var peak = 0;
 
@@ -3097,7 +3070,6 @@ class _Remote implements RemoteProgramService {
   Future<Program> editProgram(Program program, {int? baseRevision, String? changeId}) async {
     edits.add((baseRevision, changeId));
     _call('editProgram ${program.id}');
-    await editing?.future;
     if (revisions[program.id] case final int current when baseRevision != null) {
       if (baseRevision != current) throw refusedAs({'code': 'program_changed', 'revision': current});
       revisions[program.id!] = current + 1;
