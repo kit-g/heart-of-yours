@@ -557,7 +557,8 @@ class _LibraryProgramPageState extends State<LibraryProgramPage> {
         try {
           folder = await templates.createFolder(_freeFolderName(templates, program.name.of(tag)));
         } catch (e, s) {
-          reportToSentry(e, stacktrace: s);
+          // offline is no fault of the app's: only an answer is worth a report
+          if (remote.failureOf(e) == .answered) reportToSentry(e, stacktrace: s);
         }
       }
       final made = program.copy(resolve: resolve, tag: tag, folder: folder, order: order)!;
