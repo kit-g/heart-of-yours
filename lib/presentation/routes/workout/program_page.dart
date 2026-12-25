@@ -962,7 +962,16 @@ class _GrowthRow extends StatelessWidget {
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final measure = GrowthMeasure.of(context, exercise, rule);
     final percent = NumberFormat.percentPattern(Localizations.localeOf(context).toString());
+    // on assisted work a miss gives help back (heart-api#563)
+    final assisted = exercise.category == .assistedBodyWeight;
     final misses = switch (rule) {
+      AddWeight(:final miss) ||
+      RangeThenWeight(:final miss) ||
+      EffortThenWeight(:final miss) ||
+      ShareOfMax(:final miss) when miss.cut > 0 && assisted => copy.ruleMissesAssisted(
+        miss.after,
+        percent.format(miss.cut),
+      ),
       AddWeight(:final miss) ||
       RangeThenWeight(:final miss) ||
       EffortThenWeight(:final miss) ||
@@ -1018,6 +1027,7 @@ class _GrowthRow extends StatelessWidget {
               Expanded(
                 child: Text(switch (base) {
                   final num base => baseLine(context, exercise, rule, base),
+                  null when assisted => copy.programBaseUnsetAssisted,
                   null => copy.programBaseUnset,
                 }, style: textTheme.bodyMedium),
               ),

@@ -6828,5 +6828,9 @@
   "growClientVersionNew": "Works on Heart 1.20 and later. On an older version, they do it as written.",
   "@growClientVersionNew": {"description": "Growth rule picker on a coach's client's program, under the more-reps rule: a client on an app older than 1.20 runs the exercise as written", "type": "text", "placeholders": {}},
   "growClientAssisted": "On Heart older than 1.20, the assistance goes up instead.",
-  "@growClientAssisted": {"description": "Growth rule picker on a coach's client's program, under a weight rule on assisted work: a client on an app older than 1.20 gets more help after each step, not less", "type": "text", "placeholders": {}}
+  "@growClientAssisted": {"description": "Growth rule picker on a coach's client's program, under a weight rule on assisted work: a client on an app older than 1.20 gets more help after each step, not less", "type": "text", "placeholders": {}},
+  "ruleMissesAssisted": "{after} short sessions in a row add {cut} more assistance",
+  "@ruleMissesAssisted": {"description": "How a growth rule on assisted work handles misses, under the rule's line: after this many sessions in a row under the target, the help goes up by a share, such as '3 short sessions in a row add 10% more assistance'", "type": "text", "placeholders": {"after": {"type": "int"}, "cut": {}}},
+  "programBaseUnsetAssisted": "No assistance yet: its first session sets it",
+  "@programBaseUnsetAssisted": {"description": "Program page, under a weight rule on assisted work with no help set yet: the first session sets it", "type": "text", "placeholders": {}}
 }
