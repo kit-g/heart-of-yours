@@ -336,6 +336,7 @@ void main() {
 
     test('init serves the cache, then the CDN library — and never the API', () async {
       expect(await sut.init(), isTrue);
+      await sut.refreshing;
 
       expect(sut.map((each) => each.name), ['Bench Press', 'Squat']);
       expect(sut.isInitialized, isTrue);

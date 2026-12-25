@@ -152,7 +152,7 @@ void main() {
     // the API mock lives for the whole file; count from here
     setUp(() => clearInteractions(remote));
 
-    test('uses local exercises when available, then the CDN library and the own list (2 notifications)', () async {
+    test('starts on the local exercises, then refreshes from the CDN library and the own list (#915)', () async {
       final e1 = ex('Squat');
       final e2 = ex('Deadlift');
 
@@ -165,10 +165,14 @@ void main() {
       final probe = ListenerProbe()..attach(sut);
       await sut.init();
 
+      // ready on the device's copy: the chained start-up needn't wait
       expect(sut.isInitialized, isTrue);
       expect(sut.lookup(e1.id), e1);
+      expect(probe.notifications, 2); // the local read, then ready
+
+      await sut.refreshing;
       expect(sut.lookup(e2.id), e2);
-      expect(probe.notifications, 2); // 1 for local, 1 for the sync
+      expect(probe.notifications, 3); // and the refresh behind it
 
       verify(local.getExercises(userId: anyNamed('userId'))).called(1);
       verify(catalog.getCatalogStamp()).called(1);
@@ -177,6 +181,23 @@ void main() {
       verify(remote.getOwnExercises()).called(1);
       // the API's library list is no longer read — the CDN is the catalog
       verifyNever(remote.getExercises());
+    });
+
+    test('a held library is ready while the network hangs, and a first launch still waits (#915)', () async {
+      final squat = ex('Squat');
+      final hanging = Completer<(CatalogLibrary?, CatalogStamp)>();
+      when(local.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (DateTime(2024), [squat]));
+      when(library.getLibrary(cached: anyNamed('cached'))).thenAnswer((_) => hanging.future);
+
+      expect(await sut.init(), isTrue);
+      expect(sut.isInitialized, isTrue);
+      expect(sut.lookup(squat.id), squat);
+      // the own list waits behind the library, which hasn't answered
+      verifyNever(remote.getOwnExercises());
+
+      hanging.complete((null, stamp));
+      await sut.refreshing;
+      verify(remote.getOwnExercises()).called(1);
     });
 
     test('when local is empty, the library still loads, sets initialized and notifies once', () async {
@@ -338,10 +359,12 @@ void main() {
         (_) async => [ExercisePreference(exerciseId: bench.id, note: 'Pause')],
       );
       await sut.init();
+      await sut.refreshing;
       expect(sut.noteFor(bench.id), 'Pause');
       expect(notes.values[bench.id], 'Pause');
       when(preferences.getExercisePreferences()).thenAnswer((_) async => []);
       await sut.init();
+      await sut.refreshing;
       expect(sut.noteFor(bench.id), isNull);
       expect(notes.values, isEmpty);
     });
@@ -477,6 +500,7 @@ void main() {
       when(library.getLibrary(cached: anyNamed('cached'))).thenThrow(Exception('cdn down'));
 
       expect(await sut.init(), isTrue);
+      await sut.refreshing;
 
       expect(sut.isInitialized, isTrue);
       expect(sut.lookup(e1.id), e1);
@@ -527,6 +551,7 @@ void main() {
       when(library.getLibrary(cached: stamp)).thenAnswer((_) async => (null, stamp));
 
       await sut.init(locale: 'en');
+      await sut.refreshing;
 
       verifyNever(catalog.storeCatalog(any, stamp: anyNamed('stamp'), glossary: anyNamed('glossary')));
 
@@ -557,6 +582,7 @@ void main() {
       when(catalog.getCatalogStamp()).thenAnswer((_) async => inRussian);
 
       await sut.init(locale: 'ru-RU');
+      await sut.refreshing;
 
       verify(library.getLibrary(cached: null)).called(1);
       expect(errors, [
@@ -577,6 +603,7 @@ void main() {
       when(library.getLibrary(cached: inRussian)).thenAnswer((_) async => (null, inRussian));
 
       await sut.init(locale: 'ru-RU');
+      await sut.refreshing;
 
       verify(library.getLibrary(cached: inRussian)).called(1);
       expect(errors, isEmpty);

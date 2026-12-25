@@ -897,6 +897,56 @@ void main() {
       expect(sut.byMonth.keys, ['2026-11']);
     });
 
+    test('History has the mirror while the server has not answered (#915)', () async {
+      final held = Workout(name: 'Held');
+      final page = Completer<Iterable<Workout>>();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) => page.future);
+      addTearDown(() {
+        clearInteractions(local);
+        clearInteractions(remote);
+      });
+
+      var shown = false;
+      unawaited(sut.historyShown.then((_) => shown = true));
+      final reading = sut.initHistory();
+      await pumpEventQueue();
+
+      expect(sut.historyInitialized, isTrue);
+      expect(shown, isTrue);
+      expect(sut.lookup(held.id), isNotNull);
+
+      page.complete(const []);
+      await reading;
+      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => <Workout>[]);
+    });
+
+    test('an empty mirror waits for the first page, which an older page then follows (#915)', () async {
+      final page = Completer<Iterable<Workout>>();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => <Workout>[]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'), since: anyNamed('since')))
+          .thenAnswer((_) => page.future);
+      addTearDown(() {
+        clearInteractions(local);
+        clearInteractions(remote);
+      });
+
+      final reading = sut.initHistory();
+      await pumpEventQueue();
+      // a new device: no "no workouts" before the server had its say
+      expect(sut.historyInitialized, isFalse);
+      // and the tail doesn't ask for the first page a second time
+      await sut.loadMoreHistory();
+      verify(remote.getWorkouts(any, pageSize: anyNamed('pageSize'), since: anyNamed('since'))).called(1);
+
+      page.complete([Workout(name: 'Theirs')]);
+      await reading;
+      expect(sut.historyInitialized, isTrue);
+      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => <Workout>[]);
+    });
+
     test('initHistory: uses local if present, otherwise remote + store', () async {
       // case 1: local present
       final w1 = Workout(name: 'w1');

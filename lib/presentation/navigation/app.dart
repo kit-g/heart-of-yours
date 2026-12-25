@@ -655,6 +655,8 @@ class HeartApp extends StatelessWidget {
               ),
               // Firebase refreshed the token under a running session
               onToken: api.reauthenticate,
+              // the token a start-up went without, now on the client (#915)
+              onConnected: (uid) => _connected(context, uid),
               // "Erase my data": the anonymous session's store is this
               // device's alone, so the wipe is the local database's to do
               onErase: db.eraseUser,
@@ -1297,8 +1299,10 @@ Future<void> _initApp(
     // done (see RemoteAccess.replaying). An anonymous session owes nothing.
     final upsync = Upsync.of(context);
     final backfill = Backfill.of(context);
-    final owed = switch ((sessionToken, userId)) {
-      (String _, String uid) => await upsync.restore(uid),
+    // An account's, token or not: the ledger is on the device, and a start-up
+    // that went ahead without its token (#915) still owes the replay first.
+    final owed = switch ((RemoteAccess.of(context).account, userId)) {
+      (true, String uid) => await upsync.restore(uid),
       _ => false,
     };
     if (!context.mounted) return;
@@ -1325,8 +1329,9 @@ Future<void> _initApp(
       }
     });
     // the replay resumes from the ledger, so a launch mid-run picks up where
-    // the last one stopped
-    if (owed && userId != null) upsync.run(userId);
+    // the last one stopped. Not without the token: its requests would go out
+    // with none, and `_connected` runs it once the token is in (#915)
+    if (owed && userId != null && sessionToken != null) upsync.run(userId);
 
     if (!isInitialized) {
       // chart preferences are local-only and independent of the exercise
@@ -1496,15 +1501,18 @@ Future<void> _initTrainingData({
       for (final read in [templatesRead, programsRead, historyRead]) read.then<void>((_) {}, onError: (_) {}),
     ]).whenComplete(onOpened);
   }
+  // both read training data straight out of that mirror, so they are only
+  // correct once it has been filled
+  void readMirror() {
+    previous.init();
+    stats.init();
+  }
+
+  // first over what the device holds, without waiting for the server's page
+  // (#915), and again below once that has landed
+  workouts.historyShown.then<void>((_) => readMirror());
   return historyRead.then<void>(
     (_) async {
-      // both read training data straight out of that mirror, so they are only
-      // correct once it has been filled
-      void readMirror() {
-        previous.init();
-        stats.init();
-      }
-
       readMirror();
       // and again once the change feed, read after the list, lands with
       // anything (#885): a first read walks the whole account
@@ -1578,10 +1586,33 @@ Future<void> _catchUp(
   }
 }
 
+/// The token a start-up went without is on the client (#915): what it would
+/// have read from the server is read now. A replay still owed goes first, as
+/// at any start-up, and its end pulls the rest ([_resync]); otherwise the
+/// pull is now.
+///
+/// [context] is Auth's own provider's, which can find what is provided above
+/// it, never Auth itself: the account comes as [uid].
+///
+/// What the opening page shows still goes first (#676): a launch begins here,
+/// as at a start-up with its token, and the reads waiting on it go once the
+/// pull has the page's data.
+void _connected(BuildContext context, String uid) {
+  if (!context.mounted) return;
+  final upsync = Upsync.of(context);
+  if (RemoteAccess.of(context).replaying) {
+    upsync.run(uid);
+    return;
+  }
+  final opening = OpeningReads.maybeOf(context);
+  final launch = opening?.begin();
+  _resync(context, upsync, onOpened: () => opening?.settle(launch));
+}
+
 /// The replay is done and the remote leg is open: pull what the account holds
 /// — its own exercises, the history the mirror is now part of, its templates
 /// and goals — over a mirror that so far only knew this device.
-void _resync(BuildContext context, Upsync upsync) {
+void _resync(BuildContext context, Upsync upsync, {VoidCallback? onOpened}) {
   if (!context.mounted) return;
   final exercises = Exercises.of(context);
   final preferences = Preferences.of(context);
@@ -1598,6 +1629,10 @@ void _resync(BuildContext context, Upsync upsync) {
   final owner = exercises.userId;
   exercises
       .init(locale: languageTag())
+      // no catalog, so none of what follows it either: nothing to wait for
+      .whenComplete(() {
+        if (!exercises.isInitialized) onOpened?.call();
+      })
       .then<void>(
         (_) => exercises.whenInitialized(owner, () {
           _initTrainingData(
@@ -1609,6 +1644,7 @@ void _resync(BuildContext context, Upsync upsync) {
             backfill: backfill,
             upsync: upsync,
             preferences: preferences,
+            onOpened: onOpened,
           );
         }),
       );

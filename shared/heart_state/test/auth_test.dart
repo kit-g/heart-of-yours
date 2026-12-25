@@ -17,6 +17,23 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'mocks.mocks.dart';
 import 'test_utils.dart';
 
+/// An account whose token can't be had at once (#915): over an hour old, on a
+/// device that is offline or slow. Each ask takes [token]'s answer, which a
+/// test changes as the network comes and goes.
+// ignore: must_be_immutable — see _LinkableAnonymous
+class _StaleToken extends MockUser {
+  Future<String> Function() token;
+  int asked = 0;
+
+  new(this.token) : super(uid: 'acct-1', email: 'acct@test');
+
+  @override
+  Future<String> getIdToken([bool forceRefresh = false]) {
+    asked++;
+    return token();
+  }
+}
+
 /// A Firebase project with the anonymous provider switched off answers every
 /// anonymous sign-in with `admin-restricted-operation`.
 class _NoAnonymousSignIn extends MockFirebaseAuth {
@@ -818,6 +835,137 @@ void main() {
       expect(onEnterUid, isNotEmpty);
       expect(onEnterToken, isNotNull);
       verify(account.registerAccount(any)).called(1);
+    });
+  });
+
+  group('a token that cannot be had at once (#915)', () {
+    late List<String> events;
+
+    Auth start(_StaleToken user, {Duration retry = const Duration(minutes: 1)}) {
+      events = [];
+      when(account.isAuthenticated).thenAnswer((_) => events.contains('token'));
+      when(account.registerAccount(any)).thenAnswer((inv) async {
+        events.add('register');
+        return inv.positionalArguments.first as User;
+      });
+      return Auth(
+        service: account,
+        firebase: MockFirebaseAuth(mockUser: user, signedIn: true),
+        tokenWait: const Duration(milliseconds: 20),
+        tokenRetry: retry,
+        onEnter: (token, uid) async => events.add('enter $uid ${token ?? 'without'}'),
+        onToken: (_) => events.add('token'),
+        onConnected: (uid) => events.add('connected $uid'),
+      );
+    }
+
+    test('offline, start-up goes ahead without it, and coming back brings it', () async {
+      final user = _StaleToken(() async => throw fb.FirebaseAuthException(code: 'network-request-failed'));
+      final sut = start(user);
+      addTearDown(sut.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(events, ['enter acct-1 without']);
+      expect(sut.isInitialized, isTrue);
+      verifyNever(account.registerAccount(any));
+
+      user.token = () async => 'fresh';
+      await sut.registerAgain();
+
+      expect(events, ['enter acct-1 without', 'token', 'connected acct-1', 'register']);
+    });
+
+    test('slow, start-up goes ahead past the wait, and the late token is taken when it lands', () async {
+      final late = Completer<String>();
+      final user = _StaleToken(() => late.future);
+      final sut = start(user);
+      addTearDown(sut.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(events, ['enter acct-1 without']);
+
+      late.complete('fresh');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(events, ['enter acct-1 without', 'token', 'connected acct-1', 'register']);
+      // the ask that was out is the one taken, not a second
+      expect(user.asked, 1);
+    });
+
+    test('still offline, it is asked again later, and once in, never again', () async {
+      var online = false;
+      final user = _StaleToken(() async {
+        if (!online) throw fb.FirebaseAuthException(code: 'network-request-failed');
+        return 'fresh';
+      });
+      final sut = start(user, retry: const Duration(milliseconds: 30));
+      addTearDown(sut.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 40));
+      expect(events, ['enter acct-1 without']);
+
+      online = true;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+
+      expect(events, ['enter acct-1 without', 'token', 'connected acct-1', 'register']);
+      final asked = user.asked;
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      expect(user.asked, asked, reason: 'nothing is owed once it came');
+    });
+
+    test('coming back while the first ask hangs asks nothing more, and throws nothing', () async {
+      final hanging = Completer<String>();
+      final user = _StaleToken(() => hanging.future);
+      final sut = start(user);
+      addTearDown(sut.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      await sut.registerAgain();
+      expect(user.asked, 1);
+
+      hanging.completeError(fb.FirebaseAuthException(code: 'network-request-failed'));
+      await Future<void>.delayed(Duration.zero);
+      expect(events, ['enter acct-1 without']);
+    });
+
+    test('a registration that fails once the token is in is reported, not thrown', () async {
+      final late = Completer<String>();
+      final reported = <Object>[];
+      final user = _StaleToken(() => late.future);
+      events = [];
+      when(account.isAuthenticated).thenAnswer((_) => events.contains('token'));
+      when(account.registerAccount(any)).thenThrow(const SocketException('offline'));
+      final sut = Auth(
+        service: account,
+        firebase: MockFirebaseAuth(mockUser: user, signedIn: true),
+        tokenWait: const Duration(milliseconds: 20),
+        onEnter: (token, uid) async => events.add('enter'),
+        onToken: (_) => events.add('token'),
+        onConnected: (_) => events.add('connected'),
+        onError: (error, {stacktrace}) => reported.add(error),
+      );
+      addTearDown(sut.dispose);
+      final probe = ListenerProbe()..attach(sut);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      probe.notifications = 0;
+
+      late.complete('fresh');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(events, ['enter', 'token', 'connected']);
+      expect(reported.single, isA<SocketException>());
+      // told the remote leg is open, whatever the registration made of it
+      expect(probe.notifications, greaterThan(0));
+    });
+
+    test('a token at hand starts up with it, as before', () async {
+      final user = _StaleToken(() async => 'cached');
+      final sut = start(user);
+      addTearDown(sut.dispose);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(events.first, 'enter acct-1 cached');
+      expect(events.where((each) => each.startsWith('connected')), isEmpty);
     });
   });
 

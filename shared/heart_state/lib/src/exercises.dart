@@ -281,6 +281,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     _libraryUnavailable = false;
     _retry = null;
     _catchingUp = null;
+    _refreshing = null;
     _caughtUpAt = null;
     _download = null;
     _catalogLocale = null;
@@ -406,6 +407,23 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       });
     }
     if (left()) return false;
+    // A library the device already holds is a catalog to start on (#915): the
+    // chained start-up goes now, and the download and the account's own leg
+    // refresh it behind, as they would a late library. Only a first launch,
+    // with nothing held, waits for them.
+    if (_exercises.values.any((each) => !each.isMine)) {
+      _settle(true);
+      // one at a time: a second init meanwhile (a token that came late) joins
+      // it, and its own leg reads with whatever access there is by then
+      if (_refreshing == null) {
+        final refreshing = _refresh(owner, left);
+        _refreshing = refreshing;
+        refreshing.whenComplete(() {
+          if (identical(_refreshing, refreshing)) _refreshing = null;
+        });
+      }
+      return true;
+    }
     final synced = await _awaitLibrary(owner);
     if (left()) return false;
     await _ownLeg(owner);
@@ -415,6 +433,23 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     if (left()) return false;
     _settle(synced);
     return isInitialized;
+  }
+
+  /// The refresh of a catalog [init] started on from the device, while it is
+  /// out: the library's download, then the account's own leg. For tests.
+  @visibleForTesting
+  Future<void>? get refreshing => _refreshing;
+  Future<void>? _refreshing;
+
+  /// The server's copy over the one held: the library, waited for no longer
+  /// than [libraryWait] like any other, then the account's own exercises and
+  /// preferences over it.
+  Future<void> _refresh(String? owner, bool Function() left) async {
+    await _awaitLibrary(owner);
+    if (left()) return;
+    await _ownLeg(owner);
+    if (left()) return;
+    notifyListeners();
   }
 
   /// The account's own exercises and its preferences, after the library: the
