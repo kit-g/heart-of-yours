@@ -1104,6 +1104,8 @@ RouteBase _workoutDoneRoute() {
         return WorkoutDone(
           workout: workout!,
           onQuit: context.goToWorkouts,
+          // its sets to rate, for an effort rule that held for want of them (#765)
+          onRate: () => context.goToWorkoutEditor(workout.id),
           workoutsThisWeekCallback: () => Stats.of(
             context,
           ).getWeeklyWorkoutCount(workout.start, firstWeekday: Preferences.of(context).firstWeekday),

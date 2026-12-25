@@ -12,7 +12,10 @@ class _ProgramBlock extends StatefulWidget {
   /// holds rather than starting another.
   final Future<List<GrowthMove>> Function() callback;
 
-  const new({required this.workout, required this.callback});
+  /// Opens the workout to rate its sets.
+  final VoidCallback onRate;
+
+  const new({required this.workout, required this.callback, required this.onRate});
 
   @override
   State<_ProgramBlock> createState() => _ProgramBlockState();
@@ -21,6 +24,10 @@ class _ProgramBlock extends StatefulWidget {
 class _ProgramBlockState extends State<_ProgramBlock> {
   /// The moves taken back with "Keep", which stay on the page, said as kept.
   final _kept = ValueNotifier<Set<GrowthMove>>(const {});
+
+  /// Why the effort rules held what they held (#765), asked once the moves
+  /// are in: the same run of the rules answers both.
+  Future<List<ProgramHold>>? _held;
 
   @override
   void dispose() {
@@ -80,15 +87,30 @@ class _ProgramBlockState extends State<_ProgramBlock> {
                 return ValueListenableBuilder<Set<GrowthMove>>(
                   valueListenable: _kept,
                   builder: (context, kept, _) {
+                    final moves = snapshot.data;
                     return Column(
                       children: [
-                        for (final move in snapshot.data ?? const <GrowthMove>[])
+                        for (final move in moves ?? const <GrowthMove>[])
                           _MoveRow(
                             move: move,
                             workout: widget.workout,
                             rule: program.ruleFor(move.exerciseId, slot: move.slot),
                             kept: kept.contains(move),
                             onKeep: () => _keep(programs, move),
+                          ),
+                        // and why a weight the reps earned held, once the
+                        // moves are in: only when the ratings held it (#765)
+                        if (moves != null)
+                          FutureBuilder<List<ProgramHold>>(
+                            future: _held ??= programs.heldBy(widget.workout.id),
+                            builder: (context, held) {
+                              return Column(
+                                children: [
+                                  for (final hold in held.data ?? const <ProgramHold>[])
+                                    if (_heldRow(context, program, hold) case final Widget row) row,
+                                ],
+                              );
+                            },
                           ),
                       ],
                     );
@@ -110,6 +132,31 @@ class _ProgramBlockState extends State<_ProgramBlock> {
           ],
         ),
       ),
+    );
+  }
+
+  /// [hold] in words, with the weight it held at; null when the exercise or
+  /// its base can't be named.
+  Widget? _heldRow(BuildContext context, Program program, ProgramHold hold) {
+    final exercise =
+        widget.workout.map((each) => each.exercise).where((each) => each.id == hold.exerciseId).firstOrNull ??
+        Exercises.of(context).lookup(hold.exerciseId);
+    final base = Programs.of(context).currentBasesOf(program.id!)[hold.key]?.value;
+    if (exercise == null || base == null) return null;
+    return _HoldRow(
+      hold: (
+        key: hold.key,
+        exercise: exercise,
+        rule: program.ruleFor(hold.exerciseId, slot: hold.slot),
+        base: base,
+        why: hold.why,
+      ),
+      onRate: () {
+        // the rule reads ratings: rating its sets is the yes to them
+        final preferences = Preferences.of(context);
+        if (!preferences.isOn(.rpe)) preferences.setFeature(.rpe, on: true, source: .growthRule);
+        widget.onRate();
+      },
     );
   }
 
@@ -242,6 +289,61 @@ class _MoveRow extends StatelessWidget {
           ],
         ),
       },
+    );
+  }
+}
+
+/// An effort rule that held a weight on the session's ratings (#765).
+typedef _Hold = ({String key, Exercise exercise, GrowthRule? rule, num base, EffortHold why});
+
+/// The weight that holds, and why: a set rated harder than asked, or sets
+/// left unrated, with the way to rate them.
+class _HoldRow extends StatelessWidget {
+  final _Hold hold;
+  final VoidCallback onRate;
+
+  const new({required this.hold, required this.onRate});
+
+  @override
+  Widget build(BuildContext context) {
+    final copy = L.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final (:key, :exercise, :rule, :base, :why) = hold;
+    final rpe = NumberFormat('#.#');
+    final reason = switch (why) {
+      HarderThanPlanned(:final number, rpe: final rated, :final asked) => copy.doneProgramHarder(
+        number,
+        rpe.format(rated),
+        rpe.format(asked),
+      ),
+      Unrated(:final count) => copy.doneProgramUnrated(count),
+    };
+
+    return Padding(
+      key: AppKeys.doneProgramHeld(key),
+      padding: const .only(top: 8),
+      // flush with the moves above it
+      child: Column(
+        crossAxisAlignment: .stretch,
+        spacing: 2,
+        children: [
+          Text(
+            copy.doneProgramHeld(exercise.name, GrowthMeasure.of(context, exercise, rule).format(base)),
+            style: textTheme.bodyMedium,
+          ),
+          Text(reason, style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant)),
+          if (why case Unrated(:final count))
+            Align(
+              alignment: .centerLeft,
+              child: QuietButton(
+                key: AppKeys.doneProgramRate(key),
+                plain: true,
+                onPressed: onRate,
+                child: Text(copy.doneProgramRate(count)),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
