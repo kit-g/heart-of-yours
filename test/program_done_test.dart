@@ -130,6 +130,17 @@ void main() {
     expect(find.textContaining('Keep '), findsNothing);
   });
 
+  testWidgets('more reps says how many more a set (heart-api#562)', (tester) async {
+    final reps = program.copyWith(rules: {bench.id: const MoreReps(step: 1)});
+    when(db.getPrograms(userId)).thenAnswer((_) async => [reps]);
+    when(api.getPrograms()).thenAnswer((_) async => [reps]);
+    when(db.getProgramBases(userId, programId: anyNamed('programId'))).thenAnswer((_) async => []);
+    when(api.getProgramBases(any)).thenAnswer((_) async => []);
+    await finishSession(tester, programs: .on);
+
+    expect(find.text('Bench Press: 1 more rep a set next time'), findsOneWidget);
+  });
+
   group('an effort rule that held says why (#765)', () {
     const asked = {
       'reps': {'min': 5, 'max': 5},

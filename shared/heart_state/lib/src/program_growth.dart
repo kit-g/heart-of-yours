@@ -117,6 +117,8 @@ List<GrowthMove> growthOf(
               group.sets,
               share: test.share,
               step: _stepOf(program.ruleFor(group.exerciseId, slot: group.slot)),
+              // a max says nothing of help, nor of a rule that grows no weight
+              rule: program.ruleFor(group.exerciseId, slot: group.slot),
             )
             case final num value)
           GrowthMove(
@@ -358,17 +360,78 @@ bool longerGrowsDistance(ExerciseSet set) {
 
 /// Where [rule] would start an exercise from the user's own [sets] of it, as
 /// a test session would: a share-of-max rule takes 90% of the best Brzycki
-/// estimate; a working weight, the heaviest working set. Null with nothing
-/// to go on.
+/// estimate; a working weight, the heaviest working set, and on assisted work
+/// the least help one was done with (heart-api#563). Null with nothing to go
+/// on.
 num? suggestedBase(GrowthRule? rule, Iterable<ExerciseSet> sets) {
+  final working = sets.where((set) => set.isCompleted && set.setType != .warmup);
+  final assisted = working.firstOrNull?.category == .assistedBodyWeight;
+  // a set done with no help is help of none; with no weight, no load to start from
+  final weights = [
+    for (final set in working)
+      if (set.weight case final double weight when weight > 0) weight else if (assisted) 0,
+  ];
   return switch (rule) {
-    ShareOfMax() => Progression.test(sets, share: .9),
-    _ =>
-      sets
-          .where((set) => set.isCompleted && set.setType != .warmup && (set.weight ?? 0) > 0)
-          .map((set) => set.weight!)
-          .fold<num?>(null, (best, weight) => best == null || weight > best ? weight : best),
+    ShareOfMax() => Progression.test(sets, share: .9, rule: rule),
+    _ => weights.fold<num?>(
+      null,
+      (best, weight) => switch ((best, assisted)) {
+        (null, _) => weight,
+        (final num best, true) => min(best, weight),
+        (final num best, false) => max(best, weight),
+      },
+    ),
   };
+}
+
+/// The first base [rule] grows from, for an exercise moved onto it from a
+/// rule that grows another measure (heart_models' `BaseMeasure`): the stored
+/// one would be read as a number of the wrong thing, 60 kilograms as 60 more
+/// reps. None added for reps; for a weight, [suggestedBase] of the user's
+/// [history] of it, else the heaviest (on assisted work, the least) weight
+/// its [planned] sets name; for a length, [firstLength] the same way. Null
+/// for a rule that keeps no base, and with nothing to go on.
+num? startingBase(GrowthRule? rule, {required Iterable<ExerciseSet> history, required Iterable<ExerciseSet> planned}) {
+  Iterable<ExerciseSet> asDone(Iterable<ExerciseSet> sets) => [
+    for (final set in sets)
+      if (set.setType != .warmup) ExerciseSet.fromJson(set.exercise, {...set.toMap(), 'completed': true}),
+  ];
+  return switch (rule?.grows) {
+    null => null,
+    .reps => 0,
+    .weight => suggestedBase(rule, history) ?? suggestedBase(rule, asDone(planned)),
+    .length => firstLength(history) ?? firstLength(asDone(planned)),
+  };
+}
+
+/// The bases of [exerciseId] that [after]'s rules would misread (heart_models'
+/// `BaseMeasure`): each held in [bases] under the exercise or one of [slots]
+/// whose rule grows another measure in [after] than it did in [before]. A
+/// stored base doesn't say what it is a number of, so 60 kilograms would be
+/// read as 60 more reps. Each needs a first base in the new measure, which
+/// it names.
+///
+/// One whose rule was "As written" is taken to be of the measure the new
+/// rule grows, unless that is reps: a weight left behind is likelier than a
+/// count of reps, and reps added can always start again from none.
+List<({String key, String? slot, BaseMeasure measure})> misreadBases(
+  Program before,
+  Program after, {
+  required Map<String, ProgramBase> bases,
+  required String exerciseId,
+  required Iterable<String> slots,
+}) {
+  BaseMeasure? grows(Program program, String key) => switch (key == exerciseId) {
+    true => program.rules[exerciseId]?.grows,
+    false => program.ruleFor(exerciseId, slot: key)?.grows,
+  };
+  return [
+    for (final key in {exerciseId, ...slots})
+      if (bases.containsKey(key))
+        if ((grows(before, key), grows(after, key)) case (final was, final BaseMeasure now)
+            when was != now && (was != null || now == .reps))
+          (key: key, slot: key == exerciseId ? null : key, measure: now),
+  ];
 }
 
 /// [program]'s rules once [rule] is how the occurrence [slot] of [exerciseId]

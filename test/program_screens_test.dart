@@ -970,33 +970,119 @@ void main() {
       expect(find.text('Reps in reserve by week: 3, 2, 1, 0'), findsOneWidget);
     });
 
-    testWidgets("a rule that can't move an exercise is greyed, with why (#765)", (tester) async {
-      final pullUp = Exercise(name: 'Pull-up', category: .repsOnly, target: .back);
-      Template session(String id, int order, String name) {
-        final draft = Template.empty(id: id, order: order, folder: folder)
-          ..name = name
-          ..add(pullUp);
-        return Template.fromJson({...draft.toMap(), 'programId': 'p1'});
-      }
+    Template only(Exercise exercise, String id, int order, String name) {
+      final draft = Template.empty(id: id, order: order, folder: folder)
+        ..name = name
+        ..add(exercise);
+      return Template.fromJson({...draft.toMap(), 'programId': 'p1'});
+    }
 
+    Future<void> openPicker(WidgetTester tester, Exercise exercise) async {
       answer(.on);
       withProgram();
-      when(db.getTemplates(userId)).thenAnswer((_) async => [session('t1', 0, 'Push'), session('t2', 1, 'Pull')]);
+      when(db.getTemplates(userId))
+          .thenAnswer((_) async => [only(exercise, 't1', 0, 'Push'), only(exercise, 't2', 1, 'Pull')]);
       await openWorkoutTab(tester);
       await tester.tap(find.descendant(of: find.byKey(AppKeys.programBand('p1')), matching: find.text('Split')));
       await tester.pumpTimes();
 
-      final row = find.byKey(AppKeys.programGrowthRow(pullUp.id));
+      final row = find.byKey(AppKeys.programGrowthRow(exercise.id));
       await scrollTo(tester, row);
       await tester.tap(row);
       await tester.pumpTimes();
+    }
+
+    bool enabled(WidgetTester tester, String kind) {
+      return tester.widget<ListTile>(find.byKey(WorkoutDetailKeys.growthKind(kind))).enabled;
+    }
+
+    testWidgets("reps alone grow by more reps; the rules that can't move them are greyed, with why (#765)", (
+      tester,
+    ) async {
+      final pullUp = Exercise(name: 'Pull-up', category: .repsOnly, target: .back);
+      await openPicker(tester, pullUp);
 
       for (final kind in ['everySession', 'rangeTopped', 'effort']) {
-        expect(tester.widget<ListTile>(find.byKey(WorkoutDetailKeys.growthKind(kind))).enabled, isFalse);
+        expect(enabled(tester, kind), isFalse);
       }
       expect(find.text('For lifts logged by weight and reps'), findsNWidgets(3));
       expect(find.text('For timed and distance work'), findsOneWidget);
-      expect(tester.widget<ListTile>(find.byKey(WorkoutDetailKeys.growthKind('asWritten'))).enabled, isTrue);
+      expect(enabled(tester, 'asWritten'), isTrue);
+      expect(enabled(tester, 'moreReps'), isTrue);
+
+      // more reps, by two, up to 12 (heart-api#562)
+      await tester.tapByKey(WorkoutDetailKeys.growthKind('moreReps'));
+      await tester.pumpTimes();
+      expect(find.text('1 rep'), findsOneWidget);
+      expect(find.text('No top'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(WorkoutDetailKeys.growthTopHigher));
+      await tester.pumpTimes();
+      await tester.tapByKey(WorkoutDetailKeys.growthStepBigger);
+      for (final _ in [5, 6, 8, 10, 12]) {
+        await tester.tapByKey(WorkoutDetailKeys.growthTopHigher);
+      }
+      await tester.pumpTimes();
+      expect(find.text('12 reps'), findsOneWidget);
+      await tester.tapByKey(WorkoutDetailKeys.growthDone);
+      await tester.pumpTimes();
+
+      final saved = verify(db.storeProgram(captureAny, userId)).captured.last as Program;
+      expect(saved.rules[pullUp.id], isA<MoreReps>().having((rule) => (rule.step, rule.top), 'step and top', (2, 12)));
+      expect(find.text('2 more reps a set once every set makes its target'), findsOneWidget);
+      expect(find.text('Stops at 12 reps'), findsOneWidget);
+    });
+
+    testWidgets('a weight moved onto more reps starts its reps over, not 60 more (#765)', (tester) async {
+      final growing = program.copyWith(rules: {bench.id: const AddWeight(step: 2.5)});
+      final base = ProgramBase(
+        id: 'b1',
+        programId: 'p1',
+        exerciseId: bench.id,
+        value: 60,
+        at: DateTime.utc(2026, 10, 1),
+      );
+      answer(.on);
+      withProgram();
+      when(db.getPrograms(userId)).thenAnswer((_) async => [growing]);
+      when(api.getPrograms()).thenAnswer((_) async => [growing]);
+      when(db.getProgramBases(userId, programId: anyNamed('programId'))).thenAnswer((_) async => [base]);
+      when(api.getProgramBases(any)).thenAnswer((_) async => [base]);
+      when(db.storeProgramBase(any)).thenAnswer((_) async {});
+      await openWorkoutTab(tester);
+      await tester.tap(find.descendant(of: find.byKey(AppKeys.programBand('p1')), matching: find.text('Split')));
+      await tester.pumpTimes();
+
+      final row = find.byKey(AppKeys.programGrowthRow(bench.id));
+      await scrollTo(tester, row);
+      await tester.tap(row);
+      await tester.pumpTimes();
+      await tester.tapByKey(WorkoutDetailKeys.growthKind('moreReps'));
+      await tester.pumpTimes();
+      await tester.tapByKey(WorkoutDetailKeys.growthDone);
+      await tester.pumpTimes();
+
+      final written = verify(db.storeProgramBase(captureAny)).captured.last as ProgramBase;
+      expect((written.exerciseId, written.value), (bench.id, 0));
+      expect(find.text('No reps added'), findsOneWidget, reason: 'the history starts over with it');
+    });
+
+    testWidgets('a weight rule on assisted work takes help away, and says so (#765)', (tester) async {
+      final dip = Exercise(name: 'Assisted Dip', category: .assistedBodyWeight, target: .chest);
+      await openPicker(tester, dip);
+
+      for (final kind in ['everySession', 'rangeTopped', 'effort', 'moreReps']) {
+        expect(enabled(tester, kind), isTrue);
+      }
+      expect(find.text('Assistance down once every set tops its range'), findsOneWidget);
+      expect(find.text('Same assistance every time'), findsOneWidget);
+
+      await tester.tapByKey(WorkoutDetailKeys.growthKind('rangeTopped'));
+      await tester.pumpTimes();
+      await tester.tapByKey(WorkoutDetailKeys.growthDone);
+      await tester.pumpTimes();
+
+      expect(find.textContaining('Assistance down '), findsOneWidget);
+      expect(find.textContaining('once every set tops its range'), findsOneWidget);
     });
 
     testWidgets('How it grows says when the program goes lighter', (tester) async {

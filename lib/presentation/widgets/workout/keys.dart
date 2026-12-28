@@ -31,6 +31,9 @@ class WorkoutDetailKeys {
   static const growthStepSmaller = Key('WorkoutDetail.growth.step.smaller');
   static const growthStepBigger = Key('WorkoutDetail.growth.step.bigger');
   static const growthByWeek = Key('WorkoutDetail.growth.byWeek');
+  static const growthTop = Key('WorkoutDetail.growth.top');
+  static const growthTopLower = Key('WorkoutDetail.growth.top.lower');
+  static const growthTopHigher = Key('WorkoutDetail.growth.top.higher');
   static Key growthWeek(int week) => Key('WorkoutDetail.growth.week.$week');
   static const growthAddWeek = Key('WorkoutDetail.growth.addWeek');
   static Key growthReserve(int reserve) => Key('WorkoutDetail.growth.reserve.$reserve');

@@ -25,10 +25,16 @@ List<ProgramFeed> programFeeds(BuildContext context) {
 /// The goals [feeds] imply that [held] does not already hold. Of several
 /// programs' weekly targets, the highest is the one shown: a week that meets
 /// it meets the others.
-List<ImpliedGoal> impliedBy(List<ProgramFeed> feeds, Iterable<Goal> held) {
+///
+/// [assisted] names the lifts whose weight is help, which imply no goal.
+List<ImpliedGoal> impliedBy(
+  List<ProgramFeed> feeds,
+  Iterable<Goal> held, {
+  required bool Function(String exerciseId) assisted,
+}) {
   final implied = [
     for (final (:program, :bases, position: _, sessionsDone: _) in feeds)
-      ...impliedGoals(program, bases: bases, held: held),
+      ...impliedGoals(program, bases: bases, held: held, assisted: assisted),
   ];
   bool weekly(ImpliedGoal each) => each.goal.metric == .workouts && each.goal.cadence == .week;
   final cadence = implied
@@ -89,4 +95,11 @@ String forecastLabel(L l, GoalForecast forecast) {
     ForecastPastEnd(:final week) => l.goalForecastPastEnd(week),
     ForecastTooEarly() => l.goalForecastTooEarly,
   };
+}
+
+/// Whether [exerciseId] is assisted work, whose weight is help
+/// (heart-api#563): what [impliedBy] and a program's own goals leave out.
+bool Function(String exerciseId) assistedIn(BuildContext context) {
+  final exercises = Exercises.of(context);
+  return (exerciseId) => exercises.lookup(exerciseId)?.category == .assistedBodyWeight;
 }

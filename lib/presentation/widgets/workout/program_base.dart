@@ -6,13 +6,27 @@ part of 'workout_detail.dart';
 bool hasWeightBase(GrowthRule? rule) => growsWeightBase(rule);
 
 /// The base [rule] holds for [exercise] in words: "Training max: 60 kg" for a
-/// share-of-max rule, "Working weight: 60 kg" otherwise.
+/// share-of-max rule, "Assistance: 20 kg" on assisted work, whose weight is
+/// help (heart-api#563), "Working weight: 60 kg" for the other weights; reps
+/// added and a length as their rule measures them, "+2 reps".
 String baseLine(BuildContext context, Exercise exercise, GrowthRule? rule, num value) {
   final copy = L.of(context);
+  if (rule?.grows case .reps || .length) return GrowthMeasure.of(context, exercise, rule).format(value);
   final weight = _BaseUnit.of(context, exercise).format(value);
   return switch (rule) {
     ShareOfMax() => copy.programBaseTrainingMax(weight),
-    _ => copy.programBaseWorking(weight),
+    _ => switch (exercise.category) {
+      .assistedBodyWeight => copy.programBaseAssistance(weight),
+      .barbell ||
+      .dumbbell ||
+      .machine ||
+      .weightedBodyWeight ||
+      .repsOnly ||
+      .cardio ||
+      .duration ||
+      .weightedDistance ||
+      .weightedDuration => copy.programBaseWorking(weight),
+    },
   };
 }
 
@@ -97,10 +111,23 @@ class _BaseEditorState extends State<_BaseEditor> {
     super.dispose();
   }
 
-  /// The number typed, in the shown unit; null unless it is a weight.
+  /// The number typed, in the shown unit; null unless it is a weight. No
+  /// help at all is help an assisted exercise can come down to.
   num? _parsed(String text) {
+    final least = switch (widget.exercise.category) {
+      .assistedBodyWeight => 0,
+      .barbell ||
+      .dumbbell ||
+      .machine ||
+      .weightedBodyWeight ||
+      .repsOnly ||
+      .cardio ||
+      .duration ||
+      .weightedDistance ||
+      .weightedDuration => double.minPositive,
+    };
     return switch (num.tryParse(text.trim().replaceAll(',', '.'))) {
-      final num value when value > 0 && value < 2000 => value,
+      final num value when value >= least && value < 2000 => value,
       _ => null,
     };
   }
@@ -112,7 +139,18 @@ class _BaseEditorState extends State<_BaseEditor> {
     final name = widget.exercise.name;
     final kind = switch (widget.rule) {
       ShareOfMax() => copy.programTrainingMax,
-      _ => copy.programWorkingWeight,
+      _ => switch (widget.exercise.category) {
+        .assistedBodyWeight => copy.programAssistance,
+        .barbell ||
+        .dumbbell ||
+        .machine ||
+        .weightedBodyWeight ||
+        .repsOnly ||
+        .cardio ||
+        .duration ||
+        .weightedDistance ||
+        .weightedDuration => copy.programWorkingWeight,
+      },
     };
     final note = switch ((widget.seeding, widget.value)) {
       (true, num()) => copy.programBaseSeedFromHistory,

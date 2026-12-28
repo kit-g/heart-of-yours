@@ -316,7 +316,7 @@ class _ClientGrowth extends StatelessWidget {
             subtitle: Text(
               [
                 ruleLine(context, entry.exercise, program.ruleFor(entry.exercise.id, slot: entry.slot)),
-                ?reserveLine(context, program.ruleFor(entry.exercise.id, slot: entry.slot)),
+                ?ruleDetailLine(context, program.ruleFor(entry.exercise.id, slot: entry.slot)),
                 if (bases[entry.key]?.value case final num base)
                   baseLine(context, entry.exercise, program.ruleFor(entry.exercise.id, slot: entry.slot), base),
               ].join('\n'),
@@ -352,6 +352,12 @@ class _ClientGrowth extends StatelessWidget {
       base: base,
       distance: growsDistanceIn(view.sessions, entry),
       forClient: true,
+      // a base kept in one measure is the client's app's to start over in
+      // another (heart_models' BaseMeasure)
+      fixed: switch (base) {
+        num() => program.ruleFor(entry.exercise.id, slot: entry.slot)?.grows,
+        null => null,
+      },
     );
     if (pick == null) return;
     await programs.editGrowth(
