@@ -22,7 +22,7 @@ dev_dependencies:
     sdk: flutter
   flutter_lints: ^6.0.0
   args: ^2.4.2
-  csv: ^8.0.0
+  csv: ^9.0.0
 
 flutter:
   generate: true
