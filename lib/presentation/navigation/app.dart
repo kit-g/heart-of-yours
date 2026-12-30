@@ -934,6 +934,8 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     Templates.of(context).refresh(freshFor: const Duration(minutes: 1));
     // messages whose push may never have come (#556)
     if (coachingRuns(preferences, auth)) Messages.of(context).resume();
+    // a coach's schedule and a client's check-ins, once anything was read (#910)
+    if (coachingRuns(preferences, auth)) CheckIns.of(context).resume();
     // a coach's notes, only where the Coaching space is there and keys run
     if (preferences.isOn(.coachPeople) && (auth.user?.mayCoach ?? false) && DeviceKeys.of(context).supported) {
       CoachNotes.of(context).resume();
