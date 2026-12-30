@@ -3,8 +3,8 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/utils/remote_failures.dart';
 import 'package:heart_api/heart_api.dart'
-    show AnonymousSessionRejected, Api, ExerciseNameTaken, NetworkException, UnreadableAnswer;
-import 'package:heart_state/heart_state.dart' show OwedAnswer, RemoteAccess, RemoteFailure;
+    show Api, ExerciseNameTaken, ImportRejected, NetworkException, UnreadableAnswer;
+import 'package:heart_state/heart_state.dart' show OwedAnswer, RemoteFailure;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -40,18 +40,59 @@ void main() {
     expect(remoteFailure(http.ClientException('Connection closed')), RemoteFailure.unanswered);
   });
 
-  test("an anonymous session's 403 is no word on the row a write owes (#917)", () async {
-    final api = Api(
-      gateway: 'api.example.com',
-      client: MockClient(
-        (request) async => http.Response(jsonEncode({'code': 'anonymous_account'}), 403, request: request),
-      ),
-    );
-    final access = RemoteAccess(failures: remoteFailure, statuses: remoteStatus);
-    final rejected = await api.getTemplates().then<Object>((_) => fail('answered'), onError: (Object error) => error);
+  group('an owed write (#917)', () {
+    /// What [Api] throws for a GET answered [status] with [body] as written.
+    Future<Object> thrownFor(int status, String body) async {
+      final api = Api(
+        gateway: 'api.example.com',
+        client: MockClient((request) async => http.Response(body, status, request: request)),
+      );
+      try {
+        await api.getTemplates();
+      } catch (error) {
+        return error;
+      }
+      throw StateError('answered');
+    }
 
-    expect(rejected, isA<AnonymousSessionRejected>());
-    expect(access.owedAnswerOf(rejected), OwedAnswer.retry);
-    expect(access.owedAnswerOf(failed(403)), OwedAnswer.refused, reason: 'a 403 of the row is still its refusal');
+    String coded(String code) => jsonEncode({'error': 'x', 'code': code});
+
+    final table = <(String, int, String, OwedAnswer)>[
+      ("an anonymous session's 403", 403, coded('anonymous_account'), .wait),
+      ('a forced upgrade', 426, coded('upgrade_required'), .wait),
+      ('a 425, too early', 425, coded('too_early'), .wait),
+      ('the gateway throttling', 429, coded('throttled'), .wait),
+      ('the gateway timing out', 504, coded('timeout'), .wait),
+      ('a path the gateway has no route for', 404, coded('route_not_found'), .wait),
+      ('any other refusal of the gateway', 403, coded('gateway_rejected'), .wait),
+      ('a path outside the API', 403, jsonEncode({'message': 'Forbidden'}), .wait),
+      ('a gateway 404 with no code', 404, jsonEncode({'message': 'Not Found'}), .wait),
+      ('a 2xx this build could not read', 200, 'not json', .skip),
+      ('a body over the limit, as plain text', 413, 'Request Entity Too Large', .refused),
+      ('a 404 naming the row', 404, coded('template_not_found'), .refused),
+      ('a 403 naming the row', 403, coded('not_yours'), .refused),
+      ('a 400 with no code', 400, jsonEncode({'message': 'Bad Request'}), .refused),
+    ];
+
+    for (final (shape, status, body, outcome) in table) {
+      test('$shape is ${outcome.name}', () async {
+        expect(remoteOwedAnswer(await thrownFor(status, body)), outcome);
+      });
+    }
+
+    test("the client's own names for a refusal are refusals, for every reading", () {
+      for (final error in [const ExerciseNameTaken(), const ImportRejected(reason: 'empty')]) {
+        expect(remoteOwedAnswer(error), OwedAnswer.refused, reason: '$error');
+        expect(remoteFailure(error), RemoteFailure.answered, reason: '$error');
+      }
+    });
+
+    test('what passes is read the same by both readings', () async {
+      for (final status in [408, 425, 429, 500, 502, 503, 504]) {
+        final error = await thrownFor(status, coded('x'));
+        expect(remoteFailure(error), RemoteFailure.transient, reason: '$status');
+        expect(remoteOwedAnswer(error), OwedAnswer.wait, reason: '$status');
+      }
+    });
   });
 }

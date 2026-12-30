@@ -178,7 +178,7 @@ void main() {
       service: local,
       remoteService: remote,
       analytics: Analytics(service: reported),
-      remote: RemoteAccess(failures: testFailures),
+      remote: testAccess(),
     )..userId = 'u1';
   });
 
@@ -284,9 +284,11 @@ void main() {
     });
 
     test(
-      'a workout naming an exercise the server has yet to have stays owed, and nothing is reported (r1 #3)',
+      'a workout naming an exercise the server has yet to have stays owed, and nothing is reported (#917)',
       () async {
         final errors = <Object?>[];
+        final asked = <List<String>>[];
+        final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
         final waiting =
             Workouts(
                 service: local,
@@ -294,19 +296,31 @@ void main() {
                 onError: (e, {stacktrace}) => errors.add(e),
               )
               ..userId = 'u1'
-              ..namedFirst = (_) async => false;
-        await waiting.startWorkout(source: .blank, name: 'Legs');
+              ..namedFirst = (ids) async {
+                asked.add([...?ids]);
+                return !(ids?.contains('own-fly') ?? false);
+              };
+        final workout = Workout(name: 'Push')
+          ..start = DateTime.utc(2026, 12, 1, 9)
+          ..add(fly);
+        workout.first.first
+          ..setMeasurements(weight: 20, reps: 10)
+          ..isCompleted = true;
+        workout.end = DateTime.utc(2026, 12, 1, 10);
         clearInteractions(remote);
 
-        await waiting.finishActiveWorkout();
+        await waiting.logWorkout(workout);
         await waiting.sending;
 
+        expect(asked, [
+          ['own-fly'],
+        ]);
         verifyNever(remote.saveWorkout(any));
         expect(errors, isEmpty);
       },
     );
 
-    test('a workout the device holds unsent but not in memory is not on the server (r5 #8)', () async {
+    test('a workout the device holds unsent but not in memory is not on the server (#917)', () async {
       final away = Workout(name: 'Away')
         ..start = DateTime.utc(2026, 1, 1)
         ..end = DateTime.utc(2026, 1, 1, 1);
@@ -315,7 +329,7 @@ void main() {
       expect(await sut.isOnServer(away.id), isFalse);
     });
 
-    test('a workout sent again on its own tells what waited on it (r6 B)', () async {
+    test('a workout sent again on its own tells what waited on it (#917)', () async {
       await sut.startWorkout(source: .blank, name: 'Legs');
       when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
       final done = (await sut.finishActiveWorkout())!;
@@ -329,16 +343,104 @@ void main() {
       expect(told, 1);
     });
 
-    test('a workout the server refused is no workout to wait for (r7 #5)', () async {
+    test('a workout the server refused is no workout to wait for, and what waited is told (#917)', () async {
+      var told = 0;
+      sut.onLanded = () => told++;
       await sut.startWorkout(source: .blank, name: 'Legs');
       when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'unknown_exercise'}, status: 404));
       final done = (await sut.finishActiveWorkout())!;
       await sut.sending;
 
       expect(await sut.isOnServer(done.id), isTrue);
+      expect(told, 1, reason: 'a step waiting on it goes, to be refused in turn');
     });
 
-    test('what waits for a workout waits for its resend too (r4 #1)', () async {
+    test('a workout refused at a launch, before a step asks, tells what waited (#917)', () async {
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      expect(await sut.isOnServer(done.id), isFalse);
+      var told = 0;
+      sut.onLanded = () => told++;
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
+
+      await sut.syncPendingWorkouts();
+
+      expect(told, 1);
+      expect(await sut.isOnServer(done.id), isTrue);
+    });
+
+    test('a refusal is forgotten at a sign-out (#917)', () async {
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      when(local.getWorkout('u1', done.id)).thenAnswer((_) async => done);
+
+      sut
+        ..onSignOut()
+        ..userId = 'u1';
+
+      expect(await sut.isOnServer(done.id), isFalse, reason: 'unsynced, and refused by nobody this session');
+    });
+
+    test('a workout sent again with no answer, after a refusal, is not on the server (#917)', () async {
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+
+      await sut.syncPendingWorkouts();
+
+      expect(await sut.isOnServer(done.id), isFalse);
+    });
+
+    test('an exercise the device still owes is not a refusal of the workout naming it (#917)', () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      var owed = false;
+      final waiting = Workouts(service: local, remoteService: remote, remote: testAccess())
+        ..userId = 'u1'
+        ..namedFirst = (ids) async => !(owed && (ids?.contains('own-fly') ?? false));
+      final workout = Workout(name: 'Push')
+        ..start = DateTime.utc(2026, 12, 1, 9)
+        ..add(fly);
+      workout.first.first
+        ..setMeasurements(weight: 20, reps: 10)
+        ..isCompleted = true;
+      workout.end = DateTime.utc(2026, 12, 1, 10);
+      // the server lacks it: its create went, and was lost meanwhile
+      when(remote.saveWorkout(any)).thenAnswer((_) async {
+        owed = true;
+        throw refusedAs({'code': 'unknown_exercise'}, status: 404);
+      });
+
+      final done = await waiting.logWorkout(workout);
+      await waiting.sending;
+
+      expect(await waiting.isOnServer(done.id), isFalse, reason: 'held for its exercise, not let go');
+    });
+
+    test('an edit landing a workout the server had all along tells what waited on it (#917)', () async {
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      var told = 0;
+      sut.onLanded = () => told++;
+      when(remote.editWorkout(any)).thenAnswer((i) async {
+        final sent = i.positionalArguments.first as Workout;
+        return Workout.fromJson({...sent.toMap(), 'synced': true});
+      });
+
+      await sut.editWorkout(done);
+      await sut.sending;
+
+      expect(told, 1);
+    });
+
+    test('what waits for a workout waits for its resend too (#917)', () async {
       final gate = Completer<Workout>();
       await sut.startWorkout(source: .blank, name: 'Legs');
       when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
@@ -1421,6 +1523,18 @@ void main() {
       verifyNever(local.storeWorkoutHistory(any, any));
     });
 
+    test('a move the gateway answers, not the API, is kept and owed (#917)', () async {
+      await held(sut);
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenThrow(refusedAs({'code': 'gateway_rejected'}, status: 403));
+
+      await sut.editWorkoutTimes('w1', end: end);
+      await sut.sending;
+
+      expect(sut.lookup('w1')?.end, end);
+    });
+
     test('a stripped copy waits for the server, and is never owed empty (#916)', () async {
       final stripped = patched();
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [stripped]);
@@ -1532,7 +1646,7 @@ void main() {
           service: local,
           remoteService: remote,
           owed: owed,
-          remote: RemoteAccess(failures: testFailures),
+          remote: testAccess(),
           onError: (error, {stacktrace}) => errors.add(error),
         )..userId = 'u1';
       });
@@ -1581,7 +1695,7 @@ void main() {
       });
 
       test('a delete the server refuses for good is not owed, now or at a later launch', () async {
-        when(remote.deleteWorkout('02')).thenThrow(const ServerFailed(403));
+        when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_yours'}, status: 403));
 
         await sut.deleteWorkout('02');
 
@@ -1595,12 +1709,55 @@ void main() {
       });
 
       test('a delete of a workout the server no longer has owes nothing', () async {
-        when(remote.deleteWorkout('02')).thenThrow(const ServerFailed(404));
+        when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_found'}));
 
         await sut.deleteWorkout('02');
 
         expect(owed.deletes, isEmpty);
         expect(errors, isEmpty);
+      });
+
+      test('a delete the gateway answers, not the API, is owed: it said nothing of the workout (#917)', () async {
+        when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'route_not_found'}, status: 404));
+
+        await sut.deleteWorkout('02');
+
+        expect(owed.deletes, {'02'});
+        await sut.syncPendingWorkouts();
+        expect(owed.deletes, {'02'}, reason: 'the gateway again: owed still');
+      });
+
+      test(
+        'an owed delete this build cannot send is skipped, the next goes, and the third launch lets it go (#917)',
+        () async {
+          final tries = _LaunchCounts();
+          Workouts launch() => Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            remote: testAccess(tries: tries),
+            onError: (error, {stacktrace}) => errors.add(error),
+          )..userId = 'u1';
+          owed.deletes.addAll({'01', '02'});
+          when(remote.deleteWorkout('01')).thenThrow(TypeError());
+          when(remote.deleteWorkout('02')).thenAnswer((_) async => true);
+
+          await launch().syncPendingWorkouts();
+          expect(owed.deletes, {'01'}, reason: 'skipped, and the pass went on');
+          await launch().syncPendingWorkouts();
+          expect(owed.deletes, {'01'});
+          await launch().syncPendingWorkouts();
+          expect(owed.deletes, isEmpty, reason: 'three launches: refused, and let go');
+        },
+      );
+
+      test('an owed delete with no answer stops the pass: the rest would fare the same (#917)', () async {
+        owed.deletes.addAll({'01', '02'});
+        when(remote.deleteWorkout(any)).thenThrow(Exception('offline'));
+
+        await sut.syncPendingWorkouts();
+
+        verify(remote.deleteWorkout(any)).called(1);
       });
 
       test('an edit that could not be sent is resent as an edit, never undone by an ignored create', () async {
@@ -1617,7 +1774,7 @@ void main() {
             replayed.add(workout);
             return (row: on('02'), created: false);
           },
-          remote: RemoteAccess(failures: testFailures),
+          remote: testAccess(),
         )..userId = 'u1';
         when(remote.editWorkout(any)).thenAnswer((invocation) async {
           final sent = invocation.positionalArguments.single as Workout;
@@ -1641,7 +1798,7 @@ void main() {
           remoteService: remote,
           owed: owed,
           replay: (workout) async => (row: on('02', name: workout.name ?? ''), created: true),
-          remote: RemoteAccess(failures: testFailures),
+          remote: testAccess(),
         )..userId = 'u1';
 
         await sut.syncPendingWorkouts();
@@ -1744,7 +1901,7 @@ void main() {
           remoteService: remote,
           owed: owed,
           feed: feed,
-          remote: RemoteAccess(failures: testFailures),
+          remote: testAccess(),
           onError: (error, {stacktrace}) => errors.add(error),
         )..userId = 'u1';
       });
@@ -2139,7 +2296,7 @@ void main() {
           remoteService: remote,
           owed: slow,
           feed: feed,
-          remote: RemoteAccess(failures: testFailures),
+          remote: testAccess(),
         )..userId = 'u1';
 
         final refreshed = sut.refreshHistory(now: later(1));
@@ -3047,4 +3204,17 @@ class _Feed implements LocalWorkoutFeedService {
   Future<Set<String>> heldWorkouts(Iterable<String> workoutIds, String userId) async {
     return workoutIds.toSet().intersection(held);
   }
+}
+
+/// The device's store of skipped launches, outliving each [Workouts].
+class _LaunchCounts implements OwedTryService {
+  final counts = <(String, String, String), int>{};
+
+  @override
+  Future<int> countTry(String kind, String rowId, String userId) async {
+    return counts[(kind, rowId, userId)] = (counts[(kind, rowId, userId)] ?? 0) + 1;
+  }
+
+  @override
+  Future<void> forgetTries(String kind, String rowId, String userId) async => counts.remove((kind, rowId, userId));
 }

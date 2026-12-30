@@ -239,5 +239,6 @@ const _migrations = <int, List<String>>{
     addTemplateFolderOwed,
     addTemplateFilingOwed,
     addExerciseNoteOwed,
+    createOwedTries,
   ],
 };

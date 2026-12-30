@@ -291,7 +291,7 @@ void main() {
     templates = MockTemplateService();
     workouts = MockWorkoutService();
     goals = MockLocalGoalService();
-    access = RemoteAccess(failures: testFailures);
+    access = testAccess();
     errors = [];
     completions = 0;
     reported = ReportedAnalytics();
