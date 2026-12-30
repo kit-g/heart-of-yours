@@ -53,12 +53,7 @@ class _BodyPageState extends State<BodyPage> {
                 if (body.locked > 0)
                   Padding(
                     padding: const .fromLTRB(16, 8, 16, 0),
-                    child: Text(
-                      l.bodyLocked(body.locked),
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
+                    child: InfoPlaque(words: l.bodyLocked(body.locked), icon: Icons.lock_outline_rounded),
                   ),
                 for (final group in BodyGroup.values)
                   _Group(
@@ -67,7 +62,7 @@ class _BodyPageState extends State<BodyPage> {
                     icon: group.icon,
                     logLabel: group.logLabel(l),
                     fields: group.fields,
-                    onLog: () => showBodyLog(context, title: group.title(l), fields: group.fields),
+                    onLog: () => _showBodyLog(context, title: group.title(l), fields: group.fields),
                     onField: widget.onField,
                     titled: switch (group) {
                       .weight || .spent => false,

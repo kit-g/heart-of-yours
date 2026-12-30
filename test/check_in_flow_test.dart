@@ -37,6 +37,7 @@ void main() {
   final thread = Thread(id: 't1', connectionId: 'c1', otherId: 'alex', otherName: 'Alex');
 
   const weight = KnownField(.bodyWeight);
+  const waist = KnownField(.waist);
 
   setUp(() {
     db = MockLocalDatabase();
@@ -130,6 +131,12 @@ void main() {
     });
     when(db.replaceCheckInSchedules(any, any)).thenAnswer((_) async {});
     when(db.getCheckInsCursor(any, any)).thenAnswer((_) async => null);
+    when(db.getOwedReminders(any)).thenAnswer((_) async => {});
+    when(db.storeOwedReminders(any, any)).thenAnswer((_) async {});
+    when(db.getReminderChoices(any)).thenAnswer((_) async => {});
+    when(db.storeReminderChoices(any, any)).thenAnswer((_) async {});
+    when(db.getCheckInDrafts(any)).thenAnswer((_) async => []);
+    when(db.storeCheckInDrafts(any, any)).thenAnswer((_) async {});
   });
 
   Future<void> pump(
@@ -137,12 +144,13 @@ void main() {
     Map<String, Object> prefs = const {},
     bool keys = true,
     MemoryKeyVault? vault,
+    bool bodyAsked = true,
   }) async {
     SharedPreferences.setMockInitialValues({
       ...pastOnboarding(),
       'weightUnit': 'metric',
       'distanceUnit': 'metric',
-      'feature-body': 'on',
+      if (bodyAsked) 'feature-body': 'on',
       'feature-yourCoach': 'on',
       ...prefs,
     });
@@ -179,6 +187,17 @@ void main() {
   Future<void> settle(WidgetTester tester, [int times = 10]) => tester.pumpTimes(times);
 
   Finder field(BodyField field) => find.byKey(AppKeys.bodyField(field.key));
+
+  Body body(WidgetTester tester) => Body.of(contextOf(tester));
+
+  Future<void> logged(WidgetTester tester, BodyField field, DateTime day, double value) async {
+    var done = false;
+    unawaited(body(tester).log(field, day, value).whenComplete(() => done = true));
+    for (var i = 0; i < 50 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(done, isTrue, reason: 'logging $field never finished');
+  }
 
   String day(DateTime date) => date.toIso8601String().substring(0, 10);
 
@@ -249,31 +268,122 @@ void main() {
     expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.checkInSend)).onPressed, isNull);
   });
 
-  testWidgets("#939-8 Body going off leaves the client's reminder choice as it is", (tester) async {
-    when(api.getCheckInSchedules()).thenAnswer(
-      (_) async => CheckInSchedules(
-        schedules: [
-          CheckInSchedule.fromJson({
-            ...request(due: [today()]).schedule.toMap(),
-            'reminders': true,
-          }),
-        ],
-      ),
-    );
+  void serves(List<CheckInSchedule> schedules) {
+    when(api.getCheckInSchedules()).thenAnswer((_) async => CheckInSchedules(schedules: schedules));
     when(api.putCheckInReminders(any, on: anyNamed('on'), at: anyNamed('at'))).thenAnswer(
       (invocation) async => CheckInSchedule.fromJson({
-        ...request(due: [today()]).schedule.toMap(),
+        ...schedules.firstWhere((each) => each.connectionId == invocation.positionalArguments.single).toMap(),
         'reminders': invocation.namedArguments[#on],
       }),
     );
+  }
+
+  CheckInSchedule reminding(CheckInSchedule schedule, bool on) =>
+      CheckInSchedule.fromJson({...schedule.toMap(), 'reminders': on});
+
+  testWidgets("#940r2-2 Body off turns the server's reminders off, and on again brings back the choice", (
+    tester,
+  ) async {
+    serves([
+      reminding(request(due: [today()]).schedule, true),
+    ]);
     await pump(tester);
     await open(tester, '/profile/body');
     await settle(tester);
-    expect(CheckIns.of(contextOf(tester)).given.single.schedule.reminders, isTrue);
 
     Preferences.of(contextOf(tester)).setFeature(.body, on: false);
     await settle(tester);
-    verifyNever(api.putCheckInReminders(any, on: anyNamed('on'), at: anyNamed('at')));
-    expect(CheckIns.of(contextOf(tester)).given.single.schedule.reminders, isTrue);
+    verify(api.putCheckInReminders('c1', on: false, at: anyNamed('at'))).called(1);
+    expect(CheckIns.of(contextOf(tester)).remindsOf('c1'), isTrue, reason: 'the choice stands');
+
+    Preferences.of(contextOf(tester)).setFeature(.body, on: true);
+    await settle(tester);
+    verify(api.putCheckInReminders('c1', on: true, at: anyNamed('at'))).called(1);
+  });
+
+  testWidgets('#939r2-1 a check-in sent as its sheet is closed closes nothing else', (tester) async {
+    await pump(tester);
+    await form(tester, request(due: [today()]));
+    await tester.enterText(field(weight), '63');
+    final keeping = Completer<void>();
+    when(db.storeCheckIns(any, any)).thenAnswer((_) => keeping.future);
+    await send(tester);
+    Navigator.of(tester.element(find.byKey(AppKeys.checkInForm))).pop();
+    await settle(tester);
+    keeping.complete();
+    await settle(tester);
+    expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
+  });
+
+  testWidgets("#939r2-2 a check-in logs as the client's own only what they wrote; the coach gets it all", (
+    tester,
+  ) async {
+    final yesterday = today().subtract(const Duration(days: 1));
+    await pump(tester);
+    await logged(tester, weight, yesterday, 63);
+    await logged(tester, waist, yesterday, 71);
+    await open(tester, '/profile/body');
+    unawaited(
+      showCheckInForm(
+        contextOf(tester),
+        request: request(due: [today()]),
+        fields: const [weight, waist],
+      ),
+    );
+    await settle(tester);
+    await tester.enterText(field(weight), '62');
+    await send(tester);
+    expect(body(tester).valuesOf(waist), hasLength(1), reason: 'the untouched waist is not logged again');
+    expect(body(tester).latest(weight)?.value, 62);
+  });
+
+  testWidgets("#939r2-6 yes to the coach's ask turns on reminders of that schedule alone", (tester) async {
+    final other = Connection(
+      targetId: 'dana',
+      role: .student,
+      domain: .running,
+      status: .active,
+      createdAt: DateTime.utc(2026, 11, 8),
+      connectionId: 'c2',
+      acceptedAt: DateTime.utc(2026, 11, 8),
+      name: 'Dana',
+    );
+    when(api.getConnections()).thenAnswer((_) async => [coach, other]);
+    when(api.openThread('c2'))
+        .thenAnswer((_) async => Thread(id: 't2', connectionId: 'c2', otherId: 'dana', otherName: 'Dana'));
+    final first = request(due: [today()]).schedule;
+    serves([
+      first,
+      CheckInSchedule.fromJson({...first.toMap(), 'connectionId': 'c2'}),
+    ]);
+    await pump(tester, bodyAsked: false);
+    await open(tester, '/profile');
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(AppKeys.bodyAccept));
+    await tester.pumpTimes(3);
+    await tester.tap(find.byKey(AppKeys.bodyAccept));
+    await settle(tester);
+    expect(Preferences.of(contextOf(tester)).isOn(.body), isTrue);
+    verify(api.putCheckInReminders('c1', on: true, at: anyNamed('at'))).called(greaterThan(0));
+    verifyNever(api.putCheckInReminders('c2', on: true, at: anyNamed('at')));
+  });
+
+  testWidgets('#939r2-7 taking a check-in back that fails says so', (tester) async {
+    serves([
+      request(due: [today()]).schedule,
+    ]);
+    await pump(tester);
+    await form(tester, request(due: [today()]));
+    await tester.enterText(field(weight), '63');
+    await send(tester);
+    await settle(tester);
+    when(db.storeCheckIns(any, any)).thenThrow(StateError('disk full'));
+    final undo = find.byTooltip('Take back');
+    await tester.scrollUntilVisible(undo.first, 200, scrollable: find.byType(Scrollable).first);
+    await tester.pumpTimes(3);
+    await tester.tap(undo.first);
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text("Couldn't save. Try again."), findsOneWidget);
   });
 }

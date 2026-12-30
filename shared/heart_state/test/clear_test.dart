@@ -368,6 +368,9 @@ class _NoEntryCipher implements EntryCipher {
   Stream<void> get noteKeys => const Stream.empty();
 
   @override
+  bool get keysRunning => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 

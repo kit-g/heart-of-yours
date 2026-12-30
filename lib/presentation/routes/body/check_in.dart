@@ -87,7 +87,9 @@ class CheckInCard extends StatelessWidget {
                 key: AppKeys.checkInReminders,
                 contentPadding: const .only(left: 36, right: 8),
                 title: Text(l.bodyCheckInReminders, style: textTheme.bodyMedium),
-                value: request.schedule.reminders ?? false,
+                // the client's choice, whatever Body and Your coach let the
+                // server do with it
+                value: checkIns.remindsOf(request.connectionId),
                 onChanged: (on) async {
                   try {
                     await checkIns.setReminders(request.connectionId, on: on);
@@ -115,7 +117,7 @@ class CheckInCard extends StatelessWidget {
                   },
                   trailing: IconButton(
                     tooltip: l.bodyCheckInTakeBack,
-                    onPressed: () => checkIns.takeBack(each.id),
+                    onPressed: () => _takeBack(context, each.id),
                     icon: const Icon(Icons.undo_rounded),
                   ),
                 ),
@@ -127,13 +129,26 @@ class CheckInCard extends StatelessWidget {
   }
 }
 
+/// Takes back the check-in [id]; a failure is reported as health data and
+/// said.
+Future<void> _takeBack(BuildContext context, String id) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final failed = L.of(context).bodySaveFailed;
+  try {
+    await CheckIns.of(context).takeBack(id);
+  } catch (error, stacktrace) {
+    reportHealthFailure(error, stacktrace: stacktrace);
+    messenger.snack(failed);
+  }
+}
+
 /// The date a check-in sent [today] answers: the one due that nothing answers
 /// yet, or the next one when it is at most [_early] away (the server takes an
 /// early answer and waits for its date); null when none is that close.
 DateTime? checkInAnswers(CheckInRequest request, DateTime today) {
   if (request.openDue(today) case final DateTime due) return due;
   return switch (request.nextDue(today)) {
-    final DateTime next when bodyDaysBetween(today, next) <= _early => next,
+    final DateTime next when _bodyDaysBetween(today, next) <= _early => next,
     _ => null,
   };
 }
@@ -141,7 +156,7 @@ DateTime? checkInAnswers(CheckInRequest request, DateTime today) {
 const _early = 2;
 
 /// The check-in form: each field the coach asks for, starting where
-/// [bodyStarts] says, a note, and Send. Sending also logs the numbers as the
+/// [_bodyStarts] says, a note, and Send. Sending also logs the numbers as the
 /// client's own, on today.
 Future<void> showCheckInForm(BuildContext context, {required CheckInRequest request, required List<BodyField> fields}) {
   final now = DateTime.now();
@@ -156,7 +171,7 @@ Future<void> showCheckInForm(BuildContext context, {required CheckInRequest requ
       request: request,
       fields: fields,
       today: today,
-      starts: bodyFormStarts(context, fields, today),
+      starts: _bodyFormStarts(context, fields, today),
     ),
   );
 }
@@ -165,7 +180,7 @@ class _CheckInForm extends StatefulWidget {
   final CheckInRequest request;
   final List<BodyField> fields;
   final DateTime today;
-  final Map<BodyField, ({BodyStart start, String text})> starts;
+  final Map<BodyField, ({_BodyStart start, String text})> starts;
 
   const new({required this.request, required this.fields, required this.today, required this.starts});
 
@@ -203,7 +218,7 @@ class _CheckInFormState extends State<_CheckInForm> {
   Map<BodyField, double> _values(Preferences preferences) {
     return {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (parseBodyNumber(controller.text) case final double shown)
+        if (_parseBodyNumber(controller.text) case final double shown)
           field: switch (widget.starts[field]) {
             (start: (value: final double value, source: _), :final text) when text == controller.text => value,
             _ => field.stored(shown, preferences),
@@ -212,8 +227,15 @@ class _CheckInFormState extends State<_CheckInForm> {
   }
 
   Future<void> _send() async {
-    final values = _values(Preferences.of(context));
-    final navigator = Navigator.of(context);
+    final preferences = Preferences.of(context);
+    final values = _values(preferences);
+    // the client's own, kept as Body keeps them: only what they wrote or
+    // changed, and a health reading they kept as it started
+    final own = {
+      for (final MapEntry(key: field, value: value) in values.entries)
+        if (_controllers[field]!.text != widget.starts[field]?.text || widget.starts[field]?.start.source != null)
+          field: value,
+    };
     final body = Body.of(context);
     final checkIns = CheckIns.of(context);
     _sending.value = true;
@@ -233,11 +255,11 @@ class _CheckInFormState extends State<_CheckInForm> {
       }
       return;
     }
-    // sent: the form closes, whatever logging the numbers as the client's own
-    // comes to, which is no reason to send again
-    navigator.pop();
+    // sent: the form closes, if it is still open, whatever logging the
+    // numbers as the client's own comes to, which is no reason to send again
+    if (mounted) Navigator.of(context).pop();
     try {
-      await body.logAll(widget.today, values);
+      await body.logAll(widget.today, own);
     } catch (error, stacktrace) {
       reportHealthFailure(error, stacktrace: stacktrace);
     }
@@ -270,7 +292,7 @@ class _CheckInFormState extends State<_CheckInForm> {
                 style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
             for (final field in widget.fields)
-              BodyFieldInput(
+              _BodyFieldInput(
                 field: field,
                 controller: _controllers[field]!,
                 before: body.before(field, widget.today)?.value ?? body.latest(field)?.value,
@@ -297,8 +319,8 @@ class _CheckInFormState extends State<_CheckInForm> {
                 final texts = [for (final each in _controllers.values) each.text];
                 // something to send, and nothing that isn't a number
                 final ready =
-                    (texts.any((text) => parseBodyNumber(text) != null) || _note.text.trim().isNotEmpty) &&
-                    !texts.any(bodyNumberInvalid);
+                    (texts.any((text) => _parseBodyNumber(text) != null) || _note.text.trim().isNotEmpty) &&
+                    !texts.any(_bodyNumberInvalid);
                 return PrimaryButton.wide(
                   key: AppKeys.checkInSend,
                   onPressed: switch (!_sending.value && ready) {

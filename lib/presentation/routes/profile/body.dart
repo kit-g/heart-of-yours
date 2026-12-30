@@ -30,7 +30,7 @@ class _BodySection extends StatelessWidget {
 
     final Widget? child = switch (preferences) {
       // sealing needs an account's keys, kept on this device
-      _ when auth.isAnonymous || !DeviceKeys.of(context).supported => null,
+      _ when auth.user == null || auth.isAnonymous || !DeviceKeys.of(context).supported => null,
       _ when preferences.owesDeclineNotice(_feature) => FeatureDeclinedNotice(
         onDismiss: () => preferences.acknowledgeDeclineNotice(_feature),
       ),
@@ -49,9 +49,17 @@ class _BodySection extends StatelessWidget {
           false => L.of(context).bodyOfferBody,
         },
         onAnswer: (yes) {
+          // the coach's ask was the yes's reason: reminders of that schedule
+          // come with it, as the offer says
+          final offered = switch (asked) {
+            true => CheckIns.of(context).given.firstOrNull?.connectionId,
+            false => null,
+          };
+          final checkIns = CheckIns.of(context);
           preferences.answerOffer(_feature, yes: yes);
-          // the coach's ask was the yes's reason: remind of it, as asked
-          if (yes && asked && context.mounted) unawaited(_remindAll(CheckIns.of(context)));
+          if ((yes, offered) case (true, final String connectionId)) {
+            unawaited(_remind(checkIns, connectionId));
+          }
         },
         onShown: () => preferences.markOffered(_feature),
       ),
@@ -75,13 +83,11 @@ class _BodySection extends StatelessWidget {
   }
 }
 
-Future<void> _remindAll(CheckIns checkIns) async {
-  for (final request in checkIns.given.toList()) {
-    try {
-      await checkIns.setReminders(request.connectionId, on: true);
-    } catch (error, stacktrace) {
-      reportHealthFailure(error, stacktrace: stacktrace);
-    }
+Future<void> _remind(CheckIns checkIns, String connectionId) async {
+  try {
+    await checkIns.setReminders(connectionId, on: true);
+  } catch (error, stacktrace) {
+    reportHealthFailure(error, stacktrace: stacktrace);
   }
 }
 

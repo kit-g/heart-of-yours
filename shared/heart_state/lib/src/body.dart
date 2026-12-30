@@ -284,6 +284,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
        _now = now ?? DateTime.now,
        _keysRunning = keys {
     _keys = _cipher.noteKeys.listen((_) => unawaited(_show()));
+    _ran = _cipher.keysRunning;
     _keysRunning?.addListener(_keysChanged);
   }
 
@@ -291,8 +292,15 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// held here: once they run, what showed locked is opened again.
   final Listenable? _keysRunning;
 
+  /// Whether the keys ran when last heard of: only their start opens again
+  /// what showed locked, not every other news of them.
+  late bool _ran;
+
   void _keysChanged() {
-    if (_locked > 0 && _userId != null) unawaited(_show());
+    final runs = _cipher.keysRunning;
+    final started = runs && !_ran;
+    _ran = runs;
+    if (started && _locked > 0 && _userId != null) unawaited(_show());
   }
 
   static Body of(BuildContext context) => Provider.of<Body>(context, listen: false);
@@ -354,7 +362,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   /// Every field with a value, in the order Heart lists them, a coach's own
   /// after.
-  Iterable<BodyField> get fields => _values.keys;
+  /// Every field with a value or a goal: a coach's own field's goal outlives
+  /// its last value, to be changed or removed.
+  Iterable<BodyField> get fields => {..._values.keys, ..._goals.keys};
 
   /// [field]'s values, earliest day first; the later change where a day has
   /// two.

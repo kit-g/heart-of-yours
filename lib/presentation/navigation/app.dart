@@ -64,6 +64,7 @@ import 'package:heart/presentation/navigation/keep_awake.dart';
 import 'package:heart/presentation/navigation/kept_templates.dart';
 import 'package:heart/presentation/navigation/pause.dart';
 import 'package:heart/presentation/navigation/program_calendar.dart';
+import 'package:heart/presentation/navigation/check_ins.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
 import 'package:heart/presentation/navigation/device_keys.dart';
 import 'package:heart/presentation/navigation/system_shortcuts.dart';
@@ -525,6 +526,7 @@ class HeartApp extends StatelessWidget {
                 if ((each.status == .active || each.status == .paused) && each.role != .peer) ?each.connectionId,
             ],
             // from the connections the device holds: no thread, no network
+            sides: Coaching.of(context),
             sideOf: (connectionId, me) {
               final connection = Coaching.of(context).all
                   .where((each) => each.connectionId == connectionId)
@@ -1045,7 +1047,10 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
                             child: DeviceKeysPresenter(
                               // the name of a template kept beside the one
                               // that replaced it (#448)
-                              child: KeptTemplatesPresenter(child: child ?? const SizedBox.shrink()),
+                              child: KeptTemplatesPresenter(
+                                // the server reminds of check-ins only with Body and Your coach on (#910)
+                                child: CheckInsPresenter(child: child ?? const SizedBox.shrink()),
+                              ),
                             ),
                           ),
                         ),

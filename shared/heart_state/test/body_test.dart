@@ -338,6 +338,8 @@ void main() {
     final keys = ChangeNotifier();
     addTearDown(keys.dispose);
     body.dispose();
+    // a cold launch: the keys not yet started
+    cipher.running = false;
     body = Body(
       service: server,
       local: store,
@@ -353,10 +355,37 @@ void main() {
 
     // no key arrives: the keys only start
     cipher.unlocked = true;
+    cipher.running = true;
     keys.notifyListeners();
     await pumpEventQueue();
 
     expect(body.locked, 0);
+  });
+
+  test("#937r2-6 the keys' other news, once they run, opens nothing again", () async {
+    final keys = ChangeNotifier();
+    addTearDown(keys.dispose);
+    body.dispose();
+    body = Body(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      keys: keys,
+      newId: () => 'e${ids++}',
+      now: () => DateTime.utc(2026, 12, 29, 9, minute++),
+    )..userId = me;
+    server.entries['x1'] = SealedEntry(id: 'x1', content: 'locked', updatedAt: DateTime.utc(2026, 12, 29));
+    await body.load();
+    expect(body.locked, 1);
+    final opened = cipher.opens;
+
+    // a message, a vouch, a device read: the keys were running all along
+    for (var i = 0; i < 3; i++) {
+      keys.notifyListeners();
+      await pumpEventQueue();
+    }
+    expect(cipher.opens, opened);
   });
 
   test('signing out forgets what was shown', () async {
@@ -493,6 +522,13 @@ class _Cipher implements EntryCipher {
   var receives = 0;
   var unlocked = false;
 
+  /// Whether the device's keys run; what [openEntries] was asked, counted.
+  var running = true;
+  var opens = 0;
+
+  @override
+  bool get keysRunning => running;
+
   void arrive() => _arrivals.add(null);
 
   void dispose() => _arrivals.close();
@@ -516,6 +552,7 @@ class _Cipher implements EntryCipher {
 
   @override
   Future<List<OpenedEntry>> openEntries(List<SealedEntry> entries) async {
+    opens++;
     if (hold case final Completer<void> waiting) {
       hold = null;
       await waiting.future;

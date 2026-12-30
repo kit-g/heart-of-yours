@@ -82,4 +82,26 @@ void main() {
     await local.storeOwedReminders(user, {});
     expect(await local.getOwedReminders(user), isEmpty);
   });
+
+  test("#939r2-9 erasing an account leaves another's place in its feeds, whatever the ids hold", () async {
+    for (final user in ['mu_fin', 'muXfin']) {
+      await local.takeCheckIns(user, 'c1', checkIns: const [], removed: const [], cursor: 'k-$user');
+    }
+    await local.eraseUser('mu_fin');
+    expect(await local.getCheckInsCursor('muXfin', 'c1'), 'k-muXfin');
+    expect(await local.getCheckInsCursor('mu_fin', 'c1'), isNull);
+  });
+
+  test('#939r2-5 a check-in not yet sealed is kept here, and a reminder choice beside it', () async {
+    await local.storeCheckInDrafts(user, [
+      {'id': 'd1', 'v': 63},
+    ]);
+    await local.storeReminderChoices(user, {'c1': true});
+    expect(await local.getCheckInDrafts(user), [
+      {'id': 'd1', 'v': 63},
+    ]);
+    expect(await local.getReminderChoices(user), {'c1': true});
+    await local.storeCheckInDrafts(user, []);
+    expect(await local.getCheckInDrafts(user), isEmpty);
+  });
 }

@@ -6979,7 +6979,7 @@
   "@bodyCheckInSendFailed": {"description": "Sending a check-in failed before anything was kept (#910)", "type": "text", "placeholders": {}},
   "bodyOfferCoachTitle": "Your coach asks for check-ins",
   "@bodyOfferCoachTitle": {"description": "The ask for body numbers when a coach set a check-in schedule (#910)", "type": "text", "placeholders": {}},
-  "bodyOfferCoachBody": "Log your weight and measurements, and send them when your coach asks. End-to-end encrypted: your coach sees only what you send.",
+  "bodyOfferCoachBody": "Log your weight and measurements, and send them when your coach asks: you're reminded when one is due. End-to-end encrypted: your coach sees only what you send.",
   "@bodyOfferCoachBody": {"description": "The ask for body numbers when a coach set a check-in schedule: what it does (#910)", "type": "text", "placeholders": {}},
   "bodyCheckIns": "Check-ins",
   "@bodyCheckIns": {"description": "The coach's page about a client: the heading over check-ins (#910)", "type": "text", "placeholders": {}},
