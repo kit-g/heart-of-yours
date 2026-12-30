@@ -1240,6 +1240,22 @@ void main() {
   });
 
   group('create', () {
+    test('an edit or a step of a program whose create is held waits behind the create (#917)', () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);
+      final created = await programs.create(
+        Program(name: 'Split'),
+        sessions: [
+          tmpl(id: 's1', name: 'Day 1', exercises: [wEx(fly)]),
+        ],
+      );
+
+      await programs.update(created.copyWith(name: 'Split 2'));
+      await programs.act(created, .pause);
+
+      expect(remote.calls, isEmpty, reason: 'nothing of a program the server lacks goes before it');
+    });
+
     test('naming an exercise the server has yet to have, it waits for it, and goes once it lands (#917)', () async {
       final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
       final day = tmpl(id: 's1', name: 'Day 1', exercises: [wEx(fly)]);

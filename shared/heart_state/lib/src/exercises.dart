@@ -866,7 +866,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         list = [...await _remoteService.getOwnExercises()];
       } catch (error) {
         // a read, read as reads are: what may pass waits for the next resume
-        if (patient && _remote.failureOf(error) case .unanswered || .transient) return {};
+        final passes = switch (_remote.failureOf(error)) {
+          .unanswered || .transient => true,
+          .gone || .answered => false,
+        };
+        if (patient && passes) return {};
         rethrow;
       }
       // side by side: a launch waits for these (the catalog settles after

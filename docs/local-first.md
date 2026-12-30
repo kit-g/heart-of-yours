@@ -64,43 +64,53 @@ Look for these, and treat each as a finding:
 - **Server-only lists.** `Coaching`, `Roster`, `CoachLibrary` and `Pushes`
   keep their last copy through `Snapshot`. `Preferences.lastMayCoach` keeps the
   Coaching tab's answer.
+- **What is owed, and what is not (#917).** Custom exercises (made, edited,
+  archived) and pinned notes are written on the device first and owed to the
+  server. Template folders and programs stay server first, with #925's owed
+  fallback; a template's save and a program's rows wait for an exercise
+  made offline that they name.
 - **One reading of an answer.** Every write the device owes reads a failed
-  answer through `RemoteAccess.owedAnswerOf` (#917), one of three:
-  - *wait*: nothing said of the row (no answer, a timeout, 5xx, 408, 425,
-    426, 429, a 401 a reauth couldn't mend, an anonymous session's 403, the
-    gateway's own `route_not_found` or `gateway_rejected`, a 403 or 404 with
-    no code). It stays owed and the pass stops.
-  - *skip*: this build couldn't build the body or read the answer. It stays
-    owed, the pass goes on to the next row, and after three launches
-    (`owed_tries`, counted once a launch through `owedAnswerFor`) it is
-    refused.
+  answer through `RemoteAccess.owedAnswerOf`, one of four:
+  - *offline*: nothing reaches the server (no answer, a timeout, a socket,
+    a 401 a reauth couldn't mend, an anonymous session's 403, a build the
+    server no longer serves). It stays owed and the pass stops.
+  - *later*: the server answered, but nothing of the row (5xx, 408, 425,
+    429, the gateway's own `route_not_found` or `gateway_rejected`, a 403
+    or 404 with no code). That row stays owed, uncounted, and the pass goes
+    on: one row the server keeps failing never holds the rest.
+  - *skip*: this build couldn't build the body or read the answer (any
+    `Error`, a parse failure, an unreadable 2xx). It stays owed, the pass
+    goes on, and after three launches (`owed_tries`, counted once a launch
+    through `owedAnswerFor`) it is refused, and stays so until it lands.
   - *refused*: a 4xx naming the row's code, or a 400, 409, 413 or 422 with
     none. The server's word on the row.
   What passes is the client's own reading (`NetworkException.isTransient`),
-  the same one `remoteFailure` takes. A send held back for what it names
-  throws `NamedNotYetSent`, read as wait. `test/owed_scenarios_test.dart` in
-  heart_state drives the flow offline and back, a case for each kind of
-  owed write.
+  the same one `remoteFailure` takes. A delete answered 404 in any shape is
+  done. A send held back for what it names throws `NamedNotYetSent`.
+  `test/owed_scenarios_test.dart` in heart_state drives the flow offline and
+  back.
 - **Creates the app names first.** A custom exercise takes an id on the
-  device and is owed until the server has it (#917): `Exercises.makeExercise`
-  marks `PendingExerciseEdit.created`. A resend carries the same id, so it
-  lands once. What names one (a workout, a template, a program's rows) waits
-  for it through `namedFirst`, which answers whether it may go; held back, a
-  row stays owed and goes when the create lands (`onCreatesLanded`). An edit
-  made while the create was out goes as soon as it lands, its unit with it.
+  device and is owed until the server has it: `Exercises.makeExercise` marks
+  `PendingExerciseEdit.created`. A resend carries the same id, so it lands
+  once. What names one (a workout, a template, a program's rows) waits for
+  it through `namedFirst`, which answers whether it may go; held back, a row
+  stays owed and goes when the create lands (`onCreatesLanded`). An edit
+  made while the create was out goes as soon as it lands. A unit set on it
+  meanwhile is owed until it lands (`exercise_details.unit_owed`), across
+  launches.
 - **Never held for good.** A create the server won't take as it is never
   keeps itself, or what names it, off the server. An exercise whose name the
   account already has (made on another device meanwhile) takes the next free
-  number of the name the user last gave it, and goes again; the user is told
-  once, as soon as the pass is done with it, that "Move history" can merge
-  the two (`onCreateRenamed`). An exercise refused for anything else stays on
-  the device, marked `refused`, and what names it is let go, to be refused in
-  turn the way each of those rows already is; the user is told once
-  (`onCreateRefused`), and of a number it took before the refusal too. Only
-  *wait* stops a pass.
+  number of the name the user last gave it, never of a number already put
+  on it, and goes again; the user is told once, as soon as the pass is done
+  with it, that "Move history" can merge the two (`onCreateRenamed`). An
+  exercise refused for anything else stays on the device, marked `refused`,
+  and what names it is let go, to be refused in turn the way each of those
+  rows already is; the user is told once (`onCreateRefused`), and of a number
+  it took before the refusal too. Only *offline* stops a pass.
 - **Pins.** A pinned note is owed the same way (`ExerciseNoteService.owed`),
-  and a read of the account's preferences keeps the device's copy of each
-  pin owed as the read left or set while it was out. A pin on an exercise
-  the server never took stays on the device and is never sent. A pin the
-  server refuses is told once (`onNoteRefused`), and the account's copy is
-  read back over it.
+  sent as the device last wrote it, and a read of the account's preferences
+  keeps the device's copy of each pin owed as the read left or set while it
+  was out. A pin on an exercise the server never took stays on the device
+  and is never sent. A pin the server refuses is told once
+  (`onNoteRefused`), and the account's copy is read back over it.

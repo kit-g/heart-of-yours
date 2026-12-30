@@ -262,6 +262,21 @@ void main() {
     expect(reopened.noteFor(press.id), 'New');
   });
 
+  test('an owed pin is sent once, as written, and a turn behind it sends nothing (#917)', () async {
+    notes.owing['bench'] = 'Mine';
+    notes.readFails = true;
+    addTearDown(() => notes.readFails = false);
+    final reopened = build()..userId = 'u1';
+
+    await reopened.init();
+    await reopened.refreshing;
+    await reopened.sendPendingEdits();
+    await pumpEventQueue();
+
+    expect(notes.sent, [('bench', 'Mine')]);
+    expect(reopened.noteFor('bench'), 'Mine', reason: "an owed pin is the device's, read or not");
+  });
+
   test('a pin sent behind one that outlived its session is not sent for the next account (#917)', () async {
     final held = Completer<void>();
     notes.gate = held;
@@ -1643,6 +1658,194 @@ void main() {
 
       verify(remote.editExercise(any)).called(1);
       verifyNever(remote.saveUnitPreference(any, any));
+    });
+
+    test('a unit set offline goes once the create lands, an edit owed with it or not (#917)', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.setUnit(mine, .imperial);
+      await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.creating;
+      when(remote.makeExercise(any)).thenAnswer((_) async => mine);
+      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
+
+      await sut.sendOwedCreates();
+
+      verify(remote.saveUnitPreference(mine.id, .imperial)).called(1);
+    });
+
+    test('a unit owed is still owed at the next launch, and goes then (#917)', () async {
+      final units = _Units();
+      Exercises launch() =>
+          Exercises(
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              unitService: units,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+      final first = launch();
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await first.makeExercise(mine);
+      await first.creating;
+      await first.setUnit(mine, .imperial);
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      when(remote.saveUnitPreference(any, any)).thenThrow(offline);
+      await first.sendOwedCreates();
+      expect(units.owing, {mine.id});
+
+      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine, ex('Bench Press')]));
+      when(local.getExerciseUnits('u1')).thenAnswer((_) async => {mine.id: MeasurementUnit.imperial});
+      when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
+      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
+      clearInteractions(remote);
+      final second = launch()..isInitialized = false;
+      await second.init();
+      await second.refreshing;
+      await second.sendPendingEdits();
+
+      verify(remote.saveUnitPreference(mine.id, .imperial)).called(1);
+      expect(units.owing, isEmpty);
+    });
+
+    test('a unit this build cannot send stays owed (#917)', () async {
+      final units = _Units();
+      sut =
+          Exercises(
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              unitService: units,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.setUnit(mine, .imperial);
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      when(remote.saveUnitPreference(any, any)).thenThrow(TypeError());
+
+      await sut.sendOwedCreates();
+
+      expect(units.owing, {mine.id});
+    });
+
+    test('numbered once, and taken again: the number goes on the user\'s name, not on the number (#917)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      final sent = <String>[];
+      // the account has 'Cable Fly' and, by the resend, 'Cable Fly (2)' too
+      var round = 0;
+      when(remote.makeExercise(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Exercise;
+        sent.add(each.name);
+        if (each.name == 'Cable Fly') return theirs;
+        if (round == 0) throw offline;
+        if (each.name == 'Cable Fly (2)') {
+          return Exercise.fromJson({...theirs.toMap(), 'id': 'own-2', 'name': each.name});
+        }
+        return each;
+      });
+      sut.numbered = (name, number) => '$name ($number)';
+      await sut.makeExercise(mine);
+      await sut.creating;
+      expect(sut.lookup(mine.id)?.name, 'Cable Fly (2)');
+      round = 1;
+      // a later pass, as at the next launch: what the device knows of the
+      // account's names is only its own
+      final relaunched =
+          Exercises(
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true
+            ..numbered = (name, number) => '$name ($number)';
+      when(local.getExercises(userId: 'u1')).thenAnswer(
+        (_) async => (null, [sut.lookup(mine.id)!, ex('Bench Press')]),
+      );
+      await relaunched.init();
+      await relaunched.sendOwedCreates();
+
+      expect(relaunched.lookup(mine.id)?.name, 'Cable Fly (3)');
+    });
+
+    test(
+      'renamed after it was refused for its skips, it is sent again, not refused from the old count (#917)',
+      () async {
+        final kept = _Tries();
+        Exercises launch() =>
+            Exercises(
+                remoteService: remote,
+                remote: RemoteAccess(tries: kept),
+                service: local,
+                libraryService: library,
+                catalogService: catalog,
+                preferenceService: preferences,
+                pendingService: pending,
+              )
+              ..userId = 'u1'
+              ..isInitialized = true;
+        when(remote.makeExercise(any)).thenThrow(TypeError());
+        when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine, ex('Bench Press')]));
+        final first = launch();
+        await first.makeExercise(mine);
+        await first.creating;
+        for (final _ in Iterable<void>.generate(2)) {
+          final again = launch();
+          await again.init();
+          await again.sendOwedCreates();
+        }
+        expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.refused});
+
+        final renamed = launch();
+        await renamed.init();
+        await renamed.editExercise(mine.renamed('Low Cable Fly'));
+        await renamed.creating;
+
+        expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created}, reason: 'skipped once, not refused');
+      },
+    );
+
+    test('a list the resume could not read is reported, not let go silently (#917)', () async {
+      final errors = <Object>[];
+      sut =
+          Exercises(
+              onError: (e, {stacktrace}) => errors.add(e as Object),
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+      when(remote.editExercise(any)).thenThrow(offline);
+      await sut.editExercise(mine.renamed('Low Cable Fly'));
+      when(remote.getOwnExercises()).thenThrow(const FormatException('unreadable'));
+
+      await sut.sendPendingEdits();
+
+      expect(errors.whereType<FormatException>(), isNotEmpty);
     });
 
     test(
@@ -3272,4 +3475,21 @@ class _Tries implements OwedTryService {
 
   @override
   Future<void> forgetTries(String kind, String rowId, String userId) async => counts.remove((kind, rowId, userId));
+}
+
+/// The mirror's owed units (#917).
+class _Units implements OwedUnitService {
+  final owing = <String>{};
+
+  @override
+  Future<Set<String>> owed(String userId) async => {...owing};
+
+  @override
+  Future<void> owe(String exerciseId, String userId, {required bool owed}) async {
+    if (owed) {
+      owing.add(exerciseId);
+    } else {
+      owing.remove(exerciseId);
+    }
+  }
 }

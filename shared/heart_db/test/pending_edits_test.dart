@@ -90,4 +90,22 @@ void main() {
     await local.setExerciseNote(bench.id, 'u1', 'Sent');
     expect(await local.getOwedExerciseNotes('u1'), isEmpty);
   });
+
+  test('a unit owed is kept across a reopen, and settles (#917)', () async {
+    final db = await openTestDatabase();
+    addTearDown(db.close);
+    final local = await LocalDatabase.init(other: db);
+    final mine = own('Landmine press');
+    await local.storeExercises([mine], userId: 'u1');
+    await local.setExerciseUnit(exerciseName: mine.id, userId: 'u1', unit: .imperial);
+
+    await local.setExerciseUnitOwed(mine.id, 'u1', owed: true);
+    final reopened = await LocalDatabase.init(other: db);
+    expect(await reopened.getOwedExerciseUnits('u1'), {mine.id});
+    expect(await reopened.getOwedExerciseUnits('u2'), isEmpty);
+    expect(await reopened.getExerciseUnits('u1'), {mine.id: MeasurementUnit.imperial});
+
+    await reopened.setExerciseUnitOwed(mine.id, 'u1', owed: false);
+    expect(await reopened.getOwedExerciseUnits('u1'), isEmpty);
+  });
 }
