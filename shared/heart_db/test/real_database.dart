@@ -192,6 +192,8 @@ const _schema = [
   // v40 (#871)
   createDayPlans,
   indexDayPlans,
+  // v42 (#910)
+  createSealedEntries,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production
