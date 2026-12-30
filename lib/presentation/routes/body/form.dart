@@ -143,22 +143,38 @@ Future<void> showBodyLog(
   required List<BodyField> fields,
   DateTime? day,
 }) {
+  final now = DateTime.now();
+  final start = day ?? DateTime(now.year, now.month, now.day);
+  final starts = bodyStarts(context, fields, start);
+  final preferences = Preferences.of(context);
+  final l = L.of(context);
+  final texts = {
+    for (final field in fields)
+      field: switch (starts[field]?.value) {
+        final double value => field.number(value, preferences, l),
+        null => '',
+      },
+  };
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
     useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: dialogWidth),
-    builder: (_) => _BodyLog(title: title, fields: fields, day: day),
+    builder: (_) => _BodyLog(title: title, fields: fields, day: start, starts: starts, texts: texts),
   );
 }
 
 class _BodyLog extends StatefulWidget {
   final String title;
   final List<BodyField> fields;
-  final DateTime? day;
+  final DateTime day;
+  final Map<BodyField, BodyStart> starts;
 
-  const new({required this.title, required this.fields, this.day});
+  /// What each field starts as, written as the person reads it.
+  final Map<BodyField, String> texts;
+
+  const new({required this.title, required this.fields, required this.day, required this.starts, required this.texts});
 
   @override
   State<_BodyLog> createState() => _BodyLogState();
@@ -167,26 +183,14 @@ class _BodyLog extends StatefulWidget {
 class _BodyLogState extends State<_BodyLog> {
   late final ValueNotifier<DateTime> _day;
   late final Map<BodyField, TextEditingController> _controllers;
-  late final Map<BodyField, BodyStart> _starts;
   final _saving = ValueNotifier(false);
 
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
-    final day = widget.day ?? DateTime(now.year, now.month, now.day);
-    _day = ValueNotifier(day);
-    _starts = bodyStarts(context, widget.fields, day);
-    final preferences = Preferences.of(context);
-    final l = L.of(context);
+    _day = ValueNotifier(widget.day);
     _controllers = {
-      for (final field in widget.fields)
-        field: TextEditingController(
-          text: switch (_starts[field]?.value) {
-            final double value => field.number(value, preferences, l),
-            null => '',
-          },
-        ),
+      for (final field in widget.fields) field: TextEditingController(text: widget.texts[field]),
     };
   }
 
@@ -269,7 +273,7 @@ class _BodyLogState extends State<_BodyLog> {
                       field: field,
                       controller: _controllers[field]!,
                       before: body.before(field, day)?.value,
-                      source: _starts[field]?.source,
+                      source: widget.starts[field]?.source,
                       autofocus: index == 0 && widget.fields.length == 1,
                     ),
                 ],

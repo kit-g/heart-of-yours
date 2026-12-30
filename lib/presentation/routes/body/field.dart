@@ -207,10 +207,13 @@ class _GoalRow extends StatelessWidget {
                 contentPadding: .zero,
                 leading: const Icon(Icons.event_rounded),
                 title: Text(l.bodyGoalByLabel),
-                trailing: Text(switch (day) {
-                  final DateTime day => DateFormat.yMMMd(l.localeName).format(day),
-                  null => l.bodyGoalNoDate,
-                }),
+                trailing: Text(
+                  switch (day) {
+                    final DateTime day => DateFormat.yMMMd(l.localeName).format(day),
+                    null => l.bodyGoalNoDate,
+                  },
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
                 onTap: () async {
                   final picked = await showAdaptiveDatePicker(context, initialDate: day, title: l.bodyGoalByLabel);
                   if (picked != null) by.value = picked;
