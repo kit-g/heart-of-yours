@@ -71,6 +71,13 @@ abstract interface class LocalCheckInService {
   Future<List<Map<String, dynamic>>> getCheckInDrafts(String userId);
 
   Future<void> storeCheckInDrafts(String userId, List<Map<String, dynamic>> drafts);
+
+  /// What each schedule asked for, as last opened here, by connection: the
+  /// field names and the content they were read from, so a schedule opens
+  /// again offline.
+  Future<Map<String, Map<String, dynamic>>> getOpenedSchedules(String userId);
+
+  Future<void> storeOpenedSchedules(String userId, Map<String, Map<String, dynamic>> opened);
 }
 
 /// The two people of a connection and the thread their check-ins are sealed
@@ -116,7 +123,17 @@ class CheckInRequest {
   /// knows nothing of one not yet sent.
   final Set<DateTime> answered;
 
-  const new({required this.schedule, required this.fields, required this.asCoach, this.answered = const {}});
+  /// Whether the thread it is sealed in is out of this device's reach for
+  /// now: never read here, and offline. Not a key that is missing.
+  final bool unreached;
+
+  const new({
+    required this.schedule,
+    required this.fields,
+    required this.asCoach,
+    this.answered = const {},
+    this.unreached = false,
+  });
 
   String get connectionId => schedule.connectionId;
 
@@ -240,7 +257,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   final Listenable? _sides;
 
   void _sidesChanged() {
-    if (_userId != null && _schedules.isNotEmpty) unawaited(_show());
+    final userId = _userId;
+    if (userId == null || _schedules.isEmpty) return;
+    // a schedule whose side is now known may be one to owe reminders of
+    unawaited(
+      _show().then((_) async {
+        if (_allowed == null) return;
+        await _oweAll(userId);
+        await flush();
+      }),
+    );
   }
 
   static CheckIns of(BuildContext context) => Provider.of<CheckIns>(context, listen: false);
@@ -294,7 +320,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _allowed = value;
     final userId = _userId;
     if (userId == null) return;
-    unawaited(_oweAll(userId).then((_) => flush()));
+    // every schedule held here, whether or not anything read them this launch
+    unawaited(_loadHeld(userId).then((_) => _show()).then((_) => _oweAll(userId)).then((_) => flush()));
   }
 
   /// Owes the server every given schedule's reminders as they should stand:
@@ -481,24 +508,44 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     );
   }
 
-  Future<void> _loadHeld(String userId) async {
-    if (_stored.isNotEmpty || _schedules.isNotEmpty || _drafts.isNotEmpty) return;
+  /// Reads what this device holds, once a session: under what changed here
+  /// meanwhile, which stands.
+  Future<void> _loadHeld(String userId) {
+    if (_heldFor == userId) return _holding ?? Future.value();
+    _heldFor = userId;
+    return _holding = _readHeld(userId);
+  }
+
+  String? _heldFor;
+  Future<void>? _holding;
+
+  Future<void> _readHeld(String userId) async {
     try {
       final schedules = await _local.getCheckInSchedules(userId);
       final checkIns = await _local.getCheckIns(userId);
       final reminders = await _local.getOwedReminders(userId);
       final choices = await _local.getReminderChoices(userId);
       final drafts = await _local.getCheckInDrafts(userId);
+      final opened = await _local.getOpenedSchedules(userId);
       if (userId != _userId) return;
-      _reminders = reminders;
-      _choices = choices;
+      for (final MapEntry(key: connectionId, value: fields) in opened.entries) {
+        if ((fields['content'], fields['f']) case (final String content, final List asked)) {
+          _openedSchedules.putIfAbsent(connectionId, () => (content, OpenedTo(_fieldsOf(asked))));
+        }
+      }
+      _reminders = {...reminders, ..._reminders};
+      _choices = {...choices, ..._choices};
       _drafts = {
         for (final each in drafts.map(_Draft.parse).nonNulls) each.id: each,
+        ..._drafts,
       };
-      _schedules = {for (final each in schedules) each.connectionId: each};
-      _stored
-        ..clear()
-        ..addAll({for (final each in checkIns) each.checkIn.id: each});
+      _schedules = {
+        for (final each in schedules) each.connectionId: each,
+        ..._schedules,
+      };
+      for (final each in checkIns) {
+        _stored.putIfAbsent(each.checkIn.id, () => each);
+      }
       await _show();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
@@ -679,15 +726,22 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// check-in like any other.
   Future<void> _sealDrafts(String userId) async {
     for (final draft in [..._drafts.values]) {
-      final sealed = await _sealed(
-        userId,
-        draft.connectionId,
-        draft.id,
-        dueOn: draft.dueOn,
-        values: draft.values,
-        note: draft.note,
-        sentAt: draft.at,
-      );
+      final CheckIn? sealed;
+      try {
+        sealed = await _sealed(
+          userId,
+          draft.connectionId,
+          draft.id,
+          dueOn: draft.dueOn,
+          values: draft.values,
+          note: draft.note,
+          sentAt: draft.at,
+        );
+      } catch (error, stacktrace) {
+        // one that won't seal stays as written, reported once: the rest goes
+        if (_refused.add(draft.id)) onError?.call(error, stacktrace: stacktrace);
+        continue;
+      }
       if (sealed == null || userId != _userId) continue;
       await _keep(userId, sealed, values: draft.values, note: draft.note);
       await _inTurn(userId, () async {
@@ -955,6 +1009,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     await _inTurn(userId, () async {
       _schedules[connectionId] = saved;
       _openedSchedules[connectionId] = (saved.content, OpenedTo(fields));
+      await _keepOpened(userId, saved, fields);
       _scheduleTouched?.add(connectionId);
       await _local.replaceCheckInSchedules(userId, _schedules.values);
     });
@@ -1028,6 +1083,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         };
         if (read is! StillLocked) _openedSchedules[schedule.connectionId] = (schedule.content, read);
         if (read is StillLocked) unawaited(_ask(peers, schedule.connectionId, peers.coachId, schedule.content));
+        if (read case OpenedTo(value: final fields)) await _keepOpened(userId, schedule, fields);
       } catch (error, stacktrace) {
         onError?.call(error, stacktrace: stacktrace);
       }
@@ -1074,6 +1130,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             (:final coachId, clientId: _, fingerprint: _) => coachId == userId,
             null => null,
           },
+          unreached: _threads[schedule.connectionId] == null && _openedSchedules[schedule.connectionId] == null,
           answered: {
             for (final (:checkIn, pending: _, deleted: _) in kept)
               if ((checkIn.connectionId, checkIn.dueOn) case (final id, final DateTime due)
@@ -1146,6 +1203,20 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     };
   }
 
+  /// Keeps what [schedule] asked for, as opened here.
+  Future<void> _keepOpened(String userId, CheckInSchedule schedule, List<BodyField> fields) async {
+    try {
+      final opened = await _local.getOpenedSchedules(userId);
+      opened[schedule.connectionId] = {
+        'content': schedule.content,
+        'f': [for (final field in fields) field.toFields()],
+      };
+      await _local.storeOpenedSchedules(userId, opened);
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
+  }
+
   static List<BodyField> _fieldsOf(Object? list) => [..._listOf(list).map(BodyField.parse).nonNulls];
 
   Future<void> _inTurn(String userId, Future<void> Function() step) {
@@ -1166,7 +1237,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _choices = {};
     _drafts = {};
     _scheduleTouched = null;
-    _allowed = null;
+    _heldFor = null;
+    _holding = null;
     _requests = {};
     _sent = {};
     _refused.clear();

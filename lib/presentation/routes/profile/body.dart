@@ -40,24 +40,16 @@ class _BodySection extends StatelessWidget {
         acceptKey: AppKeys.bodyAccept,
         declineKey: AppKeys.bodyDecline,
         icon: Feature.body.icon,
-        title: switch (asked) {
-          true => L.of(context).bodyOfferCoachTitle,
-          false => L.of(context).bodyOfferTitle,
-        },
-        body: switch (asked) {
-          true => L.of(context).bodyOfferCoachBody,
-          false => L.of(context).bodyOfferBody,
-        },
+        title: asked ? L.of(context).bodyOfferCoachTitle : L.of(context).bodyOfferTitle,
+        body: asked ? L.of(context).bodyOfferCoachBody : L.of(context).bodyOfferBody,
         onAnswer: (yes) {
-          // the coach's ask was the yes's reason: reminders of that schedule
-          // come with it, as the offer says
-          final offered = switch (asked) {
-            true => CheckIns.of(context).given.firstOrNull?.connectionId,
-            false => null,
-          };
+          // the coaches' ask was the yes's reason: reminders of every schedule
+          // it was about come with it, as the offer says
           final checkIns = CheckIns.of(context);
+          final offered = asked ? [for (final each in checkIns.given) each.connectionId] : const <String>[];
           preferences.answerOffer(_feature, yes: yes);
-          if ((yes, offered) case (true, final String connectionId)) {
+          if (!yes) return;
+          for (final connectionId in offered) {
             unawaited(_remind(checkIns, connectionId));
           }
         },

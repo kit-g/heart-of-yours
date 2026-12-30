@@ -70,7 +70,7 @@ mixin _Erase on _LocalDatabase {
           where: 'substr(table_name, 1, length(?)) = ?',
           whereArgs: ['check_ins:$userId:', 'check_ins:$userId:'],
         );
-        for (final key in ['check_in_reminders', 'check_in_choices', 'check_in_drafts']) {
+        for (final key in ['check_in_reminders', 'check_in_choices', 'check_in_drafts', 'check_in_opened']) {
           batch.delete(_syncs, where: 'table_name = ?', whereArgs: ['$key:$userId']);
         }
         batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_SealedEntries._cursorKey(userId)]);

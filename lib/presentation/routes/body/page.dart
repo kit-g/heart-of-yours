@@ -28,10 +28,9 @@ class _BodyPageState extends State<BodyPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final body = Body.watch(context);
-    final requests = switch (Preferences.watch(context).isOn(.yourCoach)) {
-      true => CheckIns.watch(context).given.toList(),
-      false => const <CheckInRequest>[],
-    };
+    final requests = Preferences.watch(context).isOn(.yourCoach)
+        ? CheckIns.watch(context).given.toList()
+        : const <CheckInRequest>[];
     final custom = [
       for (final field in body.fields)
         if (field is CustomField) field,

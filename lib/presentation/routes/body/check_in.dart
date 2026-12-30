@@ -81,7 +81,8 @@ class CheckInCard extends StatelessWidget {
               if (request.fields case StillLocked())
                 Padding(
                   padding: const .only(left: 36),
-                  child: Text(l.bodyCheckInLocked, style: quiet),
+                  // out of reach is not a key that is missing
+                  child: Text(request.unreached ? l.bodyCheckInOffline : l.bodyCheckInLocked, style: quiet),
                 ),
               SwitchListTile.adaptive(
                 key: AppKeys.checkInReminders,
@@ -323,10 +324,7 @@ class _CheckInFormState extends State<_CheckInForm> {
                     !texts.any(_bodyNumberInvalid);
                 return PrimaryButton.wide(
                   key: AppKeys.checkInSend,
-                  onPressed: switch (!_sending.value && ready) {
-                    true => _send,
-                    false => null,
-                  },
+                  onPressed: !_sending.value && ready ? _send : null,
                   child: Center(child: Text(l.bodyCheckInSend)),
                 );
               },

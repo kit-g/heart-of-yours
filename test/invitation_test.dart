@@ -123,6 +123,17 @@ void main() {
     ]);
   });
 
+  testWidgets('#939r3-6 with Body off, what a coach never sees says nothing of check-ins', (tester) async {
+    await pump(tester);
+    router.openInvitation(token, fingerprint: 'fp22chars');
+    await tester.pumpTimes();
+    expect(find.textContaining('check-in', skipOffstage: false), findsNothing);
+    expect(
+      find.text('Your health data, progress photos, why you skipped, or your email address', skipOffstage: false),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('a link that is no longer good says so, and offers no answer', (tester) async {
     when(api.previewInvitation('gone')).thenAnswer((_) async => InvitationPreview.fromJson({'good': false}));
     await pump(tester);

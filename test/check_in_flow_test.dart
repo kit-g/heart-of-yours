@@ -337,7 +337,7 @@ void main() {
     expect(body(tester).latest(weight)?.value, 62);
   });
 
-  testWidgets("#939r2-6 yes to the coach's ask turns on reminders of that schedule alone", (tester) async {
+  testWidgets("#939r3-5 yes to the coaches' ask turns on reminders of every schedule it was about", (tester) async {
     final other = Connection(
       targetId: 'dana',
       role: .student,
@@ -364,8 +364,9 @@ void main() {
     await tester.tap(find.byKey(AppKeys.bodyAccept));
     await settle(tester);
     expect(Preferences.of(contextOf(tester)).isOn(.body), isTrue);
+    // the offer was about every schedule given: each is on, as it says
     verify(api.putCheckInReminders('c1', on: true, at: anyNamed('at'))).called(greaterThan(0));
-    verifyNever(api.putCheckInReminders('c2', on: true, at: anyNamed('at')));
+    verify(api.putCheckInReminders('c2', on: true, at: anyNamed('at'))).called(greaterThan(0));
   });
 
   testWidgets('#939r2-7 taking a check-in back that fails says so', (tester) async {
@@ -385,5 +386,20 @@ void main() {
     await settle(tester);
     expect(tester.takeException(), isNull);
     expect(find.text("Couldn't save. Try again."), findsOneWidget);
+  });
+
+  testWidgets('#939r3-10 a schedule not yet read on this device, offline, says so, not that a key is missing', (
+    tester,
+  ) async {
+    final held = request(due: [today()]).schedule;
+    when(db.getCheckInSchedules(any)).thenAnswer((_) async => [held]);
+    when(api.openThread('c1')).thenThrow(Exception('offline'));
+    when(api.getThreads()).thenThrow(Exception('offline'));
+    when(api.getCheckInSchedules()).thenThrow(Exception('offline'));
+    await pump(tester);
+    await open(tester, '/profile/body');
+    await settle(tester);
+    expect(find.text("Waiting for a key from your coach's device"), findsNothing);
+    expect(find.text("Opens once you're online"), findsOneWidget);
   });
 }
