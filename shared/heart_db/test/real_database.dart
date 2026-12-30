@@ -192,7 +192,7 @@ const _schema = [
   // v40 (#871)
   createDayPlans,
   indexDayPlans,
-  // v42 (#910)
+  // v43 (#910)
   createSealedEntries,
 ];
 
