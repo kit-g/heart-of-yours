@@ -115,7 +115,7 @@ class _BodyCardState extends State<_BodyCard> {
     final coached = preferences.isOn(.yourCoach);
     final due = context.select<CheckIns, CheckInRequest?>(
       (checkIns) => switch (coached) {
-        true => checkIns.given.where((each) => each.openDue(DateTime.now()) != null).firstOrNull,
+        true => checkIns.given.where((each) => each.openDue(clock.now()) != null).firstOrNull,
         false => null,
       },
     );

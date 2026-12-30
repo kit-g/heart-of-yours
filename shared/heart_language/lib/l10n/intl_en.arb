@@ -6980,7 +6980,7 @@
   "bodyOfferCoachTitle": "Your coach asks for check-ins",
   "@bodyOfferCoachTitle": {"description": "The ask for body numbers when a coach set a check-in schedule (#910)", "type": "text", "placeholders": {}},
   "bodyOfferCoachBody": "Log your weight and measurements, and send them when your coach asks: you're reminded when one is due. End-to-end encrypted: your coach sees only what you send.",
-  "@bodyOfferCoachBody": {"description": "The ask for body numbers when a coach set a check-in schedule: what it does (#910)", "type": "text", "placeholders": {}},
+  "@bodyOfferCoachBody": {"description": "The ask for body numbers when a coach set a check-in schedule: what it does, and that yes turns on reminders of every schedule it is about (#910)", "type": "text", "placeholders": {}},
   "bodyNotANumber": "Not a number",
   "@bodyNotANumber": {"description": "A body form field holds something that isn't a number (#910)", "type": "text", "placeholders": {}},
   "bodyGoalClearBy": "No date",
