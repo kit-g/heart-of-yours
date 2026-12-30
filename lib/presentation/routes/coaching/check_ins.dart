@@ -16,79 +16,110 @@ class _CheckInsSection extends StatelessWidget {
     final sent = checkIns.sentOn(connectionId);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final quiet = textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
+    // never read on this launch: read now
+    if (checkIns.status == .idle) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted && CheckIns.of(context).status == .idle) unawaited(CheckIns.of(context).load());
+      });
+    }
 
-    return Column(
-      crossAxisAlignment: .stretch,
-      children: [
-        _Heading(l.bodyCheckIns),
-        switch (request) {
-          final CheckInRequest request => ListTile(
-            key: AppKeys.coachingCheckInSchedule,
-            leading: const Icon(Icons.assignment_outlined),
-            title: Text(checkInCoachEvery(l, request.schedule.every)),
-            subtitle: switch (request.fields) {
-              OpenedTo(value: final fields) => Text(
-                [for (final field in fields) field.label(l)].join(', '),
-                maxLines: 2,
-                overflow: .ellipsis,
-              ),
-              StillLocked() || NeverOpens() => null,
-            },
-            trailing: IconButton(
-              key: AppKeys.coachingCheckInEdit,
-              tooltip: l.bodyCheckInEdit,
-              onPressed: () => showCheckInScheduleEditor(context, connectionId: connectionId, request: request),
-              icon: const Icon(Icons.edit_outlined),
+    // what a client sent is theirs: never in a screenshot of the app
+    return RedactedInCapture(
+      child: Column(
+        crossAxisAlignment: .stretch,
+        children: [
+          _Heading(l.bodyCheckIns),
+          switch ((request, checkIns.status)) {
+            (final CheckInRequest request, _) => ListTile(
+              key: AppKeys.coachingCheckInSchedule,
+              leading: const Icon(Icons.assignment_outlined),
+              title: Text(_coachEvery(l, request.schedule.every)),
+              subtitle: switch (request.fields) {
+                OpenedTo(value: final fields) => Text(
+                  [for (final field in fields) field.label(l)].join(', '),
+                  maxLines: 2,
+                  overflow: .ellipsis,
+                ),
+                StillLocked() || NeverOpens() => null,
+              },
+              // fields this device can't read can't be changed into others
+              trailing: switch (request.fields) {
+                OpenedTo() => IconButton(
+                  key: AppKeys.coachingCheckInEdit,
+                  tooltip: l.bodyCheckInEdit,
+                  onPressed: () => _showScheduleEditor(context, connectionId: connectionId, request: request),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+                StillLocked() || NeverOpens() => null,
+              },
             ),
-          ),
-          null => Padding(
-            padding: const .symmetric(horizontal: 16),
-            child: Align(
-              alignment: .centerLeft,
-              child: QuietButton(
-                key: AppKeys.coachingCheckInAsk,
-                icon: Icons.assignment_outlined,
-                onPressed: () => showCheckInScheduleEditor(context, connectionId: connectionId),
-                child: Text(l.bodyCheckInAsk),
+            // none, as far as a whole read says: ask
+            (null, .loaded) => Padding(
+              padding: const .symmetric(horizontal: 16),
+              child: Align(
+                alignment: .centerLeft,
+                child: QuietButton(
+                  key: AppKeys.coachingCheckInAsk,
+                  icon: Icons.assignment_outlined,
+                  onPressed: () => _showScheduleEditor(context, connectionId: connectionId),
+                  child: Text(l.bodyCheckInAsk),
+                ),
               ),
             ),
-          ),
-        },
-        if (request != null && sent.isEmpty)
-          Padding(
-            padding: const .fromLTRB(56, 0, 16, 8),
-            child: Text(l.bodyCheckInNoneYet, style: quiet),
-          ),
-        for (final each in sent.take(6))
-          ListTile(
-            key: AppKeys.coachingCheckIn(each.id),
-            leading: const Icon(Icons.assignment_turned_in_outlined),
-            title: Text(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
-            subtitle: switch (each.opened) {
-              OpenedTo(:final value) => Text(
-                [
-                  for (final MapEntry(key: field, value: number) in value.values.entries)
-                    '${field.label(l)} ${field.format(number, Preferences.of(context), l)}',
-                ].join(' · '),
-                maxLines: 2,
-                overflow: .ellipsis,
+            // a read that failed says nothing of whether there is one
+            (null, .failed) => Padding(
+              padding: const .symmetric(horizontal: 16),
+              child: Align(
+                alignment: .centerLeft,
+                child: QuietButton(
+                  key: AppKeys.coachingCheckInRetry,
+                  icon: Icons.refresh_rounded,
+                  onPressed: () => unawaited(CheckIns.of(context).load()),
+                  child: Text(l.retry),
+                ),
               ),
-              StillLocked() => Text(l.bodyCheckInWaitingKey),
-              NeverOpens() => null,
-            },
-            trailing: const Icon(Icons.chevron_right_rounded),
-            onTap: switch (each.opened) {
-              OpenedTo() => () => _showCheckIn(context, each, sent),
-              StillLocked() || NeverOpens() => null,
-            },
-          ),
-      ],
+            ),
+            (null, .idle || .loading) => const Padding(
+              padding: .symmetric(horizontal: 16, vertical: 8),
+              child: Align(alignment: .centerLeft, child: CircularProgressIndicator.adaptive()),
+            ),
+          },
+          if (request != null && sent.isEmpty)
+            Padding(
+              padding: const .fromLTRB(56, 0, 16, 8),
+              child: Text(l.bodyCheckInNoneYet, style: quiet),
+            ),
+          for (final each in sent.take(6))
+            ListTile(
+              key: AppKeys.coachingCheckIn(each.id),
+              leading: const Icon(Icons.assignment_turned_in_outlined),
+              title: Text(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
+              subtitle: switch (each.opened) {
+                OpenedTo(:final value) => Text(
+                  [
+                    for (final MapEntry(key: field, value: number) in value.values.entries)
+                      '${field.label(l)} ${field.format(number, Preferences.of(context), l)}',
+                  ].join(' · '),
+                  maxLines: 2,
+                  overflow: .ellipsis,
+                ),
+                StillLocked() => Text(l.bodyCheckInWaitingKey),
+                NeverOpens() => null,
+              },
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: switch (each.opened) {
+                OpenedTo() => () => _showCheckIn(context, each, sent),
+                StillLocked() || NeverOpens() => null,
+              },
+            ),
+        ],
+      ),
     );
   }
 }
 
 /// How often a coach asks, as the coach reads it.
-String checkInCoachEvery(L l, CheckInCadence every) {
+String _coachEvery(L l, CheckInCadence every) {
   return switch (every) {
     .week => l.bodyCheckInCoachWeekly,
     .twoWeeks => l.bodyCheckInCoachTwoWeeks,
@@ -128,8 +159,9 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn checkIn, List<SentCh
     title: Text(l.bodyCheckInFrom(bodyDayLabel(l, checkIn.checkIn.sentAt.toLocal()))),
     scrollable: true,
     content: RedactedInCapture(
+      // as wide as a dialog gets, which the dialog narrows on a phone
       child: SizedBox(
-        width: min(dialogWidth, MediaQuery.sizeOf(context).width - 72),
+        width: dialogWidth,
         child: Column(
           key: AppKeys.coachingCheckInDetail,
           mainAxisSize: .min,
@@ -177,7 +209,7 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn checkIn, List<SentCh
 
 /// Sets or changes a client's check-in schedule: how often, from when, and
 /// which fields it asks for, a coach's own among them, or stops it.
-Future<void> showCheckInScheduleEditor(BuildContext context, {required String connectionId, CheckInRequest? request}) {
+Future<void> _showScheduleEditor(BuildContext context, {required String connectionId, CheckInRequest? request}) {
   unawaited(Body.of(context).load());
   return showModalBottomSheet<void>(
     context: context,
@@ -203,7 +235,12 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   late final ValueNotifier<CheckInCadence> _every;
   late final ValueNotifier<DateTime> _startsOn;
   late final ValueNotifier<List<BodyField>> _fields;
-  final _saving = ValueNotifier(false);
+
+  /// A save, a stop or a field being kept: one at a time.
+  final _busy = ValueNotifier(false);
+
+  /// What failed last, said in the sheet: a snack would go under it.
+  final _failed = ValueNotifier(false);
 
   @override
   void initState() {
@@ -222,7 +259,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     _every.dispose();
     _startsOn.dispose();
     _fields.dispose();
-    _saving.dispose();
+    _busy.dispose();
+    _failed.dispose();
     super.dispose();
   }
 
@@ -236,86 +274,55 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   Future<void> _addField() async {
     final l = L.of(context);
     final body = Body.of(context);
-    final name = TextEditingController();
-    final unit = TextEditingController();
+    final named = await showBrandedDialog<({String name, String? unit})>(
+      context,
+      title: Text(l.bodyCustomFieldAdd),
+      content: const _OwnFieldForm(),
+    );
+    if (named == null || !mounted) return;
+    await _run(() async {
+      final field = await body.keepField(named.name, unit: named.unit);
+      // the editor may have closed meanwhile: the field is kept either way
+      if (mounted) _toggle(field, true);
+    });
+  }
+
+  /// Runs [step], one at a time: a failure is reported as health data and
+  /// said in the sheet.
+  Future<void> _run(Future<void> Function() step) async {
+    _busy.value = true;
+    _failed.value = false;
     try {
-      final saved = await showBrandedDialog<bool>(
-        context,
-        title: Text(l.bodyCustomFieldAdd),
-        content: Column(
-          mainAxisSize: .min,
-          spacing: 12,
-          children: [
-            TextField(
-              key: AppKeys.coachingCheckInFieldName,
-              controller: name,
-              autofocus: true,
-              maxLength: 40,
-              decoration: InputDecoration(labelText: l.bodyCustomFieldName, border: const OutlineInputBorder()),
-            ),
-            TextField(
-              key: AppKeys.coachingCheckInFieldUnit,
-              controller: unit,
-              maxLength: 12,
-              decoration: InputDecoration(labelText: l.bodyCustomFieldUnit, border: const OutlineInputBorder()),
-            ),
-          ],
-        ),
-        actionsPadding: const .fromLTRB(16, 0, 16, 8),
-        actions: [
-          QuietButton(
-            onPressed: () => Navigator.of(context, rootNavigator: true).pop(false),
-            child: Text(l.cancel),
-          ),
-          QuietButton(
-            key: AppKeys.coachingCheckInFieldSave,
-            onPressed: () => Navigator.of(context, rootNavigator: true).pop(true),
-            child: Text(l.save),
-          ),
-        ],
-      );
-      if (saved == true && name.text.trim().isNotEmpty) {
-        final field = await body.keepField(
-          name.text.trim(),
-          unit: switch (unit.text.trim()) {
-            '' => null,
-            final unit => unit,
-          },
-        );
-        _toggle(field, true);
-      }
+      await step();
     } catch (error, stacktrace) {
       reportHealthFailure(error, stacktrace: stacktrace);
+      if (mounted) _failed.value = true;
     } finally {
-      name.dispose();
-      unit.dispose();
+      if (mounted) _busy.value = false;
     }
   }
 
+  /// Closes this editor, once what it did landed: unless it was closed
+  /// already, when there is nothing of it left to close.
+  void _close() {
+    if (mounted) Navigator.of(context).pop();
+  }
+
   Future<void> _save() async {
-    final navigator = Navigator.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final failed = L.of(context).bodyCheckInScheduleFailed;
-    _saving.value = true;
-    try {
-      await CheckIns.of(context).setSchedule(
+    final checkIns = CheckIns.of(context);
+    await _run(() async {
+      await checkIns.setSchedule(
         widget.connectionId,
         every: _every.value,
         startsOn: _startsOn.value,
         fields: _fields.value,
       );
-      navigator.pop();
-    } catch (error, stacktrace) {
-      reportHealthFailure(error, stacktrace: stacktrace);
-      messenger.showSnackBar(SnackBar(content: Text(failed)));
-    } finally {
-      if (mounted) _saving.value = false;
-    }
+      _close();
+    });
   }
 
   Future<void> _stop() async {
     final l = L.of(context);
-    final navigator = Navigator.of(context);
     final checkIns = CheckIns.of(context);
     final sure = await confirmDestructive(
       context,
@@ -325,13 +332,11 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
       cancel: l.cancel,
       key: AppKeys.coachingCheckInStopConfirm,
     );
-    if (!sure) return;
-    try {
+    if (!sure || !mounted) return;
+    await _run(() async {
       await checkIns.stopSchedule(widget.connectionId);
-      navigator.pop();
-    } catch (error, stacktrace) {
-      reportHealthFailure(error, stacktrace: stacktrace);
-    }
+      _close();
+    });
   }
 
   @override
@@ -362,7 +367,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     RadioListTile<CheckInCadence>.adaptive(
                       contentPadding: .zero,
                       value: cadence,
-                      title: Text(checkInCoachEvery(l, cadence)),
+                      title: Text(_coachEvery(l, cadence)),
                     ),
                 ],
               ),
@@ -387,7 +392,12 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
             valueListenable: _fields,
             builder: (context, chosen, _) {
               final known = [for (final group in BodyGroup.values) ...group.fields];
-              final custom = {...own, ...chosen.whereType<CustomField>()}.toList();
+              // a coach's own the schedule asks for is a row too, checked or not
+              final asked = switch (widget.request?.fields) {
+                OpenedTo(value: final fields) => fields.whereType<CustomField>(),
+                _ => const <CustomField>[],
+              };
+              final custom = {...own, ...asked, ...chosen.whereType<CustomField>()}.toList();
               return Column(
                 children: [
                   for (final field in [...known, ...custom])
@@ -407,45 +417,138 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
               );
             },
           ),
-          Align(
-            alignment: .centerLeft,
-            child: QuietButton(
-              key: AppKeys.coachingCheckInAddField,
-              icon: Icons.add_rounded,
-              onPressed: _addField,
-              child: Text(l.bodyCustomFieldAdd),
-            ),
+          // the controls and what failed, read together: one change runs at a time
+          ListenableBuilder(
+            listenable: Listenable.merge([_fields, _busy, _failed]),
+            builder: (context, _) {
+              final busy = _busy.value;
+              return Column(
+                crossAxisAlignment: .stretch,
+                children: [
+                  Align(
+                    alignment: .centerLeft,
+                    child: QuietButton(
+                      key: AppKeys.coachingCheckInAddField,
+                      icon: Icons.add_rounded,
+                      onPressed: switch (busy) {
+                        true => null,
+                        false => _addField,
+                      },
+                      child: Text(l.bodyCustomFieldAdd),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  if (_failed.value)
+                    Padding(
+                      padding: const .only(bottom: 8),
+                      child: Text(
+                        l.bodyCheckInScheduleFailed,
+                        style: textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.error),
+                      ),
+                    ),
+                  PrimaryButton.wide(
+                    key: AppKeys.coachingCheckInSave,
+                    onPressed: switch (busy || _fields.value.isEmpty) {
+                      true => null,
+                      false => _save,
+                    },
+                    child: Center(child: Text(l.save)),
+                  ),
+                  if (widget.request != null)
+                    Padding(
+                      padding: const .only(top: 8),
+                      child: Center(
+                        child: QuietButton(
+                          key: AppKeys.coachingCheckInStop,
+                          danger: true,
+                          plain: true,
+                          onPressed: switch (busy) {
+                            true => null,
+                            false => _stop,
+                          },
+                          child: Text(l.bodyCheckInStop),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
           ),
-          const SizedBox(height: 16),
-          ValueListenableBuilder<List<BodyField>>(
-            valueListenable: _fields,
-            builder: (context, chosen, _) => ValueListenableBuilder<bool>(
-              valueListenable: _saving,
-              builder: (context, saving, _) => PrimaryButton.wide(
-                key: AppKeys.coachingCheckInSave,
-                onPressed: switch ((saving, chosen.isEmpty)) {
-                  (false, false) => _save,
-                  _ => null,
-                },
-                child: Center(child: Text(l.save)),
-              ),
-            ),
-          ),
-          if (widget.request != null)
-            Padding(
-              padding: const .only(top: 8),
-              child: Center(
-                child: QuietButton(
-                  key: AppKeys.coachingCheckInStop,
-                  danger: true,
-                  plain: true,
-                  onPressed: _stop,
-                  child: Text(l.bodyCheckInStop),
-                ),
-              ),
-            ),
         ],
       ),
+    );
+  }
+}
+
+/// A coach's own field: its name and unit, owned here so they outlive the
+/// dialog's closing. Save waits for a name.
+class _OwnFieldForm extends StatefulWidget {
+  const new();
+
+  @override
+  State<_OwnFieldForm> createState() => _OwnFieldFormState();
+}
+
+class _OwnFieldFormState extends State<_OwnFieldForm> {
+  final _name = TextEditingController();
+  final _unit = TextEditingController();
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _unit.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    return Column(
+      mainAxisSize: .min,
+      crossAxisAlignment: .stretch,
+      spacing: 12,
+      children: [
+        TextField(
+          key: AppKeys.coachingCheckInFieldName,
+          controller: _name,
+          autofocus: true,
+          maxLength: 40,
+          decoration: InputDecoration(labelText: l.bodyCustomFieldName, border: const OutlineInputBorder()),
+        ),
+        TextField(
+          key: AppKeys.coachingCheckInFieldUnit,
+          controller: _unit,
+          maxLength: 12,
+          decoration: InputDecoration(labelText: l.bodyCustomFieldUnit, border: const OutlineInputBorder()),
+        ),
+        OverflowBar(
+          alignment: .end,
+          spacing: 8,
+          children: [
+            QuietButton(
+              onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
+              child: Text(l.cancel),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _name,
+              builder: (context, name, _) => QuietButton(
+                key: AppKeys.coachingCheckInFieldSave,
+                onPressed: switch (name.text.trim()) {
+                  '' => null,
+                  final name => () => Navigator.of(context, rootNavigator: true).pop((
+                    name: name,
+                    unit: switch (_unit.text.trim()) {
+                      '' => null,
+                      final unit => unit,
+                    },
+                  )),
+                },
+                child: Text(l.save),
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

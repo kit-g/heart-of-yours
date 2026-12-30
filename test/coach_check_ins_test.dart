@@ -1,0 +1,409 @@
+import 'dart:async';
+
+import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:heart/core/env/sentry.dart' show echoReportedErrors;
+import 'package:heart/presentation/routes/coaching/coaching.dart';
+import 'package:heart/presentation/widgets/redacted.dart';
+import 'package:heart/presentation/widgets/buttons.dart';
+import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart_models/heart_models.dart';
+import 'package:heart_state/heart_state.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mockito/mockito.dart';
+
+import 'mocks.mocks.dart';
+import 'support/harness.dart';
+
+/// Check-ins on the coach's side (#910), on the whole app: a client's page,
+/// the schedule editor, and what the client sent.
+void main() {
+  late MockLocalDatabase db;
+  late MockApi api;
+  late MockCdn cdn;
+  late Map<String, StoredEntry> held;
+  late Map<String, SealedEntry> server;
+  late Map<String, StoredCheckInItem> sent;
+
+  final coach = Connection(
+    targetId: 'sam',
+    role: .coach,
+    domain: .fitness,
+    status: .active,
+    createdAt: DateTime.utc(2026, 11, 8),
+    connectionId: 'c-sam',
+    acceptedAt: DateTime.utc(2026, 11, 8),
+    name: 'Sam',
+  );
+  final thread = Thread(id: 't1', connectionId: 'c-sam', otherId: 'sam', otherName: 'Sam');
+  final sam = ClientSummary(connectionId: 'c-sam', studentId: 'sam', name: 'Sam', status: 'active');
+
+  const weight = KnownField(.bodyWeight);
+
+  setUp(() {
+    db = MockLocalDatabase();
+    api = MockApi();
+    cdn = MockCdn();
+    held = {};
+    server = {};
+    sent = {};
+    stubStartup(db, api);
+    when(api.getConnections()).thenAnswer((_) async => []);
+    when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
+    when(
+      api.publishCryptoDevice(
+        id: anyNamed('id'),
+        identityKey: anyNamed('identityKey'),
+        signingKey: anyNamed('signingKey'),
+        fallbackKey: anyNamed('fallbackKey'),
+        vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
+      ),
+    ).thenAnswer(
+      (invocation) async => CryptoDevice(
+        id: invocation.namedArguments[#id] as String,
+        userId: 'muffin',
+        identityKey: invocation.namedArguments[#identityKey] as String,
+        signingKey: invocation.namedArguments[#signingKey] as String,
+        fallbackKey: invocation.namedArguments[#fallbackKey] as String,
+        createdAt: DateTime.now(),
+      ),
+    );
+    when(api.addOneTimeKeys(any, any))
+        .thenAnswer((invocation) async => (invocation.positionalArguments[1] as Map).length);
+    when(api.countOneTimeKeys(any)).thenAnswer((_) async => 50);
+    when(api.getKeyQueue(any)).thenAnswer((_) async => []);
+
+    when(db.getSealedEntries(any)).thenAnswer((_) async => [...held.values]);
+    when(db.getSealedEntriesCursor(any)).thenAnswer((_) async => null);
+    when(db.storeSealedEntries(any, any)).thenAnswer((invocation) async {
+      for (final StoredEntry each in invocation.positionalArguments[1] as Iterable) {
+        held[each.entry.id] = each;
+      }
+    });
+    when(db.deleteSealedEntry(any, any)).thenAnswer((invocation) async {
+      held.remove(invocation.positionalArguments[1]);
+    });
+    when(
+      db.takeSealedEntries(
+        any,
+        entries: anyNamed('entries'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+      ),
+    ).thenAnswer((invocation) async {
+      for (final SealedEntry each in invocation.namedArguments[#entries] as Iterable) {
+        if (held[each.id]?.pending ?? false) continue;
+        held[each.id] = (entry: each, pending: false, deleted: false);
+      }
+    });
+    when(db.keepListedSealedEntries(any, any)).thenAnswer((_) async {});
+    when(db.forgetSealedEntriesCursor(any)).thenAnswer((_) async {});
+    when(api.getSealedEntries(since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => SealedEntryChanges(entries: [...server.values], deleted: const [], cursor: 'c', hasMore: false),
+    );
+    when(api.putSealedEntry(any)).thenAnswer((invocation) async {
+      final SealedEntry entry = invocation.positionalArguments.single;
+      return server[entry.id] = entry;
+    });
+    when(api.deleteSealedEntry(any, at: anyNamed('at'))).thenAnswer((invocation) async {
+      server.remove(invocation.positionalArguments.single);
+      return null;
+    });
+
+    // a coach, Alex, and their thread
+    when(api.getConnections()).thenAnswer((_) async => [coach]);
+    when(api.openThread('c-sam')).thenAnswer((_) async => thread);
+    when(api.getThreads()).thenAnswer((_) async => [thread]);
+    when(api.getThreadItems('t1', limit: anyNamed('limit')))
+        .thenAnswer((_) async => (items: <ThreadItem>[], cursor: null));
+    when(db.storeThread(any, any)).thenAnswer((_) async {});
+    when(api.getCheckInSchedules()).thenAnswer((_) async => const CheckInSchedules(schedules: []));
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false),
+    );
+    when(api.putCheckIn(any)).thenAnswer((invocation) async => invocation.positionalArguments.single as CheckIn);
+    when(db.getCheckInSchedules(any)).thenAnswer((_) async => []);
+    when(db.getCheckIns(any)).thenAnswer((_) async => [...sent.values]);
+    when(db.storeCheckIns(any, any)).thenAnswer((invocation) async {
+      for (final StoredCheckInItem each in invocation.positionalArguments[1] as Iterable) {
+        sent[each.checkIn.id] = each;
+      }
+    });
+    when(db.replaceCheckInSchedules(any, any)).thenAnswer((_) async {});
+    when(db.getCheckInsCursor(any, any)).thenAnswer((_) async => null);
+    when(db.getOwedReminders(any)).thenAnswer((_) async => {});
+    when(
+      db.takeCheckIns(
+        any,
+        any,
+        checkIns: anyNamed('checkIns'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+        keep: anyNamed('keep'),
+      ),
+    ).thenAnswer((_) async {});
+
+    // Muffin coaches Sam
+    when(api.registerAccount(any)).thenAnswer((invocation) async {
+      final user = invocation.positionalArguments.single as User;
+      return User(id: user.id, email: user.email, settings: user.settings, entitlements: ['coach']);
+    });
+    when(api.getClients(former: false, cursor: anyNamed('cursor')))
+        .thenAnswer((_) async => (items: [sam], cursor: null));
+    when(api.getClientWorkouts('sam', cursor: anyNamed('cursor')))
+        .thenAnswer((_) async => (items: <Workout>[], cursor: null));
+    when(api.getClientSkips('sam')).thenAnswer((_) async => []);
+  });
+
+  Future<void> pump(
+    WidgetTester tester, {
+    Map<String, Object> prefs = const {},
+    bool keys = true,
+    MemoryKeyVault? vault,
+  }) async {
+    SharedPreferences.setMockInitialValues({
+      ...pastOnboarding(),
+      'weightUnit': 'metric',
+      'distanceUnit': 'metric',
+      'feature-body': 'on',
+      'feature-coachPeople': 'on',
+      'coachingSpace': true,
+      ...prefs,
+    });
+    await const TestAppHarness().pumpHeartApp(
+      tester,
+      db: db,
+      api: api,
+      cdn: cdn,
+      firebaseAuth: MockFirebaseAuth(
+        mockUser: MockUser(uid: 'muffin', email: 'muffin@test'),
+        signedIn: true,
+      ),
+      keyVault: switch (keys) {
+        true => vault ?? MemoryKeyVault(),
+        false => null,
+      },
+      settle: false,
+    );
+    await tester.pumpTimes();
+  }
+
+  BuildContext contextOf(WidgetTester tester) => tester.element(find.byType(Navigator).first);
+
+  Future<void> open(WidgetTester tester, String location) async {
+    GoRouter.of(contextOf(tester)).go(location);
+    await tester.pumpTimes();
+  }
+
+  Future<void> settle(WidgetTester tester, [int times = 10]) => tester.pumpTimes(times);
+
+  Future<void> client(WidgetTester tester) async {
+    await open(tester, '/coaching/clients/c-sam');
+    await settle(tester);
+  }
+
+  /// Runs [work] on the test's clock until it is done.
+  Future<T> run<T>(WidgetTester tester, Future<T> Function() work) async {
+    T? result;
+    var done = false;
+    unawaited(work().then((value) => result = value).whenComplete(() => done = true));
+    for (var i = 0; i < 50 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(done, isTrue);
+    return result as T;
+  }
+
+  /// A schedule this coach set, sealed here so it opens here, as the server
+  /// lists it.
+  Future<void> scheduled(WidgetTester tester, List<BodyField> fields) async {
+    final context = contextOf(tester);
+    final content = await run(
+      tester,
+      () => DeviceKeys.of(context).sealForTwo(
+        't1',
+        itemId: 'c-sam',
+        connectionId: 'c-sam',
+        kind: CheckIns.scheduleKind,
+        fields: {
+          'f': [for (final field in fields) field.toFields()],
+        },
+        lengths: CheckInSchedule.lengths,
+      ),
+    );
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            'connectionId': 'c-sam',
+            'every': 'week',
+            'startsOn': '2026-12-28',
+            'content': content,
+            'updatedAt': '2026-12-01T00:00:00Z',
+          }),
+        ],
+      ),
+    );
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => const CryptoDevices([]));
+    await run(tester, () => CheckIns.of(context).load());
+    await settle(tester);
+  }
+
+  Future<void> editor(WidgetTester tester) async {
+    await tester.tap(find.byKey(AppKeys.coachingCheckInEdit));
+    await settle(tester);
+  }
+
+  Future<void> tapIn(WidgetTester tester, Key key) async {
+    await tester.ensureVisible(find.byKey(key));
+    await tester.pumpTimes(3);
+    await tester.tap(find.byKey(key));
+    await settle(tester);
+  }
+
+  testWidgets("#940-1 a schedule whose fields don't open here can't be edited into another", (tester) async {
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            'connectionId': 'c-sam',
+            'every': 'week',
+            'startsOn': '2026-12-28',
+            'content': 'not sealed for this device',
+            'updatedAt': '2026-12-01T00:00:00Z',
+          }),
+        ],
+      ),
+    );
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInSchedule), findsOneWidget);
+    expect(find.byKey(AppKeys.coachingCheckInEdit), findsNothing);
+  });
+
+  testWidgets('#940-2 no way to ask while the schedules are still being read', (tester) async {
+    final reading = Completer<CheckInSchedules>();
+    when(api.getCheckInSchedules()).thenAnswer((_) => reading.future);
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsNothing);
+    reading.complete(const CheckInSchedules(schedules: []));
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsOneWidget);
+  });
+
+  testWidgets('#940-2 no way to ask when the schedules could not be read', (tester) async {
+    when(api.getCheckInSchedules()).thenThrow(Exception('offline'));
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsNothing);
+  });
+
+  testWidgets('#940-3 a stop that lands after the editor was closed closes nothing else', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    final stopping = Completer<CheckInSchedule?>();
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) => stopping.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInStopConfirm));
+    await settle(tester);
+    Navigator.of(tester.element(find.byKey(AppKeys.coachingCheckInEditor))).pop();
+    await settle(tester);
+    stopping.complete(null);
+    await settle(tester);
+    expect(find.byType(ClientPage), findsOneWidget);
+  });
+
+  testWidgets("#940-3 a coach's own field kept after the editor closed breaks nothing", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    final keeping = Completer<void>();
+    when(db.storeSealedEntries(any, any)).thenAnswer((_) => keeping.future);
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    Navigator.of(tester.element(find.byKey(AppKeys.coachingCheckInEditor))).pop();
+    await settle(tester);
+    // what would be reported, heard here
+    final reported = <String>[];
+    final print = debugPrint;
+    echoReportedErrors = true;
+    debugPrint = (message, {wrapWidth}) => reported.add('$message');
+    addTearDown(() {
+      debugPrint = print;
+      echoReportedErrors = false;
+    });
+    keeping.complete();
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(reported.where((each) => each.contains('disposed')), isEmpty);
+  });
+
+  testWidgets('#940-4 what the client sent is hidden from a screenshot of the app', (tester) async {
+    await pump(tester);
+    await client(tester);
+    expect(
+      find.ancestor(of: find.byKey(AppKeys.coachingCheckInAsk), matching: find.byType(RedactedInCapture)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('#940-5 stopping that fails says so', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenThrow(Exception('offline'));
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInStopConfirm));
+    await settle(tester);
+    expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
+  });
+
+  testWidgets('#940-5 while a save runs, Stop waits', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    // the save waits on the client's devices
+    final devices = Completer<CryptoDevices>();
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) => devices.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInSave);
+    expect(tester.widget<QuietButton>(find.byKey(AppKeys.coachingCheckInStop)).onPressed, isNull);
+    devices.complete(const CryptoDevices([]));
+    await settle(tester);
+  });
+
+  testWidgets("#940-7 a coach's own field waits for its name", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    expect(tester.widget<QuietButton>(find.byKey(AppKeys.coachingCheckInFieldSave)).onPressed, isNull);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), '  ');
+    await tester.pump();
+    expect(tester.widget<QuietButton>(find.byKey(AppKeys.coachingCheckInFieldSave)).onPressed, isNull);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+    await tester.pump();
+    expect(tester.widget<QuietButton>(find.byKey(AppKeys.coachingCheckInFieldSave)).onPressed, isNotNull);
+  });
+
+  testWidgets("#940-14 a coach's own field the schedule asks for stays a row when unchecked", (tester) async {
+    const grip = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight, grip]);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInField(grip.key));
+    expect(find.byKey(AppKeys.coachingCheckInField(grip.key)), findsOneWidget);
+  });
+}
