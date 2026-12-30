@@ -127,6 +127,13 @@ class HeartApp extends StatelessWidget {
         // classes take it at construction and the presentation reads it for
         // the intent events a notifier cannot see.
         Provider<Analytics>.value(value: analytics),
+        // Above everything that reads the build on use, `Workouts`' change
+        // feed among them: a provider sees only those listed before it.
+        ChangeNotifierProvider<AppInfo>(
+          create: (_) => AppInfo(
+            onError: reportToSentry,
+          ),
+        ),
         // One gate for every remote leg below; Auth decides, the rest consult.
         // Above them all because each takes it at construction.
         Provider<RemoteAccess>(
@@ -331,11 +338,6 @@ class HeartApp extends StatelessWidget {
           // the shorter the wait. `_initApp` reads it again with the rest;
           // the second read is harmless.
           create: (_) => Preferences(analytics: analytics)..init(locale: PlatformDispatcher.instance.locale),
-        ),
-        ChangeNotifierProvider<AppInfo>(
-          create: (_) => AppInfo(
-            onError: reportToSentry,
-          ),
         ),
         // Heart's ready-made programs (#352): content, read when a Programs
         // surface first asks for it, and kept on the device between launches
