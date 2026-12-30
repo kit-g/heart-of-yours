@@ -1072,7 +1072,7 @@ void main() {
       });
 
       test(
-        'renamed while its create was out and the account had one by its name, theirs stays as it is (r4 #4)',
+        'renamed while its create was out and the account had one by its name, theirs stays as it is (#917)',
         () async {
           await templates.init();
           final gate = Completer<TemplateFolder>();
@@ -1092,7 +1092,7 @@ void main() {
         },
       );
 
-      test("a filing's answer is kept, filed where the device has it (r4 #9)", () async {
+      test("a filing's answer is kept, filed where the device has it (#917)", () async {
         final folder = fldr(id: 'f1');
         when(localFolders.getFolders('u1')).thenAnswer((_) async => [folder]);
         when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', name: 'Mine')]);
@@ -1107,8 +1107,143 @@ void main() {
         expect((templates.single.name, templates.single.folderId), ('Renamed elsewhere', 'f1'));
       });
 
+      test("a filing's answer is not kept over a change of the template the server has yet to have (#917)", () async {
+        final pending = _Owed()..owed['t1'] = tmpl(id: 't1', name: 'Before');
+        final folder = fldr(id: 'f1');
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: pending,
+        )..userId = 'u1';
+        when(localFolders.getFolders('u1')).thenAnswer((_) async => [folder]);
+        when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', name: 'Edited here')]);
+        await templates.init();
+        when(filing.moveTemplate(any, folderId: 'f1')).thenAnswer(
+          (_) async => tmpl(id: 't1', name: 'Before', folder: folder),
+        );
+
+        await templates.moveToFolder(templates.single, folder);
+        await templates.sendingFolders;
+
+        expect((templates.single.name, templates.single.folderId), ('Edited here', 'f1'));
+      });
+
+      test('a filing of a template made here and never sent waits for its create (#917)', () async {
+        final folder = fldr(id: 'f1');
+        when(localFolders.getFolders('u1')).thenAnswer((_) async => [folder]);
+        when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1')]);
+        await templates.init();
+        final errors = <Object>[];
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          onError: (e, {stacktrace}) => errors.add(e as Object),
+        )..userId = 'u1';
+        await templates.init();
+        when(filing.getTemplate('t1')).thenThrow(refusedAs({'code': 'not_found'}));
+
+        await templates.moveToFolder(templates.single, folder);
+        await templates.sendingFolders;
+
+        expect(errors, isEmpty);
+        verifyNever(localFolders.settleFiling('t1'));
+      });
+
+      test('a folder deleted here unfiles, and owes unfiled, what was filed in it here and not sent (#917)', () async {
+        final folder = fldr(id: 'f1');
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);
+        when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1')]);
+        await templates.init();
+        when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenThrow(Exception('offline'));
+        when(remoteFolders.deleteFolder(userId: 'u1', folderId: 'f1')).thenThrow(Exception('offline'));
+        await templates.moveToFolder(templates.single, folder);
+        await templates.sendingFolders;
+
+        await templates.deleteFolder(folder);
+
+        verify(localFolders.oweFiling('t1', null)).called(1);
+        expect(templates.lookup('t1')?.folderId, isNull);
+      });
+
+      test("a filing owed after a folder's delete is where the template goes (#917)", () async {
+        final gone = fldr(id: 'f1');
+        final legs = fldr(id: 'f2', name: 'Legs', order: 1);
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [gone, legs]);
+        when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', folder: gone)]);
+        await templates.init();
+        when(remoteFolders.deleteFolder(userId: 'u1', folderId: anyNamed('folderId'))).thenThrow(Exception('offline'));
+        when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenThrow(Exception('offline'));
+        await templates.deleteFolder(gone);
+        await templates.moveToFolder(templates.single, legs);
+        await templates.sendingFolders;
+        // the server's copy, still in the folder its delete has yet to reach
+        when(remote.getTemplates()).thenAnswer((_) async => [tmpl(id: 't1', folder: gone)]);
+
+        await templates.refresh();
+
+        expect(templates.lookup('t1')?.folderId, 'f2');
+      });
+
+      test('a folder delete the gateway answers, not the API, stays owed (#917)', () async {
+        final folder = fldr(id: 'f1');
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);
+        await templates.init();
+        when(remoteFolders.deleteFolder(userId: 'u1', folderId: 'f1')).thenThrow(
+          refusedAs({'code': 'route_not_found'}, status: 404),
+        );
+        clearInteractions(localFolders);
+
+        await templates.deleteFolder(folder);
+        await templates.sendingFolders;
+
+        verifyNever(localFolders.settle('f1', 'u1'));
+      });
+
+      test('a folder this build cannot send is skipped, and the next goes (#917)', () async {
+        await templates.init();
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((inv) async {
+          final folder = inv.namedArguments[#folder] as TemplateFolder;
+          if (folder.name == 'Push') throw TypeError();
+          return folder;
+        });
+        await templates.createFolder('Push');
+        await templates.createFolder('Legs');
+        await templates.sendingFolders;
+
+        final made = verify(remoteFolders.createFolder(userId: 'u1', folder: captureAnyNamed('folder'))).captured;
+        expect([for (final each in made.cast<TemplateFolder>()) each.name], containsAll(['Push', 'Legs']));
+      });
+
+      test('a folder landing tells what waited on it, and only then (#917)', () async {
+        await templates.init();
+        var told = 0;
+        templates.onFoldersLanded = () => told++;
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(Exception('offline'));
+        final waited = await templates.createFolder('Push');
+        await templates.sendingFolders;
+        expect(await templates.sendOwedFolders([waited.id!]), isFalse, reason: 'a session filed in it waits');
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer(
+          (inv) async => inv.namedArguments[#folder] as TemplateFolder,
+        );
+        await templates.createFolder('Legs');
+        await templates.sendingFolders;
+
+        expect(told, 1, reason: 'Push landed with Legs: Push was waited on, Legs was not');
+        await templates.createFolder('Arms');
+        await templates.sendingFolders;
+        expect(told, 1, reason: 'nothing waited on Arms');
+      });
+
       test(
-        'a folder the server refuses is taken off the device, its templates unfiled, and told once (r5 #3)',
+        'a folder the server refuses is taken off the device, its templates unfiled, and told once (#917)',
         () async {
           when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1')]);
           await templates.init();
@@ -1133,7 +1268,7 @@ void main() {
         },
       );
 
-      test('a folder owed as made that the device could not read is kept owed, not settled (r5 #4)', () async {
+      test('a folder owed as made that the device could not read is kept owed, not settled (#917)', () async {
         final mine = fldr(id: 'f-mine', name: 'Push');
         when(localFolders.getFolders('u1')).thenThrow(StateError('unreadable'));
         when(localFolders.owed('u1')).thenAnswer((_) async => [(mine, OwedFolder.created)]);
@@ -1145,7 +1280,7 @@ void main() {
         verifyNever(remoteFolders.createFolder(userId: anyNamed('userId'), folder: anyNamed('folder')));
       });
 
-      test('a read that adopts a folder still takes the rest of the server\'s list (r5 #5)', () async {
+      test('a read that adopts a folder still takes the rest of the server\'s list (#917)', () async {
         await templates.init();
         when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(Exception('offline'));
         await templates.createFolder('Push');
@@ -1168,7 +1303,7 @@ void main() {
         ('a 404', refusedAs({'code': 'not_found'}), true),
         ('a 413', refusedAs({'code': 'too_large'}, status: 413), true),
       ]) {
-        test('a folder made offline and answered $shape is ${refused ? 'taken off' : 'kept owed'} (r6 A)', () async {
+        test('a folder made offline and answered $shape is ${refused ? 'taken off' : 'kept owed'} (#917)', () async {
           await templates.init();
           when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(error);
 
@@ -1179,7 +1314,7 @@ void main() {
         });
       }
 
-      test('a folder deleted sends only the delete: the server unfiles what was in it (r7 #2)', () async {
+      test('a folder deleted sends only the delete: the server unfiles what was in it (#917)', () async {
         final folder = fldr(id: 'f1');
         when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);
         when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', folder: folder)]);
@@ -1194,7 +1329,7 @@ void main() {
         expect(templates.single.folderId, isNull);
       });
 
-      test("a move made offline goes from the server's latest copy, not the device's (r7 #2)", () async {
+      test("a move made offline goes from the server's latest copy, not the device's (#917)", () async {
         final folder = fldr(id: 'f1');
         when(localFolders.getFolders('u1')).thenAnswer((_) async => [folder]);
         when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', name: 'Mine')]);
@@ -1216,7 +1351,7 @@ void main() {
       });
 
       test(
-        'renamed while its create was owed, the server having made it already, the rename goes after (r7 #4)',
+        'renamed while its create was owed, the server having made it already, the rename goes after (#917)',
         () async {
           await templates.init();
           // the server made it, the answer never came
@@ -1244,7 +1379,7 @@ void main() {
         },
       );
 
-      test('a folder the mirror would not take is not made in memory either (r7 #8)', () async {
+      test('a folder the mirror would not take is not made in memory either (#917)', () async {
         await templates.init();
         when(localFolders.owe(any, any, any)).thenThrow(StateError('disk full'));
 
@@ -1253,12 +1388,30 @@ void main() {
         expect(templates.folders, isEmpty);
       });
 
-      test('a rename the server refuses for its name is told (r7 #9)', () async {
+      test('a rename the server refuses for its name is told (#917)', () async {
+        final folder = fldr(id: 'f1', name: 'Push');
+        final legs = fldr(id: 'f2', name: 'Legs', order: 1);
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder, legs]);
+        await templates.init();
+        // heart-api's answer for a name another folder has: a plain 400
+        when(remoteFolders.updateFolder(userId: 'u1', folderId: 'f1', folder: anyNamed('folder'))).thenThrow(
+          refusedAs({'code': 'bad_request', 'reason': 'you already have a folder called "legs"'}),
+        );
+        final told = <String>[];
+        templates.onFolderRenameRefused = (folder) => told.add(folder.name);
+
+        await templates.renameFolder(folder, 'legs');
+        await templates.sendingFolders;
+
+        expect(told, ['legs']);
+      });
+
+      test('a rename refused for anything else is not told as a name taken (#917)', () async {
         final folder = fldr(id: 'f1', name: 'Push');
         when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);
         await templates.init();
         when(remoteFolders.updateFolder(userId: 'u1', folderId: 'f1', folder: anyNamed('folder'))).thenThrow(
-          refusedAs({'code': 'name_taken'}, status: 409),
+          refusedAs({'code': 'bad_request', 'reason': 'name too long'}),
         );
         final told = <String>[];
         templates.onFolderRenameRefused = (folder) => told.add(folder.name);
@@ -1266,10 +1419,32 @@ void main() {
         await templates.renameFolder(folder, 'Legs');
         await templates.sendingFolders;
 
-        expect(told, ['Legs']);
+        expect(told, isEmpty);
       });
 
-      test('once gone, the templates tell nobody (r7 #10)', () async {
+      test(
+        'a rename of a folder the account no longer has takes it off the device, its templates unfiled (#917)',
+        () async {
+          final folder = fldr(id: 'f1', name: 'Push');
+          when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);
+          when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', folder: folder)]);
+          await templates.init();
+          when(remoteFolders.updateFolder(userId: 'u1', folderId: 'f1', folder: anyNamed('folder'))).thenThrow(
+            refusedAs({'code': 'not_found'}),
+          );
+          final told = <String>[];
+          templates.onFolderRefused = (folder) => told.add(folder.name);
+
+          await templates.renameFolder(folder, 'Legs');
+          await templates.sendingFolders;
+
+          expect(templates.folders, isEmpty);
+          expect(templates.lookup('t1')?.folderId, isNull);
+          expect(told, isEmpty, reason: 'gone elsewhere: nothing of the device was refused');
+        },
+      );
+
+      test('once gone, the templates tell nobody (#917)', () async {
         final gone = Templates(
           remoteService: remote,
           service: local,
@@ -1282,7 +1457,7 @@ void main() {
         expect(gone.notifyListeners, returnsNormally);
       });
 
-      test('what waits on folders waits only on its own (r3 #8)', () async {
+      test('what waits on folders waits only on its own (#917)', () async {
         await templates.init();
         when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(Exception('offline'));
         final made = await templates.createFolder('Push');
@@ -1292,7 +1467,7 @@ void main() {
         expect(await templates.sendOwedFolders([made.id!]), isFalse);
       });
 
-      test('a template naming an exercise the server has yet to have waits, owed (r1 #3)', () async {
+      test('a template naming an exercise the server has yet to have waits, owed (#917)', () async {
         templates.namedFirst = (_) async => false;
         await templates.init();
 
@@ -1302,7 +1477,7 @@ void main() {
         verifyNever(remote.editTemplate(any));
       });
 
-      test('deleted while its create was out and the account had one by its name, theirs stays (r4 #4)', () async {
+      test('deleted while its create was out and the account had one by its name, theirs stays (#917)', () async {
         when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1')]);
         when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenAnswer(
           (inv) async => (inv.positionalArguments.first as Template).copyWith(
@@ -1537,4 +1712,18 @@ class _Shared implements SharedSessions {
 
   @override
   Future<void> beaten(Template mine) async => lost.add(mine);
+}
+
+/// The templates whose change the server has yet to have (#917).
+class _Owed implements PendingTemplateService {
+  final owed = <String, Template?>{};
+
+  @override
+  Future<Map<String, Template?>> getPending(String userId) async => Map.of(owed);
+
+  @override
+  Future<void> markPending(String templateId, Template base) async => owed.putIfAbsent(templateId, () => base);
+
+  @override
+  Future<void> clearPending(String templateId) async => owed.remove(templateId);
 }

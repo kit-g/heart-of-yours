@@ -16,3 +16,17 @@ const addTemplateFolderOwed = 'ALTER TABLE template_folders ADD COLUMN owed INTE
 const addTemplateFilingOwed = 'ALTER TABLE templates ADD COLUMN filing_owed INTEGER NOT NULL DEFAULT 0';
 
 const addExerciseNoteOwed = 'ALTER TABLE exercise_details ADD COLUMN note_owed INTEGER NOT NULL DEFAULT 0';
+
+/// The launches each owed row went unsent on for a reason on this build: a
+/// body it could not build, an answer it could not read. Three, and the row
+/// is let go of as refused.
+const createOwedTries = '''
+CREATE TABLE IF NOT EXISTS owed_tries
+(
+    user_id TEXT    NOT NULL,
+    kind    TEXT    NOT NULL,
+    row_id  TEXT    NOT NULL,
+    tries   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, kind, row_id)
+)
+''';

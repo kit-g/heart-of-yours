@@ -50,6 +50,32 @@ RemoteFailure testFailures(Object error) {
   };
 }
 
+/// The app's reading of an owed write's answer (`remoteOwedAnswer`), as
+/// these tests stand it in: a [ServerFailed] by its status, as the gateway's
+/// or the app's client's code-less answer is, anything else by its type.
+OwedAnswer testOwedAnswers(Object error) {
+  return switch (error) {
+    ServerFailed(:final status) => RemoteAccess.owedAnswerOfStatus(
+      status,
+      transient: status == 408 || status == 425 || status == 429 || status >= 500,
+    ),
+    _ => RemoteAccess.owedAnswerByType(error),
+  };
+}
+
+/// A [RemoteAccess] reading failures as the app's client does: both of its
+/// readings, together, so a [ServerFailed] is never read one way by one and
+/// another by the other.
+RemoteAccess testAccess({bool allowed = true, bool Function()? outdated, OwedTryService? tries}) {
+  return RemoteAccess(
+    allowed: allowed,
+    outdated: outdated,
+    failures: testFailures,
+    owedAnswers: testOwedAnswers,
+    tries: tries,
+  );
+}
+
 class ListenerProbe {
   int notifications = 0;
   void attach(ChangeNotifier notifier) {

@@ -65,12 +65,20 @@ Look for these, and treat each as a finding:
   keep their last copy through `Snapshot`. `Preferences.lastMayCoach` keeps the
   Coaching tab's answer.
 - **One reading of an answer.** Every write the device owes reads a failed
-  answer through `RemoteAccess.owedAnswerOf` (#917): *retry* (no answer, 5xx,
-  408, 426, 429, a 401 a reauth couldn't mend, an unreadable reply, anything
-  said to a build the server no longer serves) stays owed and stops the pass;
-  *refused* (any other answered 4xx, with a code or without) is the server's
-  word on the row. A send held back for what it names throws
-  `NamedNotYetSent`, read as retry. `test/owed_scenarios_test.dart` in
+  answer through `RemoteAccess.owedAnswerOf` (#917), one of three:
+  - *wait*: nothing said of the row (no answer, a timeout, 5xx, 408, 425,
+    426, 429, a 401 a reauth couldn't mend, an anonymous session's 403, the
+    gateway's own `route_not_found` or `gateway_rejected`, a 403 or 404 with
+    no code). It stays owed and the pass stops.
+  - *skip*: this build couldn't build the body or read the answer. It stays
+    owed, the pass goes on to the next row, and after three launches
+    (`owed_tries`, counted once a launch through `owedAnswerFor`) it is
+    refused.
+  - *refused*: a 4xx naming the row's code, or a 400, 409, 413 or 422 with
+    none. The server's word on the row.
+  What passes is the client's own reading (`NetworkException.isTransient`),
+  the same one `remoteFailure` takes. A send held back for what it names
+  throws `NamedNotYetSent`, read as wait. `test/owed_scenarios_test.dart` in
   heart_state drives the flow offline and back, a case for each kind of
   owed write.
 - **Creates the app names first.** A custom exercise takes an id on the
@@ -78,7 +86,8 @@ Look for these, and treat each as a finding:
   marks `PendingExerciseEdit.created`. A resend carries the same id, so it
   lands once. What names one (a workout, a template, a program's rows) waits
   for it through `namedFirst`, which answers whether it may go; held back, a
-  row stays owed and goes when the create lands (`onCreatesLanded`).
+  row stays owed and goes when the create lands (`onCreatesLanded`). An edit
+  made while the create was out goes as soon as it lands, its unit with it.
 - **Never held for good.** A create the server won't take as it is never
   keeps itself, or what names it, off the server. An exercise whose name the
   account already has (made on another device meanwhile) takes the next free
@@ -87,11 +96,14 @@ Look for these, and treat each as a finding:
   the two (`onCreateRenamed`). An exercise refused for anything else stays on
   the device, marked `refused`, and what names it is let go, to be refused in
   turn the way each of those rows already is; the user is told once
-  (`onCreateRefused`). Only no answer stops a pass.
+  (`onCreateRefused`), and of a number it took before the refusal too. Only
+  *wait* stops a pass.
 - **Pins.** A pinned note is owed the same way (`ExerciseNoteService.owed`),
   and a read of the account's preferences keeps the device's copy of each
-  pin owed as the read left. A pin on an exercise the server never took
-  stays on the device and is never sent.
+  pin owed as the read left or set while it was out. A pin on an exercise
+  the server never took stays on the device and is never sent. A pin the
+  server refuses is told once (`onNoteRefused`), and the account's copy is
+  read back over it.
 - **Folders and filings.** A template folder takes an id on the device:
   `Templates.createFolder` owes `OwedFolder.created`, the mirror written
   before memory. Its filings wait for it. A folder the server refuses is taken
@@ -101,12 +113,19 @@ Look for these, and treat each as a finding:
   delete made to the device's meanwhile is let go, and what the device filed
   in it is filed in the account's. A folder delete sends only the delete (the
   server unfiles what was in it); a read before it lands shows them unfiled
-  all the same. A move is sent from the server's latest copy of the template,
-  never the device's, until heart-api has a folder-only move (heart-api#576).
-  Whatever lands (an exercise, a folder, a workout sent again) fires one
-  signal in the app (`somethingLanded`), which sends what waited on it.
+  all the same, and one filed in it here and not yet sent is owed unfiled. A
+  move is sent from the server's latest copy of the template, never the
+  device's, until heart-api has a folder-only move (heart-api#576), and that
+  copy is kept only when the device owes no change of the template.
+  Whatever lands that something waited on (an exercise, a folder, a workout
+  sent again) fires one signal in the app (`somethingLanded`), which sends
+  what waited.
 - **Programs.** `Programs` returns on the local write and sends its owed rows
-  one after another on `_queue`, the program's create first. A row waits for
-  the exercises, folders and workout it names (`namedFirst`, `foldersFirst`,
-  `workoutFirst`); a workout the server refused is no workout to wait for, so
-  the row goes and is refused or settled in turn.
+  one after another on `_queue`, the program's create first; a step or base
+  goes on the same queue. A create row waits for the exercises, folders and
+  workout it names (`namedFirst`, `foldersFirst`, `workoutFirst`); an edit of
+  a program's own fields names no session. A workout the server refused is
+  no workout to wait for, so the row goes and is refused or settled in turn.
+  A program create the server refuses stays on the device, marked `refused`
+  with its rows, never sent again and kept over every read of the server;
+  the user is told once (`onProgramRefused`).
