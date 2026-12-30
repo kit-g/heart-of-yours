@@ -137,6 +137,12 @@ jobs:
       - name: Run app tests
         run: make test-app SHARD=${{ matrix.shard }}/${{ strategy.job-total }} REPORTS_DIR="$GITHUB_WORKSPACE/test-reports"
 
+      # dates across a clock change (#910): the runner's zone (UTC) has none,
+      # so the tests that read them run again in one that does
+      - name: Run time-zone tests
+        if: matrix.shard == 1
+        run: TZ=America/Toronto flutter test --tags zone
+
       # even when tests fail — the summary exists for the runs that went wrong
       - name: "Upload test report"
         if: always()

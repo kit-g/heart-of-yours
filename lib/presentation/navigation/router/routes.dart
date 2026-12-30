@@ -75,9 +75,12 @@ RouteBase _profileRoute() {
         path: _bodyPath,
         // off, or with no account to seal for, a link here is one the app has
         // no screen for (`docs/opt-in.md`)
-        redirect: (context, _) => switch (bodyRuns(context)) {
-          true => null,
-          false => _profilePath,
+        // decided once the session says, as a link at launch arrives first
+        redirect: (context, _) async {
+          if (!DeviceKeys.of(context).supported) return _profilePath;
+          await pushesSettled(context);
+          if (!context.mounted) return null;
+          return bodyRuns(context) ? null : _profilePath;
         },
         builder: (context, _) => BodyPage(onField: (field) => context.goToBodyField(field.key)),
         name: _bodyName,

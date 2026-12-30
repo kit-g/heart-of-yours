@@ -2,7 +2,7 @@ part of 'body.dart';
 
 /// Where a field's number starts in a form: the value, and, when it came from
 /// the health store rather than the person, where and how old.
-typedef _BodyStart = ({double? value, String? source});
+typedef _BodyStart = ({double? value, String? source, bool onDay});
 
 /// Whether [metric] is a total for one day, not a state that holds from one
 /// reading to the next.
@@ -23,7 +23,7 @@ Map<BodyField, _BodyStart> _bodyStarts(BuildContext context, List<BodyField> fie
   final platform = Theme.of(context).platform;
 
   _BodyStart start(BodyField field) {
-    if (body.on(field, day) case final BodyValue logged) return (value: logged.value, source: null);
+    if (body.on(field, day) case final BodyValue logged) return (value: logged.value, source: null, onDay: true);
     // a day's total says nothing of another day's: food and calories spent
     // start from that day alone, or the health store's own total for it
     // a state holds from one reading to the next: on a past day, what held
@@ -43,26 +43,32 @@ Map<BodyField, _BodyStart> _bodyStarts(BuildContext context, List<BodyField> fie
       _ => null,
     };
     return switch ((reading, latest)) {
-      ((:final day, :final value), final latest) when latest == null || day.isAfter(latest.day) => (
+      ((day: final read, :final value), final latest) when latest == null || read.isAfter(latest.day) => (
         value: value,
-        source: _bodyFromHealth(l, platform, day),
+        source: _bodyFromHealth(l, platform, read),
+        onDay: bodyDay(read) == bodyDay(day),
       ),
-      (_, final BodyValue latest) => (value: latest.value, source: null),
-      (_, null) => (value: null, source: null),
+      (_, final BodyValue latest) => (value: latest.value, source: null, onDay: false),
+      (_, null) => (value: null, source: null, onDay: false),
     };
   }
 
   return {for (final field in fields) field: start(field)};
 }
 
-/// A number as typed: digits and at most one decimal mark, a comma or a
-/// point, as the field takes them. Forms start from [BodyFieldCopy.input],
-/// which never groups thousands, so a mark is always the decimals. Null for
-/// nothing, or nothing that reads as a number.
-double? _parseBodyNumber(String text) {
+/// A number as typed in [locale]: thousands as the locale groups them
+/// (2,150 in English, 2.150 in Spanish), else digits and at most one decimal
+/// mark, a comma or a point, as the field takes them. Null for nothing, or
+/// nothing that reads as a number.
+double? _parseBodyNumber(String text, String locale) {
   final trimmed = text.trim();
-  if (trimmed.isEmpty || RegExp('[.,]').allMatches(trimmed).length > 1) return null;
-  return switch (double.tryParse(trimmed.replaceAll(',', '.'))) {
+  if (trimmed.isEmpty) return null;
+  final symbols = NumberFormat.decimalPattern(locale).symbols;
+  final (group, decimal) = (symbols.GROUP_SEP, symbols.DECIMAL_SEP);
+  final grouped = RegExp('^\\d{1,3}(${RegExp.escape(group)}\\d{3})+(${RegExp.escape(decimal)}\\d+)?\$');
+  final plain = grouped.hasMatch(trimmed) ? trimmed.replaceAll(group, '') : trimmed;
+  if (RegExp('[.,]').allMatches(plain).length > 1) return null;
+  return switch (double.tryParse(plain.replaceAll(',', '.'))) {
     final double value when value.isFinite && value >= 0 => value,
     _ => null,
   };
@@ -70,7 +76,7 @@ double? _parseBodyNumber(String text) {
 
 /// Whether [text] is something a body field can't take: not empty, and not a
 /// number.
-bool _bodyNumberInvalid(String text) => text.trim().isNotEmpty && _parseBodyNumber(text) == null;
+bool _bodyNumberInvalid(String text, String locale) => text.trim().isNotEmpty && _parseBodyNumber(text, locale) == null;
 
 /// One field of a body form: its name, the number with its unit, and under it
 /// how it moved since last time and where a starting value came from.
@@ -106,7 +112,7 @@ class _BodyFieldInput extends StatelessWidget {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: controller,
       builder: (context, value, _) {
-        final now = _parseBodyNumber(value.text);
+        final now = _parseBodyNumber(value.text, l.localeName);
         final lines = [
           if ((before, now) case (final double before, final double now))
             // the same as it reads, in the unit and to the places shown
@@ -129,10 +135,7 @@ class _BodyFieldInput extends StatelessWidget {
               textInputAction: .next,
               decoration: InputDecoration(
                 labelText: field.label(l),
-                errorText: switch (_bodyNumberInvalid(value.text)) {
-                  true => l.bodyNotANumber,
-                  false => null,
-                },
+                errorText: _bodyNumberInvalid(value.text, l.localeName) ? l.bodyNotANumber : null,
                 suffixText: switch (unit) {
                   '' => null,
                   final unit => unit,
@@ -185,7 +188,7 @@ Future<void> _showBodyLog(
   required List<BodyField> fields,
   DateTime? day,
 }) {
-  final now = DateTime.now();
+  final now = clock.now();
   final start = day ?? DateTime(now.year, now.month, now.day);
   return showModalBottomSheet<void>(
     context: context,
@@ -239,7 +242,7 @@ class _BodyLogState extends State<_BodyLog> {
   }
 
   Future<void> _pickDay() async {
-    final now = DateTime.now();
+    final now = clock.now();
     final picked = await showAdaptiveDatePicker(
       context,
       initialDate: _day.value,
@@ -259,19 +262,32 @@ class _BodyLogState extends State<_BodyLog> {
 
   Future<void> _save() async {
     final preferences = Preferences.of(context);
+    final locale = L.of(context).localeName;
+    final body = Body.of(context);
     final starts = _starts.value;
+    final day = _day.value;
     final values = {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (_parseBodyNumber(controller.text) case final double shown)
-          // written or changed here, or a health reading kept as it started
-          if (controller.text != starts[field]?.text || starts[field]?.start.source != null)
+        if (_parseBodyNumber(controller.text, locale) case final double shown)
+          // written or changed here, or that day's own health reading kept as
+          // it started: an older one is only where the field started
+          if (controller.text != starts[field]?.text ||
+              (starts[field]?.start.source != null && (starts[field]?.start.onDay ?? false)))
             field: field.stored(shown, preferences),
     };
+    // a field emptied of what that day said: the value goes
+    final emptied = [
+      for (final MapEntry(key: field, value: controller) in _controllers.entries)
+        if (controller.text.trim().isEmpty) ?body.on(field, day)?.id,
+    ];
     final navigator = Navigator.of(context);
     _saving.value = true;
     _failed.value = false;
     try {
-      await Body.of(context).logAll(_day.value, values);
+      await body.logAll(day, values);
+      for (final id in emptied) {
+        await body.remove(id);
+      }
       navigator.pop();
     } catch (error, stacktrace) {
       reportHealthFailure(error, stacktrace: stacktrace);
@@ -339,10 +355,10 @@ class _BodyLogState extends State<_BodyLog> {
               listenable: Listenable.merge([_saving, ..._controllers.values]),
               builder: (context, _) => PrimaryButton.wide(
                 key: AppKeys.bodySave,
-                onPressed: switch (_saving.value || _controllers.values.any((each) => _bodyNumberInvalid(each.text))) {
-                  true => null,
-                  false => _save,
-                },
+                onPressed:
+                    _saving.value || _controllers.values.any((each) => _bodyNumberInvalid(each.text, l.localeName))
+                    ? null
+                    : _save,
                 child: Center(child: Text(l.save)),
               ),
             ),

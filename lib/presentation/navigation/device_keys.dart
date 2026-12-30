@@ -122,10 +122,7 @@ class _DeviceKeysPresenterState extends State<DeviceKeysPresenter> {
     final (preferences, auth) = (_preferences, _auth);
     if (preferences == null || auth == null || !preferences.isInitialized) return;
     final keys = DeviceKeys.of(context);
-    final userId = switch (keysRun(preferences, auth)) {
-      true => auth.user?.id,
-      false => null,
-    };
+    final userId = keysRun(preferences, auth) ? auth.user?.id : null;
     switch ((userId, _running)) {
       case (null, null):
         return;
