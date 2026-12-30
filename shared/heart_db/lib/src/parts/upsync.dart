@@ -63,6 +63,8 @@ mixin _Upsync on _LocalDatabase {
           _threadItems,
           _coachNotes,
           _sealedEntries,
+          _checkInSchedules,
+          _checkIns,
           _upsync,
         ]) {
           batch.rawUpdate('UPDATE OR REPLACE $table SET user_id = ? WHERE user_id = ?', [to, from]);

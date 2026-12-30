@@ -103,6 +103,7 @@ class LocalDatabase extends _LocalDatabase
         _Threads,
         _CoachNotes,
         _SealedEntries,
+        _CheckIns,
         _Timers,
         _Upsync,
         _WorkoutPlans,
@@ -125,7 +126,7 @@ class LocalDatabase extends _LocalDatabase
 
   new _(this._db);
 
-  static Future<LocalDatabase> init({int version = 42, Database? other, bool isWeb = false}) async {
+  static Future<LocalDatabase> init({int version = 43, Database? other, bool isWeb = false}) async {
     if (other != null) return LocalDatabase._(other);
 
     const name = 'heart.db';

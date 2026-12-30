@@ -26,5 +26,7 @@ const _threads = 'threads';
 const _threadItems = 'thread_items';
 const _coachNotes = 'coach_notes';
 const _sealedEntries = 'sealed_entries';
+const _checkInSchedules = 'check_in_schedules';
+const _checkIns = 'check_ins';
 const _healthSamples = 'health_samples';
 const _upsync = 'upsync';

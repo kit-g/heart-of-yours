@@ -238,4 +238,8 @@ const _migrations = <int, List<String>>{
   42: [
     createSealedEntries,
   ],
+  43: [
+    createCheckInSchedules,
+    createCheckIns,
+  ],
 };
