@@ -549,6 +549,105 @@ void main() {
       expect(tries.counts.keys.where((key) => key.$1 == 'workout'), isEmpty);
     });
 
+    test("a resend that landed is not taken for the server's answer when the device can't store it (#917)", () async {
+      final tries = _LaunchCounts();
+      final errors = <Object?>[];
+      final a = Workout(name: 'A')
+        ..start = DateTime.utc(2026, 1, 1)
+        ..end = DateTime.utc(2026, 1, 1, 1);
+      final b = Workout(name: 'B')
+        ..start = DateTime.utc(2026, 1, 2)
+        ..end = DateTime.utc(2026, 1, 2, 1);
+      final sut = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(tries: tries),
+        onError: (e, {stacktrace}) => errors.add(e),
+      )..userId = 'u1';
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      final sent = <String?>[];
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        sent.add(each.name);
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      // the device's own store failing, as a locked database would
+      when(local.storeWorkoutHistory(any, any)).thenThrow(StateError('locked'));
+      addTearDown(() => when(local.storeWorkoutHistory(any, any)).thenAnswer((_) async {}));
+
+      await sut.syncPendingWorkouts().catchError((_) {});
+
+      expect(tries.counts, isEmpty, reason: 'no skip counted against a row the server holds');
+    });
+
+    test('an edit made while the resend pass runs is not overwritten by the pass (#917)', () async {
+      final a = Workout(name: 'A')
+        ..start = DateTime.utc(2026, 1, 1)
+        ..end = DateTime.utc(2026, 1, 1, 1);
+      final b = Workout(name: 'B')
+        ..start = DateTime.utc(2026, 1, 2)
+        ..end = DateTime.utc(2026, 1, 2, 1);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      final gate = Completer<void>();
+      final sent = <String?>[];
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        if (each.name == 'A') await gate.future;
+        sent.add(each.name);
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      when(remote.editWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        sent.add('edit ${each.name}');
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      // B, listed by the pass and not sent yet, edited in History
+      final edited = Workout.fromJson({...sut.lookup(b.id)!.toMap(), 'name': 'B edited'});
+      await sut.editWorkout(edited);
+      gate.complete();
+      await syncing;
+      await sut.sending;
+
+      expect(sent, ['A', 'edit B edited'], reason: "the pass leaves B to the edit, and doesn't send its old copy");
+      expect(sut.lookup(b.id)?.name, 'B edited');
+    });
+
+    test('an edit answered after a newer one forgets its count all the same (#917)', () async {
+      final tries = _LaunchCounts();
+      final sut = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(tries: tries),
+      )..userId = 'u1';
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(TypeError());
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      expect(tries.counts.keys.where((key) => key.$1 == 'workout'), isNotEmpty);
+      final gate = Completer<void>();
+      var edits = 0;
+      when(remote.editWorkout(any)).thenAnswer((i) async {
+        edits++;
+        if (edits == 1) {
+          await gate.future;
+          final sent = i.positionalArguments.first as Workout;
+          return Workout.fromJson({...sent.toMap(), 'synced': true});
+        }
+        throw Exception('offline');
+      });
+
+      await sut.editWorkout(done);
+      await pumpEventQueue();
+      await sut.editWorkout(sut.lookup(done.id)!);
+      gate.complete();
+      await sut.sending;
+
+      expect(tries.counts.keys.where((key) => key.$1 == 'workout'), isEmpty);
+    });
+
     test('a resend with no answer stops the pass: the rest would fare the same (#917)', () async {
       final a = Workout(name: 'A')
         ..start = DateTime.utc(2026, 1, 1)
@@ -1661,6 +1760,30 @@ void main() {
       await sut.sending;
 
       expect(sut.lookup('w1')?.end, end);
+    });
+
+    test('a move answered 404 for a workout the server has yet to have is not reported (#917)', () async {
+      final workout = await held(sut);
+      final errors = <Object?>[];
+      final quiet = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(),
+        onError: (e, {stacktrace}) => errors.add(e),
+      )..userId = 'u1';
+      final unsynced = models.Workout.fromJson({...workout.toMap(), 'synced': false});
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [unsynced]);
+      await quiet.initHistory();
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      errors.clear();
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenThrow(refusedAs({'code': 'not_found'}));
+
+      await quiet.editWorkoutTimes('w1', end: end);
+      await quiet.sending;
+
+      expect(errors.whereType<ServerRefusal>(), isEmpty);
     });
 
     test('a move goes after a write of the workout already out (#917)', () async {
