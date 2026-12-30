@@ -56,6 +56,18 @@ void main() {
     cipher.dispose();
   });
 
+  test("a coach's own field made on one device is one of theirs on the other", () async {
+    final field = await body.keepField('Grip', unit: 'kg');
+    await body.flush();
+
+    // the other device: its own store, the same server and account
+    store = _Store();
+    final other = build();
+    addTearDown(other.dispose);
+    await other.load();
+    expect(other.ownFields, [field]);
+  });
+
   test('a value is kept here sealed, shown at once, and sent', () async {
     await body.log(weight, monday, 63.8);
 

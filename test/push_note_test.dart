@@ -606,4 +606,72 @@ void main() {
       expect(note(), findsNothing);
     });
   });
+
+  group('check-ins (#910)', () {
+    // made in the test's own zone, as a Completer from setUp would complete
+    // outside the test's clock
+    Completer<void>? reading;
+
+    setUp(() {
+      reading = null;
+      when(api.getCheckInSchedules()).thenAnswer((_) async {
+        await reading?.future;
+        return const CheckInSchedules(schedules: []);
+      });
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+        (_) async => const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false),
+      );
+      when(db.getCheckInSchedules(any)).thenAnswer((_) async => []);
+      when(db.getCheckIns(any)).thenAnswer((_) async => []);
+      when(db.getOwedReminders(any)).thenAnswer((_) async => {});
+      when(db.replaceCheckInSchedules(any, any)).thenAnswer((_) async {});
+      when(db.getCheckInsCursor(any, any)).thenAnswer((_) async => null);
+      when(
+        db.takeCheckIns(
+          any,
+          any,
+          checkIns: anyNamed('checkIns'),
+          removed: anyNamed('removed'),
+          cursor: anyNamed('cursor'),
+          keep: anyNamed('keep'),
+        ),
+      ).thenAnswer((_) async {});
+      when(db.storeCheckIns(any, any)).thenAnswer((_) async {});
+      when(db.getSealedEntries(any)).thenAnswer((_) async => []);
+      when(db.getSealedEntriesCursor(any)).thenAnswer((_) async => null);
+    });
+
+    const received = {'topic': 'coaching.check_in_received', 'connectionId': 'c-sam'};
+    const due = {'topic': 'coaching.check_in_due', 'connectionId': 'c-dana'};
+
+    testWidgets("#940-11 a coach's note that a check-in came shows without waiting on a read of them all", (
+      tester,
+    ) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      reading = Completer();
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      expect(find.text('Sam sent a check-in'), findsOneWidget);
+      reading!.complete();
+      await tester.pumpTimes();
+    });
+
+    testWidgets('#940-12 with Body off, a reminder that one is due shows nowhere, not even in the tray', (
+      tester,
+    ) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'off'});
+      tester.binding.handleAppLifecycleStateChanged(.inactive);
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(.resumed));
+      await arrive(tester, due, title: 'Your check-in is due');
+      expect(client.calls.where((each) => each.startsWith('show')), isEmpty);
+    });
+
+    testWidgets('#940-13 with no Coaching space, a check-in that came says nothing', (tester) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-coachPeople': 'off'});
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      expect(note(), findsNothing);
+    });
+  });
 }

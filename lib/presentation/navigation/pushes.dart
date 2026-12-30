@@ -392,8 +392,9 @@ class _PushPresenterState extends State<PushPresenter> {
           case .resumed || null:
             await _offer(order, push, title: title);
           case .inactive || .hidden || .paused || .detached:
-            final shown = switch ((title, widget.client)) {
-              (final String title, final PushClient client) => await client.show(push, title: title),
+            // what the app wouldn't say in front, it doesn't post either
+            final shown = switch ((title, widget.client, _said(push, title: title))) {
+              (final String title, final PushClient client, _?) => await client.show(push, title: title),
               _ => false,
             };
             if (!shown && mounted && session == _session) _held = (order: order, push: push, title: title);
@@ -487,6 +488,9 @@ class _PushPresenterState extends State<PushPresenter> {
       case .reactionCreated:
         // who reacted is in the server's words alone
         return titled(cheerIcon);
+      // read in the Coaching space: without it, nowhere to go
+      case .checkInReceived when !_space():
+        return null;
       case .checkInReceived:
         return titled(Icons.assignment_turned_in_outlined);
       // a reminder of something this device doesn't show is a nag
@@ -561,9 +565,10 @@ class _PushPresenterState extends State<PushPresenter> {
         if ((push.targetType, push.targetId) case ('workout', final String workoutId)) {
           await WorkoutReactions.of(context).load(workoutId, again: true);
         }
-      // what arrived, read before the tap
+      // read behind the note, which never waits on a read of them all: the
+      // tap reads them again
       case .checkInReceived || .checkInDue:
-        await CheckIns.of(context).load();
+        unawaited(CheckIns.of(context).load());
       // nothing to fetch: the tap opens where the news is read
       case .workoutDigest || .commentCreated || null:
         break;
@@ -575,7 +580,7 @@ class _PushPresenterState extends State<PushPresenter> {
   Future<void> _open(Push push) async {
     final router = HeartRouter.of(context);
     final preferences = Preferences.of(context);
-    final space = preferences.isOn(.coachPeople) && (Auth.of(context).user?.mayCoach ?? false);
+    final space = _space();
     switch (push.known) {
       // a push about a client opens Coaching (the design's rule)
       case .invitationAccepted || .workoutDigest when space:
@@ -636,6 +641,10 @@ class _PushPresenterState extends State<PushPresenter> {
         break;
     }
   }
+
+  /// Whether this person has the Coaching space: Coach people on, and an
+  /// account that may coach.
+  bool _space() => Preferences.of(context).isOn(.coachPeople) && (Auth.of(context).user?.mayCoach ?? false);
 
   /// Whether [connectionId] is one where this person coaches: its thread
   /// lives in Coaching.
