@@ -226,6 +226,22 @@ void main() {
     expect(server.entries.keys, [id], reason: 'the later change went after the refusal');
   });
 
+  test('#935-8 a removal elsewhere that the device fails to take is reported, and the pass goes on', () async {
+    // written offline, both waiting to go
+    access.account = false;
+    await body.log(weight, monday, 64);
+    await body.log(waist, monday, 71);
+    final id = body.latest(weight)!.id;
+    server.refuse[id] = refusedAs({'code': 'entry_removed'}, status: 409);
+    store.deleteFails = StateError('disk full');
+
+    access.account = true;
+    await body.flush();
+
+    expect(errors, contains(isA<StateError>()));
+    expect(server.entries.keys, contains(body.latest(waist)!.id), reason: 'the rest of the pass still went');
+  });
+
   test('two entries for one day: the later shows, a new value takes both, and removing it leaves none', () async {
     server.entries['x1'] = SealedEntry(
       id: 'x1',
@@ -446,8 +462,14 @@ class _Store implements LocalEntryService {
     entries[userId]?.removeWhere((id, each) => !each.pending && !listed.contains(id));
   }
 
+  /// What deleting a row throws, when a test says.
+  Object? deleteFails;
+
   @override
-  Future<void> deleteSealedEntry(String userId, String id) async => entries[userId]?.remove(id);
+  Future<void> deleteSealedEntry(String userId, String id) async {
+    if (deleteFails case final Object failure) throw failure;
+    entries[userId]?.remove(id);
+  }
 }
 
 /// Seals in the clear, marked and reversed, so a test reads what went where
