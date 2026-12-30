@@ -99,4 +99,19 @@ void main() {
     await local.setExerciseNote(bench.id, 'u1', 'Sent');
     expect(await local.getOwedExerciseNotes('u1'), isEmpty);
   });
+
+  test("a template stored with its folder's older copy leaves the folder's owed rename and deletion alone", () async {
+    final folder = TemplateFolder(id: 'f1', name: 'Push');
+    await local.storeTemplateFolder(folder, userId: 'u1');
+    await local.oweTemplateFolder(folder.copyWith(name: 'Legs'), userId: 'u1', owed: .edited);
+
+    await local.storeTemplates([template('t1', folder: folder)], userId: 'u1');
+
+    expect((await local.getTemplateFolders('u1')).single.name, 'Legs');
+    expect((await local.getOwedTemplateFolders('u1')).single.$2, OwedFolderChange.edited);
+
+    await local.oweTemplateFolder(folder, userId: 'u1', owed: .deleted);
+    await local.storeTemplates([template('t2', folder: folder)], userId: 'u1');
+    expect(await local.getTemplateFolders('u1'), isEmpty, reason: 'a folder deleted here stays gone');
+  });
 }

@@ -151,6 +151,11 @@ mixin _Templates on _LocalDatabase implements TemplateService {
         final filings = {
           for (final row in await txn.query(_templates, columns: ['id'], where: 'filing_owed = 1')) row['id'],
         };
+        // …and a folder made, renamed or deleted here: the nested copy is
+        // the server's, older than the device's
+        final owedFolders = {
+          for (final row in await txn.query(_templateFolders, columns: ['id'], where: 'owed > 0')) row['id'],
+        };
         final batch = txn.batch();
 
         for (final template in templates) {
@@ -190,7 +195,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
 
           // The nested folder rides along on every filed template, so the
           // mirror row it points at can be kept fresh in the same write.
-          if (template.folder case final TemplateFolder folder when userId != null) {
+          if (template.folder case final TemplateFolder folder when userId != null && !owedFolders.contains(folder.id)) {
             batch.insert(
               _templateFolders,
               folder.toDbRow(userId),
