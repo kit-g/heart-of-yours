@@ -329,6 +329,15 @@ void main() {
       expect(told, 1);
     });
 
+    test('a workout the server refused is no workout to wait for (r7 #5)', () async {
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'unknown_exercise'}, status: 404));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+
+      expect(await sut.isOnServer(done.id), isTrue);
+    });
+
     test('what waits for a workout waits for its resend too (r4 #1)', () async {
       final gate = Completer<Workout>();
       await sut.startWorkout(source: .blank, name: 'Legs');

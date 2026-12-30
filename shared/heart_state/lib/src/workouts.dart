@@ -770,6 +770,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       // what it names is still owed: the workout is too, and goes with the
       // next send (#917)
       if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
+      _noteRefusal(active.id, error);
       return;
     }
     if (userId != uid) return;
@@ -879,6 +880,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
           await _localService.storeWorkoutHistory([saved], id);
         } catch (error, stacktrace) {
           if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
+          _noteRefusal(workout.id, error);
         } finally {
           out.complete();
           sends.remove(out.future);
@@ -2350,12 +2352,22 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   Workout? lookup(String id) => _workouts[id];
 
+  /// The workouts the server refused as they are (#917), this session.
+  final _refused = <String>{};
+
+  void _noteRefusal(String workoutId, Object error) {
+    if (error is! NamedNotYetSent && _remote.owedAnswerOf(error) == .refused) _refused.add(workoutId);
+  }
+
   /// Whether the server has [workoutId] (#917), once what of it is on its way
   /// has landed ([landed]): what a step it caused waits for. Read from the
   /// mirror when it is not in memory; one the device no longer holds is the
   /// server's to say of.
   Future<bool> isOnServer(String workoutId) async {
     await landed(workoutId);
+    // refused: no workout to wait for, and what waited goes to be refused in
+    // turn rather than held for good
+    if (_refused.contains(workoutId)) return true;
     if (_workouts[workoutId] case final Workout held) return held.synced;
     final uid = userId;
     if (uid == null) return false;

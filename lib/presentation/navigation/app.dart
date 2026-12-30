@@ -1237,7 +1237,9 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     _exercises = Exercises.of(context)
       ..onCreateRefused = _refused
       ..onCreateRenamed = _renamed;
-    _templates = Templates.of(context)..onFolderRefused = _folderRefused;
+    _templates = Templates.of(context)
+      ..onFolderRefused = _folderRefused
+      ..onFolderRenameRefused = _renameRefused;
   }
 
   @override
@@ -1245,7 +1247,9 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     _exercises
       ?..onCreateRefused = null
       ..onCreateRenamed = null;
-    _templates?.onFolderRefused = null;
+    _templates
+      ?..onFolderRefused = null
+      ..onFolderRenameRefused = null;
     super.dispose();
   }
 
@@ -1261,6 +1265,8 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
   }
 
   void _folderRefused(TemplateFolder folder) => _say((copy) => copy.folderCreateRefused(folder.name));
+
+  void _renameRefused(TemplateFolder _) => _say((copy) => copy.folderNameTaken);
 
   @override
   Widget build(BuildContext context) => widget.child;

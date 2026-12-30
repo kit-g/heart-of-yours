@@ -91,9 +91,14 @@ class RemoteAccess {
   /// - [OwedAnswer.refused]: the server answered and rejects the row, with
   ///   a code or without (400, 403, 404, 409, 413, 422). Asking again gets
   ///   the same answer.
+  ///
+  /// Nothing said to a build the server no longer serves (426), or to a
+  /// session it would not take, is a word on the row: those are retry.
   OwedAnswer owedAnswerOf(Object error) {
+    if (outdated()) return .retry;
+    if (error case UpgradeRequired() || AccountDeleted()) return .retry;
     return switch (_statuses(error)) {
-      401 || 408 || 429 => .retry,
+      401 || 408 || 426 || 429 => .retry,
       final int status when status >= 400 && status < 500 => .refused,
       int() => .retry,
       null => switch (failureOf(error)) {

@@ -1,4 +1,4 @@
-import 'package:heart_api/heart_api.dart' show ExerciseNameTaken, NetworkException, originOf;
+import 'package:heart_api/heart_api.dart' show AnonymousSessionRejected, ExerciseNameTaken, NetworkException, originOf;
 import 'package:heart_models/heart_models.dart' show ServerRefusal;
 import 'package:heart_state/heart_state.dart' show RemoteAccess, RemoteFailure;
 
@@ -27,6 +27,8 @@ RemoteFailure remoteFailure(Object error) {
 /// answer at all.
 int? remoteStatus(Object error) {
   if (error is ServerRefusal) return error.status;
+  // a 403 that says nothing of the row: the session's, not the write's
+  if (error is AnonymousSessionRejected) return null;
   if (error is ExerciseNameTaken) return 409;
   return switch (originOf(error)) {
     NetworkException(:final statusCode) => statusCode,

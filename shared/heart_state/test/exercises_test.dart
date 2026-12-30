@@ -177,6 +177,29 @@ void main() {
     }
   });
 
+  test("a pin sent while the account's preferences are read is not taken back by that read (r7 #7)", () async {
+    final bench = ex('Bench Press');
+    when(library.getLibrary(cached: anyNamed('cached')))
+        .thenAnswer((_) async => ((exercises: <Exercise>[bench], glossary: SearchGlossary.empty()), stamp));
+    notes.fails = true;
+    await sut.setNote(bench.id, 'New');
+    await pumpEventQueue();
+    notes.fails = false;
+    // the read is slower than the send, and has the older copy
+    final read = Completer<List<ExercisePreference>>();
+    when(preferences.getExercisePreferences()).thenAnswer((_) => read.future);
+    final reopened = build()..userId = 'u1';
+
+    final launching = reopened.init();
+    await pumpEventQueue();
+    expect(notes.owing, isEmpty, reason: 'sent and settled while the read was out');
+    read.complete([ExercisePreference(exerciseId: bench.id, note: 'Old')]);
+    await launching;
+    await reopened.refreshing;
+
+    expect(reopened.noteFor(bench.id), 'New');
+  });
+
   test("a mirror that can't settle a pin leaves it owed, reported, and the launch goes on (#917)", () async {
     notes.fails = true;
     await sut.setNote('bench', 'Mine');
@@ -1350,7 +1373,7 @@ void main() {
       expect(calls, 2, reason: 'past the refusal, stopped at the unreadable reply');
     });
 
-    test('a pin on one the server refused is let go, not held for good (r5 #6)', () async {
+    test('a pin on one the server refused is held on the device, never sent, and no edit to send (r7 #3)', () async {
       sut =
           Exercises(
               remoteService: remote,
@@ -1374,8 +1397,61 @@ void main() {
       await sut.sendOwedCreates();
       await sut.sendPendingEdits();
 
-      expect(notes.owing, isEmpty);
+      expect(notes.sent, isEmpty);
+      expect(notes.owing, {mine.id: 'Squeeze'});
+      expect(sut.noteFor(mine.id), 'Squeeze');
       expect(sut.hasPendingEdits, isFalse);
+    });
+
+    test(
+      'numbered for a name taken, it is told and read again at once, even if the resend gets no answer (r7 #6)',
+      () async {
+        final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+        var calls = 0;
+        when(remote.makeExercise(any)).thenAnswer((_) async {
+          calls++;
+          if (calls == 1) return theirs;
+          throw offline;
+        });
+        final told = <String>[];
+        final reread = <Set<String>>[];
+        sut
+          ..numbered = ((name, number) => '$name ($number)')
+          ..onCreateRenamed = ((exercise, {required from}) => told.add(exercise.name))
+          ..onOwnRenamed = reread.add;
+
+        await sut.makeExercise(mine);
+        await sut.creating;
+
+        expect(told, ['Cable Fly (2)']);
+        expect(reread, [
+          {mine.id},
+        ]);
+        expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created});
+      },
+    );
+
+    test('a name the user gave meanwhile, taken too, is the one numbered (r7 #11)', () async {
+      final gate = Completer<Exercise>();
+      final sent = <String>[];
+      when(remote.makeExercise(any)).thenAnswer((i) {
+        final exercise = i.positionalArguments.first as Exercise;
+        sent.add(exercise.name);
+        if (sent.length == 1) return gate.future;
+        return Future.value(switch (exercise.name) {
+          'Low Fly' => Exercise.fromJson({...exercise.toMap(), 'id': 'elsewhere'}),
+          _ => exercise,
+        });
+      });
+      sut.numbered = (name, number) => '$name ($number)';
+
+      await sut.makeExercise(mine);
+      await pumpEventQueue();
+      await sut.editExercise(mine.renamed('Low Fly'));
+      gate.complete(Exercise.fromJson({...mine.toMap(), 'id': 'elsewhere-0'}));
+      await sut.creating;
+
+      expect(sent, ['Cable Fly', 'Low Fly', 'Low Fly (2)']);
     });
 
     test('an exercise edited while a pass is out, after the pass tried it, gets a pass of its own (r5 #7)', () async {
@@ -1669,6 +1745,12 @@ void main() {
       await sut.refreshing!.timeout(const Duration(seconds: 2));
 
       expect(sut.isInitialized, isTrue);
+    });
+
+    test('once gone, the exercises tell nobody (r7 #10)', () async {
+      sut.dispose();
+
+      expect(sut.notifyListeners, returnsNormally);
     });
 
     test('what names it waits for it', () async {

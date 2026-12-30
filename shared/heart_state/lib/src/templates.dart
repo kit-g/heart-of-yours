@@ -170,6 +170,11 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// from the device, its templates unfiled. Once. Set by the app.
   void Function(TemplateFolder folder)? onFolderRefused;
 
+  /// Told that the server refused a rename of [folder], its name taken by
+  /// another of the account's (#917): the server's name comes back with the
+  /// next read. Once. Set by the app.
+  void Function(TemplateFolder folder)? onFolderRenameRefused;
+
   /// Set once the programs exist, which come after the templates.
   SharedSessions? shared;
 
@@ -1094,6 +1099,12 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
 
   bool _disposed = false;
 
+  /// An answer landing after the app is gone has nobody to tell (#917).
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -1125,10 +1136,11 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     final uid = _requireAccount();
     final order = (_folders.lastOrNull?.order ?? -1) + 1;
     final created = TemplateFolder(id: uuidV7(), name: name, order: order);
+    // the mirror first: one it won't take is not made at all
+    await _oweFolder(created, uid, .created);
     _folders.add(created);
     _foldersChangedMeanwhile = true;
     notifyListeners();
-    await _oweFolder(created, uid, .created);
     _queueFolders(uid);
     return created;
   }
@@ -1137,6 +1149,8 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   Future<TemplateFolder> renameFolder(TemplateFolder folder, String name) async {
     final uid = _requireAccount();
     final updated = folder.copyWith(name: name);
+    // the mirror first; one the server has yet to have is still its create
+    await _oweFolder(updated, uid, _owedFolders[folder.id] == .created ? .created : .edited);
     _folders
       ..remove(folder)
       ..add(updated);
@@ -1144,8 +1158,6 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     // every filed template nests its own copy of the folder; refresh them
     _refileAll(folder.id, updated);
     notifyListeners();
-    // one the server has yet to have is still its create
-    await _oweFolder(updated, uid, _owedFolders[folder.id] == .created ? .created : .edited);
     _queueFolders(uid);
     return updated;
   }
@@ -1158,19 +1170,17 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       for (final template in _templates)
         if (template.folderId == folder.id) template.id,
     ];
-    if (_owedFolders[folder.id] == .created) _unfiledBy[folder.id!] = inside;
+    // the mirror first. Asked even of one the server has yet to have: its
+    // create may be on its way, and the server answers one it never had as
+    // gone. Only the delete goes: the server unfiles what was in it, and a
+    // read before it lands shows them unfiled all the same ([_withOwedFiling])
+    final made = _owedFolders[folder.id] == .created;
+    await _oweFolder(folder, uid, .deleted);
+    if (made) _unfiledBy[folder.id!] = inside;
     _folders.remove(folder);
     _foldersChangedMeanwhile = true;
     _refileAll(folder.id, null);
     notifyListeners();
-    // unfiled here now, and owed so: a read of the server before the delete
-    // reaches it would file them back under a folder no longer listed
-    for (final templateId in inside) {
-      await _oweFiling(templateId, null);
-    }
-    // asked even of one the server has yet to have: its create may be on its
-    // way, and the server answers one it never had as gone
-    await _oweFolder(folder, uid, .deleted);
     _queueFolders(uid);
   }
 
@@ -1212,9 +1222,9 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// [folder] owed to the server as [owed], here and in the mirror.
   Future<void> _oweFolder(TemplateFolder folder, String uid, OwedFolder owed) async {
     final id = folder.id!;
+    await _folderService.owe(folder, uid, owed);
     _owedFolders[id] = owed;
     _folderWrites[id] = (_folderWrites[id] ?? 0) + 1;
-    await _folderService.owe(folder, uid, owed);
   }
 
   /// Every folder and filing send queued so far, done. For tests.
@@ -1292,6 +1302,13 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
             notifyListeners();
             return true;
           }
+          // the server had it already, the answer to an earlier send lost: its
+          // copy is that send's, and the device's name or place is owed after
+          if ((theirs.name, theirs.order) != (mine.name, mine.order) && _owedFolders[folderId] == .created) {
+            _owedFolders[folderId] = .edited;
+            await _folderService.owe(mine, uid, .edited);
+            return true;
+          }
         case (.edited, final TemplateFolder mine):
           await _remoteFolderService.updateFolder(userId: uid, folderId: folderId, folder: mine);
         case _:
@@ -1312,6 +1329,9 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         await _refuseFolder(mine, uid);
         return true;
       }
+      // a rename refused, its name another folder's: told, and the server's
+      // name comes back with the next read
+      if ((owed, folder) case (.edited, final TemplateFolder mine) when !_disposed) onFolderRenameRefused?.call(mine);
     }
     if (userId != uid) return false;
     if ((_folderWrites[folderId] ?? 0) != written) {
@@ -1384,7 +1404,11 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     Template? saved;
     if (template != null) {
       try {
-        saved = await _filingService.moveTemplate(template, folderId: _owedFilings[templateId]);
+        // from the server's latest copy, not the device's: a move is a whole
+        // template's write, and would put back whatever changed elsewhere
+        // since. A move of the folder alone is asked of heart-api (#576)
+        final latest = await _filingService.getTemplate(templateId);
+        saved = await _filingService.moveTemplate(latest, folderId: _owedFilings[templateId]);
       } catch (error, stacktrace) {
         if (_remote.owedAnswerOf(error) == .retry) {
           if (_remote.failureOf(error) case .gone || .answered) onError?.call(error, stacktrace: stacktrace);
@@ -1412,6 +1436,10 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// [template], the server's copy, filed where the device has it when its
   /// filing is still owed (#917): the server's says where it was before.
   Template _withOwedFiling(Template template) {
+    // filed in a folder deleted here: unfiled, as the server will have it
+    if (template.folderId case final String folderId when _owedFolders[folderId] == .deleted) {
+      return _filed(template, null);
+    }
     if (!_owedFilings.containsKey(template.id)) return template;
     final folderId = _owedFilings[template.id];
     if (template.folderId == folderId) return template;

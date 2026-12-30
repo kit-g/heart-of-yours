@@ -35,7 +35,13 @@ void main() {
     ('a 409', refusedAs({'code': 'name_taken'}, status: 409), .refused),
     ('a 413', answered(413), .refused),
     ('a 422', refusedAs({'code': 'invalid'}, status: 422), .refused),
+    ('a 426, this build refused (r7 #1)', answered(426), .retry),
   ];
+
+  test('anything said to a build the server no longer serves is no word on the row (r7 #1)', () {
+    final outdated = RemoteAccess(outdated: () => true);
+    expect(outdated.owedAnswerOf(refusedAs({'code': 'invalid_category'})), OwedAnswer.retry);
+  });
 
   for (final (shape, error, outcome) in table) {
     test('$shape is ${outcome.name} (r6 A)', () {
