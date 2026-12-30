@@ -2274,9 +2274,13 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   /// server yet (#917): one made offline. Read as the device holds it now,
   /// or as the write being sent left its sessions in [written].
   Future<void> _waitFor(ProgramOwed owed, String uid, List<Template>? written) async {
+    final (:row, :id, :programId, :change) = owed;
+    // a program the server has yet to have: anything of it but its create
+    // would be answered 404, so it waits behind the create
+    final isCreate = row == ProgramRow.program && change == ProgramOwedChange.created;
+    if (!isCreate && _owed[(ProgramRow.program, programId)]?.change == .created) throw const NamedNotYetSent();
     final first = namedFirst;
     if (first == null) return;
-    final (:row, :id, :programId, :change) = owed;
     final filed = switch (row) {
       // an edit of the program's own fields names no session: its create did
       .program when change != .created => const <Template>[],

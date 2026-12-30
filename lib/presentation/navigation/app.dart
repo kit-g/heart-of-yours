@@ -171,6 +171,7 @@ class HeartApp extends StatelessWidget {
               renameService: RemoteExerciseRenames(api),
               pendingService: PendingExerciseEdits(db),
               replayService: RemoteExerciseReplays(api),
+              unitService: OwedUnits(db),
               noteService: ExerciseNotes(db, api),
               moveService: ExerciseMoves(db, api),
               remote: RemoteAccess.of(context),
@@ -308,7 +309,12 @@ class HeartApp extends StatelessWidget {
             // waited on it goes
             void somethingLanded() {
               unawaited(templates.refresh());
-              unawaited(workouts.syncPendingWorkouts().whenComplete(programs.sendOwed));
+              unawaited(
+                workouts
+                    .syncPendingWorkouts()
+                    .catchError((Object e, StackTrace s) => reportToSentry(e, stacktrace: s))
+                    .whenComplete(programs.sendOwed),
+              );
             }
 
             exercises.onCreatesLanded = somethingLanded;

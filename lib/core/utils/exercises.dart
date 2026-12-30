@@ -120,6 +120,22 @@ class ExerciseNotes implements ExerciseNoteService {
   Future<void> sync(String exerciseId, String? note) => _api.setExerciseNote(exerciseId, note);
 }
 
+/// The units owed to the account since their exercise's create landed
+/// without them (#917), kept in the mirror across launches.
+class OwedUnits implements OwedUnitService {
+  final LocalDatabase _db;
+
+  const new(this._db);
+
+  @override
+  Future<Set<String>> owed(String userId) => _db.getOwedExerciseUnits(userId);
+
+  @override
+  Future<void> owe(String exerciseId, String userId, {required bool owed}) {
+    return _db.setExerciseUnitOwed(exerciseId, userId, owed: owed);
+  }
+}
+
 /// The account's move and the mirror's copy of it (#338), like [ExerciseNotes]:
 /// the server answers, and the device re-keys its rows the way the answer says.
 class ExerciseMoves implements ExerciseMoveService {

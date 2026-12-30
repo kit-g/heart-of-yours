@@ -266,6 +266,32 @@ mixin _Exercises on _LocalDatabase
     });
   }
 
+  /// [exerciseId]'s unit owed to the account, or settled (#917).
+  Future<void> setExerciseUnitOwed(String exerciseId, String userId, {required bool owed}) {
+    return _db.transaction((txn) async {
+      final count = await txn.update(
+        _exerciseDetails,
+        {'unit_owed': owed ? 1 : 0},
+        where: 'exercise_id = ? AND user_id = ?',
+        whereArgs: [exerciseId, userId],
+      );
+      if (count == 0 && owed) {
+        await txn.insert(_exerciseDetails, {'exercise_id': exerciseId, 'user_id': userId, 'unit_owed': 1});
+      }
+    });
+  }
+
+  /// [userId]'s exercises whose unit the server has yet to have (#917).
+  Future<Set<String>> getOwedExerciseUnits(String userId) async {
+    final rows = await _db.query(
+      _exerciseDetails,
+      columns: ['exercise_id'],
+      where: 'user_id = ? AND unit_owed = 1',
+      whereArgs: [userId],
+    );
+    return {for (final row in rows) row['exercise_id'] as String};
+  }
+
   /// [userId]'s pins the server has yet to be told of, by exercise: the note,
   /// or null for one taken off.
   Future<Map<String, String?>> getOwedExerciseNotes(String userId) async {
