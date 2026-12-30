@@ -5683,7 +5683,7 @@
   "@invitationCanMessage": {"description": "Under invitationCan (#553)", "type": "text", "placeholders": {}},
   "invitationNever": "What they never see",
   "@invitationNever": {"description": "Heading on the invitation page, over what the coach never sees (#553)", "type": "text", "placeholders": {}},
-  "invitationNeverList": "Your health data, progress photos, why you skipped, or your email address",
+  "invitationNeverList": "Your health data, except what you send them in a check-in, progress photos, why you skipped, or your email address",
   "@invitationNeverList": {"description": "Under invitationNever (#553): health data never reaches a coach", "type": "text", "placeholders": {}},
   "invitationAlsoShare": "You can also share",
   "@invitationAlsoShare": {"description": "Heading over the two optional shares on the invitation page (#553)", "type": "text", "placeholders": {}},
@@ -6984,5 +6984,7 @@
   "bodyNotANumber": "Not a number",
   "@bodyNotANumber": {"description": "A body form field holds something that isn't a number (#910)", "type": "text", "placeholders": {}},
   "bodyGoalClearBy": "No date",
-  "@bodyGoalClearBy": {"description": "Goal dialog: clears the date to reach it by, a tooltip (#910)", "type": "text", "placeholders": {}}
+  "@bodyGoalClearBy": {"description": "Goal dialog: clears the date to reach it by, a tooltip (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInAnswersNone": "Nothing is due yet, so this one won't count for a date.",
+  "@bodyCheckInAnswersNone": {"description": "Check-in form: nothing is due now or in the next two days, so this one answers no date (#910)", "type": "text", "placeholders": {}}
 }

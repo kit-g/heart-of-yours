@@ -326,7 +326,8 @@ class _CheckIns extends CheckIns {
         service: _NoCheckInService(),
         local: _NoCheckInStore(),
         cipher: _NoCheckInCipher(),
-        peersOf: (_, _) async => null,
+        sideOf: (_, _) => null,
+        threadOf: (_) async => throw StateError('no thread'),
         connections: () => const [],
       );
 

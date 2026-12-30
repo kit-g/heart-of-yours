@@ -32,6 +32,10 @@ abstract interface class CheckInCipher {
   /// account's own: what is sealed goes up only once they can open it.
   Future<void> share(String threadId, {required String userId, String? fingerprint});
 
+  /// Whether [a] and [b] are sealed under the same thread key: a device that
+  /// can open one can open the other.
+  bool sameKey(String a, String b);
+
   /// The thread whose key just arrived.
   Stream<String> get threadKeys;
 }
@@ -113,6 +117,17 @@ extension _ForTwo on DeviceKeys {
       return content;
     }
     throw const KeyFailure('check_in_too_long');
+  }
+
+  static bool sameKey(String a, String b) {
+    return switch ((_partsOf(a), _partsOf(b))) {
+      (
+        (sessionId: final String one, threadPart: _, body: _),
+        (sessionId: final String other, threadPart: _, body: _),
+      ) =>
+        one == other,
+      _ => false,
+    };
   }
 
   /// [content]'s parts, or null when it isn't sealed for two.

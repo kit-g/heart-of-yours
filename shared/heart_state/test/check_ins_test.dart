@@ -24,14 +24,29 @@ void main() {
   const weight = KnownField(.bodyWeight);
   const waist = KnownField(.waist);
 
+  /// What Coaching holds: the connections this device knows.
+  var known = {connection};
+
+  /// Whether the thread can be had: from the server, or the device's copy.
+  var threadReachable = true;
+  var threadAsks = 0;
+
   CheckIns build(String me) {
     return CheckIns(
       service: server,
       local: store,
       cipher: cipher,
       remote: access,
-      peersOf: (id, me) async => (threadId: 't1', coachId: coach, clientId: client, fingerprint: null),
-      connections: () => [connection],
+      sideOf: (id, me) => switch (known.contains(id)) {
+        true => (coachId: coach, clientId: client, fingerprint: null),
+        false => null,
+      },
+      threadOf: (id) async {
+        threadAsks++;
+        if (!threadReachable) throw const ServerFailed(503);
+        return 't1';
+      },
+      connections: () => [...known],
       onError: (error, {stacktrace}) => errors.add(error),
       newId: () => 'k${ids++}',
       now: () => DateTime.utc(2027, 1, 4, 18),
@@ -40,6 +55,9 @@ void main() {
 
   setUp(() {
     ids = 0;
+    known = {connection};
+    threadReachable = true;
+    threadAsks = 0;
     server = _Server();
     store = _Store();
     cipher = _Cipher();
@@ -132,18 +150,159 @@ void main() {
     expect(checkIns.sentOn(connection), isEmpty);
   });
 
-  test('reminders are the client\'s to turn on, and Body going off turns them off', () async {
+  test("reminders: the client's choice shows at once, waits here offline, and the latest goes", () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .month, startsOn: DateTime(2027, 1, 4), fields: [weight]);
     checkIns.dispose();
     checkIns = build(client);
     await checkIns.load();
 
+    access.account = false;
     await checkIns.setReminders(connection, on: true);
+    await checkIns.setReminders(connection, on: false);
+    await checkIns.setReminders(connection, on: true);
+    expect(checkIns.given.single.schedule.reminders, isTrue, reason: 'shown before the server hears');
+    expect(server.schedules[connection]!.reminders, isNull);
+
+    // a read meanwhile keeps the choice made here
+    checkIns.dispose();
+    checkIns = build(client);
+    await checkIns.load();
     expect(checkIns.given.single.schedule.reminders, isTrue);
 
-    await checkIns.remindersOff();
-    expect(checkIns.given.single.schedule.reminders, isFalse);
+    access.account = true;
+    await checkIns.load();
+    expect(server.schedules[connection]!.reminders, isTrue);
+    expect(store.owed[client], isEmpty);
+  });
+
+  test("a coach's own schedule is never one given, even before the connections are read", () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    checkIns.dispose();
+
+    known = {};
+    checkIns = build(coach);
+    await checkIns.load();
+    expect(checkIns.given, isEmpty, reason: 'whose side it is is unknown: neither');
+
+    known = {connection};
+    checkIns.dispose();
+    checkIns = build(coach);
+    await checkIns.load();
+    expect(checkIns.given, isEmpty);
+    expect(checkIns.requests.single.asCoach, isTrue);
+  });
+
+  test("a check-in waits here until the coach's devices can get its key", () async {
+    checkIns = build(client);
+    access.account = false;
+    final id = await checkIns.send(connection, values: {weight: 63});
+
+    // the connections aren't read yet on this launch: who the coach is is unknown
+    known = {};
+    access.account = true;
+    await checkIns.flush();
+    expect(server.checkIns, isEmpty);
+    expect(checkIns.sentOn(connection).single.pending, isTrue);
+
+    known = {connection};
+    await checkIns.flush();
+    expect(cipher.shared, ['t1 $coach']);
+    expect(server.checkIns.keys, [id]);
+  });
+
+  test('a thread out of reach is no failure to report', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    checkIns.dispose();
+    threadReachable = false;
+    checkIns = build(client);
+    await checkIns.load();
+    expect(threadAsks, greaterThan(0));
+    expect(errors, isEmpty);
+  });
+
+  test('a check-in sent answers its date at once, and taking it back opens the date again', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    server.schedules[connection] = CheckInSchedule.fromJson({
+      ...server.schedules[connection]!.toMap(),
+      'due': [
+        {'dueOn': '2027-01-04'},
+      ],
+    });
+    checkIns.dispose();
+    checkIns = build(client);
+    await checkIns.load();
+
+    access.account = false;
+    final id = await checkIns.send(connection, dueOn: DateTime(2027, 1, 4), values: {weight: 63});
+    expect(checkIns.given.single.openDue(DateTime(2027, 1, 4)), isNull, reason: 'offline, not yet on the server');
+
+    // and after a relaunch
+    checkIns.dispose();
+    checkIns = build(client);
+    await checkIns.load();
+    expect(checkIns.given.single.openDue(DateTime(2027, 1, 4)), isNull);
+
+    await checkIns.takeBack(id);
+    expect(checkIns.given.single.openDue(DateTime(2027, 1, 4)), DateTime(2027, 1, 4));
+  });
+
+  test("a coach whose coaching ended drops the client's check-ins, the connection gone from the list", () async {
+    checkIns = build(client);
+    await checkIns.send(connection, values: {waist: 71.5});
+    await checkIns.flush();
+    checkIns.dispose();
+    checkIns = build(coach);
+    await checkIns.load();
+    expect(checkIns.sentOn(connection), hasLength(1));
+
+    known = {};
+    server.ended = true;
+    await checkIns.load();
+    expect(checkIns.sentOn(connection), isEmpty);
+  });
+
+  test('a key is asked for once the server can be reached, not given up while it could not', () async {
+    checkIns = build(client);
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    checkIns.dispose();
+    cipher.locked = true;
+
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    expect(cipher.asks, 0);
+
+    access.account = true;
+    await checkIns.load();
+    expect(cipher.asks, 1);
+  });
+
+  test("a schedule is sealed again for a client's device that can't open the old one", () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, waist]);
+    final first = server.schedules[connection]!.content;
+
+    await checkIns.load();
+    expect(server.schedules[connection]!.content, first, reason: 'nothing changed: nothing sent');
+
+    // the client's new phone, unapproved: the key moves on
+    cipher.session++;
+    cipher.shared.clear();
+    await checkIns.load();
+    final again = server.schedules[connection]!.content;
+    expect(again, isNot(first));
+    expect(cipher.shared.last, 't1 $client');
+    expect(checkIns.requests.single.fields, isA<OpenedTo<List<BodyField>>>());
+
+    checkIns.dispose();
+    checkIns = build(client);
+    await checkIns.load();
+    expect((checkIns.given.single.fields as OpenedTo<List<BodyField>>).value, [weight, waist]);
   });
 
   test('a stopped schedule is gone, and what was sent stays', () async {
@@ -250,6 +409,16 @@ class _Store implements LocalCheckInService {
 
   @override
   Future<void> deleteCheckIn(String userId, String id) async => checkIns[userId]?.remove(id);
+
+  final owed = <String, Map<String, ({bool on, DateTime at})>>{};
+
+  @override
+  Future<Map<String, ({bool on, DateTime at})>> getOwedReminders(String userId) async => {...?owed[userId]};
+
+  @override
+  Future<void> storeOwedReminders(String userId, Map<String, ({bool on, DateTime at})> reminders) async {
+    owed[userId] = {...reminders};
+  }
 }
 
 /// Seals in the clear, reversed, so no value shows: the real sealing is
@@ -257,6 +426,16 @@ class _Store implements LocalCheckInService {
 class _Cipher implements CheckInCipher {
   final _arrivals = StreamController<String>.broadcast();
   final shared = <String>[];
+
+  /// Every key out of reach: what is sealed stays shut.
+  var locked = false;
+  var asks = 0;
+
+  /// The thread key in use: a device that joined unapproved moves it on.
+  var session = 0;
+
+  @override
+  bool sameKey(String a, String b) => a.split(':')[1] == b.split(':')[1];
 
   void dispose() => _arrivals.close();
 
@@ -272,15 +451,16 @@ class _Cipher implements CheckInCipher {
     required Map<String, dynamic> fields,
     required List<int> lengths,
   }) async {
-    return 'sealed:$kind:$itemId:${base64.encode(utf8.encode(jsonEncode(fields)).reversed.toList())}';
+    return 'sealed:$session:$kind:$itemId:${base64.encode(utf8.encode(jsonEncode(fields)).reversed.toList())}';
   }
 
   @override
   Future<List<OpenedEntry>> openForTwo(String threadId, String kind, List<SealedForTwo> items) async {
+    if (locked) return [for (final _ in items) const LockedEntry()];
     return [
       for (final item in items)
         switch (item.content.split(':')) {
-          ['sealed', final String sealedKind, final String id, final String body]
+          ['sealed', _, final String sealedKind, final String id, final String body]
               when sealedKind == kind && id == item.id =>
             ReadEntry(jsonDecode(utf8.decode(base64.decode(body).reversed.toList())) as Map<String, dynamic>),
           _ => const RefusedEntry(),
@@ -289,7 +469,7 @@ class _Cipher implements CheckInCipher {
   }
 
   @override
-  Future<void> askForTwo(String threadId, List<SealedForTwo> items, {String? fingerprint}) async {}
+  Future<void> askForTwo(String threadId, List<SealedForTwo> items, {String? fingerprint}) async => asks++;
 
   @override
   Future<void> share(String threadId, {required String userId, String? fingerprint}) async {

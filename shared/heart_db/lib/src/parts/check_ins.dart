@@ -135,6 +135,38 @@ mixin _CheckIns on _LocalDatabase {
     });
   }
 
+  static String _remindersKey(String userId) => 'check_in_reminders:$userId';
+
+  /// The reminder choices made here and not yet on the server, by connection.
+  Future<Map<String, ({bool on, DateTime at})>> getOwedReminders(String userId) async {
+    final rows = await _db.query(
+      _syncs,
+      columns: ['version'],
+      where: 'table_name = ?',
+      whereArgs: [_remindersKey(userId)],
+    );
+    return switch (rows) {
+      [{'version': final String body}] => {
+        for (final MapEntry(:key, :value) in (jsonDecode(body) as Map).entries)
+          if (value case {'on': final bool on, 'at': final String at}) '$key': (on: on, at: DateTime.parse(at)),
+      },
+      _ => {},
+    };
+  }
+
+  Future<void> storeOwedReminders(String userId, Map<String, ({bool on, DateTime at})> owed) {
+    return switch (owed.isEmpty) {
+      true => _db.delete(_syncs, where: 'table_name = ?', whereArgs: [_remindersKey(userId)]),
+      false => _db.insert(_syncs, {
+        'table_name': _remindersKey(userId),
+        'version': jsonEncode({
+          for (final MapEntry(:key, value: (:on, :at)) in owed.entries)
+            key: {'on': on, 'at': at.toUtc().toIso8601String()},
+        }),
+      }, conflictAlgorithm: .replace),
+    };
+  }
+
   Future<void> deleteCheckIn(String userId, String id) {
     return _db.delete(_checkIns, where: 'user_id = ? AND id = ?', whereArgs: [userId, id]);
   }

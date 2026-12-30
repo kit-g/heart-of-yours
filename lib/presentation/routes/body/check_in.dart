@@ -127,29 +127,37 @@ class CheckInCard extends StatelessWidget {
   }
 }
 
+/// The date a check-in sent [today] answers: the one due that nothing answers
+/// yet, or the next one when it is at most [_early] away (the server takes an
+/// early answer and waits for its date); null when none is that close.
+DateTime? checkInAnswers(CheckInRequest request, DateTime today) {
+  if (request.openDue(today) case final DateTime due) return due;
+  return switch (request.nextDue(today)) {
+    final DateTime next when bodyDaysBetween(today, next) <= _early => next,
+    _ => null,
+  };
+}
+
+const _early = 2;
+
 /// The check-in form: each field the coach asks for, starting where
 /// [bodyStarts] says, a note, and Send. Sending also logs the numbers as the
 /// client's own, on today.
 Future<void> showCheckInForm(BuildContext context, {required CheckInRequest request, required List<BodyField> fields}) {
   final now = DateTime.now();
   final today = DateTime(now.year, now.month, now.day);
-  final starts = bodyStarts(context, fields, today);
-  final preferences = Preferences.of(context);
-  final l = L.of(context);
-  final texts = {
-    for (final field in fields)
-      field: switch (starts[field]?.value) {
-        final double value => field.number(value, preferences, l),
-        null => '',
-      },
-  };
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
     useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: dialogWidth),
-    builder: (_) => _CheckInForm(request: request, fields: fields, today: today, starts: starts, texts: texts),
+    builder: (_) => _CheckInForm(
+      request: request,
+      fields: fields,
+      today: today,
+      starts: bodyFormStarts(context, fields, today),
+    ),
   );
 }
 
@@ -157,16 +165,9 @@ class _CheckInForm extends StatefulWidget {
   final CheckInRequest request;
   final List<BodyField> fields;
   final DateTime today;
-  final Map<BodyField, BodyStart> starts;
-  final Map<BodyField, String> texts;
+  final Map<BodyField, ({BodyStart start, String text})> starts;
 
-  const new({
-    required this.request,
-    required this.fields,
-    required this.today,
-    required this.starts,
-    required this.texts,
-  });
+  const new({required this.request, required this.fields, required this.today, required this.starts});
 
   @override
   State<_CheckInForm> createState() => _CheckInFormState();
@@ -176,12 +177,13 @@ class _CheckInFormState extends State<_CheckInForm> {
   late final Map<BodyField, TextEditingController> _controllers;
   final _note = TextEditingController();
   final _sending = ValueNotifier(false);
+  final _failed = ValueNotifier(false);
 
   @override
   void initState() {
     super.initState();
     _controllers = {
-      for (final field in widget.fields) field: TextEditingController(text: widget.texts[field]),
+      for (final field in widget.fields) field: TextEditingController(text: widget.starts[field]?.text),
     };
   }
 
@@ -189,47 +191,64 @@ class _CheckInFormState extends State<_CheckInForm> {
   void dispose() {
     _note.dispose();
     _sending.dispose();
+    _failed.dispose();
     for (final each in _controllers.values) {
       each.dispose();
     }
     super.dispose();
   }
 
-  Future<void> _send() async {
-    final preferences = Preferences.of(context);
-    final values = {
+  /// What the form says, in stored units: an untouched field its start as it
+  /// was, so a unit's rounding never moves it.
+  Map<BodyField, double> _values(Preferences preferences) {
+    return {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (parseBodyNumber(controller.text) case final double shown) field: field.stored(shown, preferences),
+        if (parseBodyNumber(controller.text) case final double shown)
+          field: switch (widget.starts[field]) {
+            (start: (value: final double value, source: _), :final text) when text == controller.text => value,
+            _ => field.stored(shown, preferences),
+          },
     };
+  }
+
+  Future<void> _send() async {
+    final values = _values(Preferences.of(context));
     final navigator = Navigator.of(context);
-    final messenger = ScaffoldMessenger.of(context);
-    final failed = L.of(context).bodyCheckInSendFailed;
     final body = Body.of(context);
     final checkIns = CheckIns.of(context);
     _sending.value = true;
+    _failed.value = false;
     try {
       await checkIns.send(
         widget.request.connectionId,
-        dueOn: widget.request.openDue(widget.today),
+        dueOn: checkInAnswers(widget.request, widget.today),
         values: values,
         note: _note.text,
       );
-      // the client's own numbers too: a check-in is a copy of them
-      await body.logAll(widget.today, values);
-      navigator.pop();
     } catch (error, stacktrace) {
       reportHealthFailure(error, stacktrace: stacktrace);
-      messenger.showSnackBar(SnackBar(content: Text(failed)));
-    } finally {
-      if (mounted) _sending.value = false;
+      if (mounted) {
+        _failed.value = true;
+        _sending.value = false;
+      }
+      return;
+    }
+    // sent: the form closes, whatever logging the numbers as the client's own
+    // comes to, which is no reason to send again
+    navigator.pop();
+    try {
+      await body.logAll(widget.today, values);
+    } catch (error, stacktrace) {
+      reportHealthFailure(error, stacktrace: stacktrace);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final ThemeData(:textTheme) = Theme.of(context);
+    final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final body = Body.of(context);
+    final answers = checkInAnswers(widget.request, widget.today);
 
     return Padding(
       padding: .only(bottom: MediaQuery.viewInsetsOf(context).bottom),
@@ -243,12 +262,19 @@ class _CheckInFormState extends State<_CheckInForm> {
           children: [
             Semantics(header: true, child: Text(l.bodyCheckInTitle, style: textTheme.titleMedium)),
             Text(checkInStanding(l, widget.request, today: widget.today), style: textTheme.bodyMedium),
+            // sent now, it answers no date: said before it goes
+            if (answers == null)
+              Text(
+                l.bodyCheckInAnswersNone,
+                key: AppKeys.checkInAnswersNone,
+                style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
+              ),
             for (final field in widget.fields)
               BodyFieldInput(
                 field: field,
                 controller: _controllers[field]!,
                 before: body.before(field, widget.today)?.value ?? body.latest(field)?.value,
-                source: widget.starts[field]?.source,
+                source: widget.starts[field]?.start.source,
               ),
             TextField(
               key: AppKeys.checkInNote,
@@ -259,15 +285,29 @@ class _CheckInFormState extends State<_CheckInForm> {
               decoration: InputDecoration(labelText: l.bodyCheckInNote, border: const OutlineInputBorder()),
             ),
             ValueListenableBuilder<bool>(
-              valueListenable: _sending,
-              builder: (context, sending, _) => PrimaryButton.wide(
-                key: AppKeys.checkInSend,
-                onPressed: switch (sending) {
-                  true => null,
-                  false => _send,
-                },
-                child: Center(child: Text(l.bodyCheckInSend)),
-              ),
+              valueListenable: _failed,
+              builder: (context, failed, _) => switch (failed) {
+                true => Text(l.bodyCheckInSendFailed, style: textTheme.bodyMedium?.copyWith(color: colorScheme.error)),
+                false => const SizedBox.shrink(),
+              },
+            ),
+            ListenableBuilder(
+              listenable: Listenable.merge([_sending, _note, ..._controllers.values]),
+              builder: (context, _) {
+                final texts = [for (final each in _controllers.values) each.text];
+                // something to send, and nothing that isn't a number
+                final ready =
+                    (texts.any((text) => parseBodyNumber(text) != null) || _note.text.trim().isNotEmpty) &&
+                    !texts.any(bodyNumberInvalid);
+                return PrimaryButton.wide(
+                  key: AppKeys.checkInSend,
+                  onPressed: switch (!_sending.value && ready) {
+                    true => _send,
+                    false => null,
+                  },
+                  child: Center(child: Text(l.bodyCheckInSend)),
+                );
+              },
             ),
           ],
         ),

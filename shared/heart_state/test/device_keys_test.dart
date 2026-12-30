@@ -2697,6 +2697,23 @@ void main() {
       return base64.decode(base64.normalize(sealed)).toSet().length >= 128;
     }
 
+    test('two items sealed under one key say so; what is not sealed for two is under none', () async {
+      final student = device('sam');
+      await student.start('sam');
+      Future<String> seal(String id) => student.sealForTwo(
+        thread,
+        itemId: id,
+        connectionId: connection,
+        kind: 'check_in',
+        fields: const {'v': []},
+        lengths: SealedEntry.lengths,
+      );
+      final one = await seal('c1');
+      final two = await seal('c2');
+      expect(student.sameKey(one, two), isTrue);
+      expect(student.sameKey(one, 'not sealed'), isFalse);
+    });
+
     test("a client's check-in opens on the coach's devices and the client's, at a length the server takes", () async {
       final coach = device('dana');
       final student = device('sam');

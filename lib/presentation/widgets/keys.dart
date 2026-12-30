@@ -742,6 +742,7 @@ abstract final class AppKeys {
   static const checkInForm = Key('CheckIn.form');
   static const checkInNote = Key('CheckIn.note');
   static const checkInSend = Key('CheckIn.send');
+  static const checkInAnswersNone = Key('CheckIn.answersNone');
 
   static Key checkInCard(String connectionId) => Key('CheckIn.card.$connectionId');
 
