@@ -1,15 +1,17 @@
-import 'package:heart_api/heart_api.dart' show AnonymousSessionRejected, ExerciseNameTaken, NetworkException, originOf;
-import 'package:heart_models/heart_models.dart' show ServerRefusal;
-import 'package:heart_state/heart_state.dart' show RemoteAccess, RemoteFailure;
+import 'package:heart_api/heart_api.dart'
+    show AnonymousSessionRejected, ExerciseMoveRefused, ExerciseNameTaken, ImportRejected, NetworkException, originOf;
+import 'package:heart_db/heart_db.dart' show LocalDatabase;
+import 'package:heart_models/heart_models.dart' show AccountDeleted, UpgradeRequired;
+import 'package:heart_state/heart_state.dart' show OwedAnswer, OwedTryService, RemoteAccess, RemoteFailure;
 
 /// What a failure [Api] threw says about asking again (#681), the one reading
 /// [RemoteAccess] hands every notifier: by the response it came from, when
 /// there was one. `heart_state` sees no HTTP types, so this is where a 5xx is
 /// told from a 413 and both from no answer at all.
 RemoteFailure remoteFailure(Object error) {
-  // the client's own name for a 409, thrown in the refusal's place with
-  // nothing to trace it back by (#616): an answer, and never one to wait out
-  if (error is ExerciseNameTaken) return .answered;
+  // the client's own names for a refusal, thrown in its place with nothing
+  // to trace it back by (#616): answers, and never ones to wait out
+  if (error is ExerciseNameTaken || error is ExerciseMoveRefused || error is ImportRejected) return .answered;
   return switch (originOf(error)) {
     NetworkException(statusCode: 404) => .gone,
     NetworkException(:final isTransient) when isTransient => .transient,
@@ -21,17 +23,40 @@ RemoteFailure remoteFailure(Object error) {
   };
 }
 
-/// The HTTP status [error], thrown by [Api], came back with (#917), for the
-/// one reading of an owed write's answer ([RemoteAccess.owedAnswerOf]): a
-/// refusal's, or the response's a refusal was not read from. Null for no
-/// answer at all.
-int? remoteStatus(Object error) {
-  if (error is ServerRefusal) return error.status;
-  // a 403 that says nothing of the row: the session's, not the write's
-  if (error is AnonymousSessionRejected) return null;
-  if (error is ExerciseNameTaken) return 409;
-  return switch (originOf(error)) {
-    NetworkException(:final statusCode) => statusCode,
-    null => null,
+/// What [error], thrown by [Api], says of the row of a write the device owes
+/// (#917): [RemoteAccess.owedAnswerOf]'s reading, from the response itself.
+/// What passes is the client's own reading ([NetworkException.isTransient]),
+/// as it is for [remoteFailure], so the two never disagree.
+OwedAnswer remoteOwedAnswer(Object error) {
+  return switch (error) {
+    // the session's answer, or the build's, not the row's
+    AnonymousSessionRejected() || UpgradeRequired() || AccountDeleted() => .wait,
+    // the client's own names for a refusal of the row
+    ExerciseNameTaken() || ExerciseMoveRefused() || ImportRejected() => .refused,
+    _ => switch (originOf(error)) {
+      NetworkException(:final statusCode, :final body, :final isTransient) => RemoteAccess.owedAnswerOfStatus(
+        statusCode,
+        code: switch (body) {
+          {'code': final String code} => code,
+          _ => null,
+        },
+        transient: isTransient,
+      ),
+      null => RemoteAccess.owedAnswerByType(error),
+    },
   };
+}
+
+/// The launches each skipped owed row went unsent on (#917), kept in the
+/// device's store so the count outlives the launch.
+class OwedTries implements OwedTryService {
+  final LocalDatabase _db;
+
+  const new(this._db);
+
+  @override
+  Future<int> countTry(String kind, String rowId, String userId) => _db.countOwedTry(kind, rowId, userId);
+
+  @override
+  Future<void> forgetTries(String kind, String rowId, String userId) => _db.forgetOwedTries(kind, rowId, userId);
 }

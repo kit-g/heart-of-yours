@@ -437,8 +437,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // that one's startup. False then, which also stops the chained init.
     final owner = userId;
     bool left() => _disposed || userId != owner;
+    _localUnread = true;
     await _step(() async {
       final (_, local) = await _service.getExercises(userId: owner);
+      if (!left()) _localUnread = false;
       if (local.isNotEmpty && !left()) {
         _exercises.addAll(local.byId);
         final glossary = await _catalogService.getSearchGlossary() ?? .empty();
@@ -458,9 +460,13 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       // a step of its own: marks that cannot be read cost no units or notes
       await _step(() async {
         final pending = await _pendingService?.read(id) ?? const <ExerciseId, PendingExerciseEdit>{};
-        final notes = await _noteService?.owed(id) ?? const <String, String?>{};
         if (left()) return;
         _pending.addAll(pending);
+      });
+      // and the owed pins one of their own: marks unread cost no pins (#917)
+      await _step(() async {
+        final notes = await _noteService?.owed(id) ?? const <String, String?>{};
+        if (left()) return;
         _owedNotes.addAll(notes.keys);
       });
     }
@@ -632,6 +638,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   }
 
   bool _disposed = false;
+
+  /// Whether this launch failed to read the device's own exercises (#917): a
+  /// mark on one it does not hold is let go only when it could look.
+  bool _localUnread = false;
 
   /// An answer landing after the app is gone has nobody to tell (#917).
   @override
@@ -832,11 +842,13 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       if (userId != owner) return {};
       // a mark on an exercise the account no longer has, or the device no
       // longer holds, is nobody's to send
-      if (owner case final String id) {
+      // …but for one made offline, the server's to have yet, or refused
+      // (#917): kept whether the device could read its exercises or not. And
+      // with its own exercises unread, the device cannot say what it holds
+      if (owner case final String id when !_localUnread) {
         final listed = {for (final each in list) each.id};
-        // …but for one made offline, the server's to have yet (#917)
         bool held(ExerciseId each) =>
-            (listed.contains(each) || _pending[each] == .created || _isRefused(each)) && _exercises.containsKey(each);
+            (listed.contains(each) && _exercises.containsKey(each)) || _pending[each] == .created || _isRefused(each);
         for (final gone in _pending.keys.where((each) => !held(each)).toList()) {
           await _markPending(gone, id, null);
         }
@@ -893,7 +905,12 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // the pins owed as the read leaves: one sent and settled while it is out
     // is still the device's against what the read brings (#917)
     final owedBefore = {..._owedNotes};
-    bool mine(String exerciseId) => owedBefore.contains(exerciseId) || _owedNotes.contains(exerciseId);
+    // and every pin set while it is out, sent and settled or not
+    final writesBefore = {..._noteWrites};
+    bool mine(String exerciseId) =>
+        owedBefore.contains(exerciseId) ||
+        _owedNotes.contains(exerciseId) ||
+        _noteWrites[exerciseId] != writesBefore[exerciseId];
     try {
       // pins changed offline go (#917), behind the read: it keeps them over
       // the account's copy, and a launch must not wait out their timeouts
@@ -1133,19 +1150,29 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// back with the next read.
   ///
   /// Answers whether the next pin may go: false when this one got nothing
-  /// said of it ([OwedAnswer.retry]), as the rest would fare the same.
+  /// said of it ([OwedAnswer.wait]), as the rest would fare the same.
   Future<bool> _sendNote(String exerciseId, String owner, int written) async {
     // one the server has yet to have, or refused: its pin is the device's
     if (_pending[exerciseId] == .created || _isRefused(exerciseId)) return true;
+    // chained behind a send that outlived the session: not the next one's
+    if (userId != owner) return false;
+    var refused = false;
     try {
       await _noteService!.sync(exerciseId, _notes[exerciseId]);
     } catch (error, stacktrace) {
-      if (_remote.owedAnswerOf(error) == .retry) {
-        if (_reportable(error)) onError?.call(error, stacktrace: stacktrace);
-        return false;
+      switch (await _remote.owedAnswerFor(error, kind: _pinKind, rowId: exerciseId, userId: owner)) {
+        case .wait:
+          if (_reportable(error)) onError?.call(error, stacktrace: stacktrace);
+          return false;
+        case .skip:
+          // this build's to fail: owed still, and the next goes
+          return true;
+        case .refused:
+          onError?.call(error, stacktrace: stacktrace);
+          refused = true;
       }
-      onError?.call(error, stacktrace: stacktrace);
     }
+    await _remote.answered(kind: _pinKind, rowId: exerciseId, userId: owner);
     bool last() => userId == owner && (_noteWrites[exerciseId] ?? 0) == written;
     if (!last()) return true;
     // the mirror's own failure is reported, and the pin stays owed: nothing
@@ -1157,8 +1184,21 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       return true;
     }
     if (last()) _owedNotes.remove(exerciseId);
+    // refused: the account's copy is the one that stands, read back now, and
+    // the user told once
+    if (refused && last() && !_disposed) {
+      onNoteRefused?.call(exerciseId);
+      unawaited(_syncPreferences(owner));
+    }
     return true;
   }
+
+  /// The kind a pin's skipped sends are counted under.
+  static const _pinKind = 'pin';
+
+  /// Told that the server refused a pin on [exerciseId] (#917): the
+  /// account's copy is read back over it. Once. Set by the app.
+  void Function(ExerciseId exerciseId)? onNoteRefused;
 
   /// Each exercise's pin sends, one after another: two quick changes must
   /// reach the server in the order they were made, or it could keep the
@@ -1424,14 +1464,20 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
           null => (row: await _remoteService.makeExercise(sending), created: true),
         };
       } catch (error, stacktrace) {
-        // read as every owed write's answer is ([RemoteAccess.owedAnswerOf])
-        switch (_remote.owedAnswerOf(error)) {
-          case .retry:
+        // read as every owed write's answer is ([RemoteAccess.owedAnswerFor])
+        switch (await _remote.owedAnswerFor(error, kind: _createKind, rowId: mine.id, userId: owner)) {
+          case .wait:
             if (_reportable(error)) onError?.call(error, stacktrace: stacktrace);
             tell();
             return false;
+          case .skip:
+            // this build's to fail: owed still, and the next goes
+            tell();
+            return true;
           case .refused:
             onError?.call(error, stacktrace: stacktrace);
+            // the number it took is the user's to hear of, refused or not
+            tell();
             await _refuse(sending, owner);
             return true;
         }
@@ -1462,6 +1508,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
           (offset) => namer(base, number + offset),
         ).where((each) => !known.contains(each.toLowerCase())).firstOrNull;
         if (name == null) {
+          tell();
           await _refuse(sending, owner);
           return true;
         }
@@ -1473,7 +1520,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         numberedSince = true;
         continue;
       }
-      final owed = switch (_exercises[mine.id]) {
+      await _remote.answered(kind: _createKind, rowId: mine.id, userId: owner);
+      var owed = switch (_exercises[mine.id]) {
         // edited while the create was out: the server has the copy before it
         final Exercise edited when !identical(edited, sending) =>
           edited.name == theirs.name ? PendingExerciseEdit.named : PendingExerciseEdit.renamed,
@@ -1485,16 +1533,35 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         _ when sending.isArchived => PendingExerciseEdit.named,
         _ => null,
       };
+      // a unit set while the server lacked it waited for it (#917); one that
+      // does not land is owed with the exercise, as an edit, which carries it
+      if (owed == null && !await _sendUnit(mine.id)) owed = .named;
       await _markPending(mine.id, owner, owed);
       tell();
-      // a unit set while the server lacked it waited for it (#917)
-      if (_units[mine.id] case final MeasurementUnit unit when userId == owner) {
-        try {
-          await _remoteService.saveUnitPreference(mine.id, unit);
-        } catch (e, s) {
-          onError?.call(e, stacktrace: s);
-        }
+      // an edit made while the create was out goes now, not at the next
+      // resume, its unit with it
+      if ((owed, _exercises[mine.id]) case (final PendingExerciseEdit edit, final Exercise now) when userId == owner) {
+        await _sendPending(now, theirs, edit, owner);
       }
+      return true;
+    }
+  }
+
+  /// The kinds an exercise's skipped sends are counted under.
+  static const _createKind = 'exercise create';
+  static const _editKind = 'exercise edit';
+
+  /// Sends [exerciseId]'s unit, when the device has one for it: answers
+  /// whether nothing is owed of it.
+  Future<bool> _sendUnit(ExerciseId exerciseId) async {
+    final unit = _units[exerciseId];
+    if (unit == null) return true;
+    try {
+      await _remoteService.saveUnitPreference(exerciseId, unit);
+      return true;
+    } catch (error, stacktrace) {
+      if (_remote.owedAnswerOf(error) == .wait) return false;
+      onError?.call(error, stacktrace: stacktrace);
       return true;
     }
   }
@@ -1600,7 +1667,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// that may differ next time. A refusal is final.
   bool _waits(Object error) {
     if (_renameService?.isNameTaken(error) ?? false) return false;
-    return _remote.owedAnswerOf(error) == .retry;
+    // skipped too: owed, and counted where it is sent ([_sendPending])
+    return _remote.owedAnswerOf(error) != .refused;
   }
 
   /// Whether [error] is worth a report: an answer, not the network gone.
@@ -1649,11 +1717,18 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         await _send(sent, renamed: false);
       }
     } catch (error, stacktrace) {
-      if (_waits(error)) return mine;
+      final refused =
+          (_renameService?.isNameTaken(error) ?? false) ||
+          await _remote.owedAnswerFor(error, kind: _editKind, rowId: mine.id, userId: owner) == .refused;
+      if (!refused) return mine;
       onError?.call(error, stacktrace: stacktrace);
+      await _remote.answered(kind: _editKind, rowId: mine.id, userId: owner);
       await _settlePending(mine, owner);
       return _withLocalTags(theirs);
     }
+    await _remote.answered(kind: _editKind, rowId: mine.id, userId: owner);
+    // an edit owed carries the unit too: one owed since its create landed
+    if (!await _sendUnit(mine.id)) return sent;
     await _settlePending(mine, owner);
     return sent;
   }

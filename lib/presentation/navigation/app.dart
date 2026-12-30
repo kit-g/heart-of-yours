@@ -74,7 +74,7 @@ import 'package:heart_api/heart_api.dart';
 import 'package:heart_db/heart_db.dart';
 import 'package:heart_health/heart_health.dart';
 import 'package:heart_language/heart_language.dart';
-import 'package:heart_models/heart_models.dart' show Exercise, Program;
+import 'package:heart_models/heart_models.dart' show Exercise, ExerciseId, Program;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -141,7 +141,8 @@ class HeartApp extends StatelessWidget {
             hasToken: () => api.isAuthenticated,
             outdated: () => AppVersionSentry.instance.upgradeRequired,
             failures: remoteFailure,
-            statuses: remoteStatus,
+            owedAnswers: remoteOwedAnswer,
+            tries: OwedTries(db),
           ),
         ),
         // What waits for a launch's first reads (#676): above every notifier
@@ -1221,14 +1222,16 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     super.didChangeDependencies();
     _exercises = Exercises.of(context)
       ..onCreateRefused = _refused
-      ..onCreateRenamed = _renamed;
+      ..onCreateRenamed = _renamed
+      ..onNoteRefused = _noteRefused;
   }
 
   @override
   void dispose() {
     _exercises
       ?..onCreateRefused = null
-      ..onCreateRenamed = null;
+      ..onCreateRenamed = null
+      ..onNoteRefused = null;
     super.dispose();
   }
 
@@ -1238,6 +1241,11 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
   }
 
   void _refused(Exercise exercise) => _say((copy) => copy.exerciseCreateRefused(exercise.name));
+
+  void _noteRefused(ExerciseId exerciseId) {
+    final name = _exercises?.lookup(exerciseId)?.name;
+    if (name != null) _say((copy) => copy.pinnedNoteRefused(name));
+  }
 
   void _renamed(Exercise exercise, {required String from}) {
     _say((copy) => copy.exerciseCreateRenamed(from, exercise.name));
@@ -1252,10 +1260,7 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
 /// read where no widget is.
 String _numbered(String name, int number) {
   final locale = WidgetsBinding.instance.platformDispatcher.locale;
-  final copy = switch (L.delegate.isSupported(locale)) {
-    true => lookupL(locale),
-    false => lookupL(const Locale('en')),
-  };
+  final copy = lookupL(L.delegate.isSupported(locale) ? locale : const Locale('en'));
   return copy.exerciseNumberedName(name, number);
 }
 

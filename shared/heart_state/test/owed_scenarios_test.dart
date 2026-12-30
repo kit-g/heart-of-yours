@@ -225,7 +225,7 @@ class _World {
 
   /// Every send behind the device's writes, done.
   Future<void> settle() async {
-    for (var i = 0; i < 5; i++) {
+    for (final _ in Iterable<void>.generate(5)) {
       await exercises.creating;
       await workouts.sending;
       await pumpEventQueue();
