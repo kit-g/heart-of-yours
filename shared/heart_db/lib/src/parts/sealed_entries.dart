@@ -40,30 +40,39 @@ mixin _SealedEntries on _LocalDatabase {
   /// Takes one page of the server's feed: [entries] as they stand there,
   /// [removed] gone there, and [cursor] as where the next read starts, all in
   /// one transaction, so the place in the feed never runs ahead of the rows.
-  /// A change made here that waits to be sent stays as it is, and so do the
-  /// entries [keep] names, changed here while the page was read.
+  /// A change made here that waits to be sent stays as it is, and so does an
+  /// entry here that changed later than what the page says of it: the feed
+  /// moves on past the page either way, so anything else in it is taken.
   Future<void> takeSealedEntries(
     String userId, {
     required Iterable<SealedEntry> entries,
-    required Iterable<String> removed,
+    required Iterable<({String id, DateTime deletedAt})> removed,
     required String? cursor,
-    Set<String> keep = const {},
   }) {
     return _db.transaction((txn) async {
       final rows = await txn.query(
         _sealedEntries,
-        columns: ['id'],
-        where: 'user_id = ? AND pending = 1',
+        columns: ['id', 'pending', 'updated_at'],
+        where: 'user_id = ?',
         whereArgs: [userId],
       );
-      final waiting = {...keep, for (final row in rows) row['id'] as String};
+      final held = {
+        for (final row in rows)
+          row['id'] as String: (pending: row['pending'] == 1, at: DateTime.parse(row['updated_at'] as String)),
+      };
+      // what this device holds outlives a change made before it
+      bool stays(String id, DateTime incoming) => switch (held[id]) {
+        (pending: true, at: _) => true,
+        (pending: false, :final at) => at.isAfter(incoming),
+        null => false,
+      };
       final batch = txn.batch();
-      for (final id in removed) {
-        if (waiting.contains(id)) continue;
+      for (final (:id, :deletedAt) in removed) {
+        if (stays(id, deletedAt)) continue;
         batch.delete(_sealedEntries, where: 'user_id = ? AND id = ?', whereArgs: [userId, id]);
       }
       for (final entry in entries) {
-        if (waiting.contains(entry.id)) continue;
+        if (stays(entry.id, entry.updatedAt)) continue;
         batch.insert(
           _sealedEntries,
           _sealedEntryRow(userId, (entry: entry, pending: false, deleted: false)),
@@ -102,13 +111,29 @@ mixin _SealedEntries on _LocalDatabase {
     };
   }
 
-  /// Forgets where the feed stands and every entry the server placed here:
-  /// the next read starts from the beginning (`stale_cursor`). What waits to
-  /// be sent stays.
-  Future<void> restartSealedEntries(String userId) {
+  /// Forgets where the feed stands, so the next read starts from the
+  /// beginning (`stale_cursor`). Every row stays until that read is whole.
+  Future<void> forgetSealedEntriesCursor(String userId) {
+    return _db.delete(_syncs, where: 'table_name = ?', whereArgs: [_cursorKey(userId)]);
+  }
+
+  /// After a whole read from the beginning: forgets every entry the server
+  /// no longer has, all but [listed] and what waits to be sent.
+  Future<void> keepListedSealedEntries(String userId, Set<String> listed) {
     return _db.transaction((txn) async {
-      await txn.delete(_sealedEntries, where: 'user_id = ? AND pending = 0', whereArgs: [userId]);
-      await txn.delete(_syncs, where: 'table_name = ?', whereArgs: [_cursorKey(userId)]);
+      final rows = await txn.query(
+        _sealedEntries,
+        columns: ['id'],
+        where: 'user_id = ? AND pending = 0',
+        whereArgs: [userId],
+      );
+      final batch = txn.batch();
+      for (final row in rows) {
+        final id = row['id'] as String;
+        if (listed.contains(id)) continue;
+        batch.delete(_sealedEntries, where: 'user_id = ? AND id = ?', whereArgs: [userId, id]);
+      }
+      await batch.commit(noResult: true);
     });
   }
 
