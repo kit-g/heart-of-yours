@@ -52,6 +52,17 @@ class RemoteExerciseRenames implements RemoteExerciseRenameService {
   bool isNameTaken(Object error) => error is ExerciseNameTaken;
 }
 
+/// [Api.replayExercise] as the notifier asks for it (#917): the create, and
+/// whether the server made it or already had it.
+class RemoteExerciseReplays implements RemoteExerciseReplayService {
+  final Api _api;
+
+  const new(this._api);
+
+  @override
+  Future<({Exercise row, bool created})> replayExercise(Exercise exercise) => _api.replayExercise(exercise);
+}
+
 /// The mirror's mark on an own exercise whose edit the account has not had
 /// (#616), as the notifier asks for it.
 class PendingExerciseEdits implements PendingExerciseEditService {
@@ -62,14 +73,26 @@ class PendingExerciseEdits implements PendingExerciseEditService {
   @override
   Future<Map<String, PendingExerciseEdit>> read(String userId) async {
     return {
-      for (final MapEntry(key: id, value: renamed) in (await _db.getPendingExerciseEdits(userId)).entries)
-        id: renamed ? .renamed : .named,
+      for (final MapEntry(key: id, value: owed) in (await _db.getPendingExerciseEdits(userId)).entries)
+        id: switch (owed) {
+          .edited => .named,
+          .renamed => .renamed,
+          .created => .created,
+          .refused => .refused,
+        },
     };
   }
 
   @override
   Future<void> mark(String exerciseId, String userId, PendingExerciseEdit? edit) {
-    return _db.setExerciseEditPending(exerciseId, userId, pending: edit != null, renamed: edit == .renamed);
+    final owed = switch (edit) {
+      null => null,
+      .named => OwedExercise.edited,
+      .renamed => OwedExercise.renamed,
+      .created => OwedExercise.created,
+      .refused => OwedExercise.refused,
+    };
+    return _db.setExerciseEditPending(exerciseId, userId, owed);
   }
 }
 
@@ -84,8 +107,14 @@ class ExerciseNotes implements ExerciseNoteService {
   Future<Map<String, String>> read(String userId) => _db.getExerciseNotes(userId);
 
   @override
-  Future<void> store(String exerciseId, String userId, String? note, {bool pending = false}) =>
-      _db.setExerciseNote(exerciseId, userId, note, pending: pending);
+  Future<void> store(String exerciseId, String userId, String? note, {bool pending = false, bool owed = false}) =>
+      _db.setExerciseNote(exerciseId, userId, note, pending: pending, owed: owed);
+
+  @override
+  Future<Map<String, String?>> owed(String userId) => _db.getOwedExerciseNotes(userId);
+
+  @override
+  Future<void> settle(String exerciseId, String userId) => _db.settleExerciseNote(exerciseId, userId);
 
   @override
   Future<void> sync(String exerciseId, String? note) => _api.setExerciseNote(exerciseId, note);

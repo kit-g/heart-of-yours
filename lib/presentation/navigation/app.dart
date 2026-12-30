@@ -74,7 +74,7 @@ import 'package:heart_api/heart_api.dart';
 import 'package:heart_db/heart_db.dart';
 import 'package:heart_health/heart_health.dart';
 import 'package:heart_language/heart_language.dart';
-import 'package:heart_models/heart_models.dart' show Program;
+import 'package:heart_models/heart_models.dart' show Exercise, Program;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -169,12 +169,13 @@ class HeartApp extends StatelessWidget {
               preferenceService: RemoteExercisePreferences(api),
               renameService: RemoteExerciseRenames(api),
               pendingService: PendingExerciseEdits(db),
+              replayService: RemoteExerciseReplays(api),
               noteService: ExerciseNotes(db, api),
               moveService: ExerciseMoves(db, api),
               remote: RemoteAccess.of(context),
               onRestTimer: Timers.of(context).setRestTimer,
               analytics: analytics,
-            );
+            )..numbered = _numbered;
             // sample templates arrive as content slugs plus per-locale
             // names; the CDN client resolves the slugs through the catalog
             // (loaded before any sample fetch — templates init is chained
@@ -290,12 +291,22 @@ class HeartApp extends StatelessWidget {
             // templates and the workouts holding a copy read it again. Here
             // because this is the first place that sees all three.
             final workouts = Workouts.of(context);
-            Exercises.of(context).onOwnRenamed = (renamed) {
-              templates.reread();
-              for (final id in renamed) {
-                workouts.reread(id, active: true);
-              }
-            };
+            final exercises = Exercises.of(context)
+              ..onOwnRenamed = (renamed) {
+                templates.reread();
+                for (final id in renamed) {
+                  workouts.reread(id, active: true);
+                }
+              };
+            // an own exercise made offline goes up before what names it (#917)
+            workouts.namedFirst = exercises.sendOwedCreates;
+            // one signal (#917): whatever owed thing lands, what may have
+            // waited on it goes
+            void somethingLanded() {
+              unawaited(workouts.syncPendingWorkouts());
+            }
+
+            exercises.onCreatesLanded = somethingLanded;
             return programs;
           },
         ),
@@ -1186,7 +1197,66 @@ class _WorkoutTimeoutSchedulerState extends State<_WorkoutTimeoutScheduler> {
   }
 
   @override
+  Widget build(BuildContext context) => _RefusedCreates(child: widget.child);
+}
+
+/// Says once, where the user is, what became of a create made offline that
+/// the account would not take as it was (#917): an exercise whose name it
+/// already had, renamed with a number and saved, or one it refused, kept on
+/// the device. Below Localizations, so it reaches a [ScaffoldMessenger].
+class _RefusedCreates extends StatefulWidget {
+  final Widget child;
+
+  const new({required this.child});
+
+  @override
+  State<_RefusedCreates> createState() => _RefusedCreatesState();
+}
+
+class _RefusedCreatesState extends State<_RefusedCreates> {
+  Exercises? _exercises;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _exercises = Exercises.of(context)
+      ..onCreateRefused = _refused
+      ..onCreateRenamed = _renamed;
+  }
+
+  @override
+  void dispose() {
+    _exercises
+      ?..onCreateRefused = null
+      ..onCreateRenamed = null;
+    super.dispose();
+  }
+
+  void _say(String Function(L copy) text) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text(L.of(context)))));
+  }
+
+  void _refused(Exercise exercise) => _say((copy) => copy.exerciseCreateRefused(exercise.name));
+
+  void _renamed(Exercise exercise, {required String from}) {
+    _say((copy) => copy.exerciseCreateRenamed(from, exercise.name));
+  }
+
+  @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// The name an exercise made offline takes as the [number]th of [name], the
+/// account having one by it already (#917): copy, in the device's language,
+/// read where no widget is.
+String _numbered(String name, int number) {
+  final locale = WidgetsBinding.instance.platformDispatcher.locale;
+  final copy = switch (L.delegate.isSupported(locale)) {
+    true => lookupL(locale),
+    false => lookupL(const Locale('en')),
+  };
+  return copy.exerciseNumberedName(name, number);
 }
 
 Future<void> _initApp(

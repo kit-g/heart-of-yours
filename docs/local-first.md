@@ -64,3 +64,31 @@ Look for these, and treat each as a finding:
 - **Server-only lists.** `Coaching`, `Roster`, `CoachLibrary` and `Pushes`
   keep their last copy through `Snapshot`. `Preferences.lastMayCoach` keeps the
   Coaching tab's answer.
+- **One reading of an answer.** Every write the device owes reads a failed
+  answer through `RemoteAccess.owedAnswerOf` (#917): *retry* (no answer, 5xx,
+  408, 426, 429, a 401 a reauth couldn't mend, an unreadable reply, anything
+  said to a build the server no longer serves) stays owed and stops the pass;
+  *refused* (any other answered 4xx, with a code or without) is the server's
+  word on the row. A send held back for what it names throws
+  `NamedNotYetSent`, read as retry. `test/owed_scenarios_test.dart` in
+  heart_state drives the flow offline and back, a case for each kind of
+  owed write.
+- **Creates the app names first.** A custom exercise takes an id on the
+  device and is owed until the server has it (#917): `Exercises.makeExercise`
+  marks `PendingExerciseEdit.created`. A resend carries the same id, so it
+  lands once. What names one (a workout, a template, a program's rows) waits
+  for it through `namedFirst`, which answers whether it may go; held back, a
+  row stays owed and goes when the create lands (`onCreatesLanded`).
+- **Never held for good.** A create the server won't take as it is never
+  keeps itself, or what names it, off the server. An exercise whose name the
+  account already has (made on another device meanwhile) takes the next free
+  number of the name the user last gave it, and goes again; the user is told
+  once, as soon as the pass is done with it, that "Move history" can merge
+  the two (`onCreateRenamed`). An exercise refused for anything else stays on
+  the device, marked `refused`, and what names it is let go, to be refused in
+  turn the way each of those rows already is; the user is told once
+  (`onCreateRefused`). Only no answer stops a pass.
+- **Pins.** A pinned note is owed the same way (`ExerciseNoteService.owed`),
+  and a read of the account's preferences keeps the device's copy of each
+  pin owed as the read left. A pin on an exercise the server never took
+  stays on the device and is never sent.

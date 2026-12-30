@@ -7,9 +7,27 @@ String? _encoded(Map<String, dynamic>? json) {
   };
 }
 
-// `exercises.pending_edit`: nothing owed, an edit, an edit that renamed
+// `exercises.pending_edit`: nothing owed, an edit, an edit that renamed, or
+// the exercise itself, made with the server out of reach (#917)
 const _editPending = 1;
 const _renamePending = 2;
+const _createPending = 3;
+const _createRefused = 4;
+
+/// What an own exercise owes the account (#616, #917).
+enum OwedExercise {
+  /// An edit, the name as the server last gave it.
+  edited,
+
+  /// An edit that renamed it.
+  renamed,
+
+  /// The exercise itself: the server has never had it.
+  created,
+
+  /// The exercise itself, which the server would not take as it is.
+  refused,
+}
 
 mixin _Exercises on _LocalDatabase
     implements ExerciseService, ExerciseHistoryService, ExercisesMetricsService, PreviousExerciseService {
@@ -213,7 +231,16 @@ mixin _Exercises on _LocalDatabase
     return {for (final row in rows) row['exercise_id'] as String: row['note'] as String};
   }
 
-  Future<void> setExerciseNote(String exerciseId, String userId, String? note, {bool pending = false}) async {
+  /// Pins [note] on [exerciseId], or takes it off for null. [pending] is an
+  /// anonymous session's, whose backup must send it again; [owed] an
+  /// account's, whose server could not be told (heart-of-yours#917).
+  Future<void> setExerciseNote(
+    String exerciseId,
+    String userId,
+    String? note, {
+    bool pending = false,
+    bool owed = false,
+  }) async {
     await _db.transaction((txn) async {
       if (pending) {
         await txn.delete(
@@ -224,43 +251,75 @@ mixin _Exercises on _LocalDatabase
       }
       final count = await txn.update(
         _exerciseDetails,
-        {'note': note},
+        {'note': note, 'note_owed': owed ? 1 : 0},
         where: 'exercise_id = ? AND user_id = ?',
         whereArgs: [exerciseId, userId],
       );
-      if (count == 0 && note != null) {
-        await txn.insert(_exerciseDetails, {'exercise_id': exerciseId, 'user_id': userId, 'note': note});
+      if (count == 0 && (note != null || owed)) {
+        await txn.insert(_exerciseDetails, {
+          'exercise_id': exerciseId,
+          'user_id': userId,
+          'note': note,
+          'note_owed': owed ? 1 : 0,
+        });
       }
     });
   }
 
-  /// [userId]'s own exercises whose edit the account has not had (#616), by
-  /// id, each with whether the edit renamed it.
-  Future<Map<String, bool>> getPendingExerciseEdits(String userId) async {
+  /// [userId]'s pins the server has yet to be told of, by exercise: the note,
+  /// or null for one taken off.
+  Future<Map<String, String?>> getOwedExerciseNotes(String userId) async {
+    final rows = await _db.query(
+      _exerciseDetails,
+      columns: ['exercise_id', 'note'],
+      where: 'user_id = ? AND note_owed = 1',
+      whereArgs: [userId],
+    );
+    return {for (final row in rows) row['exercise_id'] as String: row['note'] as String?};
+  }
+
+  /// The server has [exerciseId]'s pin as the device does.
+  Future<void> settleExerciseNote(String exerciseId, String userId) {
+    return _db.update(
+      _exerciseDetails,
+      {'note_owed': 0},
+      where: 'exercise_id = ? AND user_id = ?',
+      whereArgs: [exerciseId, userId],
+    );
+  }
+
+  /// [userId]'s own exercises the account is owed (#616, #917), by id, each
+  /// with what it is owed.
+  Future<Map<String, OwedExercise>> getPendingExerciseEdits(String userId) async {
     final rows = await _db.query(
       _exercises,
       columns: ['id', 'pending_edit'],
       where: 'user_id = ? AND pending_edit > 0',
       whereArgs: [userId],
     );
-    return {for (final row in rows) row['id'] as String: row['pending_edit'] == _renamePending};
+    return {
+      for (final row in rows)
+        row['id'] as String: switch (row['pending_edit']) {
+          _renamePending => .renamed,
+          _createPending => .created,
+          _createRefused => .refused,
+          _ => .edited,
+        },
+    };
   }
 
-  /// Marks [userId]'s own exercise as holding an edit the account has not
-  /// had, one that [renamed] it or not, or as sent.
-  Future<void> setExerciseEditPending(
-    String exerciseId,
-    String userId, {
-    required bool pending,
-    bool renamed = false,
-  }) async {
+  /// Marks [userId]'s own exercise as owing the account [owed], or nothing
+  /// for null.
+  Future<void> setExerciseEditPending(String exerciseId, String userId, OwedExercise? owed) async {
     await _db.update(
       _exercises,
       {
-        'pending_edit': switch ((pending, renamed)) {
-          (false, _) => 0,
-          (true, false) => _editPending,
-          (true, true) => _renamePending,
+        'pending_edit': switch (owed) {
+          null => 0,
+          .edited => _editPending,
+          .renamed => _renamePending,
+          .created => _createPending,
+          .refused => _createRefused,
         },
       },
       where: 'id = ? AND user_id = ?',
