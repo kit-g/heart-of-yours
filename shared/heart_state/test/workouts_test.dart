@@ -306,6 +306,27 @@ void main() {
       },
     );
 
+    test('what waits for a workout waits for its resend too (r4 #1)', () async {
+      final gate = Completer<Workout>();
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      when(remote.saveWorkout(any)).thenAnswer((_) => gate.future);
+
+      final resend = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      var landed = false;
+      unawaited(sut.landed(done.id).then((_) => landed = true));
+      await pumpEventQueue();
+      expect(landed, isFalse, reason: 'the resend is still out');
+
+      gate.complete(done);
+      await resend;
+      await pumpEventQueue();
+      expect(landed, isTrue);
+    });
+
     test('a finish decided earlier than it arrives ends the workout when it was decided', () async {
       await sut.startWorkout(source: .blank, name: 'Legs');
       final active = sut.activeWorkout!;

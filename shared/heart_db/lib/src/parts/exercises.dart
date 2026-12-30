@@ -13,6 +13,7 @@ const _editPending = 1;
 const _renamePending = 2;
 const _createPending = 3;
 const _createRefused = 4;
+const _createNameTaken = 5;
 
 /// What an own exercise owes the account (#616, #917).
 enum OwedExercise {
@@ -27,6 +28,9 @@ enum OwedExercise {
 
   /// The exercise itself, which the server would not take as it is.
   refused,
+
+  /// [refused] for its name, which the account already uses.
+  nameTaken,
 }
 
 mixin _Exercises on _LocalDatabase
@@ -303,6 +307,7 @@ mixin _Exercises on _LocalDatabase
           _renamePending => .renamed,
           _createPending => .created,
           _createRefused => .refused,
+          _createNameTaken => .nameTaken,
           _ => .edited,
         },
     };
@@ -320,6 +325,7 @@ mixin _Exercises on _LocalDatabase
           .renamed => _renamePending,
           .created => _createPending,
           .refused => _createRefused,
+          .nameTaken => _createNameTaken,
         },
       },
       where: 'id = ? AND user_id = ?',

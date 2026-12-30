@@ -139,6 +139,24 @@ void main() {
     expect(notes.owing, isEmpty);
   });
 
+  test('a pin changed while the last one was on its way stays owed, even if its own send fails (r4 #3)', () async {
+    final sending = notes.gate = Completer();
+    await sut.setNote('bench', 'First');
+    await pumpEventQueue();
+    // the second write's row is in, its count not yet
+    final storing = notes.storeGate = Completer();
+    final second = sut.setNote('bench', 'Second');
+    await pumpEventQueue();
+    sending.complete();
+    await pumpEventQueue();
+    notes.fails = true;
+    storing.complete();
+    await second;
+    await pumpEventQueue();
+
+    expect(notes.owing, {'bench': 'Second'});
+  });
+
   test("a mirror that can't settle a pin leaves it owed, reported, and the launch goes on (#917)", () async {
     notes.fails = true;
     await sut.setNote('bench', 'Mine');
@@ -1258,7 +1276,7 @@ void main() {
         await sut.creating;
 
         expect(sut.lookup(mine.id)?.name, 'Cable Fly', reason: 'nothing re-keyed behind the user');
-        expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.refused});
+        expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.nameTaken});
         expect(told, [(mine.id, true)]);
         expect(await sut.sendOwedCreates([mine.id]), isFalse, reason: 'what names it stays here');
         verify(remote.makeExercise(any)).called(1);
@@ -1274,7 +1292,7 @@ void main() {
     );
 
     test('a refusal of another kind keeps it here the same way, reported (#917)', () async {
-      when(remote.makeExercise(any)).thenThrow(const FormatException('unreadable'));
+      when(remote.makeExercise(any)).thenThrow(refusedAs({'code': 'invalid_category'}));
       final told = <bool>[];
       sut.onCreateRefused = (_, {required nameTaken}) => told.add(nameTaken);
 
@@ -1283,7 +1301,67 @@ void main() {
 
       expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.refused});
       expect(told, [false]);
-      expect(errors, [isA<FormatException>()]);
+      expect(errors, [isA<ServerRefusal>()]);
+    });
+
+    test('an answer that is no refusal of the create leaves it owed, to ask again (r4 #5)', () async {
+      when(remote.makeExercise(any)).thenThrow(const FormatException('unreadable'));
+      final told = <bool>[];
+      sut.onCreateRefused = (_, {required nameTaken}) => told.add(nameTaken);
+
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created});
+      expect(told, isEmpty);
+    });
+
+    test('a unit set on one the server has yet to have goes up once it does (r4 #2)', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
+
+      await sut.setUnit(mine, .imperial);
+      verifyNever(remote.saveUnitPreference(any, any));
+
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      await sut.sendOwedCreates();
+      verify(remote.saveUnitPreference(mine.id, .imperial)).called(1);
+    });
+
+    test('a refusal for its name outlives a relaunch: an edit that keeps it asks nothing again (r4 #7)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine]));
+      final relaunched = Exercises(
+        remoteService: remote,
+        remote: access,
+        service: local,
+        libraryService: library,
+        catalogService: catalog,
+        preferenceService: preferences,
+        pendingService: pending,
+      )..userId = 'u1';
+      await relaunched.init();
+      await relaunched.refreshing;
+      clearInteractions(remote);
+
+      await relaunched.archive(mine);
+      await relaunched.creating;
+
+      verifyNever(remote.makeExercise(any));
+    });
+
+    test('one refused is no edit to send: coming back to the app reads nothing for it (r4 #8)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(sut.hasPendingEdits, isFalse);
     });
 
     test('archived before its create went, the archive goes after it (#917)', () async {
@@ -1387,7 +1465,35 @@ void main() {
 
       verifyNever(remote.makeExercise(any));
       expect(told, 1);
-      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.refused});
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.nameTaken});
+    });
+
+    test('a pin on one the server has yet to have goes up once it does (r4 #6)', () async {
+      sut =
+          Exercises(
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              noteService: notes,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.setNote(mine.id, 'Squeeze');
+      await pumpEventQueue();
+      expect(notes.sent, isEmpty);
+
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      await sut.sendOwedCreates();
+      await pumpEventQueue();
+
+      expect(notes.sent, [(mine.id, 'Squeeze')]);
     });
 
     test('what names it waits for it', () async {

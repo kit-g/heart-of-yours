@@ -859,6 +859,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
           .toList();
       for (final workout in pending) {
         final written = _writes[workout.id] ?? 0;
+        // out like any write of it (#917): what waits for it ([landed]) waits
+        // for this send too
+        final out = Completer<void>();
+        final sends = _sendingOf.putIfAbsent(workout.id, () => {})..add(out.future);
         try {
           final saved = await _sendPending(workout);
           if (userId != id) return;
@@ -868,6 +872,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
           await _localService.storeWorkoutHistory([saved], id);
         } catch (error, stacktrace) {
           if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
+        } finally {
+          out.complete();
+          sends.remove(out.future);
+          if (sends.isEmpty && identical(_sendingOf[workout.id], sends)) _sendingOf.remove(workout.id);
         }
       }
       if (pending.isNotEmpty) _historyWritten();

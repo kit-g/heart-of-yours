@@ -1066,22 +1066,40 @@ void main() {
         verifyNever(remote.editTemplate(any));
       });
 
-      test('renamed while its create was out and adopted, theirs takes the device\'s name (#917)', () async {
-        await templates.init();
-        final gate = Completer<TemplateFolder>();
-        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) => gate.future);
-        when(remoteFolders.updateFolder(userId: 'u1', folderId: 'theirs', folder: anyNamed('folder'))).thenAnswer(
-          (inv) async => inv.namedArguments[#folder] as TemplateFolder,
-        );
-        final made = await templates.createFolder('Push');
-        await pumpEventQueue();
+      test(
+        'renamed while its create was out and the account had one by its name, theirs stays as it is (r4 #4)',
+        () async {
+          await templates.init();
+          final gate = Completer<TemplateFolder>();
+          when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) => gate.future);
+          when(remoteFolders.updateFolder(userId: 'u1', folderId: 'theirs', folder: anyNamed('folder'))).thenAnswer(
+            (inv) async => inv.namedArguments[#folder] as TemplateFolder,
+          );
+          final made = await templates.createFolder('Push');
+          await pumpEventQueue();
 
-        await templates.renameFolder(made, 'Pull');
-        gate.complete(fldr(id: 'theirs', name: 'Push'));
+          await templates.renameFolder(made, 'Pull');
+          gate.complete(fldr(id: 'theirs', name: 'Push'));
+          await templates.sendingFolders;
+
+          expect(templates.folders.map((each) => (each.id, each.name)), [('theirs', 'Push')]);
+          verifyNever(remoteFolders.updateFolder(userId: 'u1', folderId: 'theirs', folder: anyNamed('folder')));
+        },
+      );
+
+      test("a filing's answer is kept, filed where the device has it (r4 #9)", () async {
+        final folder = fldr(id: 'f1');
+        when(localFolders.getFolders('u1')).thenAnswer((_) async => [folder]);
+        when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', name: 'Mine')]);
+        await templates.init();
+        when(filing.moveTemplate(any, folderId: 'f1')).thenAnswer(
+          (_) async => tmpl(id: 't1', name: 'Renamed elsewhere', folder: folder),
+        );
+
+        await templates.moveToFolder(templates.single, folder);
         await templates.sendingFolders;
 
-        expect(templates.folders.map((each) => (each.id, each.name)), [('theirs', 'Pull')]);
-        verify(remoteFolders.updateFolder(userId: 'u1', folderId: 'theirs', folder: anyNamed('folder'))).called(1);
+        expect((templates.single.name, templates.single.folderId), ('Renamed elsewhere', 'f1'));
       });
 
       test('what waits on folders waits only on its own (r3 #8)', () async {
@@ -1104,20 +1122,26 @@ void main() {
         verifyNever(remote.editTemplate(any));
       });
 
-      test('deleted while its create was out and adopted, theirs is deleted too (r2 #2)', () async {
+      test('deleted while its create was out and the account had one by its name, theirs stays (r4 #4)', () async {
+        when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1')]);
+        when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenAnswer(
+          (inv) async => inv.positionalArguments.first as Template,
+        );
         await templates.init();
         final gate = Completer<TemplateFolder>();
         when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) => gate.future);
         when(remoteFolders.deleteFolder(userId: 'u1', folderId: anyNamed('folderId'))).thenAnswer((_) async {});
         final made = await templates.createFolder('Push');
+        await templates.moveToFolder(templates.single, made);
         await pumpEventQueue();
 
         await templates.deleteFolder(made);
         gate.complete(fldr(id: 'theirs', name: 'Push'));
         await templates.sendingFolders;
 
-        expect(templates.folders, isEmpty);
-        verify(remoteFolders.deleteFolder(userId: 'u1', folderId: 'theirs')).called(1);
+        expect(templates.folders.map((each) => each.id), ['theirs']);
+        expect(templates.single.folderId, 'theirs', reason: 'what the device filed is filed in theirs');
+        verifyNever(remoteFolders.deleteFolder(userId: 'u1', folderId: 'theirs'));
       });
 
       test('renameFolder refreshes the copy every filed template nests, and is sent behind', () async {

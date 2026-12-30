@@ -311,9 +311,9 @@ class HeartApp extends StatelessWidget {
               };
             // …and what waited for them goes once they land
             void resend() {
-              unawaited(workouts.syncPendingWorkouts());
               unawaited(templates.refresh());
-              unawaited(programs.sendOwed());
+              // the workouts first: a program's step waits for the one it names
+              unawaited(workouts.syncPendingWorkouts().then((_) => programs.sendOwed()));
             }
 
             exercises.onCreatesLanded = resend;

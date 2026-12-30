@@ -16,9 +16,16 @@ class NoteStore implements ExerciseNoteService {
   /// The pins owed to the account, by exercise (#917).
   final owing = <String, String?>{};
 
+  /// Holds the next store open, its row written, until it completes (#917).
+  Completer<void>? storeGate;
+
   @override
   Future<void> store(String exerciseId, String userId, String? note, {bool pending = false, bool owed = false}) async {
     if (owed) owing[exerciseId] = note;
+    if (storeGate case final held?) {
+      storeGate = null;
+      await held.future;
+    }
     switch (note) {
       case String text:
         values[exerciseId] = text;

@@ -139,6 +139,10 @@ enum PendingExerciseEdit {
   /// refusal. It stays the device's, and what names it stays here with it,
   /// until the user changes it ([Exercises.onCreateRefused]).
   refused,
+
+  /// [refused] for its name: the account already has an exercise called
+  /// that. Only a new name asks again.
+  nameTaken,
 }
 
 /// Which of the user's own exercises hold an edit the account has not had
@@ -340,7 +344,6 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     _pending.clear();
     _sending = null;
     _creating = null;
-    _refusedForName.clear();
     notifyListeners();
   }
 
@@ -815,8 +818,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         final listed = {for (final each in list) each.id};
         // …but for one made offline, the server's to have yet (#917)
         bool held(ExerciseId each) =>
-            (listed.contains(each) || _pending[each] == .created || _pending[each] == .refused) &&
-            _exercises.containsKey(each);
+            (listed.contains(each) || _pending[each] == .created || _isRefused(each)) && _exercises.containsKey(each);
         for (final gone in _pending.keys.where((each) => !held(each)).toList()) {
           await _markPending(gone, id, null);
         }
@@ -1053,6 +1055,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     }
 
     if (!_remote.allowed) return;
+    // one the server has yet to have takes its unit with it ([_sendCreate])
+    if (_pending[exercise.id] == .created || _isRefused(exercise.id)) return;
 
     // the device's choice stands either way: a failure to tell the server is
     // reported, not thrown at the screen that made it
@@ -1083,6 +1087,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // the device first (#917), and for an account owed until the server has
     // it: the pin shows at once, offline too
     final owed = _remote.account;
+    // counted before the store is awaited: an answer to the last pin landing
+    // meanwhile must not settle the row this one is writing
+    final written = _noteWrites[exerciseId] = (_noteWrites[exerciseId] ?? 0) + 1;
+    if (owed) _owedNotes.add(exerciseId);
     await _noteService!.store(exerciseId, id, note, pending: !_remote.allowed, owed: owed);
     if (userId != id) return;
     switch (note) {
@@ -1091,8 +1099,6 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       case null:
         _notes.remove(exerciseId);
     }
-    final written = _noteWrites[exerciseId] = (_noteWrites[exerciseId] ?? 0) + 1;
-    if (owed) _owedNotes.add(exerciseId);
     notifyListeners();
     if (owed && _remote.allowed) unawaited(_noteInTurn(exerciseId, id, written));
   }
@@ -1103,7 +1109,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// owed; refused, it is let go and reported, and the server's copy comes
   /// back with the next read.
   Future<void> _sendNote(String exerciseId, String owner, int written) async {
-    if (_pending[exerciseId] case .created || .refused) return;
+    if (_pending[exerciseId] case .created || .refused || .nameTaken) return;
     try {
       await _noteService!.sync(exerciseId, _notes[exerciseId]);
     } catch (error, stacktrace) {
@@ -1324,7 +1330,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       if (_exercises[id] case final Exercise mine when !await _sendCreate(mine, owner)) break;
     }
     if (userId == owner && !_disposed && tried.any((each) => !_owedCreates.contains(each))) {
-      onCreatesLanded?.call();
+      // the pins on them waited for them
+      await _sendOwedNotes(owner);
+      if (userId == owner && !_disposed) onCreatesLanded?.call();
     }
   }
 
@@ -1355,6 +1363,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     } catch (error, stacktrace) {
       if (_waits(error)) return false;
       onError?.call(error, stacktrace: stacktrace);
+      // a refusal of the create itself: what it says, a category or a target
+      // the server doesn't take. Anything else answered (a sign-in that
+      // failed, a reply this build can't read, a size refused) is no word on
+      // the exercise: it stays owed, asked again with the next pass
+      if (!_refusesCreate(error)) return false;
       await _refuse(mine, owner, nameTaken: false);
       return true;
     }
@@ -1376,17 +1389,28 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       _ => null,
     };
     await _markPending(mine.id, owner, owed);
+    // a unit set while the server lacked it waited for it (#917)
+    if (_units[mine.id] case final MeasurementUnit unit when userId == owner) {
+      try {
+        await _remoteService.saveUnitPreference(mine.id, unit);
+      } catch (e, s) {
+        onError?.call(e, stacktrace: s);
+      }
+    }
     return true;
   }
 
-  /// The exercises made here that the server would not take for their name
-  /// (#917): an edit that keeps it asks nothing again.
-  final _refusedForName = <ExerciseId>{};
+  static bool _refusesCreate(Object error) => error is ServerRefusal && const {400, 409, 422}.contains(error.status);
+
+  /// Whether [exerciseId], made here, was not taken by the server.
+  bool _isRefused(ExerciseId exerciseId) => switch (_pending[exerciseId]) {
+    .refused || .nameTaken => true,
+    _ => false,
+  };
 
   /// [mine]'s create was answered and not taken: marked so, and told once.
   Future<void> _refuse(Exercise mine, String owner, {required bool nameTaken}) async {
-    if (nameTaken) _refusedForName.add(mine.id);
-    await _markPending(mine.id, owner, .refused);
+    await _markPending(mine.id, owner, nameTaken ? PendingExerciseEdit.nameTaken : PendingExerciseEdit.refused);
     if (userId == owner && !_disposed) onCreateRefused?.call(_exercises[mine.id] ?? mine, nameTaken: nameTaken);
   }
 
@@ -1401,12 +1425,14 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     final asked = named?.toSet();
     bool among(ExerciseId id) => asked == null || asked.contains(id);
     if (owner != null && _remote.allowed && _owedCreates.any(among)) await _queueCreates(owner);
-    return !_pending.entries.any((each) => (each.value == .created || each.value == .refused) && among(each.key));
+    return !_pending.entries.any(
+      (each) => (each.value == .created || each.value == .refused || each.value == .nameTaken) && among(each.key),
+    );
   }
 
   /// Whether [exerciseId], made on this device, was not taken by the server
   /// (#917): it stays here until the user renames it.
-  bool isCreateRefused(ExerciseId exerciseId) => _pending[exerciseId] == .refused;
+  bool isCreateRefused(ExerciseId exerciseId) => _isRefused(exerciseId);
 
   /// Saves an edit of an own exercise. A new name goes through the rename,
   /// and nothing else does — see [RemoteExerciseRenameService].
@@ -1421,7 +1447,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // made offline, the server has yet to have it at all (#917): the edit
     // goes with its create. One the server would not take is asked again
     // with it: a new name is what a name taken waits for.
-    if (owner != null && (_pending[exercise.id] == .created || _pending[exercise.id] == .refused)) {
+    if (owner != null && (_pending[exercise.id] == .created || _isRefused(exercise.id))) {
       for (final sync in _editedInSync) {
         sync.add(exercise.id);
       }
@@ -1430,11 +1456,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       if (userId != owner) return;
       _exercises[exercise.id] = exercise;
       // the name taken still: nothing to ask again
-      if (_refusedForName.contains(exercise.id) && before?.name == exercise.name) {
+      if (_pending[exercise.id] == .nameTaken && before?.name == exercise.name) {
         notifyListeners();
         return;
       }
-      _refusedForName.remove(exercise.id);
       await _markPending(exercise.id, owner, .created);
       notifyListeners();
       if (_remote.allowed) unawaited(_queueCreates(owner));
@@ -1520,7 +1545,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     var sent = switch (edit) {
       // listed, so its create landed and only its mark is left: the device's
       // copy is the one it sent, name and all
-      .renamed || .created || .refused => mine,
+      .renamed || .created || .refused || .nameTaken => mine,
       .named => named,
     };
     try {
@@ -1550,7 +1575,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   }
 
   /// Whether an own exercise's edit is still waiting for the server.
-  bool get hasPendingEdits => _pending.isNotEmpty || _owedNotes.isNotEmpty;
+  bool get hasPendingEdits => _owedEdits || _owedNotes.isNotEmpty;
+
+  /// Whether any own exercise holds something to send: one refused waits
+  /// for the user, not for the server.
+  bool get _owedEdits => _pending.keys.any((each) => !_isRefused(each));
 
   /// Whether [exerciseId]'s is, and the device's name for it is the newer one.
   bool isRenamePending(ExerciseId exerciseId) => _pending[exerciseId] == .renamed;
@@ -1577,7 +1606,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// is reported like any step's.
   Future<Set<ExerciseId>> _resend() async {
     try {
-      final renamed = _pending.isEmpty ? const <ExerciseId>{} : await _syncOwn(patient: true);
+      final renamed = _owedEdits ? await _syncOwn(patient: true) : const <ExerciseId>{};
       if (userId case final String owner) await _sendOwedNotes(owner);
       if (!_disposed) notifyListeners();
       _renamed(renamed);

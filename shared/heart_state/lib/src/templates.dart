@@ -204,6 +204,10 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// session, so a count is never handed out twice.
   final _folderWrites = <String, int>{};
 
+  /// What a delete unfiled of a folder still owed as made (#917): filed in
+  /// the account's folder instead, should its create turn out to be that one.
+  final _unfiledBy = <String, List<String>>{};
+
   /// The sends of folders and filings, one after another (#917): a folder's
   /// create before its rename, and before what is filed in it.
   Future<void>? _folderLine;
@@ -1143,6 +1147,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       for (final template in _templates)
         if (template.folderId == folder.id) template.id,
     ];
+    if (_owedFolders[folder.id] == .created) _unfiledBy[folder.id!] = inside;
     _folders.remove(folder);
     _foldersChangedMeanwhile = true;
     _refileAll(folder.id, null);
@@ -1259,28 +1264,21 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         case (.created, final TemplateFolder mine):
           final theirs = await _remoteFolderService.createFolder(userId: uid, folder: mine);
           if (theirs.id != folderId) {
-            // what was done to it while the create was out is done to theirs
-            final now = _folders.where((each) => each.id == folderId).firstOrNull;
-            final deleted = _owedFolders[folderId] == .deleted;
+            // the account's folder by that name stays as it is: what was done
+            // to the device's while its create was out, a rename or a delete,
+            // is let go rather than done to a folder another device made. What
+            // the device filed in its own, the delete's unfiling included, is
+            // filed in theirs
+            final unfiled = _unfiledBy.remove(folderId) ?? const <String>[];
             await _adopt(mine, theirs, uid);
             if (userId != uid) return false;
-            switch ((deleted, now)) {
-              case (true, _):
-                _folders.removeWhere((each) => each.id == theirs.id);
-                _refileAll(theirs.id, null);
-                await _oweFolder(theirs, uid, .deleted);
-                notifyListeners();
-              case (false, final TemplateFolder renamed?) when renamed.name != mine.name:
-                final edited = theirs.copyWith(name: renamed.name);
-                _folders
-                  ..removeWhere((each) => each.id == theirs.id)
-                  ..add(edited);
-                _refileAll(theirs.id, edited);
-                await _oweFolder(edited, uid, .edited);
-                notifyListeners();
-              case _:
-                break;
+            for (final templateId in unfiled.where((each) => _owedFilings[each] == null)) {
+              if (_own(templateId) case final Template template) {
+                _swap(template, _filed(template, theirs));
+                await _oweFiling(templateId, theirs.id);
+              }
             }
+            notifyListeners();
             return true;
           }
         case (.edited, final TemplateFolder mine):
@@ -1338,9 +1336,10 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   Future<bool> _sendFiling(String templateId, String uid) async {
     final written = _folderWrites[templateId] ?? 0;
     final template = _own(templateId);
+    Template? saved;
     if (template != null) {
       try {
-        await _filingService.moveTemplate(template, folderId: _owedFilings[templateId]);
+        saved = await _filingService.moveTemplate(template, folderId: _owedFilings[templateId]);
       } catch (error, stacktrace) {
         if (_remote.failureOf(error) case .unanswered || .transient) return false;
         // not there yet: its create is owed, and this waits behind it
@@ -1352,6 +1351,13 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     if (userId != uid || (_folderWrites[templateId] ?? 0) != written) return true;
     _owedFilings.remove(templateId);
     await _folderService.settleFiling(templateId);
+    // the server's copy, as a move here always kept it: unless the template
+    // changed here while the filing was out, which is the newer
+    if ((saved, _own(templateId)) case (final Template theirs?, final Template held?) when identical(held, template)) {
+      _swap(held, theirs);
+      notifyListeners();
+      await _service.storeTemplates([theirs], userId: uid);
+    }
     return true;
   }
 
