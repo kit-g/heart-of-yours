@@ -712,4 +712,25 @@ abstract final class AppKeys {
   static const profileUnread = Key('Profile.unread');
 
   static Key reportReason(String reason) => Key('Report.reason.$reason');
+
+  // body numbers (#910)
+  static const bodyPage = Key('Body.page');
+  static const bodyCard = Key('Body.card');
+  static const bodyOffer = Key('Body.offer');
+  static const bodyAccept = Key('Body.accept');
+  static const bodyDecline = Key('Body.decline');
+  static const bodyLog = Key('Body.log');
+  static const bodySave = Key('Body.save');
+  static const bodyFieldLog = Key('Body.fieldLog');
+  static const bodySetGoal = Key('Body.setGoal');
+  static const bodyEditGoal = Key('Body.editGoal');
+  static const bodyGoalSave = Key('Body.goalSave');
+
+  static Key bodyField(String field) => Key('Body.field.$field');
+
+  static Key bodyFieldRow(String field) => Key('Body.row.$field');
+
+  static Key bodyLogGroup(String group) => Key('Body.logGroup.$group');
+
+  static Key bodyValue(String id) => Key('Body.value.$id');
 }

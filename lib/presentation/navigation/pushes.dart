@@ -50,11 +50,18 @@ bool pushesOn(BuildContext context, {bool listen = false}) {
   return coachingRuns(preferences, auth);
 }
 
-/// The rule behind [pushesOn], which device keys (#555) follow too: both run
-/// for coaching and for nothing else.
+/// The rule behind [pushesOn], which device keys (#555) follow too, and
+/// widen to body numbers ([keysRun]).
 bool coachingRuns(Preferences preferences, Auth auth) {
   final account = auth.user != null && !auth.isAnonymous;
   return account && (coachingSpaceRuns(preferences, auth) || preferences.isOn(.yourCoach));
+}
+
+/// Whether the device's keys run (#555): for coaching, as pushes do, and for
+/// body numbers (#910), which are sealed under them, with or without a coach.
+bool keysRun(Preferences preferences, Auth auth) {
+  final account = auth.user != null && !auth.isAnonymous;
+  return coachingRuns(preferences, auth) || (account && preferences.isOn(.body));
 }
 
 /// Whether the Coaching space is there at all: Coach people is on, for an

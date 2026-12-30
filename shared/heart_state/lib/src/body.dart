@@ -347,6 +347,13 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     return values.length < 2 ? null : values[values.length - 2];
   }
 
+  /// [field]'s last value from a day before [day]: what a number logged on
+  /// [day] moved from.
+  BodyValue? before(BodyField field, DateTime day) {
+    final start = DateTime(day.year, day.month, day.day);
+    return valuesOf(field).where((each) => each.day.isBefore(start)).lastOrNull;
+  }
+
   /// [field]'s value on [day], if one was logged.
   BodyValue? on(BodyField field, DateTime day) {
     final key = bodyDay(day);

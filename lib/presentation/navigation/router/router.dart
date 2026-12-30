@@ -17,6 +17,7 @@ import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/navigation/program_link.dart';
 import 'package:heart/presentation/navigation/pushes.dart' show pushesOn, pushesSettled;
 import 'package:heart/presentation/navigation/shortcuts.dart';
+import 'package:heart/presentation/routes/body/body.dart';
 import 'package:heart/presentation/routes/coaching/coaching.dart';
 import 'package:heart/presentation/routes/done/done.dart';
 import 'package:heart/presentation/routes/exercises/exercises.dart';

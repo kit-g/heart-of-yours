@@ -901,6 +901,8 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     if (preferences.isOn(.coachPeople) && (auth.user?.mayCoach ?? false) && DeviceKeys.of(context).supported) {
       CoachNotes.of(context).resume();
     }
+    // body numbers another device logged (#910), once anything was read
+    if (preferences.isOn(.body)) Body.of(context).resume();
     // a language change whose library fetch failed is retried here; the same
     // tag as the catalog's is a no-op (heart-of-yours#612)
     final exercises = Exercises.of(context)..onLocaleChanged(languageTag());

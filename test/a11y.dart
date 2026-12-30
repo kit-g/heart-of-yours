@@ -160,6 +160,7 @@ enum _Screen {
   recaps,
   recapsPhone,
   monthlyReport,
+  body,
   upsyncRunning,
   upsyncFailed,
   upsyncDone,
@@ -1321,6 +1322,14 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.restTimers, _Guideline.androidTapTarget, null),
   (_Screen.restTimers, _Guideline.iosTapTarget, null),
 
+  // Body numbers (#910): the groups, nothing logged yet, the feature on
+  // (lib/presentation/routes/body/).
+  (_Screen.body, _Guideline.labeledTapTarget, null),
+  (_Screen.body, _Guideline.textContrastLight, null),
+  (_Screen.body, _Guideline.textContrastDark, null),
+  (_Screen.body, _Guideline.androidTapTarget, null),
+  (_Screen.body, _Guideline.iosTapTarget, null),
+
   // Recaps (#154): the list of past months and one month's report
   // (lib/presentation/routes/recaps/), the feature on.
   (_Screen.recaps, _Guideline.labeledTapTarget, null),
@@ -1716,6 +1725,11 @@ void a11y({required int shard}) {
     }
     if (screen == _Screen.templateMuscles) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-muscleMap': 'on'});
+    }
+    if (screen == _Screen.body) {
+      SharedPreferences.setMockInitialValues({...pastOnboarding(), 'weightUnit': 'metric', 'feature-body': 'on'});
+      when(db.getSealedEntries(any)).thenAnswer((_) async => []);
+      when(db.getSealedEntriesCursor(any)).thenAnswer((_) async => null);
     }
     if (screen == _Screen.recaps || screen == _Screen.recapsPhone || screen == _Screen.monthlyReport) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'weightUnit': 'metric', 'feature-recaps': 'on'});
@@ -3152,6 +3166,10 @@ void a11y({required int shard}) {
         expect(find.widgetWithText(ListTile, 'September 2026'), findsOneWidget);
         expect(find.byKey(AppKeys.monthlyReport), findsOneWidget);
         expect(find.byKey(AppKeys.closeDetail), findsOneWidget);
+      case _Screen.body:
+        GoRouter.of(tester.element(find.byType(Navigator).first)).go('/profile/body');
+        await tester.pumpTimes();
+        expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
       case _Screen.recapsPhone:
         GoRouter.of(tester.element(find.byType(Navigator).first)).go('/profile/recaps');
         await tester.pumpTimes();

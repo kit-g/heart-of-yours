@@ -9,8 +9,9 @@ import 'package:heart/presentation/widgets/recovery_key.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// Runs this device's encryption keys (#555) by the push client's rule: with
-/// an account and a coaching switch on ([coachingRuns]).
+/// Runs this device's encryption keys (#555) by the push client's rule, with
+/// an account and a coaching switch on, and for body numbers too (#910):
+/// [keysRun].
 ///
 /// Off, nothing is made and nothing goes over the wire. A switch going off
 /// stops it and keeps every key on the device, inert, so turning back on is
@@ -121,7 +122,7 @@ class _DeviceKeysPresenterState extends State<DeviceKeysPresenter> {
     final (preferences, auth) = (_preferences, _auth);
     if (preferences == null || auth == null || !preferences.isInitialized) return;
     final keys = DeviceKeys.of(context);
-    final userId = switch (coachingRuns(preferences, auth)) {
+    final userId = switch (keysRun(preferences, auth)) {
       true => auth.user?.id,
       false => null,
     };

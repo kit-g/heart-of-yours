@@ -29,6 +29,7 @@ RouteBase _profileRoute() {
         onLogIn: context.goToLogin,
         onRecaps: (month) => context.goToRecaps(month: month),
         onMonthlyReport: context.goToMonthlyReport,
+        onBody: context.goToBody,
         onAvatar: () {
           final user = Auth.of(context).user;
           if (user?.localAvatar != null) {
@@ -67,6 +68,24 @@ RouteBase _profileRoute() {
             redirect: (_, state) => _monthOf(state.pathParameters[_monthParam]) == null ? _profilePath : null,
             builder: (_, state) => MonthlyReportPage(month: _monthOf(state.pathParameters[_monthParam])!),
             name: _monthlyReportName,
+          ),
+        ],
+      ),
+      GoRoute(
+        path: _bodyPath,
+        // off, or with no account to seal for, a link here is one the app has
+        // no screen for (`docs/opt-in.md`)
+        redirect: (context, _) => switch (Preferences.of(context).isOn(.body) && !Auth.of(context).isAnonymous) {
+          true => null,
+          false => _profilePath,
+        },
+        builder: (context, _) => BodyPage(onField: (field) => context.goToBodyField(field.key)),
+        name: _bodyName,
+        routes: [
+          GoRoute(
+            path: ':$_fieldParam',
+            builder: (_, state) => BodyFieldPage(fieldKey: state.pathParameters[_fieldParam]!),
+            name: _bodyFieldName,
           ),
         ],
       ),

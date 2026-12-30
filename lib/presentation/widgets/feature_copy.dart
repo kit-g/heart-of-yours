@@ -37,6 +37,7 @@ extension FeatureCopy on Feature {
       .yourCoach => l.yourCoach,
       .setSides => l.setSidesFeature,
       .dayPlans => l.dayPlansFeature,
+      .body => l.body,
     };
   }
 
@@ -72,6 +73,7 @@ extension FeatureCopy on Feature {
       .yourCoach => l.yourCoachSubtitle,
       .setSides => l.setSidesSubtitle,
       .dayPlans => l.dayPlansSubtitle,
+      .body => l.bodySubtitle,
     };
   }
 
@@ -102,6 +104,7 @@ extension FeatureCopy on Feature {
       .yourCoach => Icons.sports_rounded,
       .setSides => Icons.flip_rounded,
       .dayPlans => Icons.edit_calendar_rounded,
+      .body => Icons.monitor_weight_outlined,
     };
   }
 
@@ -143,6 +146,8 @@ extension FeatureCopy on Feature {
       },
       // that off is not a delete: the decisions wait for the next on
       .entryReview => [l.entryReviewNote],
+      // who can read them, and what losing every device costs
+      .body => [l.bodyNote],
     };
   }
 }
