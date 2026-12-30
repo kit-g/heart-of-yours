@@ -80,12 +80,16 @@ value, never copy. The taxonomy: `docs/2026-09-24.analytics.md`; the workflow
 and how to prove an event arrives: the `analytics` skill.
 
 ## Health data
-Anything read from HealthKit / Health Connect is device-only: no server,
-no Sentry message, no screenshot, no analytics event. The contract, the
-guards that enforce it, and the change protocol (manifest, iOS usage
-strings, Play declaration, `site/privacy.html` in heart-api) are in
-`docs/2026-09-05.health-data.md`. Read it before touching `Health.tracked`, the
-workout write-back, or anything that stores a health value.
+Anything read from HealthKit / Health Connect stays on the device unless the
+person sends it: no Sentry message, no screenshot, no analytics event, and
+the server never holds it in a form it can read. The one way out is a value
+the person approves in a body entry or a check-in (#910), sealed end to end,
+started from the health store only as a form's starting value that says where
+it came from. The contract, the guards that enforce it, and the change
+protocol (manifest, iOS usage strings, Play declaration, `site/privacy.html`
+in heart-api) are in `docs/2026-09-05.health-data.md`. Read it before
+touching `Health.tracked`, the workout write-back, `Body`, or anything that
+stores a health value.
 
 ## Tickets across the boundary
 Each repo owns its own code. A ticket filed in `heart-api` is a **request**: it lists what the app
