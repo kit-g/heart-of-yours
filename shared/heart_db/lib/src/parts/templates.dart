@@ -166,10 +166,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
             {
               ...template.toRow(),
               'user_id': userId,
-              'folder_id': switch (filings.containsKey(template.id)) {
-                true => filings[template.id],
-                false => template.folderId,
-              },
+              'folder_id': filings.containsKey(template.id) ? filings[template.id] : template.folderId,
               // a session names its program (#346); `toRow` predates both
               'program_id': template.programId,
               'note': template.note,

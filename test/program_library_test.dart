@@ -388,7 +388,7 @@ void main() {
       },
     );
 
-    testWidgets('a folder the device itself could not make is reported, and the program starts (r1 #15)', (
+    testWidgets('a folder the device itself could not make is reported, and the program starts (#917)', (
       tester,
     ) async {
       answer(.on);

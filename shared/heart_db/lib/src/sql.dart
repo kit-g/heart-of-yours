@@ -472,7 +472,8 @@ SELECT
         )
     END AS folder
 FROM _templates
-LEFT JOIN template_folders AS folder ON folder.id = _templates.folder_id
+-- a folder deleted here, its delete owed (#917), files nothing
+LEFT JOIN template_folders AS folder ON folder.id = _templates.folder_id AND folder.owed != 3
 ;
 """;
 

@@ -55,6 +55,17 @@ void main() {
     expect(await local.getTemplateFolders('u1'), isEmpty);
   });
 
+  test('a server copy filed in a folder deleted here reads unfiled until the delete lands (#917)', () async {
+    final folder = TemplateFolder(id: 'f1', name: 'Push');
+    await local.storeTemplateFolder(folder, userId: 'u1');
+    await local.oweTemplateFolder(folder, userId: 'u1', owed: .deleted);
+
+    // a read of the server before the delete reached it
+    await local.storeTemplates([template('t1', folder: folder)], userId: 'u1');
+
+    expect((await local.getTemplates('u1')).single.folderId, isNull);
+  });
+
   test('a filing made here is owed through a store of the template, and settles', () async {
     final folder = TemplateFolder(id: 'f1', name: 'Push');
     await local.storeTemplateFolder(folder, userId: 'u1');
@@ -104,7 +115,7 @@ void main() {
     expect(await local.getTemplateFolders('u1'), isEmpty, reason: 'a folder deleted here stays gone');
   });
 
-  test("a server copy stored over a template with an owed move keeps the device's folder (r2 #3)", () async {
+  test("a server copy stored over a template with an owed move keeps the device's folder (#917)", () async {
     final folder = TemplateFolder(id: 'f1', name: 'Push');
     await local.storeTemplateFolder(folder, userId: 'u1');
     await local.storeTemplates([template('t1')], userId: 'u1');
