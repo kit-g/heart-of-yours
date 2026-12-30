@@ -63,9 +63,9 @@ abstract interface class LocalCheckInService {
   Future<void> storeOwedReminders(String userId, Map<String, ({bool on, DateTime at})> owed);
 
   /// Whether this client wants reminders, by connection: the choice itself.
-  Future<Map<String, bool>> getReminderChoices(String userId);
+  Future<Map<String, ({bool on, DateTime at})>> getReminderChoices(String userId);
 
-  Future<void> storeReminderChoices(String userId, Map<String, bool> choices);
+  Future<void> storeReminderChoices(String userId, Map<String, ({bool on, DateTime at})> choices);
 
   /// Check-ins filled in here and not yet sealed, as written.
   Future<List<Map<String, dynamic>>> getCheckInDrafts(String userId);
@@ -335,7 +335,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// The client's own choice of reminders, by connection: kept here whatever
   /// the server was last told, so switching Body or Your coach off and on
   /// finds it as it was.
-  var _choices = <String, bool>{};
+  var _choices = <String, ({bool on, DateTime at})>{};
+
+  /// The stores this device failed to read this session: never written over
+  /// with what this session doesn't know of them.
+  final _unread = <String>{};
 
   /// Check-ins filled in here that couldn't be sealed yet: no thread or no
   /// keys on this device so far. Sealed and sent once there are.
@@ -357,36 +361,81 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final userId = _userId;
     if (userId == null) return;
     // every schedule held here, whether or not anything read them this launch
-    unawaited(_loadHeld(userId).then((_) => _show()).then((_) => _oweAll(userId)).then((_) => flush()));
+    unawaited(_loadHeld(userId).then((_) => _show()).then((_) => _oweAll(userId, fresh: true)).then((_) => flush()));
   }
 
   /// Owes the server every given schedule's reminders as they should stand:
   /// kept only when that changed anything.
-  Future<void> _oweAll(String userId) {
+  Future<void> _oweAll(String userId, {bool fresh = false}) {
     return _inTurn(userId, () async {
       final before = {..._reminders};
       for (final request in given.toList()) {
-        _owe(request.connectionId);
+        _owe(request.connectionId, fresh: fresh);
       }
       final same =
           before.length == _reminders.length && before.entries.every((each) => _reminders[each.key] == each.value);
-      if (!same) {
-        await _local.storeOwedReminders(userId, _reminders);
-      }
+      if (!same) await _saveOwed(userId);
     });
   }
 
+  /// Writes a store only once this session has read it, again if the first
+  /// read failed: never what this session doesn't know of it over what is on
+  /// disk.
+  Future<bool> _read(String userId, String store) async {
+    if (!_unread.contains(store)) return true;
+    try {
+      switch (store) {
+        case 'choices':
+          _choices = {...await _local.getReminderChoices(userId), ..._choices};
+        case 'owed':
+          _reminders = {...await _local.getOwedReminders(userId), ..._reminders};
+        case 'drafts':
+          _drafts = {
+            for (final each in (await _local.getCheckInDrafts(userId)).map(_Draft.parse).nonNulls) each.id: each,
+            ..._drafts,
+          };
+      }
+      _unread.remove(store);
+      return true;
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+      return false;
+    }
+  }
+
+  Future<void> _saveChoices(String userId) async {
+    if (await _read(userId, 'choices')) await _local.storeReminderChoices(userId, _choices);
+  }
+
+  Future<void> _saveOwed(String userId) async {
+    if (await _read(userId, 'owed')) await _local.storeOwedReminders(userId, _reminders);
+  }
+
+  Future<void> _saveDrafts(String userId) async {
+    if (await _read(userId, 'drafts')) {
+      await _local.storeCheckInDrafts(userId, [for (final each in _drafts.values) each.toFields()]);
+    }
+  }
+
   /// Whether this client chose to be reminded of [connectionId]'s check-ins.
-  bool remindsOf(String connectionId) => _choices[connectionId] ?? _schedules[connectionId]?.reminders ?? false;
+  bool remindsOf(String connectionId) => _choices[connectionId]?.on ?? _schedules[connectionId]?.reminders ?? false;
 
   /// Owes the server [connectionId]'s reminders as they should stand, unless
   /// it already has them so.
-  void _owe(String connectionId) {
+  ///
+  /// The choice says when it was made: sent again as it stands, it goes with
+  /// that time, so the server keeps a newer one another device made. A
+  /// switch just flipped is news of now ([fresh]).
+  void _owe(String connectionId, {bool fresh = false}) {
     final allowed = _allowed;
     if (allowed == null) return;
     final on = allowed && remindsOf(connectionId);
     if (_reminders[connectionId] == null && (_schedules[connectionId]?.reminders ?? false) == on) return;
-    _reminders[connectionId] = (on: on, at: _now().toUtc());
+    final at = switch ((fresh, allowed, _choices[connectionId])) {
+      (false, true, (on: _, :final at)) => at,
+      _ => _now().toUtc(),
+    };
+    _reminders[connectionId] = (on: on, at: at);
   }
 
   var _requests = <String, CheckInRequest>{};
@@ -454,10 +503,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         // a choice another of this client's devices made, while this one has none
         for (final each in schedules) {
           if (each.reminders case final bool on when !_choices.containsKey(each.connectionId) && on) {
-            _choices[each.connectionId] = on;
+            _choices[each.connectionId] = (on: on, at: DateTime.utc(2000));
           }
         }
-        await _local.storeReminderChoices(userId, _choices);
+        await _saveChoices(userId);
         await _local.replaceCheckInSchedules(userId, schedules);
         if (userId == _userId) _schedules = {for (final each in schedules) each.connectionId: each};
       });
@@ -522,6 +571,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         await _inTurn(userId, () async {
           _schedules[schedule.connectionId] = saved;
           _openedSchedules[schedule.connectionId] = (saved.content, opened);
+          await _keepOpened(userId, saved, opened.value);
           await _local.replaceCheckInSchedules(userId, _schedules.values);
         });
       } catch (error, stacktrace) {
@@ -557,32 +607,44 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   Future<void>? _holding;
 
   Future<void> _readHeld(String userId) async {
+    // each store on its own: one that fails to read leaves the others, and
+    // is never written over this session with what it doesn't know
+    Future<T?> read<T>(String store, Future<T> Function() reading) async {
+      try {
+        return await reading();
+      } catch (error, stacktrace) {
+        _unread.add(store);
+        onError?.call(error, stacktrace: stacktrace);
+        return null;
+      }
+    }
+
+    final schedules = await read('schedules', () => _local.getCheckInSchedules(userId)) ?? const [];
+    final checkIns = await read('checkIns', () => _local.getCheckIns(userId)) ?? const [];
+    final reminders = await read('owed', () => _local.getOwedReminders(userId)) ?? const {};
+    final choices = await read('choices', () => _local.getReminderChoices(userId)) ?? const {};
+    final drafts = await read('drafts', () => _local.getCheckInDrafts(userId)) ?? const [];
+    final opened = await read('opened', () => _local.getOpenedSchedules(userId)) ?? const {};
+    if (userId != _userId) return;
+    for (final MapEntry(key: connectionId, value: fields) in opened.entries) {
+      if ((fields['content'], fields['f']) case (final String content, final List asked)) {
+        _openedSchedules.putIfAbsent(connectionId, () => (content, OpenedTo(_fieldsOf(asked))));
+      }
+    }
+    _reminders = {...reminders, ..._reminders};
+    _choices = {...choices, ..._choices};
+    _drafts = {
+      for (final each in drafts.map(_Draft.parse).nonNulls) each.id: each,
+      ..._drafts,
+    };
+    _schedules = {
+      for (final each in schedules) each.connectionId: each,
+      ..._schedules,
+    };
+    for (final each in checkIns) {
+      _stored.putIfAbsent(each.checkIn.id, () => each);
+    }
     try {
-      final schedules = await _local.getCheckInSchedules(userId);
-      final checkIns = await _local.getCheckIns(userId);
-      final reminders = await _local.getOwedReminders(userId);
-      final choices = await _local.getReminderChoices(userId);
-      final drafts = await _local.getCheckInDrafts(userId);
-      final opened = await _local.getOpenedSchedules(userId);
-      if (userId != _userId) return;
-      for (final MapEntry(key: connectionId, value: fields) in opened.entries) {
-        if ((fields['content'], fields['f']) case (final String content, final List asked)) {
-          _openedSchedules.putIfAbsent(connectionId, () => (content, OpenedTo(_fieldsOf(asked))));
-        }
-      }
-      _reminders = {...reminders, ..._reminders};
-      _choices = {...choices, ..._choices};
-      _drafts = {
-        for (final each in drafts.map(_Draft.parse).nonNulls) each.id: each,
-        ..._drafts,
-      };
-      _schedules = {
-        for (final each in schedules) each.connectionId: each,
-        ..._schedules,
-      };
-      for (final each in checkIns) {
-        _stored.putIfAbsent(each.checkIn.id, () => each);
-      }
       await _show();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
@@ -689,7 +751,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       );
       await _inTurn(userId, () async {
         _drafts[checkInId] = draft;
-        await _local.storeCheckInDrafts(userId, [for (final each in _drafts.values) each.toFields()]);
+        await _saveDrafts(userId);
       });
       await _show();
       unawaited(flush());
@@ -783,7 +845,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await _keep(userId, sealed, values: draft.values, note: draft.note);
       await _inTurn(userId, () async {
         _drafts.remove(draft.id);
-        await _local.storeCheckInDrafts(userId, [for (final each in _drafts.values) each.toFields()]);
+        await _saveDrafts(userId);
       });
     }
   }
@@ -805,7 +867,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     await _inTurn(userId, () async {
       // one never sealed: gone, with nothing to tell the server
       if (_drafts.remove(id) != null) {
-        await _local.storeCheckInDrafts(userId, [for (final each in _drafts.values) each.toFields()]);
+        await _saveDrafts(userId);
         return;
       }
       final stored = _stored[id];
@@ -859,6 +921,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     await _sealDrafts(userId);
     if (!_remote.allowed || userId != _userId) return;
     final waiting = _stored.values.where((each) => each.pending && !_refused.contains(each.checkIn.id)).toList();
+    final blocked = <String>{};
     for (final (:checkIn, pending: _, :deleted) in waiting) {
       try {
         switch (deleted) {
@@ -868,8 +931,17 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             // the coach's devices open it only with the key: until it can be
             // shared, it waits here
             final peers = await _peersFor(checkIn.connectionId);
-            if (peers == null) continue;
-            await _cipher.share(peers.threadId, userId: peers.coachId, fingerprint: peers.fingerprint);
+            if (peers == null || blocked.contains(checkIn.connectionId)) continue;
+            try {
+              await _cipher.share(peers.threadId, userId: peers.coachId, fingerprint: peers.fingerprint);
+            } on Object catch (error, stacktrace) {
+              // the keys can't go to that coach's devices (a changed device,
+              // no device, keys off): their check-ins wait; the rest goes
+              if (error is! KeyFailure && error is! KeyMismatch && error is! StateError) rethrow;
+              blocked.add(checkIn.connectionId);
+              onError?.call(error, stacktrace: stacktrace);
+              continue;
+            }
             await _sendOne(userId, checkIn);
         }
       } catch (error, stacktrace) {
@@ -897,7 +969,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           // chosen again while this one travelled: that goes next
           if (_reminders[connectionId] != (on: on, at: at)) return;
           _reminders.remove(connectionId);
-          await _local.storeOwedReminders(userId, _reminders);
+          await _saveOwed(userId);
+          // the server kept a newer choice, another device's: it is this
+          // client's choice now
+          if ((saved.reminders ?? false) != on && (_allowed ?? false)) {
+            _choices[connectionId] = (on: saved.reminders ?? false, at: at);
+            await _saveChoices(userId);
+          }
           _schedules[connectionId] = saved;
           await _local.replaceCheckInSchedules(userId, _schedules.values);
         });
@@ -906,7 +984,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           // nothing scheduled any more: nothing to be reminded of
           await _inTurn(userId, () async {
             _reminders.remove(connectionId);
-            await _local.storeOwedReminders(userId, _reminders);
+            await _saveOwed(userId);
           });
           continue;
         }
@@ -1078,10 +1156,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final userId = _userId;
     if (userId == null) return;
     await _inTurn(userId, () async {
-      _choices[connectionId] = on;
-      await _local.storeReminderChoices(userId, _choices);
-      _owe(connectionId);
-      await _local.storeOwedReminders(userId, _reminders);
+      _choices[connectionId] = (on: on, at: _now().toUtc());
+      await _saveChoices(userId);
+      _owe(connectionId, fresh: true);
+      await _saveOwed(userId);
       if ((_schedules[connectionId], _reminders[connectionId]) case (
         final CheckInSchedule schedule,
         (:final on, at: _),
@@ -1277,6 +1355,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _hasRead = false;
     _heldFor = null;
     _holding = null;
+    _unread.clear();
     _requests = {};
     _sent = {};
     _refused.clear();

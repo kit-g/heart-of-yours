@@ -8,6 +8,7 @@ import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart_health/heart_health.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart_models/heart_models.dart' hide Health;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
@@ -545,6 +546,31 @@ void main() {
       expect(find.text('Mar 13'), findsOneWidget);
     }),
   );
+
+  testWidgets('#937r4-1 the log sheet and the goal dialog are hidden from a screenshot of the app', (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today(), 63);
+    await logGroup(tester, 'weight');
+    expect(find.ancestor(of: find.byKey(AppKeys.bodyLog), matching: find.byType(RedactedInCapture)), findsOneWidget);
+    Navigator.of(tester.element(find.byKey(AppKeys.bodyLog))).pop();
+    await settle(tester);
+    await open(tester, '/profile/body/bodyWeight');
+    await tester.tap(find.byKey(AppKeys.bodySetGoal));
+    await settle(tester);
+    expect(
+      find.ancestor(of: find.byKey(AppKeys.bodyGoalSave), matching: find.byType(RedactedInCapture)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('#937r4-2 after the first number saved, Body offers the recovery key once', (tester) async {
+    when(api.getKeyBackup()).thenAnswer((_) async => null);
+    await pump(tester);
+    await logGroup(tester, 'weight');
+    await tester.enterText(field(weight), '63');
+    await save(tester);
+    expect(find.byKey(AppKeys.recoveryOffer), findsOneWidget);
+  });
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys

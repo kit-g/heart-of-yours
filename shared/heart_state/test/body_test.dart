@@ -388,6 +388,44 @@ void main() {
     expect(cipher.opens, opened);
   });
 
+  test('#937r4-3 keys that start while the first show is opening entries open them once it ends', () async {
+    final keys = ChangeNotifier();
+    addTearDown(keys.dispose);
+    body.dispose();
+    cipher.running = false;
+    body = Body(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      keys: keys,
+      newId: () => 'e${ids++}',
+      now: () => DateTime.utc(2026, 12, 29, 9, minute++),
+    )..userId = me;
+    store.entries[me] = {
+      'x1': (
+        entry: SealedEntry(id: 'x1', content: 'locked', updatedAt: DateTime.utc(2026, 12, 29)),
+        pending: false,
+        deleted: false,
+      ),
+    };
+    access.account = false;
+    // the first show of what is held, on its way and still locked, as the
+    // keys start
+    cipher.hold = Completer();
+    final hold = cipher.hold!;
+    final loading = body.load();
+    await pumpEventQueue();
+    cipher.running = true;
+    cipher.unlocked = true;
+    keys.notifyListeners();
+    await pumpEventQueue();
+    hold.complete();
+    await loading;
+    await pumpEventQueue();
+    expect(body.locked, 0);
+  });
+
   test('signing out forgets what was shown', () async {
     await body.log(weight, monday, 64);
     body.onSignOut();
@@ -553,6 +591,8 @@ class _Cipher implements EntryCipher {
   @override
   Future<List<OpenedEntry>> openEntries(List<SealedEntry> entries) async {
     opens++;
+    // what opens is what the keys held when asked
+    final unlocked = this.unlocked;
     if (hold case final Completer<void> waiting) {
       hold = null;
       await waiting.future;

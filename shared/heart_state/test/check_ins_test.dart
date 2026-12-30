@@ -392,11 +392,13 @@ void main() {
     expect(server.schedules[connection]!.reminders, isTrue);
 
     checkIns.remindersAllowed = false;
+    await pumpEventQueue();
     await checkIns.flush();
     expect(server.schedules[connection]!.reminders, isFalse);
     expect(checkIns.remindsOf(connection), isTrue, reason: 'the choice stands');
 
     checkIns.remindersAllowed = true;
+    await pumpEventQueue();
     await checkIns.flush();
     expect(server.schedules[connection]!.reminders, isTrue);
   });
@@ -409,6 +411,7 @@ void main() {
 
     access.account = false;
     checkIns.remindersAllowed = false;
+    await pumpEventQueue();
     await checkIns.flush();
     expect(server.schedules[connection]!.reminders, isTrue);
 
@@ -503,6 +506,76 @@ void main() {
     expect(checkIns.given.single.fields, isA<OpenedTo<List<BodyField>>>());
   });
 
+  test("#939r4-5 keys that can't be handed over hold up only their own check-in", () async {
+    known = {connection, 'c2'};
+    checkIns = CheckIns(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      sideOf: (id, me) => switch (id) {
+        'c2' => (coachId: 'dana', clientId: client, fingerprint: null),
+        _ => (coachId: coach, clientId: client, fingerprint: null),
+      },
+      threadOf: (id) async => 't1',
+      connections: () => [...known],
+      onError: (error, {stacktrace}) => errors.add(error),
+      newId: () => 'k${ids++}',
+      now: () => DateTime.utc(2027, 1, 4, 18),
+    )..userId = client;
+    access.account = false;
+    await checkIns.send(connection, values: {weight: 63});
+    final other = await checkIns.send('c2', values: {weight: 63});
+    cipher.shareFails[coach] = const KeyMismatch(coach);
+    access.account = true;
+    await checkIns.flush();
+    expect(server.checkIns.keys, [other], reason: "the other coach's went on past it");
+  });
+
+  test("#939r4-6 an older choice of reminders on this device doesn't undo another's newer one", () async {
+    await given(due: const ['2027-01-04']);
+    await checkIns.setReminders(connection, on: true);
+    await checkIns.flush();
+    checkIns.dispose();
+    // the client's other device turned them off since
+    server.remindersAt[connection] = DateTime.utc(2027, 1, 5);
+    server.schedules[connection] = CheckInSchedule.fromJson({
+      ...server.schedules[connection]!.toMap(),
+      'reminders': false,
+    });
+
+    checkIns = build(client);
+    await checkIns.load();
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isFalse);
+    expect(checkIns.remindsOf(connection), isFalse);
+  });
+
+  test('#939r4-7 a store that failed to read is never written over', () async {
+    await given(due: const ['2027-01-04']);
+    await checkIns.setReminders(connection, on: true);
+    // Body off: the server reminds of nothing, the choice is kept here
+    checkIns.remindersAllowed = false;
+    await pumpEventQueue();
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isFalse);
+    checkIns.dispose();
+    store.choicesFail = StateError('disk busy');
+    checkIns = build(client);
+    await checkIns.load();
+    await checkIns.flush();
+    expect(store.choices[client]?[connection]?.on, isTrue, reason: 'the choice held on disk is still there');
+  });
+
+  test('#939r4-8 a schedule sealed again is kept as opened, so it opens offline', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    cipher.session++;
+    await checkIns.load();
+    final again = server.schedules[connection]!.content;
+    expect(store.opened[coach]?[connection]?['content'], again);
+  });
+
   test('#940r2-6 how a number moved is read from the last check-in that had it', () async {
     var minute = 0;
     checkIns = CheckIns(
@@ -574,9 +647,15 @@ class _Server implements RemoteCheckInService {
     return null;
   }
 
+  /// When the reminders were last set, as the server keeps it: an older
+  /// setting than that is answered with what stands.
+  final remindersAt = <String, DateTime>{};
+
   @override
   Future<CheckInSchedule> putCheckInReminders(String connectionId, {required bool on, required DateTime at}) async {
     final schedule = schedules[connectionId]!;
+    if (remindersAt[connectionId] case final DateTime later when at.isBefore(later)) return schedule;
+    remindersAt[connectionId] = at;
     return schedules[connectionId] = CheckInSchedule.fromJson({...schedule.toMap(), 'reminders': on});
   }
 
@@ -672,14 +751,24 @@ class _Store implements LocalCheckInService {
     owed[userId] = {...reminders};
   }
 
-  final choices = <String, Map<String, bool>>{};
+  final choices = <String, Map<String, ({bool on, DateTime at})>>{};
   final drafts = <String, List<Map<String, dynamic>>>{};
 
-  @override
-  Future<Map<String, bool>> getReminderChoices(String userId) async => {...?choices[userId]};
+  /// What reading the choices throws, once, when a test says.
+  Object? choicesFail;
 
   @override
-  Future<void> storeReminderChoices(String userId, Map<String, bool> kept) async => choices[userId] = {...kept};
+  Future<Map<String, ({bool on, DateTime at})>> getReminderChoices(String userId) async {
+    if (choicesFail case final Object failure) {
+      choicesFail = null;
+      throw failure;
+    }
+    return {...?choices[userId]};
+  }
+
+  @override
+  Future<void> storeReminderChoices(String userId, Map<String, ({bool on, DateTime at})> kept) async =>
+      choices[userId] = {...kept};
 
   @override
   Future<List<Map<String, dynamic>>> getCheckInDrafts(String userId) async => [...?drafts[userId]];
@@ -756,8 +845,12 @@ class _Cipher implements CheckInCipher {
   @override
   Future<void> askForTwo(String threadId, List<SealedForTwo> items, {String? fingerprint}) async => asks++;
 
+  /// What handing the keys over to someone throws, by whom, when a test says.
+  final shareFails = <String, Object>{};
+
   @override
   Future<void> share(String threadId, {required String userId, String? fingerprint}) async {
+    if (shareFails[userId] case final Object failure) throw failure;
     shared.add('$threadId $userId');
   }
 }

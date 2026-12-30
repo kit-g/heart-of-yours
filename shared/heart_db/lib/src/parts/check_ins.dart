@@ -176,18 +176,21 @@ mixin _CheckIns on _LocalDatabase {
 
   /// Whether this client wants reminders, by connection: the choice itself,
   /// whatever the server was last told.
-  Future<Map<String, bool>> getReminderChoices(String userId) async {
+  Future<Map<String, ({bool on, DateTime at})>> getReminderChoices(String userId) async {
     return switch (await _blob(_choicesKey(userId))) {
       final Map map => {
         for (final MapEntry(:key, :value) in map.entries)
-          if (value case final bool on) '$key': on,
+          if (value case {'on': final bool on, 'at': final String at}) '$key': (on: on, at: DateTime.parse(at)),
       },
       _ => {},
     };
   }
 
-  Future<void> storeReminderChoices(String userId, Map<String, bool> choices) {
-    return _keepBlob(_choicesKey(userId), choices, empty: choices.isEmpty);
+  Future<void> storeReminderChoices(String userId, Map<String, ({bool on, DateTime at})> choices) {
+    return _keepBlob(_choicesKey(userId), {
+      for (final MapEntry(:key, value: (:on, :at)) in choices.entries)
+        key: {'on': on, 'at': at.toUtc().toIso8601String()},
+    }, empty: choices.isEmpty);
   }
 
   /// Check-ins filled in here that couldn't be sealed yet, as their owner

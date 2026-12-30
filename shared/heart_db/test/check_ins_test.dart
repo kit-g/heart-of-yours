@@ -96,11 +96,11 @@ void main() {
     await local.storeCheckInDrafts(user, [
       {'id': 'd1', 'v': 63},
     ]);
-    await local.storeReminderChoices(user, {'c1': true});
+    await local.storeReminderChoices(user, {'c1': (on: true, at: DateTime.utc(2027))});
     expect(await local.getCheckInDrafts(user), [
       {'id': 'd1', 'v': 63},
     ]);
-    expect(await local.getReminderChoices(user), {'c1': true});
+    expect((await local.getReminderChoices(user))['c1']?.on, isTrue);
     await local.storeCheckInDrafts(user, []);
     expect(await local.getCheckInDrafts(user), isEmpty);
   });
