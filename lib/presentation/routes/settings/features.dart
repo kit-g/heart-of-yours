@@ -203,8 +203,9 @@ class _FeaturesPageState extends State<FeaturesPage> {
               // the server finds them, and an anonymous session has nothing
               // on a server to find (#428)
               .entryReview => !auth.isAnonymous,
-              // sealed under the account's keys: an anonymous session has none
-              .body => !auth.isAnonymous,
+              // sealed under the account's keys: an anonymous session has
+              // none, nor a device with nowhere to keep them (web, macOS)
+              .body => !auth.isAnonymous && DeviceKeys.of(context).supported,
               // in the beta the server grants it by hand (#566)
               .coachPeople => auth.user?.mayCoach ?? false,
               // an invitation is the ask (#553): before one there is

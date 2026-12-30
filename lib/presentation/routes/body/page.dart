@@ -19,7 +19,8 @@ class _BodyPageState extends State<BodyPage> {
     scheduleMicrotask(() {
       if (!mounted) return;
       Body.of(context).load();
-      CheckIns.of(context).load();
+      // a coach's schedules, only for someone with a coach
+      if (Preferences.of(context).isOn(.yourCoach)) CheckIns.of(context).load();
     });
   }
 
@@ -27,7 +28,10 @@ class _BodyPageState extends State<BodyPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final body = Body.watch(context);
-    final requests = CheckIns.watch(context).given.toList();
+    final requests = switch (Preferences.watch(context).isOn(.yourCoach)) {
+      true => CheckIns.watch(context).given.toList(),
+      false => const <CheckInRequest>[],
+    };
     final custom = [
       for (final field in body.fields)
         if (field is CustomField) field,

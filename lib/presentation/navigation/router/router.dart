@@ -15,7 +15,7 @@ import 'package:heart/core/utils/program_calendar.dart';
 import 'package:heart/core/utils/records.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/navigation/program_link.dart';
-import 'package:heart/presentation/navigation/pushes.dart' show pushesOn, pushesSettled;
+import 'package:heart/presentation/navigation/pushes.dart' show keysOn, pushesOn, pushesSettled;
 import 'package:heart/presentation/navigation/shortcuts.dart';
 import 'package:heart/presentation/routes/body/body.dart';
 import 'package:heart/presentation/routes/coaching/coaching.dart';
@@ -498,7 +498,7 @@ final class HeartRouter {
   /// Your devices (#555), over what asked for it. Only where device keys run:
   /// a push the route turned away would put a second copy of the tabs on top.
   void pushYourDevices(BuildContext context) {
-    if (!pushesOn(context) || !DeviceKeys.of(context).supported) return;
+    if (!keysOn(context) || !DeviceKeys.of(context).supported) return;
     config.pushNamed(_yourDevicesOverName);
   }
 
@@ -539,7 +539,7 @@ final class HeartRouter {
         );
         return true;
       case _ when uri.path == yourDevicesLink(domain).path:
-        if (!pushesOn(context) || !DeviceKeys.of(context).supported) return false;
+        if (!keysOn(context) || !DeviceKeys.of(context).supported) return false;
         config.pushNamed(_yourDevicesOverName);
         return true;
       default:

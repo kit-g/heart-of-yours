@@ -138,4 +138,12 @@ class LocalCheckIns implements LocalCheckInService {
 
   @override
   Future<void> deleteCheckIn(String userId, String id) => _db.deleteCheckIn(userId, id);
+
+  @override
+  Future<Map<String, ({bool on, DateTime at})>> getOwedReminders(String userId) => _db.getOwedReminders(userId);
+
+  @override
+  Future<void> storeOwedReminders(String userId, Map<String, ({bool on, DateTime at})> owed) {
+    return _db.storeOwedReminders(userId, owed);
+  }
 }

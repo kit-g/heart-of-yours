@@ -326,6 +326,9 @@ class DeviceKeys
   }
 
   @override
+  bool sameKey(String a, String b) => _ForTwo.sameKey(a, b);
+
+  @override
   Future<void> shareNoteKeys() async {
     try {
       await _shareNoteKeys();

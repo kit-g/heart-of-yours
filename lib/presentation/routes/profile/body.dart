@@ -20,15 +20,17 @@ class _BodySection extends StatelessWidget {
     final weighed = bodyWeighed(context);
     // a coach who set a schedule is the other moment it is offered at: read
     // for a client with a coach, whatever Body says
-    final asked = context.select<CheckIns, bool>((checkIns) => checkIns.given.isNotEmpty);
-    if (!auth.isAnonymous && preferences.isOn(.yourCoach) && CheckIns.of(context).status == .idle) {
+    final coached = preferences.isOn(.yourCoach);
+    final asked = context.select<CheckIns, bool>((checkIns) => coached && checkIns.given.isNotEmpty);
+    if (!auth.isAnonymous && coached && CheckIns.of(context).status == .idle) {
       scheduleMicrotask(() {
         if (context.mounted) CheckIns.of(context).load();
       });
     }
 
     final Widget? child = switch (preferences) {
-      _ when auth.isAnonymous => null,
+      // sealing needs an account's keys, kept on this device
+      _ when auth.isAnonymous || !DeviceKeys.of(context).supported => null,
       _ when preferences.owesDeclineNotice(_feature) => FeatureDeclinedNotice(
         onDismiss: () => preferences.acknowledgeDeclineNotice(_feature),
       ),
@@ -102,7 +104,7 @@ class _BodyCardState extends State<_BodyCard> {
     scheduleMicrotask(() {
       if (!mounted) return;
       Body.of(context).load();
-      CheckIns.of(context).load();
+      if (Preferences.of(context).isOn(.yourCoach)) CheckIns.of(context).load();
     });
   }
 
@@ -112,8 +114,12 @@ class _BodyCardState extends State<_BodyCard> {
     final body = Body.watch(context);
     final preferences = Preferences.watch(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final coached = preferences.isOn(.yourCoach);
     final due = context.select<CheckIns, CheckInRequest?>(
-      (checkIns) => checkIns.given.where((each) => each.openDue(DateTime.now()) != null).firstOrNull,
+      (checkIns) => switch (coached) {
+        true => checkIns.given.where((each) => each.openDue(DateTime.now()) != null).firstOrNull,
+        false => null,
+      },
     );
     final latest = body.latest(_weight);
     final previous = body.previous(_weight);

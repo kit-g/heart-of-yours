@@ -1,0 +1,376 @@
+import 'dart:async';
+
+import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
+import 'package:heart/presentation/widgets/buttons.dart';
+import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart_models/heart_models.dart';
+import 'package:heart_state/heart_state.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mockito/mockito.dart';
+
+import 'mocks.mocks.dart';
+import 'support/harness.dart';
+
+/// Body's forms and pages (#910), on the whole app: sealed under real keys,
+/// kept in a device store and a server that are maps.
+void main() {
+  late MockLocalDatabase db;
+  late MockApi api;
+  late MockCdn cdn;
+  late Map<String, StoredEntry> held;
+  late Map<String, SealedEntry> server;
+
+  const weight = KnownField(.bodyWeight);
+  const waist = KnownField(.waist);
+  const calories = KnownField(.calories);
+
+  setUp(() {
+    db = MockLocalDatabase();
+    api = MockApi();
+    cdn = MockCdn();
+    held = {};
+    server = {};
+    stubStartup(db, api);
+    when(api.getConnections()).thenAnswer((_) async => []);
+    when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
+    when(
+      api.publishCryptoDevice(
+        id: anyNamed('id'),
+        identityKey: anyNamed('identityKey'),
+        signingKey: anyNamed('signingKey'),
+        fallbackKey: anyNamed('fallbackKey'),
+        vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
+      ),
+    ).thenAnswer(
+      (invocation) async => CryptoDevice(
+        id: invocation.namedArguments[#id] as String,
+        userId: 'muffin',
+        identityKey: invocation.namedArguments[#identityKey] as String,
+        signingKey: invocation.namedArguments[#signingKey] as String,
+        fallbackKey: invocation.namedArguments[#fallbackKey] as String,
+        createdAt: DateTime.now(),
+      ),
+    );
+    when(api.addOneTimeKeys(any, any))
+        .thenAnswer((invocation) async => (invocation.positionalArguments[1] as Map).length);
+    when(api.countOneTimeKeys(any)).thenAnswer((_) async => 50);
+    when(api.getKeyQueue(any)).thenAnswer((_) async => []);
+
+    when(db.getSealedEntries(any)).thenAnswer((_) async => [...held.values]);
+    when(db.getSealedEntriesCursor(any)).thenAnswer((_) async => null);
+    when(db.storeSealedEntries(any, any)).thenAnswer((invocation) async {
+      for (final StoredEntry each in invocation.positionalArguments[1] as Iterable) {
+        held[each.entry.id] = each;
+      }
+    });
+    when(db.deleteSealedEntry(any, any)).thenAnswer((invocation) async {
+      held.remove(invocation.positionalArguments[1]);
+    });
+    when(
+      db.takeSealedEntries(
+        any,
+        entries: anyNamed('entries'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+      ),
+    ).thenAnswer((invocation) async {
+      for (final SealedEntry each in invocation.namedArguments[#entries] as Iterable) {
+        if (held[each.id]?.pending ?? false) continue;
+        held[each.id] = (entry: each, pending: false, deleted: false);
+      }
+    });
+    when(db.keepListedSealedEntries(any, any)).thenAnswer((_) async {});
+    when(db.forgetSealedEntriesCursor(any)).thenAnswer((_) async {});
+    when(api.getSealedEntries(since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => SealedEntryChanges(entries: [...server.values], deleted: const [], cursor: 'c', hasMore: false),
+    );
+    when(api.putSealedEntry(any)).thenAnswer((invocation) async {
+      final SealedEntry entry = invocation.positionalArguments.single;
+      return server[entry.id] = entry;
+    });
+    when(api.deleteSealedEntry(any, at: anyNamed('at'))).thenAnswer((invocation) async {
+      server.remove(invocation.positionalArguments.single);
+      return null;
+    });
+  });
+
+  Future<void> pump(
+    WidgetTester tester, {
+    Map<String, Object> prefs = const {},
+    bool keys = true,
+    MemoryKeyVault? vault,
+  }) async {
+    SharedPreferences.setMockInitialValues({
+      ...pastOnboarding(),
+      'weightUnit': 'metric',
+      'distanceUnit': 'metric',
+      'feature-body': 'on',
+      ...prefs,
+    });
+    await const TestAppHarness().pumpHeartApp(
+      tester,
+      db: db,
+      api: api,
+      cdn: cdn,
+      firebaseAuth: MockFirebaseAuth(
+        mockUser: MockUser(uid: 'muffin', email: 'muffin@test'),
+        signedIn: true,
+      ),
+      keyVault: switch (keys) {
+        true => vault ?? MemoryKeyVault(),
+        false => null,
+      },
+      settle: false,
+    );
+    await tester.pumpTimes();
+  }
+
+  BuildContext contextOf(WidgetTester tester) => tester.element(find.byType(Navigator).first);
+
+  Future<void> open(WidgetTester tester, String location) async {
+    GoRouter.of(contextOf(tester)).go(location);
+    await tester.pumpTimes();
+  }
+
+  DateTime today() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  /// What Body says, as a test reads it.
+  Body body(WidgetTester tester) => Body.of(contextOf(tester));
+
+  Future<void> logged(WidgetTester tester, BodyField field, DateTime day, double value) async {
+    var done = false;
+    unawaited(body(tester).log(field, day, value).whenComplete(() => done = true));
+    for (var i = 0; i < 50 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(done, isTrue, reason: 'logging $field never finished');
+  }
+
+  Future<void> settle(WidgetTester tester, [int times = 10]) => tester.pumpTimes(times);
+
+  Finder field(BodyField field) => find.byKey(AppKeys.bodyField(field.key));
+
+  String textOf(WidgetTester tester, BodyField of) => tester.widget<TextField>(field(of)).controller!.text;
+
+  Future<void> logGroup(WidgetTester tester, String group) async {
+    await open(tester, '/profile/body');
+    await tester.ensureVisible(find.byKey(AppKeys.bodyLogGroup(group)));
+    await tester.tap(find.byKey(AppKeys.bodyLogGroup(group)));
+    await settle(tester);
+  }
+
+  Future<void> save(WidgetTester tester) async {
+    await tester.ensureVisible(find.byKey(AppKeys.bodySave));
+    await tester.tap(find.byKey(AppKeys.bodySave));
+    await settle(tester, 20);
+  }
+
+  testWidgets('a number logged here is sealed, kept and sent', (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today(), 63.2);
+    expect(body(tester).latest(weight)?.value, 63.2);
+    expect(held, hasLength(1));
+    expect(held.values.single.entry.content, isNot(contains('bodyWeight')));
+  });
+
+  testWidgets('#937-1 a form starts a day of food ungrouped, so 2150 kcal reads back as 2150', (tester) async {
+    await pump(tester);
+    await logged(tester, calories, today(), 2150);
+    await logGroup(tester, 'food');
+    expect(textOf(tester, calories), '2150');
+  });
+
+  testWidgets('#937-1 a field holding something that is not a number says so, and Save waits', (tester) async {
+    await pump(tester);
+    await logGroup(tester, 'weight');
+    await tester.enterText(field(weight), '6,3.2');
+    await tester.pump();
+    expect(find.text('Not a number'), findsOneWidget);
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.bodySave)).onPressed, isNull);
+  });
+
+  testWidgets("#937-2 picking another day starts the fields from that day's values", (tester) async {
+    final day = today();
+    if (day.day == 1) return markTestSkipped('needs yesterday in the month the picker opens on');
+    final yesterday = day.subtract(const Duration(days: 1));
+    await pump(tester);
+    await logged(tester, weight, yesterday, 63);
+    await logged(tester, weight, day, 64);
+    await logGroup(tester, 'weight');
+    expect(textOf(tester, weight), '64');
+
+    await tester.tap(find.text('Today'));
+    await settle(tester);
+    await tester.tap(find.text('${yesterday.day}'));
+    await tester.pump();
+    await tester.tap(find.text('OK'));
+    await settle(tester);
+    expect(textOf(tester, weight), '63');
+  });
+
+  testWidgets("#937-3 a day's food starts empty on a day with none, and only what was changed is saved", (
+    tester,
+  ) async {
+    final yesterday = today().subtract(const Duration(days: 1));
+    await pump(tester);
+    await logged(tester, calories, yesterday, 2000);
+    await logged(tester, waist, yesterday, 71);
+    await logGroup(tester, 'food');
+    expect(textOf(tester, calories), '', reason: "yesterday's total says nothing of today");
+    Navigator.of(tester.element(find.byKey(AppKeys.bodyLog))).pop();
+    await settle(tester);
+
+    await logGroup(tester, 'measurements');
+    expect(textOf(tester, waist), '71');
+    await tester.enterText(field(const KnownField(.hips)), '90');
+    await save(tester);
+    expect(body(tester).valuesOf(waist), hasLength(1), reason: 'the untouched waist is not logged again');
+    expect(body(tester).latest(const KnownField(.hips))?.value, 90);
+  });
+
+  testWidgets('#937-4 with Body alone, Settings has Your devices', (tester) async {
+    await pump(tester);
+    await open(tester, '/profile/settings');
+    await tester.scrollUntilVisible(find.byKey(AppKeys.yourDevices), 200, scrollable: find.byType(Scrollable).first);
+    expect(find.byKey(AppKeys.yourDevices), findsOneWidget);
+  });
+
+  testWidgets('#937-5 where keys cannot be kept, Body is neither offered nor opened', (tester) async {
+    await pump(tester, keys: false, prefs: {'feature-body': 'off'});
+    await open(tester, '/profile/settings/features');
+    expect(find.byKey(const ValueKey('feature-body'), skipOffstage: false), findsNothing);
+    await open(tester, '/profile/body');
+    expect(find.byKey(AppKeys.bodyPage), findsNothing);
+    expect(find.byKey(AppKeys.bodyCard), findsNothing);
+  });
+
+  testWidgets('#937-6 what showed locked before the keys started opens once they run', (tester) async {
+    final vault = _SlowVault();
+    await pump(tester, vault: vault);
+    await logged(tester, weight, today(), 63.2);
+    expect(held, hasLength(1));
+
+    // the next launch: the keys are slow to come up, and Body reads first
+    await tester.pumpWidget(const SizedBox());
+    vault.slow = Completer();
+    await pump(tester, vault: vault);
+    await open(tester, '/profile/body');
+    await settle(tester);
+    expect(body(tester).latest(weight), isNull, reason: 'the keys are still on their way');
+
+    vault.slow!.complete();
+    await settle(tester, 20);
+    expect(body(tester).locked, 0);
+    expect(body(tester).latest(weight)?.value, 63.2);
+  });
+
+  testWidgets('#937-7 a goal passed is reached, the way it lies from where it started', (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today().subtract(const Duration(days: 10)), 65);
+    unawaited(body(tester).setGoal(weight, 60));
+    await settle(tester);
+    await logged(tester, weight, today(), 59.5);
+    await open(tester, '/profile/body/bodyWeight');
+    expect(find.text('Reached'), findsOneWidget);
+  });
+
+  testWidgets('#937-8 a failed save says so in the sheet', (tester) async {
+    await pump(tester);
+    when(db.storeSealedEntries(any, any)).thenThrow(StateError('disk full'));
+    await logGroup(tester, 'weight');
+    await tester.enterText(field(weight), '63');
+    await save(tester);
+    expect(
+      find.descendant(of: find.byType(BottomSheet), matching: find.text("Couldn't save. Try again.")),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets("#937-10 the goal dialog's fields outlive its closing", (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today(), 63);
+    await open(tester, '/profile/body/bodyWeight');
+    await tester.tap(find.byKey(AppKeys.bodySetGoal));
+    await settle(tester);
+    await tester.enterText(field(weight).last, '60');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.bodyGoalSave));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 30));
+    }
+    expect(tester.takeException(), isNull);
+    expect(body(tester).goalOf(weight)?.target, 60);
+  });
+
+  testWidgets('#937-11 an imperial form leaves an untouched waist as it was, not as inches make it', (tester) async {
+    await pump(tester, prefs: {'weightUnit': 'imperial', 'distanceUnit': 'imperial'});
+    await logged(tester, waist, today().subtract(const Duration(days: 1)), 81);
+    await logGroup(tester, 'measurements');
+    await tester.enterText(field(const KnownField(.hips)), '36');
+    await save(tester);
+    expect([for (final each in body(tester).valuesOf(waist)) each.value], [81]);
+  });
+
+  testWidgets('#937-12 a removal that fails is reported and said, not thrown', (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today(), 63);
+    final id = body(tester).latest(weight)!.id;
+    await open(tester, '/profile/body/bodyWeight');
+    when(db.storeSealedEntries(any, any)).thenThrow(StateError('disk full'));
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyValue(id)), matching: find.byType(IconButton)));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text("Couldn't save. Try again."), findsOneWidget);
+  });
+
+  testWidgets("#937-13 a link to a number Heart doesn't know goes to Body", (tester) async {
+    await pump(tester);
+    await open(tester, '/profile/body/nonsense');
+    expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
+  });
+
+  testWidgets("#937-13 a coach's own field's page closes once its last value goes", (tester) async {
+    const own = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    await pump(tester);
+    await logged(tester, own, today(), 40);
+    await open(tester, '/profile/body');
+    await open(tester, '/profile/body/${own.key}');
+    final id = body(tester).latest(own)!.id;
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyValue(id)), matching: find.byType(IconButton)));
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
+  });
+
+  testWidgets("#937-14 a goal's date can be cleared", (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today(), 63);
+    unawaited(body(tester).setGoal(weight, 60, by: today().add(const Duration(days: 30))));
+    await settle(tester);
+    await open(tester, '/profile/body/bodyWeight');
+    await tester.tap(find.byKey(AppKeys.bodyEditGoal));
+    await settle(tester);
+    await tester.tap(find.byTooltip('No date'));
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.bodyGoalSave));
+    await settle(tester);
+    expect(body(tester).goalOf(weight)?.by, isNull);
+  });
+}
+
+/// Keys kept in memory, slow to read when a test says so: a launch whose keys
+/// come up after Body has read what is held.
+class _SlowVault extends MemoryKeyVault {
+  Completer<void>? slow;
+
+  @override
+  Future<String?> read(String key) async {
+    await slow?.future;
+    return super.read(key);
+  }
+}

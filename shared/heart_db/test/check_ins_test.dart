@@ -75,4 +75,11 @@ void main() {
     expect([for (final each in await local.getCheckIns(user)) each.checkIn.id], ['mine']);
     expect(await local.getCheckInsCursor(user, 'c1'), isNull);
   });
+
+  test('reminder choices made here are kept, the latest one, until sent', () async {
+    await local.storeOwedReminders(user, {'c1': (on: true, at: DateTime.utc(2026, 12, 29))});
+    expect((await local.getOwedReminders(user))['c1']?.on, isTrue);
+    await local.storeOwedReminders(user, {});
+    expect(await local.getOwedReminders(user), isEmpty);
+  });
 }

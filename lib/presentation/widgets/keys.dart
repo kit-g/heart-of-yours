@@ -725,6 +725,8 @@ abstract final class AppKeys {
   static const bodySetGoal = Key('Body.setGoal');
   static const bodyEditGoal = Key('Body.editGoal');
   static const bodyGoalSave = Key('Body.goalSave');
+  static const bodyGoalClearBy = Key('Body.goalClearBy');
+  static const bodySaveFailed = Key('Body.saveFailed');
 
   static Key bodyField(String field) => Key('Body.field.$field');
 
@@ -740,6 +742,7 @@ abstract final class AppKeys {
   static const checkInForm = Key('CheckIn.form');
   static const checkInNote = Key('CheckIn.note');
   static const checkInSend = Key('CheckIn.send');
+  static const checkInAnswersNone = Key('CheckIn.answersNone');
 
   static Key checkInCard(String connectionId) => Key('CheckIn.card.$connectionId');
 

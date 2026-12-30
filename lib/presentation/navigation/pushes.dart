@@ -57,6 +57,14 @@ bool coachingRuns(Preferences preferences, Auth auth) {
   return account && (coachingSpaceRuns(preferences, auth) || preferences.isOn(.yourCoach));
 }
 
+/// Whether the device's keys run here ([keysRun]): what Your devices, the
+/// recovery key and the links to them follow, coaching or Body (#910).
+bool keysOn(BuildContext context, {bool listen = false}) {
+  final preferences = Provider.of<Preferences>(context, listen: listen);
+  final auth = Provider.of<Auth>(context, listen: listen);
+  return keysRun(preferences, auth);
+}
+
 /// Whether the device's keys run (#555): for coaching, as pushes do, and for
 /// body numbers (#910), which are sealed under them, with or without a coach.
 bool keysRun(Preferences preferences, Auth auth) {

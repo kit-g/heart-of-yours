@@ -65,7 +65,6 @@ import 'package:heart/presentation/navigation/kept_templates.dart';
 import 'package:heart/presentation/navigation/pause.dart';
 import 'package:heart/presentation/navigation/program_calendar.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
-import 'package:heart/presentation/navigation/check_ins.dart';
 import 'package:heart/presentation/navigation/device_keys.dart';
 import 'package:heart/presentation/navigation/system_shortcuts.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
@@ -506,6 +505,8 @@ class HeartApp extends StatelessWidget {
             service: RemoteEntries(api),
             local: LocalEntries(db),
             cipher: DeviceKeys.of(context),
+            // locked until the keys start after a cold launch: shown again then
+            keys: DeviceKeys.of(context),
             remote: RemoteAccess.of(context),
             onError: reportHealthFailure,
           ),
@@ -523,25 +524,24 @@ class HeartApp extends StatelessWidget {
               for (final each in Coaching.of(context).all)
                 if ((each.status == .active || each.status == .paused) && each.role != .peer) ?each.connectionId,
             ],
-            peersOf: (connectionId, me) async {
+            // from the connections the device holds: no thread, no network
+            sideOf: (connectionId, me) {
               final connection = Coaching.of(context).all
                   .where((each) => each.connectionId == connectionId)
                   .firstOrNull;
-              if (connection == null) return null;
-              final fingerprint = Preferences.of(context).coachFingerprint(connectionId);
-              final thread = await Messages.of(context).threadFor(connectionId);
               // a connection to someone this account coaches is a coach's
-              return switch (connection.role) {
-                .coach => (threadId: thread.id, coachId: me, clientId: connection.targetId, fingerprint: null),
+              return switch (connection?.role) {
+                .coach => (coachId: me, clientId: connection!.targetId, fingerprint: null),
                 .student => (
-                  threadId: thread.id,
-                  coachId: connection.targetId,
+                  coachId: connection!.targetId,
                   clientId: me,
-                  fingerprint: fingerprint,
+                  fingerprint: Preferences.of(context).coachFingerprint(connectionId),
                 ),
-                .peer => null,
+                .peer || null => null,
               };
             },
+            // the device's own copy of the thread first
+            threadOf: (connectionId) async => (await Messages.of(context).threadFor(connectionId)).id,
           ),
         ),
         // A coach's work on a client's copy (#558): server-only, read when
@@ -1045,10 +1045,7 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
                             child: DeviceKeysPresenter(
                               // the name of a template kept beside the one
                               // that replaced it (#448)
-                              child: KeptTemplatesPresenter(
-                                // a client's check-in reminders follow Body (#910)
-                                child: CheckInsPresenter(child: child ?? const SizedBox.shrink()),
-                              ),
+                              child: KeptTemplatesPresenter(child: child ?? const SizedBox.shrink()),
                             ),
                           ),
                         ),
