@@ -15,6 +15,7 @@ import 'package:heart/presentation/widgets/date_picker.dart';
 import 'package:heart/presentation/widgets/info_plaque.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/redacted.dart';
+import 'package:heart/presentation/widgets/recovery_key.dart' show offerRecoveryKey;
 import 'package:heart/presentation/widgets/responsive/metrics.dart';
 import 'package:heart/presentation/widgets/timeline_chart.dart';
 import 'package:heart_charts/heart_charts.dart' show ChartThreshold;

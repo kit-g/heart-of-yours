@@ -237,7 +237,10 @@ class _GoalRow extends StatelessWidget {
     final chosen = await showBrandedDialog<({double target, String text, DateTime? by})>(
       context,
       title: Text(l.bodySetGoal),
-      content: _GoalForm(field: field, text: text, by: goal?.by),
+      // a health value, on the root navigator, outside the page's redaction
+      content: RedactedInCapture(
+        child: _GoalForm(field: field, text: text, by: goal?.by),
+      ),
     );
     if (chosen == null || !context.mounted) return;
     // a target left as it started stays as it was, not as a unit's rounding

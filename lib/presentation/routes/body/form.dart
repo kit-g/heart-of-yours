@@ -196,7 +196,10 @@ Future<void> _showBodyLog(
     isScrollControlled: true,
     useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: dialogWidth),
-    builder: (_) => _BodyLog(title: title, fields: fields, day: start, starts: _bodyFormStarts(context, fields, start)),
+    // health values, on the root navigator, outside the page's own redaction
+    builder: (_) => RedactedInCapture(
+      child: _BodyLog(title: title, fields: fields, day: start, starts: _bodyFormStarts(context, fields, start)),
+    ),
   );
 }
 
@@ -281,6 +284,7 @@ class _BodyLogState extends State<_BodyLog> {
         if (controller.text.trim().isEmpty) ?body.on(field, day)?.id,
     ];
     final navigator = Navigator.of(context);
+    final host = Navigator.of(context, rootNavigator: true).context;
     _saving.value = true;
     _failed.value = false;
     try {
@@ -288,7 +292,10 @@ class _BodyLogState extends State<_BodyLog> {
       for (final id in emptied) {
         await body.remove(id);
       }
+      // what the device holds is worth a way back: the recovery key, once,
+      // after the first save, as after a first message
       navigator.pop();
+      if (host.mounted && values.isNotEmpty) unawaited(offerRecoveryKey(host, onError: reportHealthFailure));
     } catch (error, stacktrace) {
       reportHealthFailure(error, stacktrace: stacktrace);
       if (mounted) _failed.value = true;

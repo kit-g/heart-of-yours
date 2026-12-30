@@ -138,6 +138,19 @@ void main() {
       expect(heard, greaterThan(0));
     });
 
+    test('#937r4-4 a start is heard after it is asked for, never inside the asking', () async {
+      final phone = device('dana', remote: RemoteAccess(allowed: false));
+      var asking = false;
+      var heardInside = false;
+      phone.addListener(() => heardInside |= asking);
+      asking = true;
+      final started = phone.start('dana');
+      asking = false;
+      await started;
+      expect(heardInside, isFalse);
+      expect(phone.keysRunning, isTrue);
+    });
+
     test('nothing goes over the wire without an account behind the session', () async {
       final phone = device('dana', remote: RemoteAccess(allowed: false));
 

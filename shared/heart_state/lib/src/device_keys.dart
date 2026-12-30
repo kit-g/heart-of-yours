@@ -456,8 +456,11 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       _end();
       _run = _Run(userId, _service, vault);
       // running from here, offline too: what is sealed opens with what the
-      // vault holds
-      notifyListeners();
+      // vault holds. Said after the asking, which a build may be doing
+      final run = _run;
+      scheduleMicrotask(() {
+        if (identical(_run, run)) notifyListeners();
+      });
     }
     // a start already on its way is the one asked for again
     return _starting ??= refresh().whenComplete(() => _starting = null);
