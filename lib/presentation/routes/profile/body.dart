@@ -18,8 +18,14 @@ class _BodySection extends StatelessWidget {
     final preferences = Preferences.watch(context);
     final auth = Auth.watch(context);
     final weighed = bodyWeighed(context);
-    // a coach who set a schedule is the other moment it is offered at
+    // a coach who set a schedule is the other moment it is offered at: read
+    // for a client with a coach, whatever Body says
     final asked = context.select<CheckIns, bool>((checkIns) => checkIns.given.isNotEmpty);
+    if (!auth.isAnonymous && preferences.isOn(.yourCoach) && CheckIns.of(context).status == .idle) {
+      scheduleMicrotask(() {
+        if (context.mounted) CheckIns.of(context).load();
+      });
+    }
 
     final Widget? child = switch (preferences) {
       _ when auth.isAnonymous => null,
