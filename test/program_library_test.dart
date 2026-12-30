@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/core/env/sentry.dart' show echoReportedErrors;
 import 'package:heart/presentation/widgets/exercises/exercises.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
@@ -66,8 +67,9 @@ void main() {
     when(api.getFolders(userId: anyNamed('userId'))).thenAnswer((_) async => <TemplateFolder>[]);
     when(db.storeTemplateFolders(any, userId: anyNamed('userId'))).thenAnswer((_) async {});
     when(db.storeTemplates(any, userId: anyNamed('userId'))).thenAnswer((_) async {});
+    // the server keeps the id the device minted (#917)
     when(api.createFolder(userId: anyNamed('userId'), folder: anyNamed('folder'))).thenAnswer(
-      (i) async => TemplateFolder.fromJson({...(i.namedArguments[#folder] as TemplateFolder).toMap(), 'id': 'f1'}),
+      (i) async => i.namedArguments[#folder] as TemplateFolder,
     );
 
     when(db.getPrograms(userId)).thenAnswer((_) async => <Program>[]);
@@ -333,7 +335,7 @@ void main() {
       expect(program.rules['id-wall-push-up'], isA<Ladder>());
       final sessions = verify(db.storeTemplates(captureAny, userId: userId)).captured.last as Iterable<Template>;
       expect(sessions, hasLength(2));
-      expect(sessions.map((session) => session.folderId).toSet(), {'f1'});
+      expect(sessions.map((session) => session.folderId).toSet(), {folder.id});
       expect(sessions.map((session) => session.programId).toSet(), {program.id});
 
       // on the program's own page, which leads back to the research
@@ -353,30 +355,61 @@ void main() {
       expect(find.byKey(AppKeys.libraryOpenYours), findsOneWidget);
     });
 
-    testWidgets('a folder the server can\'t be reached for leaves the sessions unfiled, and it starts (#917)', (
+    testWidgets(
+      'a folder the server can\'t be reached for is the device\'s, owed, and the program starts in it (#917)',
+      (
+        tester,
+      ) async {
+        answer(.on);
+        when(
+          api.createFolder(userId: anyNamed('userId'), folder: anyNamed('folder')),
+        ).thenThrow(const SocketException('offline'));
+        await openFirstSteps(tester);
+        await tester.tapByKey(AppKeys.libraryStart);
+        await tester.pumpTimes();
+        for (final day in ['Monday', 'Thursday']) {
+          await tester.tap(find.bySemanticsLabel(day));
+        }
+        await tester.pumpTimes();
+        await tester.tapByKey(AppKeys.libraryStartDaysStart);
+        await tester.pumpTimes();
+
+        final program = verify(db.storeProgram(captureAny, userId)).captured.last as Program;
+        expect(program.source, 'first_steps');
+        final sessions = verify(db.storeTemplates(captureAny, userId: userId)).captured.last as Iterable<Template>;
+        final [folder] = Templates.of(tester.element(find.byType(MaterialApp))).folders;
+        expect(folder.name, 'First steps');
+        expect(sessions.map((session) => session.folderId).toSet(), {folder.id});
+        verify(db.oweTemplateFolder(folder, userId: userId, owed: .created)).called(1);
+        verifyNever(db.settleTemplateFolder(any, userId: anyNamed('userId')));
+        // and its page is open
+        await scrollTo(tester, find.byKey(AppKeys.programAbout));
+        expect(find.byKey(AppKeys.programAbout), findsOneWidget);
+      },
+    );
+
+    testWidgets('a folder the device itself could not make is reported, and the program starts (r1 #15)', (
       tester,
     ) async {
       answer(.on);
-      when(
-        api.createFolder(userId: anyNamed('userId'), folder: anyNamed('folder')),
-      ).thenThrow(const SocketException('offline'));
+      when(db.oweTemplateFolder(any, userId: anyNamed('userId'), owed: anyNamed('owed')))
+          .thenThrow(StateError('disk full'));
+      final printed = <String?>[];
+      final (echo, print) = (echoReportedErrors, debugPrint);
+      echoReportedErrors = true;
+      debugPrint = (message, {wrapWidth}) => printed.add(message);
+      addTearDown(() {
+        echoReportedErrors = echo;
+        debugPrint = print;
+      });
       await openFirstSteps(tester);
       await tester.tapByKey(AppKeys.libraryStart);
       await tester.pumpTimes();
-      for (final day in ['Monday', 'Thursday']) {
-        await tester.tap(find.bySemanticsLabel(day));
-      }
-      await tester.pumpTimes();
-      await tester.tapByKey(AppKeys.libraryStartDaysStart);
+      await tester.tapByKey(AppKeys.libraryStartDaysSkip);
       await tester.pumpTimes();
 
-      final program = verify(db.storeProgram(captureAny, userId)).captured.last as Program;
-      expect(program.source, 'first_steps');
-      final sessions = verify(db.storeTemplates(captureAny, userId: userId)).captured.last as Iterable<Template>;
-      expect(sessions.map((session) => session.folderId).toSet(), {null});
-      // and its page is open
-      await scrollTo(tester, find.byKey(AppKeys.programAbout));
-      expect(find.byKey(AppKeys.programAbout), findsOneWidget);
+      expect(printed, contains('Bad state: disk full'));
+      verify(db.storeProgram(any, userId)).called(greaterThan(0));
     });
 
     testWidgets('waving the days away starts nothing', (tester) async {
@@ -406,8 +439,9 @@ void main() {
       await tester.tapByKey(AppKeys.libraryStartDaysSkip);
       await tester.pumpTimes();
 
-      verify(api.createFolder(userId: userId, folder: anyNamed('folder'))).called(1);
-      verify(api.deleteFolder(userId: userId, folderId: 'f1')).called(1);
+      final folder =
+          verify(api.createFolder(userId: userId, folder: captureAnyNamed('folder'))).captured.single as TemplateFolder;
+      verify(api.deleteFolder(userId: userId, folderId: folder.id)).called(1);
       expect(Templates.of(tester.element(find.byType(MaterialApp))).folders, isEmpty);
     });
 

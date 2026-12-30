@@ -74,7 +74,7 @@ import 'package:heart_api/heart_api.dart';
 import 'package:heart_db/heart_db.dart';
 import 'package:heart_health/heart_health.dart';
 import 'package:heart_language/heart_language.dart';
-import 'package:heart_models/heart_models.dart' show Exercise, Program;
+import 'package:heart_models/heart_models.dart' show Exercise, Program, TemplateFolder;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -298,15 +298,19 @@ class HeartApp extends StatelessWidget {
                   workouts.reread(id, active: true);
                 }
               };
-            // an own exercise made offline goes up before what names it (#917)
+            // an own exercise made offline goes up before what names it, and
+            // a folder before the sessions filed in it (#917)
             workouts.namedFirst = exercises.sendOwedCreates;
-            // one signal (#917): whatever owed thing lands, what may have
-            // waited on it goes
+            templates.namedFirst = exercises.sendOwedCreates;
+            // one signal (#917): whatever owed thing lands (an exercise's
+            // create, a folder's), what may have waited on it goes
             void somethingLanded() {
+              unawaited(templates.refresh());
               unawaited(workouts.syncPendingWorkouts());
             }
 
             exercises.onCreatesLanded = somethingLanded;
+            templates.onFoldersLanded = somethingLanded;
             return programs;
           },
         ),
@@ -1203,7 +1207,8 @@ class _WorkoutTimeoutSchedulerState extends State<_WorkoutTimeoutScheduler> {
 /// Says once, where the user is, what became of a create made offline that
 /// the account would not take as it was (#917): an exercise whose name it
 /// already had, renamed with a number and saved, or one it refused, kept on
-/// the device. Below Localizations, so it reaches a [ScaffoldMessenger].
+/// the device; a folder it refused, its templates unfiled. Below
+/// Localizations, so it reaches a [ScaffoldMessenger].
 class _RefusedCreates extends StatefulWidget {
   final Widget child;
 
@@ -1215,6 +1220,7 @@ class _RefusedCreates extends StatefulWidget {
 
 class _RefusedCreatesState extends State<_RefusedCreates> {
   Exercises? _exercises;
+  Templates? _templates;
 
   @override
   void didChangeDependencies() {
@@ -1222,6 +1228,9 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     _exercises = Exercises.of(context)
       ..onCreateRefused = _refused
       ..onCreateRenamed = _renamed;
+    _templates = Templates.of(context)
+      ..onFolderRefused = _folderRefused
+      ..onFolderRenameRefused = _renameRefused;
   }
 
   @override
@@ -1229,6 +1238,9 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     _exercises
       ?..onCreateRefused = null
       ..onCreateRenamed = null;
+    _templates
+      ?..onFolderRefused = null
+      ..onFolderRenameRefused = null;
     super.dispose();
   }
 
@@ -1242,6 +1254,10 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
   void _renamed(Exercise exercise, {required String from}) {
     _say((copy) => copy.exerciseCreateRenamed(from, exercise.name));
   }
+
+  void _folderRefused(TemplateFolder folder) => _say((copy) => copy.folderCreateRefused(folder.name));
+
+  void _renameRefused(TemplateFolder _) => _say((copy) => copy.folderNameTaken);
 
   @override
   Widget build(BuildContext context) => widget.child;

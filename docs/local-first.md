@@ -92,3 +92,16 @@ Look for these, and treat each as a finding:
   and a read of the account's preferences keeps the device's copy of each
   pin owed as the read left. A pin on an exercise the server never took
   stays on the device and is never sent.
+- **Folders and filings.** A template folder takes an id on the device:
+  `Templates.createFolder` owes `OwedFolder.created`, the mirror written
+  before memory. Its filings wait for it. A folder the server refuses is taken
+  off the device and its templates unfiled (`onFolderRefused`); a rename it
+  refuses is told (`onFolderRenameRefused`). A folder whose name the account
+  already has becomes the account's, as the account has it: a rename or
+  delete made to the device's meanwhile is let go, and what the device filed
+  in it is filed in the account's. A folder delete sends only the delete (the
+  server unfiles what was in it); a read before it lands shows them unfiled
+  all the same. A move is sent from the server's latest copy of the template,
+  never the device's, until heart-api has a folder-only move (heart-api#576).
+  Whatever lands (an exercise, a folder, a workout sent again) fires one
+  signal in the app (`somethingLanded`), which sends what waited on it.

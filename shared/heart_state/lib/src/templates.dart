@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:math';
@@ -11,18 +12,34 @@ import 'client_programs.dart' show isProgramChanged;
 import 'remote.dart';
 import 'template_drafting.dart';
 
+/// What a folder made, renamed or deleted on this device owes the server
+/// (#917).
+enum OwedFolder {
+  /// The server has never had it.
+  created,
+
+  /// Its name or its place changed.
+  edited,
+
+  /// It is gone here, and the server is still to be told.
+  deleted,
+}
+
 /// Local persistence of the user's template folders.
 ///
-/// Folders are remote-first — the server mints ids and settles name conflicts —
-/// so this is a mirror of confirmed state, never a queue of pending writes.
+/// Folders are made, renamed and deleted on the device first (#917), under
+/// an id the device mints, and owed to the server until it has them. The
+/// server still settles a clash of names: a folder made here whose name the
+/// account already had turns out to be that one ([adopt]).
 ///
 /// Defined here rather than in `heart_models` because that package is the
 /// server's, and this is local bookkeeping the server has no notion of; the app
 /// adapts `heart_db` onto it, the same joining `LocalGoalService` needs.
 abstract interface class LocalTemplateFolderService {
+  /// The folders, but for those deleted here and still owed.
   Future<Iterable<TemplateFolder>> getFolders(String userId);
 
-  /// Replaces the stored set wholesale — the write of a successful full sync.
+  /// Replaces what the server confirmed with [folders], leaving what is owed.
   Future<void> storeFolders(Iterable<TemplateFolder> folders, String userId);
 
   /// Upserts one server-confirmed folder.
@@ -30,6 +47,28 @@ abstract interface class LocalTemplateFolderService {
 
   /// Unfiles — never deletes — the templates inside.
   Future<void> deleteFolder(String folderId, String userId);
+
+  /// [folder] as the device has it, owed to the server as [owed].
+  Future<void> owe(TemplateFolder folder, String userId, OwedFolder owed);
+
+  /// The folders still owed, the deleted ones among them.
+  Future<List<(TemplateFolder, OwedFolder)>> owed(String userId);
+
+  /// The server has [folderId] as the device does.
+  Future<void> settle(String folderId, String userId);
+
+  /// [mine] is [theirs] on the server: the templates filed in it move over,
+  /// their filings owed, and [mine] goes.
+  Future<void> adopt(String mine, TemplateFolder theirs, String userId);
+
+  /// [templateId] filed in [folderId], or in none, here: owed to the server.
+  Future<void> oweFiling(String templateId, String? folderId);
+
+  /// The templates whose filing is owed, each with the folder it is in.
+  Future<Map<String, String?>> owedFilings(String userId);
+
+  /// The server has [templateId] filed where the device does.
+  Future<void> settleFiling(String templateId);
 }
 
 /// The one template write [ApiTemplateFolderService] does not carry: filing is
@@ -116,6 +155,26 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
 
   String? userId;
 
+  /// What the sends to the server wait behind (#917): the user's own
+  /// exercises made offline, which the server refuses a row to name before
+  /// it has them. Answers whether what names the exercises given may go
+  /// now; false leaves the row owed ([NamedNotYetSent]). Set by the app; it
+  /// never throws. A template's folder made offline is waited for here.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
+
+  /// Told that folders made offline reached the server (#917): what is filed
+  /// in them can go now. Set by the app.
+  VoidCallback? onFoldersLanded;
+
+  /// Told that the server refused [folder], made offline (#917): it is gone
+  /// from the device, its templates unfiled. Once. Set by the app.
+  void Function(TemplateFolder folder)? onFolderRefused;
+
+  /// Told that the server refused a rename of [folder], its name taken by
+  /// another of the account's (#917): the server's name comes back with the
+  /// next read. Once. Set by the app.
+  void Function(TemplateFolder folder)? onFolderRenameRefused;
+
   /// Set once the programs exist, which come after the templates.
   SharedSessions? shared;
 
@@ -141,6 +200,26 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// Whether a folder was made, renamed or deleted here since the read in
   /// flight began: its answer about the folders is older than that.
   bool _foldersChangedMeanwhile = false;
+
+  /// What the folders owe the server (#917), by id: see [createFolder].
+  final _owedFolders = <String, OwedFolder>{};
+
+  /// The templates filed here whose filing the server is owed, each with
+  /// its folder: see [moveToFolder].
+  final _owedFilings = <String, String?>{};
+
+  /// How many times each folder or filing was written, so the answer for an
+  /// earlier write settles nothing written after it. Never cleared within a
+  /// session, so a count is never handed out twice.
+  final _folderWrites = <String, int>{};
+
+  /// What a delete unfiled of a folder still owed as made (#917): filed in
+  /// the account's folder instead, should its create turn out to be that one.
+  final _unfiledBy = <String, List<String>>{};
+
+  /// The sends of folders and filings, one after another (#917): a folder's
+  /// create before its rename, and before what is filed in it.
+  Future<void>? _folderLine;
 
   /// Counts the saves, for [reread]: a template saved in place is the same
   /// object as before, and still a change.
@@ -180,6 +259,8 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     _savedAt.clear();
     _templates.clear();
     _folders.clear();
+    _owedFolders.clear();
+    _owedFilings.clear();
     notifyListeners();
   }
 
@@ -236,6 +317,14 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         notifyListeners();
       }
     });
+    // what was made, renamed, deleted or filed here and not sent (#917)
+    await _step(() async {
+      final folders = await _folderService.owed(id);
+      final filings = await _folderService.owedFilings(id);
+      if (userId != id) return;
+      _owedFolders.addAll({for (final (folder, owed) in folders) folder.id!: owed});
+      _owedFilings.addAll(filings);
+    });
 
     // the mirror is the whole story until there is a server to reconcile with
     if (userId != id || !_remote.allowed) return;
@@ -289,6 +378,10 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// the mirror. Each step reports what it throws ([_step]) and the next
   /// still runs.
   Future<void> _readServer(String id, {required bool launch}) async {
+    // the folders first (#917): a template is filed in one, and the server
+    // refuses a template naming a folder it has never had
+    await _sendFolders(id, filings: false);
+    if (userId != id) return;
     await _step(() async {
       final remote = (await _remoteService.getTemplates())?.toList();
       // no list is no word on what the server holds
@@ -303,18 +396,35 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     // a folder the server no longer has, so it must see the final template
     // rows, not race ahead of them. The server's list is read whole or not at
     // all, so a failure leaves the local folders as they are.
+    // what the device owes of its folders and filings first (#917): the
+    // list below is the server's, and would take them back
+    await _sendFolders(id);
+    if (userId != id) return;
+    // an adoption on the way is the server's own answer, not a change made
+    // here meanwhile: the list below is newer than it
+    _foldersChangedMeanwhile = false;
     await _step(() async {
       final remoteFolders = (await _remoteFolderService.getFolders(userId: id)).toList();
       // a folder made, renamed or deleted here while the answer was on its
       // way: the answer is older, and the next read has the newer one
       if (userId != id || _foldersChangedMeanwhile) return;
+      // …and one still owed is as the device has it (#917)
+      final mine = {
+        for (final folder in _folders)
+          if (_owedFolders.containsKey(folder.id)) folder.id: folder,
+      };
+      final folders = [
+        for (final theirs in remoteFolders)
+          if (!_owedFolders.containsKey(theirs.id)) theirs,
+        ...mine.values,
+      ];
       String said(Iterable<TemplateFolder> folders) => jsonEncode([for (final each in folders) each.toMap()]);
-      if (said(remoteFolders) == said(_folders)) return;
+      if (said(folders) == said(_folders)) return;
       _folders
         ..clear()
-        ..addAll(remoteFolders);
+        ..addAll(folders);
       notifyListeners();
-      await _folderService.storeFolders(remoteFolders, id);
+      await _folderService.storeFolders(remoteFolders.where((each) => !_owedFolders.containsKey(each.id)), id);
     });
   }
 
@@ -378,7 +488,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     // settling awaits: what changed here during it stands
     final fresh = [
       for (final theirs in taken)
-        if (whole || !(_changedMeanwhile?.contains(theirs.id) ?? false)) theirs,
+        if (whole || !(_changedMeanwhile?.contains(theirs.id) ?? false)) _withOwedFiling(theirs),
     ];
     if (userId != id || fresh.isEmpty) return;
     _templates
@@ -506,7 +616,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     try {
       await _sendNew(kept, userId);
     } catch (e, s) {
-      onError?.call(e, stacktrace: s);
+      if (e is! NamedNotYetSent) onError?.call(e, stacktrace: s);
       // no answer: owed, from itself, there being no copy before it
       if (_remote.failureOf(e) case .unanswered || .transient) await _owe(kept, kept);
     }
@@ -515,7 +625,8 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// Sends [template], which the server has never had, and takes its row
   /// over the one held and in the mirror. Throws what the server answers.
   Future<void> _sendNew(Template template, String id) async {
-    final saved = await _remoteService.saveTemplate(template);
+    await _namedSent(template);
+    final saved = _withOwedFiling(await _remoteService.saveTemplate(template));
     // the session ended while it was on its way: the list is the next one's
     if (userId != id) return;
     _swap(template, saved);
@@ -542,10 +653,26 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         await _sendNew(held, id);
         notifyListeners();
       } catch (e, s) {
-        onError?.call(e, stacktrace: s);
+        if (e is! NamedNotYetSent) onError?.call(e, stacktrace: s);
         if (_remote.failureOf(e) case .unanswered || .transient) continue;
       }
       await _pending?.clearPending(templateId);
+    }
+  }
+
+  /// Throws [NamedNotYetSent] while what [template] names is not on the
+  /// server yet (#917): an exercise made offline ([namedFirst]), or the
+  /// folder it is filed in. The server refuses a row naming either, and
+  /// lets it go for good. One adopted meanwhile left [template] stale: it is
+  /// read again before it goes.
+  Future<void> _namedSent(Template template) async {
+    final named = [for (final exercise in template) exercise.exercise.id];
+    if (namedFirst case final first? when !await first(named)) throw const NamedNotYetSent();
+    if (template.folderId case final String folderId when _owedFolders[folderId] == .created) {
+      await sendOwedFolders([folderId]);
+      if (_owedFolders[folderId] == .created || _own(template.id)?.folderId != folderId) {
+        throw const NamedNotYetSent();
+      }
     }
   }
 
@@ -805,11 +932,18 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     }
 
     try {
-      final saved = await switch ((template.local, shared?.baseRevisionOf(template))) {
-        (true, _) => _remoteService.saveTemplate(template),
-        (false, final int base) => _filingService.editSharedTemplate(template, baseRevision: base, changeId: uuidV7()),
-        (false, null) => _remoteService.editTemplate(template),
-      };
+      await _namedSent(template);
+      final saved = _withOwedFiling(
+        await switch ((template.local, shared?.baseRevisionOf(template))) {
+          (true, _) => _remoteService.saveTemplate(template),
+          (false, final int base) => _filingService.editSharedTemplate(
+            template,
+            baseRevision: base,
+            changeId: uuidV7(),
+          ),
+          (false, null) => _remoteService.editTemplate(template),
+        },
+      );
       _swap(template, saved);
       _changedMeanwhile?.add(saved.id);
       if (userId case String id) {
@@ -842,6 +976,12 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       // again; refused, it is asked once more and then kept beside the
       // server's copy, where taking that copy over it would lose it unseen.
       // Gone is the server having no such template to change.
+      // waiting on what it names is no failure: owed, from itself when the
+      // server has never had it, it goes with the next read's sends (#917)
+      if (error is NamedNotYetSent) {
+        await _owe(template, base ?? template);
+        return template;
+      }
       if (_remote.failureOf(error) case .unanswered || .transient || .answered) await _owe(template, base);
       onFailure?.call(error);
       onError?.call(error, stacktrace: stacktrace);
@@ -907,8 +1047,11 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// Folders are remote-first — the server mints their ids — so there are none
   /// to be had while the remote leg is closed. The pages hide the affordances;
   /// this is the tripwire behind them.
-  void _requireRemote() {
-    if (!_remote.allowed) throw StateError('template folders need the remote leg');
+  /// Folders are an account's: an anonymous session has none to send them
+  /// to, and no backup carries them. Answers the account.
+  String _requireAccount() {
+    if (userId case final String id when _remote.account) return id;
+    throw StateError('template folders need an account');
   }
 
   bool get allowsNewTemplate => length < (maxTemplates ?? _maxTemplates);
@@ -956,6 +1099,12 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
 
   bool _disposed = false;
 
+  /// An answer landing after the app is gone has nobody to tell (#917).
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
     _disposed = true;
@@ -977,31 +1126,31 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     return _templates.where((template) => template.folderId == folder?.id);
   }
 
-  /// Remote-first: the server mints the id and settles name conflicts, so a
-  /// duplicate name throws here — the caller owns the apology — and nothing is
-  /// kept locally that the server has not confirmed.
+  /// Makes a folder on the device, under an id it mints, and shows it at
+  /// once (#917). The server is told behind ([_sendFolders]), offline as
+  /// online. Its name is the caller's to keep apart from the folders held;
+  /// one the account already had elsewhere turns this folder into that one,
+  /// whatever is filed in it with it.
   Future<TemplateFolder> createFolder(String name) async {
     analytics?.templateFolderCreated();
-    _requireRemote();
+    final uid = _requireAccount();
     final order = (_folders.lastOrNull?.order ?? -1) + 1;
-    final created = await _remoteFolderService.createFolder(
-      userId: userId!,
-      folder: TemplateFolder(name: name, order: order),
-    );
+    final created = TemplateFolder(id: uuidV7(), name: name, order: order);
+    // the mirror first: one it won't take is not made at all
+    await _oweFolder(created, uid, .created);
     _folders.add(created);
     _foldersChangedMeanwhile = true;
     notifyListeners();
-    await _folderService.storeFolder(created, userId!);
+    _queueFolders(uid);
     return created;
   }
 
+  /// Renames [folder] on the device, and tells the server behind (#917).
   Future<TemplateFolder> renameFolder(TemplateFolder folder, String name) async {
-    _requireRemote();
-    final updated = await _remoteFolderService.updateFolder(
-      userId: userId!,
-      folderId: folder.id!,
-      folder: folder.copyWith(name: name),
-    );
+    final uid = _requireAccount();
+    final updated = folder.copyWith(name: name);
+    // the mirror first; one the server has yet to have is still its create
+    await _oweFolder(updated, uid, _owedFolders[folder.id] == .created ? .created : .edited);
     _folders
       ..remove(folder)
       ..add(updated);
@@ -1009,43 +1158,292 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     // every filed template nests its own copy of the folder; refresh them
     _refileAll(folder.id, updated);
     notifyListeners();
-    await _folderService.storeFolder(updated, userId!);
+    _queueFolders(uid);
     return updated;
   }
 
-  /// The templates inside come back unfiled, here and on the server alike.
+  /// The templates inside come back unfiled, here and on the server alike:
+  /// here at once, there behind (#917).
   Future<void> deleteFolder(TemplateFolder folder) async {
-    _requireRemote();
-    await _remoteFolderService.deleteFolder(userId: userId!, folderId: folder.id!);
+    final uid = _requireAccount();
+    final inside = [
+      for (final template in _templates)
+        if (template.folderId == folder.id) template.id,
+    ];
+    // the mirror first. Asked even of one the server has yet to have: its
+    // create may be on its way, and the server answers one it never had as
+    // gone. Only the delete goes: the server unfiles what was in it, and a
+    // read before it lands shows them unfiled all the same ([_withOwedFiling])
+    final made = _owedFolders[folder.id] == .created;
+    await _oweFolder(folder, uid, .deleted);
+    if (made) _unfiledBy[folder.id!] = inside;
     _folders.remove(folder);
     _foldersChangedMeanwhile = true;
     _refileAll(folder.id, null);
     notifyListeners();
-    await _folderService.deleteFolder(folder.id!, userId!);
+    _queueFolders(uid);
   }
 
-  /// Files [template] under [folder], or unfiles it when null. Optimistic: the
-  /// move shows immediately and is rolled back if the server rejects it.
+  /// Files [template] under [folder], or unfiles it when null: on the device
+  /// at once, and to the server behind (#917).
   Future<void> moveToFolder(Template template, TemplateFolder? folder) async {
     analytics?.templateMoved(filed: folder != null);
     if (template.folderId == folder?.id) return;
-    _requireRemote();
+    final uid = _requireAccount();
 
     _swap(template, _filed(template, folder));
     _changedMeanwhile?.add(template.id);
     notifyListeners();
+    await _oweFiling(template.id, folder?.id);
+    _queueFolders(uid);
+  }
 
+  /// [templateId] filed in [folderId], or in none, owed to the server.
+  Future<void> _oweFiling(String templateId, String? folderId) async {
+    _owedFilings[templateId] = folderId;
+    _folderWrites[templateId] = (_folderWrites[templateId] ?? 0) + 1;
+    await _folderService.oweFiling(templateId, folderId);
+  }
+
+  /// Sends the folders made offline (#917), and answers whether none of
+  /// [folders], every one for null, is still owed as made: for a template or
+  /// a program's session filed in one to wait behind. Joins the sends queued
+  /// before it.
+  Future<bool> sendOwedFolders([Iterable<String>? folders]) async {
+    final uid = userId;
+    final asked = folders?.toSet();
+    bool made() => _owedFolders.entries.any(
+      (each) => each.value == .created && (asked == null || asked.contains(each.key)),
+    );
+    if (uid != null && made()) await _sendFolders(uid, filings: false);
+    return !made();
+  }
+
+  /// [folder] owed to the server as [owed], here and in the mirror.
+  Future<void> _oweFolder(TemplateFolder folder, String uid, OwedFolder owed) async {
+    final id = folder.id!;
+    await _folderService.owe(folder, uid, owed);
+    _owedFolders[id] = owed;
+    _folderWrites[id] = (_folderWrites[id] ?? 0) + 1;
+  }
+
+  /// Every folder and filing send queued so far, done. For tests.
+  @visibleForTesting
+  Future<void> get sendingFolders => _folderLine ?? Future.value();
+
+  /// Sends what the folders and filings owe, behind whatever is on its way.
+  void _queueFolders(String uid) {
+    if (_remote.allowed) unawaited(_sendFolders(uid));
+  }
+
+  /// What the folders and filings owe, sent one after another and behind
+  /// whatever send is on its way: deletions first, as the server matches a
+  /// folder made by its name and one deleted here may hold it still, then
+  /// creates and renames, then, unless [filings] is false, what is filed in
+  /// them. What fails with no answer stays owed for the next read of the
+  /// server; a refusal is let go, and the server's copy comes back with
+  /// that read.
+  Future<void> _sendFolders(String uid, {bool filings = true}) {
+    // nothing awaits a send but the read: what it throws is reported, and
+    // the next still runs
+    return _folderLine = (_folderLine ?? Future<void>.value()).then(
+      (_) => _step(() async {
+        if (_disposed || userId != uid || !_remote.allowed) return;
+        for (final id in [..._owedFolders.keys.where((each) => _owedFolders[each] == .deleted)]) {
+          if (!await _sendFolder(id, uid)) return;
+        }
+        final made = {..._owedFolders.keys.where((each) => _owedFolders[each] == .created)};
+        try {
+          for (final id in [..._owedFolders.keys.where((each) => _owedFolders[each] != .deleted)]) {
+            if (!await _sendFolder(id, uid)) return;
+          }
+        } finally {
+          if (!_disposed && made.any((each) => _owedFolders[each] != .created)) onFoldersLanded?.call();
+        }
+        if (!filings) return;
+        for (final templateId in _owedFilings.keys.toList()) {
+          if (!await _sendFiling(templateId, uid)) return;
+        }
+      }),
+    );
+  }
+
+  /// Sends what [folderId] owes, and answers whether the next may go: false
+  /// for a failure with no answer, the rest would only fail the same way.
+  Future<bool> _sendFolder(String folderId, String uid) async {
+    final owed = _owedFolders[folderId];
+    final written = _folderWrites[folderId] ?? 0;
+    final folder = _folders.where((each) => each.id == folderId).firstOrNull;
     try {
-      final saved = await _filingService.moveTemplate(template, folderId: folder?.id);
-      _swap(template, saved);
-      if (userId case final String id) {
-        await _service.storeTemplates([saved], userId: id);
+      switch ((owed, folder)) {
+        case (.deleted, _):
+          try {
+            await _remoteFolderService.deleteFolder(userId: uid, folderId: folderId);
+          } catch (error) {
+            if (!_remote.isGone(error)) rethrow;
+          }
+        case (.created, final TemplateFolder mine):
+          final theirs = await _remoteFolderService.createFolder(userId: uid, folder: mine);
+          if (theirs.id != folderId) {
+            // the account's folder by that name stays as it is: what was done
+            // to the device's while its create was out, a rename or a delete,
+            // is let go rather than done to a folder another device made. What
+            // the device filed in its own, the delete's unfiling included, is
+            // filed in theirs
+            final unfiled = _unfiledBy.remove(folderId) ?? const <String>[];
+            await _adopt(mine, theirs, uid);
+            if (userId != uid) return false;
+            for (final templateId in unfiled.where((each) => _owedFilings[each] == null)) {
+              if (_own(templateId) case final Template template) {
+                _swap(template, _filed(template, theirs));
+                await _oweFiling(templateId, theirs.id);
+              }
+            }
+            notifyListeners();
+            return true;
+          }
+          // the server had it already, the answer to an earlier send lost: its
+          // copy is that send's, and the device's name or place is owed after
+          if ((theirs.name, theirs.order) != (mine.name, mine.order) && _owedFolders[folderId] == .created) {
+            _owedFolders[folderId] = .edited;
+            await _folderService.owe(mine, uid, .edited);
+            return true;
+          }
+        case (.edited, final TemplateFolder mine):
+          await _remoteFolderService.updateFolder(userId: uid, folderId: folderId, folder: mine);
+        case _:
+          // owed as made or renamed, and not held: the device could not read
+          // its folders. Owed still, for a launch that can
+          return true;
       }
-    } catch (e, s) {
-      _swap(template, template);
-      notifyListeners();
-      onError?.call(e, stacktrace: s);
+    } catch (error, stacktrace) {
+      // read as every owed write's answer is ([RemoteAccess.owedAnswerOf])
+      if (_remote.owedAnswerOf(error) == .retry) {
+        if (_remote.failureOf(error) case .gone || .answered) onError?.call(error, stacktrace: stacktrace);
+        return false;
+      }
+      onError?.call(error, stacktrace: stacktrace);
+      // one made here that the server refuses is let go of here too: what is
+      // filed in it would be refused with it every send
+      if ((owed, folder) case (.created, final TemplateFolder mine)) {
+        await _refuseFolder(mine, uid);
+        return true;
+      }
+      // a rename refused, its name another folder's: told, and the server's
+      // name comes back with the next read
+      if ((owed, folder) case (.edited, final TemplateFolder mine) when !_disposed) onFolderRenameRefused?.call(mine);
     }
+    if (userId != uid) return false;
+    if ((_folderWrites[folderId] ?? 0) != written) {
+      // a create the server has now, renamed meanwhile: the rename is owed
+      if (owed == .created && _owedFolders[folderId] == .created) {
+        _owedFolders[folderId] = .edited;
+        final now = _folders.where((each) => each.id == folderId).firstOrNull;
+        if (now != null) await _folderService.owe(now, uid, .edited);
+      }
+      return true;
+    }
+    _owedFolders.remove(folderId);
+    await _folderService.settle(folderId, uid);
+    return true;
+  }
+
+  /// [mine], made here, refused by the server: gone from the device, what is
+  /// filed in it unfiled and owed nothing, as the server never had it. Told
+  /// once.
+  Future<void> _refuseFolder(TemplateFolder mine, String uid) async {
+    final id = mine.id!;
+    _owedFolders.remove(id);
+    _unfiledBy.remove(id);
+    _folders.removeWhere((each) => each.id == id);
+    final inside = [
+      for (final template in _templates)
+        if (template.folderId == id) template.id,
+    ];
+    _refileAll(id, null);
+    for (final templateId in [...inside, ..._owedFilings.keys.where((each) => _owedFilings[each] == id)]) {
+      _owedFilings.remove(templateId);
+      await _folderService.settleFiling(templateId);
+    }
+    await _folderService.deleteFolder(id, uid);
+    await _folderService.settle(id, uid);
+    notifyListeners();
+    if (!_disposed) onFolderRefused?.call(mine);
+  }
+
+  /// [mine], made here, turned out to be [theirs], the account's folder by
+  /// the same name: what is filed in [mine] is filed in [theirs], its filing
+  /// owed, and [mine] is gone.
+  Future<void> _adopt(TemplateFolder mine, TemplateFolder theirs, String uid) async {
+    final id = mine.id!;
+    await _folderService.adopt(id, theirs, uid);
+    if (userId != uid) return;
+    _owedFolders.remove(id);
+    _folders
+      ..removeWhere((each) => each.id == id || each.id == theirs.id)
+      ..add(theirs);
+    for (final template in _templates.where((each) => each.folderId == id).toList()) {
+      _swap(template, _filed(template, theirs));
+      _owedFilings[template.id] = theirs.id;
+      _folderWrites[template.id] = (_folderWrites[template.id] ?? 0) + 1;
+    }
+    // filed here while unsent, and adopted since: the owed filing follows
+    for (final MapEntry(key: templateId, value: folderId) in [..._owedFilings.entries]) {
+      if (folderId == id) _owedFilings[templateId] = theirs.id;
+    }
+    _foldersChangedMeanwhile = true;
+    notifyListeners();
+  }
+
+  /// Sends [templateId]'s filing, as [_sendFolder] does a folder's. A
+  /// template the server has yet to have waits for its own create; one gone
+  /// from the device is owed nothing.
+  Future<bool> _sendFiling(String templateId, String uid) async {
+    final written = _folderWrites[templateId] ?? 0;
+    final template = _own(templateId);
+    Template? saved;
+    if (template != null) {
+      try {
+        // from the server's latest copy, not the device's: a move is a whole
+        // template's write, and would put back whatever changed elsewhere
+        // since. A move of the folder alone is asked of heart-api (#576)
+        final latest = await _filingService.getTemplate(templateId);
+        saved = await _filingService.moveTemplate(latest, folderId: _owedFilings[templateId]);
+      } catch (error, stacktrace) {
+        if (_remote.owedAnswerOf(error) == .retry) {
+          if (_remote.failureOf(error) case .gone || .answered) onError?.call(error, stacktrace: stacktrace);
+          return false;
+        }
+        // not there yet: its create is owed, and this waits behind it
+        final owed = await _pending?.getPending(uid) ?? const <String, Template?>{};
+        if (_remote.isGone(error) && owed.containsKey(templateId)) return true;
+        onError?.call(error, stacktrace: stacktrace);
+      }
+    }
+    if (userId != uid || (_folderWrites[templateId] ?? 0) != written) return true;
+    _owedFilings.remove(templateId);
+    await _folderService.settleFiling(templateId);
+    // the server's copy, as a move here always kept it: unless the template
+    // changed here while the filing was out, which is the newer
+    if ((saved, _own(templateId)) case (final Template theirs?, final Template held?) when identical(held, template)) {
+      _swap(held, theirs);
+      notifyListeners();
+      await _service.storeTemplates([theirs], userId: uid);
+    }
+    return true;
+  }
+
+  /// [template], the server's copy, filed where the device has it when its
+  /// filing is still owed (#917): the server's says where it was before.
+  Template _withOwedFiling(Template template) {
+    // filed in a folder deleted here: unfiled, as the server will have it
+    if (template.folderId case final String folderId when _owedFolders[folderId] == .deleted) {
+      return _filed(template, null);
+    }
+    if (!_owedFilings.containsKey(template.id)) return template;
+    final folderId = _owedFilings[template.id];
+    if (template.folderId == folderId) return template;
+    return _filed(template, _folders.where((each) => each.id == folderId).firstOrNull);
   }
 
   /// Swaps [from] for [to] in each of the user's templates among [ids] that

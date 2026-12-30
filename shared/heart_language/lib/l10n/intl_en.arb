@@ -4681,6 +4681,8 @@
   "@exerciseNumberedName": {"description": "Name a custom exercise made offline takes when the account already has one by its name: the number, 2 and up", "type": "text", "placeholders": {"name": {}, "number": {"type": "int"}}},
   "exerciseCreateRefused": "{exerciseName} couldn't be saved to your account. It stays on this device.",
   "@exerciseCreateRefused": {"description": "Snack when the server refused a custom exercise made offline for any reason other than its name", "type": "text", "placeholders": {"exerciseName": {}}},
+  "folderCreateRefused": "{folderName} couldn't be saved to your account, so its templates are back without a folder.",
+  "@folderCreateRefused": {"description": "Snack when the server refused a template folder made offline: it is gone from the device and its templates are unfiled", "type": "text", "placeholders": {"folderName": {}}},
   "programs": "Programs",
   "@programs": {"description": "Name of the Programs feature: its switch in Settings › Features", "type": "text", "placeholders": {}},
   "programsSubtitle": "Templates on a schedule, with targets that grow as you do",

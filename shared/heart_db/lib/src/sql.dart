@@ -495,6 +495,7 @@ SELECT
     ) AS template_count
 FROM template_folders
 WHERE user_id = ?
+  AND owed != 3
 ORDER BY order_index, name COLLATE NOCASE
 ;
 ''';

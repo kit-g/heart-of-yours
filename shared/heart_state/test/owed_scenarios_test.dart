@@ -57,6 +57,44 @@ void main() {
     expect(await world.workouts.isOnServer(done.id), isTrue, reason: 'refused: what waited on it may go');
   });
 
+  test('a folder and a template filed in it, made offline, go up behind the folder', () async {
+    await world.templates.init();
+    world.goOffline();
+
+    final folder = await world.templates.createFolder('Push');
+    final day = Template.empty(id: 'day-1', order: 0).copyWith(folder: folder)..name = 'Day 1';
+    await world.templates.keep(day);
+    await world.settle();
+    expect(world.sent, isEmpty);
+
+    world.goOnline();
+    await world.templates.refresh();
+    await world.settle();
+
+    expect(world.sent.first, 'folder Push');
+    expect(world.sent, contains('template day-1'));
+  });
+
+  test('a folder deleted offline sends only its delete: the server unfiles what was in it', () async {
+    final folder = TemplateFolder(id: 'f1', name: 'Push', order: 0);
+    final day = Template.empty(id: 'day-1', order: 0).copyWith(folder: folder)..name = 'Day 1';
+    world.localFolders.rows[folder.id!] = folder;
+    when(world.remoteFolders.getFolders(userId: anyNamed('userId'))).thenAnswer((_) async => [folder]);
+    when(world.localTemplates.getTemplates(any)).thenAnswer((_) async => [day]);
+    await world.templates.init();
+    world.goOffline();
+
+    await world.templates.deleteFolder(folder);
+    expect(world.templates.lookup('day-1')?.folderId, isNull);
+
+    world.goOnline();
+    await world.templates.refresh();
+    await world.settle();
+
+    expect(world.sent, ['folder delete f1']);
+    verifyNever(world.filing.moveTemplate(any, folderId: anyNamed('folderId')));
+  });
+
   test('a name the account already has: the device numbers its own, sends it, and what names it follows', () async {
     world.takenNames.add('Cable Fly');
     final fly = exercise('own-fly', 'Cable Fly');
@@ -131,12 +169,19 @@ class _World {
   final catalog = MockLocalCatalogService();
   final preferences = MockRemoteExercisePreferenceService();
   final pending = _Pending();
+  final localTemplates = MockTemplateService();
+  final remoteTemplates = MockRemoteTemplateService();
+  final localFolders = _Folders();
+  final remoteFolders = MockApiTemplateFolderService();
+  final filing = MockRemoteTemplateFilingService();
+  final pendingTemplates = _PendingTemplates();
   final notes = NoteStore();
   final localWorkouts = MockWorkoutService();
   final remoteWorkouts = MockRemoteWorkoutService();
 
   late final Exercises exercises;
   late final Workouts workouts;
+  late final Templates templates;
 
   /// What reached the server, in order.
   final sent = <String>[];
@@ -189,6 +234,26 @@ class _World {
     });
     when(localWorkouts.getWorkoutHistory(any)).thenAnswer((_) async => <Workout>[]);
     when(localWorkouts.getWorkout(any, any)).thenAnswer((_) async => null);
+    when(localTemplates.getTemplates(any)).thenAnswer((_) async => <Template>[]);
+    when(remoteTemplates.getTemplates()).thenAnswer((_) async => <Template>[]);
+    when(remoteTemplates.saveTemplate(any)).thenAnswer((i) {
+      final template = i.positionalArguments.first as Template;
+      return answer(() => template, 'template ${template.id}');
+    });
+    when(remoteFolders.getFolders(userId: anyNamed('userId'))).thenAnswer((_) async => <TemplateFolder>[]);
+    when(remoteFolders.createFolder(userId: anyNamed('userId'), folder: anyNamed('folder'))).thenAnswer((i) {
+      final folder = i.namedArguments[#folder] as TemplateFolder;
+      return answer(() => folder, 'folder ${folder.name}');
+    });
+    when(remoteFolders.deleteFolder(userId: anyNamed('userId'), folderId: anyNamed('folderId'))).thenAnswer((i) {
+      return answer(() {}, 'folder delete ${i.namedArguments[#folderId]}');
+    });
+    when(filing.getTemplate(any))
+        .thenAnswer((i) async => Template.empty(id: i.positionalArguments.first as String, order: 0));
+    when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenAnswer(
+      (i) async => i.positionalArguments.first as Template,
+    );
+
     exercises =
         Exercises(
             remoteService: remoteExercises,
@@ -206,12 +271,30 @@ class _World {
           ..onCreateRenamed = ((exercise, {required from}) => renamed.add((from, exercise.name)))
           ..onCreateRefused = ((exercise) => refused.add(exercise.id));
     workouts = Workouts(service: localWorkouts, remoteService: remoteWorkouts, remote: access)..userId = uid;
+    templates = Templates(
+      remoteService: remoteTemplates,
+      service: localTemplates,
+      configService: MockRemoteConfigService(),
+      folderService: localFolders,
+      remoteFolderService: remoteFolders,
+      filingService: filing,
+      pending: pendingTemplates,
+      remote: access,
+    )..userId = uid;
+
     // as the app wires them: what names an owed thing waits for it, and one
     // signal sends what waited once anything lands
     workouts
       ..namedFirst = exercises.sendOwedCreates
       ..onLanded = () => landed++;
-    exercises.onCreatesLanded = () => unawaited(workouts.syncPendingWorkouts());
+    templates.namedFirst = exercises.sendOwedCreates;
+    void somethingLanded() {
+      unawaited(templates.refresh());
+      unawaited(workouts.syncPendingWorkouts());
+    }
+
+    exercises.onCreatesLanded = somethingLanded;
+    templates.onFoldersLanded = somethingLanded;
   }
 
   void goOffline() => _offline = true;
@@ -228,6 +311,7 @@ class _World {
     for (var i = 0; i < 5; i++) {
       await exercises.creating;
       await workouts.sending;
+      await templates.sendingFolders;
       await pumpEventQueue();
     }
   }
@@ -249,4 +333,71 @@ class _Pending implements PendingExerciseEditService {
         held.remove(exerciseId);
     }
   }
+}
+
+class _PendingTemplates implements PendingTemplateService {
+  final owed = <String, Template?>{};
+
+  @override
+  Future<Map<String, Template?>> getPending(String userId) async => Map.of(owed);
+
+  @override
+  Future<void> markPending(String templateId, Template base) async => owed.putIfAbsent(templateId, () => base);
+
+  @override
+  Future<void> clearPending(String templateId) async => owed.remove(templateId);
+}
+
+/// The device's folders and what it owes of them, as the mirror keeps them.
+class _Folders implements LocalTemplateFolderService {
+  final rows = <String, TemplateFolder>{};
+  final owing = <String, (TemplateFolder, OwedFolder)>{};
+  final filings = <String, String?>{};
+
+  @override
+  Future<Iterable<TemplateFolder>> getFolders(String userId) async => [
+    for (final each in rows.values)
+      if (owing[each.id]?.$2 != .deleted) each,
+  ];
+
+  @override
+  Future<void> storeFolders(Iterable<TemplateFolder> folders, String userId) async {
+    for (final each in folders) {
+      rows[each.id!] = each;
+    }
+  }
+
+  @override
+  Future<void> storeFolder(TemplateFolder folder, String userId) async => rows[folder.id!] = folder;
+
+  @override
+  Future<void> deleteFolder(String folderId, String userId) async => rows.remove(folderId);
+
+  @override
+  Future<void> owe(TemplateFolder folder, String userId, OwedFolder owed) async {
+    rows[folder.id!] = folder;
+    owing[folder.id!] = (folder, owed);
+  }
+
+  @override
+  Future<List<(TemplateFolder, OwedFolder)>> owed(String userId) async => [...owing.values];
+
+  @override
+  Future<void> settle(String folderId, String userId) async => owing.remove(folderId);
+
+  @override
+  Future<void> adopt(String mine, TemplateFolder theirs, String userId) async {
+    rows.remove(mine);
+    owing.remove(mine);
+    rows[theirs.id!] = theirs;
+  }
+
+  @override
+  Future<void> oweFiling(String templateId, String? folderId) async => filings[templateId] = folderId;
+
+  @override
+  Future<Map<String, String?>> owedFilings(String userId) async => {...filings};
+
+  @override
+  Future<void> settleFiling(String templateId) async => filings.remove(templateId);
 }
