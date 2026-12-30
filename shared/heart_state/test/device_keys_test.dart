@@ -2680,6 +2680,118 @@ void main() {
     });
   });
 
+  group('check-ins, sealed for two (#910)', () {
+    const thread = 't1';
+    const connection = 'connection-sam';
+
+    SealedForTwo item(String id, String content, {String senderId = 'sam', String connectionId = connection}) {
+      return (id: id, connectionId: connectionId, senderId: senderId, content: content);
+    }
+
+    bool looksSealed(String content, List<int> lengths) {
+      final shape = RegExp(
+        r'^(?:[a-z]\d{1,2}\.)?(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.){0,2}([A-Za-z0-9+/_-]+={0,2})$',
+      );
+      final sealed = shape.firstMatch(content)?.group(1);
+      if (sealed == null || !lengths.contains(content.length)) return false;
+      return base64.decode(base64.normalize(sealed)).toSet().length >= 128;
+    }
+
+    test("a client's check-in opens on the coach's devices and the client's, at a length the server takes", () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+
+      final fields = {
+        'v': {'bodyWeight': 63.2, 'waist': 71.5},
+        'n': 'a good week',
+      };
+      final content = await student.sealForTwo(
+        thread,
+        itemId: 'c1',
+        connectionId: connection,
+        kind: 'check_in',
+        fields: fields,
+        lengths: SealedEntry.lengths,
+      );
+      await student.share(thread, userId: 'dana');
+      await coach.receive();
+
+      expect(looksSealed(content, SealedEntry.lengths), isTrue);
+      expect(content, isNot(contains('week')));
+      for (final keys in [coach, student]) {
+        final opened = await keys.openForTwo(thread, 'check_in', [item('c1', content)]);
+        expect((opened.single as ReadEntry).fields, fields);
+      }
+      expect(errors, isEmpty);
+    });
+
+    test("a schedule fits the coach's shorter lengths", () async {
+      final coach = device('dana');
+      await coach.start('dana');
+
+      final content = await coach.sealForTwo(
+        thread,
+        itemId: connection,
+        connectionId: connection,
+        kind: 'schedule',
+        fields: {
+          'f': [
+            {'f': 'bodyWeight'},
+            {'f': 'custom:x', 'n': 'Steps a day', 'u': 'steps'},
+          ],
+        },
+        lengths: CheckInSchedule.lengths,
+      );
+
+      expect(looksSealed(content, CheckInSchedule.lengths), isTrue);
+    });
+
+    test('one its sender did not seal, or passed off as another item or kind, is refused', () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final content = await student.sealForTwo(
+        thread,
+        itemId: 'c1',
+        connectionId: connection,
+        kind: 'check_in',
+        fields: {'v': {}},
+        lengths: SealedEntry.lengths,
+      );
+      await student.share(thread, userId: 'dana');
+      await coach.receive();
+
+      final opened = await coach.openForTwo(thread, 'check_in', [
+        item('c1', content, senderId: 'dana'),
+        item('c2', content),
+        item('c1', content, connectionId: 'connection-riley'),
+        item('c3', 'not sealed'),
+      ]);
+      expect(opened, everyElement(isA<RefusedEntry>()));
+      expect(await coach.openForTwo(thread, 'schedule', [item('c1', content)]), [isA<RefusedEntry>()]);
+    });
+
+    test("one under a key that hasn't arrived is locked", () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final content = await student.sealForTwo(
+        thread,
+        itemId: 'c1',
+        connectionId: connection,
+        kind: 'check_in',
+        fields: {'v': {}},
+        lengths: SealedEntry.lengths,
+      );
+
+      expect(await coach.openForTwo(thread, 'check_in', [item('c1', content)]), [isA<LockedEntry>()]);
+    });
+  });
+
   group('body entries (#910)', () {
     SealedEntry stored(String id, String content) {
       return SealedEntry(id: id, content: content, updatedAt: DateTime.utc(2026, 12, 29));
