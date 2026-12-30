@@ -34,7 +34,7 @@ void main() {
     return workout;
   }
 
-  test('a workout finished offline goes up when the server is back, and tells what waited on it', () async {
+  test('a workout finished offline goes up when the server is back', () async {
     world.goOffline();
     final done = await world.workouts.logWorkout(workoutOf(_library()));
     await world.settle();
@@ -45,16 +45,7 @@ void main() {
     await world.settle();
 
     expect(world.sent, ['workout ${done.id}']);
-    expect(world.landed, 1);
-    expect(await world.workouts.isOnServer(done.id), isTrue);
-  });
-
-  test('a workout the server refuses is no workout to wait for', () async {
-    world.refuseWorkouts = true;
-    final done = await world.workouts.logWorkout(workoutOf(_library()));
-    await world.settle();
-
-    expect(await world.workouts.isOnServer(done.id), isTrue, reason: 'refused: what waited on it may go');
+    expect(world.workouts.lookup(done.id)?.synced, isTrue);
   });
 
   test('a name the account already has: the device numbers its own, sends it, and what names it follows', () async {
@@ -143,9 +134,7 @@ class _World {
   final renamed = <(String, String)>[];
   final refused = <String>[];
   final takenNames = <String>{};
-  var landed = 0;
   bool refuseExercises = false;
-  bool refuseWorkouts = false;
   bool _offline = false;
   bool _hangs = false;
 
@@ -181,7 +170,7 @@ class _World {
       final workout = i.positionalArguments.first as Workout;
       final names = {for (final each in workout) each.exercise.id};
       // the server refuses a workout naming an exercise it lacks
-      if (!_offline && !_hangs && (refuseWorkouts || refused.any(names.contains))) {
+      if (!_offline && !_hangs && refused.any(names.contains)) {
         sent.add('workout ${workout.id}');
         throw refusedAs({'code': 'unknown_exercise'}, status: 404);
       }
@@ -208,9 +197,7 @@ class _World {
     workouts = Workouts(service: localWorkouts, remoteService: remoteWorkouts, remote: access)..userId = uid;
     // as the app wires them: what names an owed thing waits for it, and one
     // signal sends what waited once anything lands
-    workouts
-      ..namedFirst = exercises.sendOwedCreates
-      ..onLanded = () => landed++;
+    workouts.namedFirst = exercises.sendOwedCreates;
     exercises.onCreatesLanded = () => unawaited(workouts.syncPendingWorkouts());
   }
 

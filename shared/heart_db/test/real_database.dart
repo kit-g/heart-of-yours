@@ -193,9 +193,8 @@ const _schema = [
   createDayPlans,
   indexDayPlans,
   // v42 (#917)
-  addTemplateFolderOwed,
-  addTemplateFilingOwed,
   addExerciseNoteOwed,
+  addExerciseUnitOwed,
   createOwedTries,
 ];
 

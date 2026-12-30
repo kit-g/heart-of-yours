@@ -236,9 +236,8 @@ const _migrations = <int, List<String>>{
     forgetPlacedThreadItems,
   ],
   42: [
-    addTemplateFolderOwed,
-    addTemplateFilingOwed,
     addExerciseNoteOwed,
+    addExerciseUnitOwed,
     createOwedTries,
   ],
 };
