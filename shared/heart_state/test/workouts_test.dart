@@ -283,6 +283,82 @@ void main() {
       verify(remote.saveWorkout(activeBefore)).called(1);
     });
 
+    test(
+      'a workout naming an exercise the server has yet to have stays owed, and nothing is reported (r1 #3)',
+      () async {
+        final errors = <Object?>[];
+        final waiting =
+            Workouts(
+                service: local,
+                remoteService: remote,
+                onError: (e, {stacktrace}) => errors.add(e),
+              )
+              ..userId = 'u1'
+              ..namedFirst = (_) async => false;
+        await waiting.startWorkout(source: .blank, name: 'Legs');
+        clearInteractions(remote);
+
+        await waiting.finishActiveWorkout();
+        await waiting.sending;
+
+        verifyNever(remote.saveWorkout(any));
+        expect(errors, isEmpty);
+      },
+    );
+
+    test('a workout the device holds unsent but not in memory is not on the server (r5 #8)', () async {
+      final away = Workout(name: 'Away')
+        ..start = DateTime.utc(2026, 1, 1)
+        ..end = DateTime.utc(2026, 1, 1, 1);
+      when(local.getWorkout('u1', away.id)).thenAnswer((_) async => away);
+
+      expect(await sut.isOnServer(away.id), isFalse);
+    });
+
+    test('a workout sent again on its own tells what waited on it (r6 B)', () async {
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      var told = 0;
+      sut.onLanded = () => told++;
+      when(remote.saveWorkout(any)).thenAnswer((_) async => done);
+
+      await sut.syncPendingWorkouts();
+
+      expect(told, 1);
+    });
+
+    test('a workout the server refused is no workout to wait for (r7 #5)', () async {
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'unknown_exercise'}, status: 404));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+
+      expect(await sut.isOnServer(done.id), isTrue);
+    });
+
+    test('what waits for a workout waits for its resend too (r4 #1)', () async {
+      final gate = Completer<Workout>();
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      when(remote.saveWorkout(any)).thenAnswer((_) => gate.future);
+
+      final resend = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      var landed = false;
+      unawaited(sut.landed(done.id).then((_) => landed = true));
+      await pumpEventQueue();
+      expect(landed, isFalse, reason: 'the resend is still out');
+
+      gate.complete(done);
+      await resend;
+      await pumpEventQueue();
+      expect(landed, isTrue);
+    });
+
     test('a finish decided earlier than it arrives ends the workout when it was decided', () async {
       await sut.startWorkout(source: .blank, name: 'Legs');
       final active = sut.activeWorkout!;

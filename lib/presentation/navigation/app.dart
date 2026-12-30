@@ -141,6 +141,7 @@ class HeartApp extends StatelessWidget {
             hasToken: () => api.isAuthenticated,
             outdated: () => AppVersionSentry.instance.upgradeRequired,
             failures: remoteFailure,
+            statuses: remoteStatus,
           ),
         ),
         // What waits for a launch's first reads (#676): above every notifier

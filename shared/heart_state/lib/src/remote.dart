@@ -57,21 +57,64 @@ class RemoteAccess {
   /// failure is read by its type alone ([byType]).
   final RemoteFailure Function(Object error) _failures;
 
+  /// The HTTP status a failed remote call came back with, asked of the
+  /// client that made it, as [failureOf] is; null for none, or none known.
+  final int? Function(Object error) _statuses;
+
   new({
     bool allowed = true,
     bool Function()? hasToken,
     bool Function()? outdated,
     RemoteFailure Function(Object error)? failures,
+    int? Function(Object error)? statuses,
   }) : account = allowed,
        replaying = false,
        hasToken = hasToken ?? _always,
        outdated = outdated ?? _never,
-       _failures = failures ?? byType;
+       _failures = failures ?? byType,
+       _statuses = statuses ?? statusByType;
 
   bool get allowed => account && !replaying && hasToken() && !outdated();
 
   /// What [error], thrown by a remote call, says about asking again.
   RemoteFailure failureOf(Object error) => _failures(error);
+
+  /// What [error], the answer to a write the device owes (#917), says of it:
+  /// the one reading every owed create and edit takes — an exercise's, a
+  /// folder's, a pin, a program's row.
+  ///
+  /// - [OwedAnswer.retry]: nothing was said of the row. No answer, a server
+  ///   failing (5xx) or throttling (429), a timeout, a sign-in a reauth
+  ///   could not mend (401), a reply this build could not read (the server
+  ///   may have made it). It stays owed, and a pass stops: the rest would
+  ///   fare the same.
+  /// - [OwedAnswer.refused]: the server answered and rejects the row, with
+  ///   a code or without (400, 403, 404, 409, 413, 422). Asking again gets
+  ///   the same answer.
+  ///
+  /// Nothing said to a build the server no longer serves (426), or to a
+  /// session it would not take, is a word on the row: those are retry.
+  OwedAnswer owedAnswerOf(Object error) {
+    if (outdated()) return .retry;
+    if (error case UpgradeRequired() || AccountDeleted()) return .retry;
+    return switch (_statuses(error)) {
+      401 || 408 || 426 || 429 => .retry,
+      final int status when status >= 400 && status < 500 => .refused,
+      int() => .retry,
+      null => switch (failureOf(error)) {
+        .gone => .refused,
+        .unanswered || .transient || .answered => .retry,
+      },
+    };
+  }
+
+  /// [error]'s status by what this package can see of it: a [ServerRefusal]'s.
+  static int? statusByType(Object error) {
+    return switch (error) {
+      ServerRefusal(:final status) => status,
+      _ => null,
+    };
+  }
 
   /// Whether [error] says the thing asked about is not there: a 404, named
   /// or not. For a delete, done; for a read, none.
@@ -120,3 +163,23 @@ enum RemoteFailure {
 bool _always() => true;
 
 bool _never() => false;
+
+/// A send held back because what it names, an exercise or a folder made
+/// offline, is not on the server yet (#917). Read as no answer: the row
+/// stays owed, and goes with a later send.
+class NamedNotYetSent implements Exception {
+  const new();
+
+  @override
+  String toString() => 'NamedNotYetSent';
+}
+
+/// What the answer to an owed write says of it (#917): see
+/// [RemoteAccess.owedAnswerOf]. Success is the write taken, and needs no name.
+enum OwedAnswer {
+  /// Nothing was said of the row: it stays owed, asked again later.
+  retry,
+
+  /// The server rejects the row as it is.
+  refused,
+}

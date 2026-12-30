@@ -166,6 +166,18 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   String? userId;
 
+  /// What the sends to the server wait behind (#917): the user's own
+  /// exercises made offline, which the server refuses a row to name before
+  /// it has them, and the folders a row is filed in. Answers whether what
+  /// names the exercises given (any, for null) may go now; false leaves the
+  /// row owed, for the next send ([NamedNotYetSent]). Set by the app; it
+  /// never throws.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
+
+  /// Told that a workout the server was owed has landed there (#917): what
+  /// waited on it, a program's step, may go. Set by the app.
+  VoidCallback? onLanded;
+
   WorkoutId? _activeWorkoutId;
 
   /// Whether History has what the device holds: set once the mirror is read,
@@ -752,9 +764,13 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _push(Workout active, String uid, int written) async {
     final Workout saved;
     try {
+      if (_namedSent(active) case final wait?) await wait;
       saved = await _remoteService.saveWorkout(active);
     } catch (error, stacktrace) {
-      onError?.call(error, stacktrace: stacktrace);
+      // what it names is still owed: the workout is too, and goes with the
+      // next send (#917)
+      if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
+      _noteRefusal(active.id, error);
       return;
     }
     if (userId != uid) return;
@@ -763,6 +779,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _historyWritten();
       await _localService.storeWorkoutHistory([saved], uid);
     }
+    onLanded?.call();
     // the workout is there now, so its plan can follow
     await sendWorkoutPlans();
   }
@@ -846,20 +863,32 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       final pending = _workouts.values
           .where((workout) => workout.isCompleted && !workout.synced && !_sendingOf.containsKey(workout.id))
           .toList();
+      var landed = false;
       for (final workout in pending) {
         final written = _writes[workout.id] ?? 0;
+        // out like any write of it (#917): what waits for it ([landed]) waits
+        // for this send too
+        final out = Completer<void>();
+        final sends = _sendingOf.putIfAbsent(workout.id, () => {})..add(out.future);
         try {
           final saved = await _sendPending(workout);
           if (userId != id) return;
+          landed = true;
           // written again while this was out: the newer write is owed still
           if ((_writes[workout.id] ?? 0) != written) continue;
           _absorb([saved]);
           await _localService.storeWorkoutHistory([saved], id);
         } catch (error, stacktrace) {
-          onError?.call(error, stacktrace: stacktrace);
+          if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
+          _noteRefusal(workout.id, error);
+        } finally {
+          out.complete();
+          sends.remove(out.future);
+          if (sends.isEmpty && identical(_sendingOf[workout.id], sends)) _sendingOf.remove(workout.id);
         }
       }
       if (pending.isNotEmpty) _historyWritten();
+      if (landed) onLanded?.call();
       await _sendOwedDeletes(id);
       // the workouts just sent, and any earlier one whose plan never made it
       await sendWorkoutPlans();
@@ -875,6 +904,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// edit it was. Without [_replay] there is no telling the two apart, and the
   /// create's answer is taken as it always was.
   Future<Workout> _sendPending(Workout workout) async {
+    if (_namedSent(workout) case final wait?) await wait;
     final replay = _replay;
     if (replay == null) return _remoteService.saveWorkout(workout);
     final (:row, :created) = await replay(workout);
@@ -912,13 +942,15 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _pushEdit(Workout workout, String uid, int written) async {
     final Workout edited;
     try {
+      if (_namedSent(workout) case final wait?) await wait;
       edited = await _remoteService.editWorkout(workout);
     } catch (error, stacktrace) {
       // A refused or unreachable edit still happened on the device, and is
       // owed: the mirror's row stays unsynced.
-      onError?.call(error, stacktrace: stacktrace);
+      if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
       return;
     }
+
     if (userId != uid || !_isLast(workout.id, written)) return;
     // into memory before anything is awaited: a newer edit or another
     // session can't come between the check and the copy
@@ -928,6 +960,18 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     }
     _historyWritten();
     await _localService.storeWorkoutHistory([edited], uid);
+  }
+
+  /// Throws [NamedNotYetSent] while an exercise [workout] names is not on
+  /// the server yet ([namedFirst]).
+  ///
+  /// Null without a [namedFirst], so a send waits on nothing it needn't.
+  Future<void>? _namedSent(Workout workout) {
+    final first = namedFirst;
+    if (first == null) return null;
+    return () async {
+      if (!await first([for (final exercise in workout) exercise.exercise.id])) throw const NamedNotYetSent();
+    }();
   }
 
   /// Writes an edit to a finished workout that the server has not seen: the
@@ -2307,6 +2351,28 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   }
 
   Workout? lookup(String id) => _workouts[id];
+
+  /// The workouts the server refused as they are (#917), this session.
+  final _refused = <String>{};
+
+  void _noteRefusal(String workoutId, Object error) {
+    if (error is! NamedNotYetSent && _remote.owedAnswerOf(error) == .refused) _refused.add(workoutId);
+  }
+
+  /// Whether the server has [workoutId] (#917), once what of it is on its way
+  /// has landed ([landed]): what a step it caused waits for. Read from the
+  /// mirror when it is not in memory; one the device no longer holds is the
+  /// server's to say of.
+  Future<bool> isOnServer(String workoutId) async {
+    await landed(workoutId);
+    // refused: no workout to wait for, and what waited goes to be refused in
+    // turn rather than held for good
+    if (_refused.contains(workoutId)) return true;
+    if (_workouts[workoutId] case final Workout held) return held.synced;
+    final uid = userId;
+    if (uid == null) return false;
+    return (await _localService.getWorkout(uid, workoutId))?.synced ?? true;
+  }
 
   /// Photos live in the server's bucket, so there is nowhere to put one without
   /// the remote leg — the callers hide the affordance in that case, and this

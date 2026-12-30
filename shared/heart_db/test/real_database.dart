@@ -192,6 +192,10 @@ const _schema = [
   // v40 (#871)
   createDayPlans,
   indexDayPlans,
+  // v42 (#917)
+  addTemplateFolderOwed,
+  addTemplateFilingOwed,
+  addExerciseNoteOwed,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production
