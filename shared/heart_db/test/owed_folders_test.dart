@@ -64,9 +64,6 @@ void main() {
     await local.storeTemplates([template('t1', folder: folder)], userId: 'u1');
 
     expect(await local.getOwedTemplateFilings('u1'), {'t1': 'f1'});
-    // the server's copy, from before the move, stored over it
-    await local.storeTemplates([template('t1')], userId: 'u1');
-    expect((await local.getTemplates('u1')).single.folderId, 'f1', reason: 'the owed move stands');
     await local.settleTemplateFiling('t1');
     expect(await local.getOwedTemplateFilings('u1'), isEmpty);
   });
@@ -120,5 +117,18 @@ void main() {
     await local.oweTemplateFolder(folder, userId: 'u1', owed: .deleted);
     await local.storeTemplates([template('t2', folder: folder)], userId: 'u1');
     expect(await local.getTemplateFolders('u1'), isEmpty, reason: 'a folder deleted here stays gone');
+  });
+
+  test("a server copy stored over a template with an owed move keeps the device's folder (r2 #3)", () async {
+    final folder = TemplateFolder(id: 'f1', name: 'Push');
+    await local.storeTemplateFolder(folder, userId: 'u1');
+    await local.storeTemplates([template('t1')], userId: 'u1');
+    await local.oweTemplateFiling('t1', folderId: 'f1');
+
+    // the server's copy, from before the move
+    await local.storeTemplates([template('t1')], userId: 'u1');
+
+    expect((await local.getTemplates('u1')).single.folderId, 'f1');
+    expect(await local.getOwedTemplateFilings('u1'), {'t1': 'f1'});
   });
 }

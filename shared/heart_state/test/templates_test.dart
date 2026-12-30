@@ -1084,6 +1084,42 @@ void main() {
         verify(remoteFolders.updateFolder(userId: 'u1', folderId: 'theirs', folder: anyNamed('folder'))).called(1);
       });
 
+      test('what waits on folders waits only on its own (r3 #8)', () async {
+        await templates.init();
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(Exception('offline'));
+        final made = await templates.createFolder('Push');
+        await templates.sendingFolders;
+
+        expect(await templates.sendOwedFolders(['elsewhere']), isTrue);
+        expect(await templates.sendOwedFolders([made.id!]), isFalse);
+      });
+
+      test('a template naming an exercise the server has yet to have waits, owed (r1 #3)', () async {
+        templates.namedFirst = (_) async => false;
+        await templates.init();
+
+        await templates.keep(tmpl(id: 't1'));
+
+        verifyNever(remote.saveTemplate(any));
+        verifyNever(remote.editTemplate(any));
+      });
+
+      test('deleted while its create was out and adopted, theirs is deleted too (r2 #2)', () async {
+        await templates.init();
+        final gate = Completer<TemplateFolder>();
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) => gate.future);
+        when(remoteFolders.deleteFolder(userId: 'u1', folderId: anyNamed('folderId'))).thenAnswer((_) async {});
+        final made = await templates.createFolder('Push');
+        await pumpEventQueue();
+
+        await templates.deleteFolder(made);
+        gate.complete(fldr(id: 'theirs', name: 'Push'));
+        await templates.sendingFolders;
+
+        expect(templates.folders, isEmpty);
+        verify(remoteFolders.deleteFolder(userId: 'u1', folderId: 'theirs')).called(1);
+      });
+
       test('renameFolder refreshes the copy every filed template nests, and is sent behind', () async {
         final folder = fldr(id: 'f1', name: 'Push');
         when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);

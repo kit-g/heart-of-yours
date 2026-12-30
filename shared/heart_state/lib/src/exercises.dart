@@ -151,6 +151,14 @@ abstract interface class PendingExerciseEditService {
   Future<void> mark(ExerciseId exerciseId, String userId, PendingExerciseEdit? edit);
 }
 
+/// An own exercise's create as the server answers it (#917): with whether it
+/// made it, or already had it, the answer to an earlier send lost. Apart from
+/// `RemoteExerciseService`, the server's contract, which answers the row
+/// alone; the app adapts `Api` onto this.
+abstract interface class RemoteExerciseReplayService {
+  Future<({Exercise row, bool created})> replayExercise(Exercise exercise);
+}
+
 abstract interface class ExerciseMoveService {
   /// The account's move, or with [dryRun] what it would do, written nowhere.
   Future<ExerciseMoveReport> move(String sourceId, String targetId, {bool dryRun = false});
@@ -203,6 +211,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   final ExerciseMoveService? _moveService;
   final RemoteExerciseRenameService? _renameService;
   final PendingExerciseEditService? _pendingService;
+  final RemoteExerciseReplayService? _replayService;
   final _notes = <String, String>{};
 
   /// The pins the server has yet to be told of (#917): see [setNote].
@@ -296,6 +305,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     this._moveService,
     this._renameService,
     this._pendingService,
+    this._replayService,
     required this._remoteService,
     required this._service,
     required this._libraryService,
@@ -330,6 +340,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     _pending.clear();
     _sending = null;
     _creating = null;
+    _refusedForName.clear();
     notifyListeners();
   }
 
@@ -1308,7 +1319,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     ExerciseId? next() => _owedCreates.where((each) => !tried.contains(each)).firstOrNull;
     for (var id = next(); id != null && userId == owner; id = next()) {
       tried.add(id);
-      if (_exercises[id] case final Exercise mine) await _sendCreate(mine, owner);
+      // no answer: the rest would wait out the same timeout, and a launch
+      // waits for this pass
+      if (_exercises[id] case final Exercise mine when !await _sendCreate(mine, owner)) break;
     }
     if (userId == owner && !_disposed && tried.any((each) => !_owedCreates.contains(each))) {
       onCreatesLanded?.call();
@@ -1329,30 +1342,50 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// does what names it, until the user renames it or moves its history
   /// ([onCreateRefused]). A refusal of any other kind is kept the same way:
   /// asking again gets the same answer. Out of reach still, it stays owed.
-  Future<void> _sendCreate(Exercise mine, String owner) async {
+  ///
+  /// Answers whether the server answered at all.
+  Future<bool> _sendCreate(Exercise mine, String owner) async {
     final Exercise theirs;
+    final bool created;
     try {
-      theirs = await _remoteService.makeExercise(mine);
+      (row: theirs, :created) = switch (_replayService) {
+        final RemoteExerciseReplayService replay => await replay.replayExercise(mine),
+        null => (row: await _remoteService.makeExercise(mine), created: true),
+      };
     } catch (error, stacktrace) {
-      if (_waits(error)) return;
+      if (_waits(error)) return false;
       onError?.call(error, stacktrace: stacktrace);
-      return _refuse(mine, owner, nameTaken: false);
+      await _refuse(mine, owner, nameTaken: false);
+      return true;
     }
-    if (userId != owner) return;
-    if (theirs.id != mine.id) return _refuse(mine, owner, nameTaken: true);
+    if (userId != owner) return true;
+    if (theirs.id != mine.id) {
+      await _refuse(mine, owner, nameTaken: true);
+      return true;
+    }
     final owed = switch (_exercises[mine.id]) {
       // edited while the create was out: the server has the copy before it
       final Exercise edited when !identical(edited, mine) =>
         edited.name == theirs.name ? PendingExerciseEdit.named : PendingExerciseEdit.renamed,
+      // the server already had it, the answer to an earlier send lost (#801's
+      // twin): its copy is that send's, and this one is owed as an edit
+      _ when theirs.name != mine.name => PendingExerciseEdit.renamed,
+      _ when !created => PendingExerciseEdit.named,
       // the create carries no archive
       _ when mine.isArchived => PendingExerciseEdit.named,
       _ => null,
     };
     await _markPending(mine.id, owner, owed);
+    return true;
   }
+
+  /// The exercises made here that the server would not take for their name
+  /// (#917): an edit that keeps it asks nothing again.
+  final _refusedForName = <ExerciseId>{};
 
   /// [mine]'s create was answered and not taken: marked so, and told once.
   Future<void> _refuse(Exercise mine, String owner, {required bool nameTaken}) async {
+    if (nameTaken) _refusedForName.add(mine.id);
     await _markPending(mine.id, owner, .refused);
     if (userId == owner && !_disposed) onCreateRefused?.call(_exercises[mine.id] ?? mine, nameTaken: nameTaken);
   }
@@ -1392,9 +1425,16 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       for (final sync in _editedInSync) {
         sync.add(exercise.id);
       }
+      final before = _exercises[exercise.id];
       await _service.storeExercises([exercise.copyWith(isMine: true)], userId: owner);
       if (userId != owner) return;
       _exercises[exercise.id] = exercise;
+      // the name taken still: nothing to ask again
+      if (_refusedForName.contains(exercise.id) && before?.name == exercise.name) {
+        notifyListeners();
+        return;
+      }
+      _refusedForName.remove(exercise.id);
       await _markPending(exercise.id, owner, .created);
       notifyListeners();
       if (_remote.allowed) unawaited(_queueCreates(owner));

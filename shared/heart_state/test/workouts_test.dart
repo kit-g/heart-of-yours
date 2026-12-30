@@ -283,6 +283,29 @@ void main() {
       verify(remote.saveWorkout(activeBefore)).called(1);
     });
 
+    test(
+      'a workout naming an exercise the server has yet to have stays owed, and nothing is reported (r1 #3)',
+      () async {
+        final errors = <Object?>[];
+        final waiting =
+            Workouts(
+                service: local,
+                remoteService: remote,
+                onError: (e, {stacktrace}) => errors.add(e),
+              )
+              ..userId = 'u1'
+              ..namedFirst = (_) async => false;
+        await waiting.startWorkout(source: .blank, name: 'Legs');
+        clearInteractions(remote);
+
+        await waiting.finishActiveWorkout();
+        await waiting.sending;
+
+        verifyNever(remote.saveWorkout(any));
+        expect(errors, isEmpty);
+      },
+    );
+
     test('a finish decided earlier than it arrives ends the workout when it was decided', () async {
       await sut.startWorkout(source: .blank, name: 'Legs');
       final active = sut.activeWorkout!;

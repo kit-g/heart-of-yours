@@ -653,7 +653,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     final named = [for (final exercise in template) exercise.exercise.id];
     if (namedFirst case final first? when !await first(named)) throw const NamedNotYetSent();
     if (template.folderId case final String folderId when _owedFolders[folderId] == .created) {
-      await sendOwedFolders();
+      await sendOwedFolders([folderId]);
       if (_owedFolders[folderId] == .created || _own(template.id)?.folderId != folderId) {
         throw const NamedNotYetSent();
       }
@@ -1179,12 +1179,16 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     await _folderService.oweFiling(templateId, folderId);
   }
 
-  /// Sends the folders made offline (#917), and answers whether none is still
-  /// owed as made: for a template filed in one to wait behind. Joins the
-  /// sends queued before it.
-  Future<bool> sendOwedFolders() async {
+  /// Sends the folders made offline (#917), and answers whether none of
+  /// [folders], every one for null, is still owed as made: for a template or
+  /// a program's session filed in one to wait behind. Joins the sends queued
+  /// before it.
+  Future<bool> sendOwedFolders([Iterable<String>? folders]) async {
     final uid = userId;
-    bool made() => _owedFolders.values.contains(OwedFolder.created);
+    final asked = folders?.toSet();
+    bool made() => _owedFolders.entries.any(
+      (each) => each.value == .created && (asked == null || asked.contains(each.key)),
+    );
     if (uid != null && made()) await _sendFolders(uid, filings: false);
     return !made();
   }

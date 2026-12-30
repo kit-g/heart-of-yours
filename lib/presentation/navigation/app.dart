@@ -168,6 +168,7 @@ class HeartApp extends StatelessWidget {
               preferenceService: RemoteExercisePreferences(api),
               renameService: RemoteExerciseRenames(api),
               pendingService: PendingExerciseEdits(db),
+              replayService: RemoteExerciseReplays(api),
               noteService: ExerciseNotes(db, api),
               moveService: ExerciseMoves(db, api),
               remote: RemoteAccess.of(context),
@@ -300,8 +301,14 @@ class HeartApp extends StatelessWidget {
             // a folder before the sessions filed in it (#917)
             workouts.namedFirst = exercises.sendOwedCreates;
             templates.namedFirst = exercises.sendOwedCreates;
-            programs.namedFirst = (named) async =>
-                await exercises.sendOwedCreates(named) && await templates.sendOwedFolders();
+            programs
+              ..namedFirst = exercises.sendOwedCreates
+              ..foldersFirst = templates.sendOwedFolders
+              // a step a workout caused waits for the workout (#917)
+              ..workoutFirst = (workoutId) async {
+                await workouts.landed(workoutId);
+                return workouts.lookup(workoutId)?.synced ?? true;
+              };
             // …and what waited for them goes once they land
             void resend() {
               unawaited(workouts.syncPendingWorkouts());

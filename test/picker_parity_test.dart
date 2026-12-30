@@ -45,6 +45,8 @@ void main() {
     library([bench, curl, row]);
     when(db.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {});
     when(api.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.single as Exercise);
+    when(api.replayExercise(any))
+        .thenAnswer((i) async => (row: i.positionalArguments.single as Exercise, created: true));
     when(api.editExercise(any)).thenAnswer((i) async => i.positionalArguments.single as Exercise);
     when(db.startWorkout(any, any)).thenAnswer((_) async {});
     when(db.startExercise(any, any)).thenAnswer((_) async {});
@@ -322,7 +324,7 @@ void main() {
       expect(made?.name, name);
       expect(made?.isMine, isTrue);
       expect(find.byKey(AppKeys.pickerOptions), findsNothing, reason: 'answered, so closed');
-      verify(api.makeExercise(any)).called(1);
+      verify(api.replayExercise(any)).called(1);
     });
 
     testWidgets('a search that found nothing offers it, under the name typed', (tester) async {

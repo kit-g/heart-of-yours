@@ -52,6 +52,17 @@ class RemoteExerciseRenames implements RemoteExerciseRenameService {
   bool isNameTaken(Object error) => error is ExerciseNameTaken;
 }
 
+/// [Api.replayExercise] as the notifier asks for it (#917): the create, and
+/// whether the server made it or already had it.
+class RemoteExerciseReplays implements RemoteExerciseReplayService {
+  final Api _api;
+
+  const new(this._api);
+
+  @override
+  Future<({Exercise row, bool created})> replayExercise(Exercise exercise) => _api.replayExercise(exercise);
+}
+
 /// The mirror's mark on an own exercise whose edit the account has not had
 /// (#616), as the notifier asks for it.
 class PendingExerciseEdits implements PendingExerciseEditService {

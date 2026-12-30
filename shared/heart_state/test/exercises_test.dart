@@ -1323,6 +1323,73 @@ void main() {
       expect(await sut.sendOwedCreates(['bench']), isTrue);
     });
 
+    test('a create the server already had answers its older copy, and the edit stays owed (r3 #1)', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.creating;
+      // the first create landed, its answer lost: the server keeps the old name
+      when(remote.makeExercise(any)).thenAnswer((_) async => mine);
+
+      await sut.sendOwedCreates();
+
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.renamed});
+    });
+
+    test('a create the server says it already had is followed by the edit it was (r3 #1)', () async {
+      final replays = _Replays()..created = false;
+      sut =
+          Exercises(
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              replayService: replays,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.named});
+    });
+
+    test('a pass stops at the first create with no answer (r3 #6)', () async {
+      final other = Exercise.fromJson({...mine.toMap(), 'id': 'own-10', 'name': 'Sled Push'});
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.makeExercise(other);
+      await sut.creating;
+      clearInteractions(remote);
+
+      await sut.sendOwedCreates();
+
+      verify(remote.makeExercise(any)).called(1);
+    });
+
+    test('an edit that keeps the name of one refused for its name asks nothing again (r3 #7)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
+      var told = 0;
+      sut.onCreateRefused = (_, {required nameTaken}) => told++;
+      await sut.makeExercise(mine);
+      await sut.creating;
+      clearInteractions(remote);
+
+      await sut.archive(mine);
+      await sut.creating;
+
+      verifyNever(remote.makeExercise(any));
+      expect(told, 1);
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.refused});
+    });
+
     test('what names it waits for it', () async {
       when(remote.makeExercise(any)).thenThrow(offline);
       await sut.makeExercise(mine);
@@ -2459,4 +2526,11 @@ class _Renames implements RemoteExerciseRenameService {
 
   @override
   bool isNameTaken(Object error) => error is _NameTaken;
+}
+
+class _Replays implements RemoteExerciseReplayService {
+  bool created = true;
+
+  @override
+  Future<({Exercise row, bool created})> replayExercise(Exercise exercise) async => (row: exercise, created: created);
 }

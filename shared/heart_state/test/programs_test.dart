@@ -1326,6 +1326,9 @@ void main() {
       await pumpEventQueue();
 
       final paused = await programs.act(created, .pause);
+      await pumpEventQueue();
+      expect(remote.calls, ['replayProgram ${created.id} s1'], reason: 'nothing of it goes before the create lands');
+
       remote.replaying!.complete();
       await programs.sending;
 
@@ -1345,6 +1348,123 @@ void main() {
       await programs.sendOwed();
       expect(remote.calls.single, startsWith('replayProgram ${created.id}'));
     });
+
+    test('a row waiting on an exercise holds only its own program back (r3 #2)', () async {
+      programs.namedFirst = (named) async => !(named?.contains('squat') ?? false);
+      remote.replayOffline = true;
+      final waits = await programs.create(
+        Program.fromJson({
+          'name': 'Waits',
+          'rules': {'squat': const AddWeight(step: 2.5).toMap()},
+        }),
+        sessions: [session('s1')],
+      );
+      final goes = await programs.create(Program(name: 'Goes'), sessions: [session('s2')]);
+      await programs.sending;
+      remote
+        ..replayOffline = false
+        ..calls.clear();
+
+      await programs.sendOwed();
+
+      expect(remote.calls.where((each) => each.startsWith('replayProgram')), ['replayProgram ${goes.id} ']);
+      expect(local.owed.map((each) => each.id), contains(waits.id));
+    });
+
+    test('a step taken while the program\'s create got no answer goes after the create (r3 #3)', () async {
+      remote.replayOffline = true;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      remote
+        ..replayOffline = false
+        ..calls.clear();
+
+      final paused = await programs.act(created, .pause);
+      await programs.sending;
+
+      expect(remote.calls, ['replayProgram ${created.id} ', 'replayProgramAction ${paused.id}']);
+    });
+
+    test('a ladder step naming an exercise still owed waits for it (r3 #4)', () async {
+      remote.programs = [program()];
+      await programs.init();
+      var onServer = false;
+      programs.namedFirst = (named) async => onServer || !(named?.contains('incline') ?? false);
+      remote.calls.clear();
+
+      await programs.advance(programs.lookup('p1')!, from: 'wall', to: 'incline', workoutId: 'w1');
+      await programs.sending;
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), isEmpty);
+
+      onServer = true;
+      await programs.sendOwed();
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
+    });
+
+    test('a ladder step waits for the workout that caused it (r3 #4)', () async {
+      remote.programs = [program()];
+      await programs.init();
+      var landed = false;
+      programs.workoutFirst = (_) async => landed;
+      remote.calls.clear();
+
+      await programs.advance(programs.lookup('p1')!, from: 'wall', to: 'incline', workoutId: 'w1');
+      await programs.sending;
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), isEmpty);
+
+      landed = true;
+      await programs.sendOwed();
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
+    });
+
+    test('deleted while its create is out and the delete gets no answer, the delete stays owed (r3 #5)', () async {
+      remote.replaying = Completer();
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+
+      remote.deleteOffline = true;
+      await programs.delete(created, keepTemplates: false);
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(local.owed.map((each) => (each.row, each.id, each.change)), [
+        (ProgramRow.program, created.id, ProgramOwedChange.deleted),
+      ]);
+    });
+
+    test('a program waits for the folder its sessions are filed in, and only that one (r3 #8)', () async {
+      programs.foldersFirst = (folders) async => !folders.contains('f-owed');
+      final filedIn = Template.fromJson({
+        ...session('s1').toMap(),
+        'folder': {'id': 'f-owed', 'name': 'Push'},
+      });
+      final waits = await programs.create(Program(name: 'Waits'), sessions: [filedIn]);
+      final goes = await programs.create(Program(name: 'Goes'), sessions: [session('s2')]);
+      await programs.sending;
+
+      final replayed = remote.calls.where((each) => each.startsWith('replayProgram'));
+      expect(replayed, ['replayProgram ${goes.id} s2']);
+      expect(local.owed.map((each) => each.id), contains(waits.id));
+    });
+
+    test(
+      'a create sends its sessions as the device has them by the time it goes, filed where they are now (r2 #4)',
+      () async {
+        remote.replaying = Completer();
+        Template filedIn(String folder, String programId) => Template.fromJson({
+          ...session('s1').toMap(),
+          'programId': programId,
+          'folder': {'id': folder, 'name': 'Push'},
+        });
+        final created = await programs.create(Program(name: 'Split'), sessions: [filedIn('f-mine', 'x')]);
+        // its folder turned out to be the account's, and the mirror says so
+        when(templates.getTemplates(uid)).thenAnswer((_) async => [filedIn('f-theirs', created.id!)]);
+        remote.replaying!.complete();
+        await programs.sending;
+
+        expect(remote.replayed.single.single.folderId, 'f-theirs');
+      },
+    );
 
     test('a template the account already holds joins through its own filing', () async {
       // the server made the program and filed none of them: they were not new
@@ -3192,6 +3312,13 @@ class _Remote implements RemoteProgramService {
   /// Holds a program's create open until it completes (#917).
   Completer<void>? replaying;
 
+  /// A program's create, or its delete, gets no answer (#917).
+  bool replayOffline = false;
+
+  /// The sessions each create carried.
+  final replayed = <List<Template>>[];
+  bool deleteOffline = false;
+
   /// Holds program reads open until it completes, to count them: every one,
   /// or those [holds] names.
   Completer<void>? holding;
@@ -3227,6 +3354,8 @@ class _Remote implements RemoteProgramService {
   Future<Replayed<Program>> replayProgram(Program program, {required Iterable<Template> sessions}) async {
     _call('replayProgram ${program.id} ${sessions.map((each) => each.id).join(',')}');
     await replaying?.future;
+    if (replayOffline) throw Exception('Connection failed');
+    replayed.add([...sessions]);
     final row = programAnswer?.call(program) ?? program;
     programs = [...programs.where((each) => each.id != program.id), row];
     return (row: row, created: true);
@@ -3268,6 +3397,7 @@ class _Remote implements RemoteProgramService {
   @override
   Future<void> deleteProgram(String programId, {required bool keepTemplates}) async {
     _call('deleteProgram $programId $keepTemplates');
+    if (deleteOffline) throw Exception('Connection failed');
     programs = [...programs.where((each) => each.id != programId)];
   }
 

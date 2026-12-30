@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/core/env/sentry.dart' show echoReportedErrors;
 import 'package:heart/presentation/widgets/exercises/exercises.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
@@ -386,6 +387,30 @@ void main() {
         expect(find.byKey(AppKeys.programAbout), findsOneWidget);
       },
     );
+
+    testWidgets('a folder the device itself could not make is reported, and the program starts (r1 #15)', (
+      tester,
+    ) async {
+      answer(.on);
+      when(db.oweTemplateFolder(any, userId: anyNamed('userId'), owed: anyNamed('owed')))
+          .thenThrow(StateError('disk full'));
+      final printed = <String?>[];
+      final (echo, print) = (echoReportedErrors, debugPrint);
+      echoReportedErrors = true;
+      debugPrint = (message, {wrapWidth}) => printed.add(message);
+      addTearDown(() {
+        echoReportedErrors = echo;
+        debugPrint = print;
+      });
+      await openFirstSteps(tester);
+      await tester.tapByKey(AppKeys.libraryStart);
+      await tester.pumpTimes();
+      await tester.tapByKey(AppKeys.libraryStartDaysSkip);
+      await tester.pumpTimes();
+
+      expect(printed, contains('Bad state: disk full'));
+      verify(db.storeProgram(any, userId)).called(greaterThan(0));
+    });
 
     testWidgets('waving the days away starts nothing', (tester) async {
       answer(.on);
