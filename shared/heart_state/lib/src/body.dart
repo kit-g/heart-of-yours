@@ -1,0 +1,763 @@
+import 'dart:async';
+
+import 'package:heart_models/heart_models.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
+
+import 'coaching.dart' show CoachingStatus;
+import 'device_keys.dart';
+import 'refusals.dart';
+import 'remote.dart';
+
+/// What the server does with body entries (heart-of-yours#910,
+/// heart-api#564): the app's view of three routes, which the app adapts `Api`
+/// onto.
+abstract interface class RemoteEntryService {
+  /// A cursor from before a database move is the [ServerRefusal]
+  /// `stale_cursor`.
+  Future<SealedEntryChanges> getSealedEntries({String? since, int? limit});
+
+  Future<SealedEntry> putSealedEntry(SealedEntry entry);
+
+  /// Null once it is gone; the entry when a later change means it stands.
+  Future<SealedEntry?> deleteSealedEntry(String id, {required DateTime at});
+}
+
+/// One stored entry: [pending] for a change or a removal the server hasn't
+/// taken, [deleted] for one removed here.
+typedef StoredEntry = ({SealedEntry entry, bool pending, bool deleted});
+
+/// Where a device keeps body entries, so they show offline: ciphertext only,
+/// as the server holds it.
+abstract interface class LocalEntryService {
+  Future<List<StoredEntry>> getSealedEntries(String userId);
+
+  /// Adds, or replaces by id.
+  Future<void> storeSealedEntries(String userId, Iterable<StoredEntry> entries);
+
+  /// One page of the feed, and where the next starts, together. What waits to
+  /// be sent stays, and so do the entries [keep] names.
+  Future<void> takeSealedEntries(
+    String userId, {
+    required Iterable<SealedEntry> entries,
+    required Iterable<String> removed,
+    required String? cursor,
+    Set<String> keep,
+  });
+
+  Future<String?> getSealedEntriesCursor(String userId);
+
+  /// Forgets the feed's place and what the server placed: the next read
+  /// starts from the beginning.
+  Future<void> restartSealedEntries(String userId);
+
+  Future<void> deleteSealedEntry(String userId, String id);
+}
+
+/// What a body number is counted in, as stored: every value is kept in one
+/// unit, and shown in the one the person reads.
+enum BodyMeasure {
+  /// Kilograms.
+  mass,
+
+  /// Centimetres.
+  length,
+
+  /// Kilocalories.
+  energy,
+
+  /// Grams.
+  grams,
+
+  /// Whatever a coach's own field says, as a plain number.
+  count,
+}
+
+/// The numbers Heart knows by name. [value] is what an entry seals, and never
+/// changes once shipped.
+enum BodyMetric {
+  bodyWeight('bodyWeight', .mass),
+  waist('waist', .length),
+  hips('hips', .length),
+  chest('chest', .length),
+  arm('arm', .length),
+  thigh('thigh', .length),
+  calf('calf', .length),
+  neck('neck', .length),
+
+  /// Eaten in a day.
+  calories('calories', .energy),
+  protein('protein', .grams),
+  carbs('carbs', .grams),
+  fat('fat', .grams),
+
+  /// Spent in a day.
+  activeEnergy('activeEnergy', .energy);
+
+  final String value;
+  final BodyMeasure measure;
+
+  new(this.value, this.measure);
+
+  static BodyMetric? tryParse(String value) => values.where((each) => each.value == value).firstOrNull;
+
+  static const measurements = [waist, hips, chest, arm, thigh, calf, neck];
+  static const nutrition = [calories, protein, carbs, fat];
+}
+
+/// What a value is a value of: a number Heart knows, or a coach's own field.
+sealed class BodyField {
+  const new();
+
+  /// What an entry seals it as.
+  String get key;
+
+  BodyMeasure get measure;
+
+  static BodyField? parse(Map<String, dynamic> fields) {
+    return switch (fields) {
+      {'f': final String key} when key.startsWith(CustomField._prefix) => switch (fields) {
+        {'n': final String name} => CustomField(
+          id: key.substring(CustomField._prefix.length),
+          name: name,
+          unit: switch (fields['u']) {
+            final String unit when unit.isNotEmpty => unit,
+            _ => null,
+          },
+        ),
+        _ => null,
+      },
+      {'f': final String key} => switch (BodyMetric.tryParse(key)) {
+        final BodyMetric metric => KnownField(metric),
+        null => null,
+      },
+      _ => null,
+    };
+  }
+
+  /// What an entry seals beside its value to say which field it is.
+  Map<String, dynamic> toFields();
+}
+
+final class KnownField extends BodyField {
+  final BodyMetric metric;
+
+  const new(this.metric);
+
+  @override
+  String get key => metric.value;
+
+  @override
+  BodyMeasure get measure => metric.measure;
+
+  @override
+  Map<String, dynamic> toFields() => {'f': key};
+
+  @override
+  bool operator ==(Object other) => other is KnownField && other.metric == metric;
+
+  @override
+  int get hashCode => metric.hashCode;
+}
+
+/// A coach's own field, such as "steps a day": a name, a unit and a number.
+/// Its [id] is the coach's, so the same field from two check-ins is one.
+final class CustomField extends BodyField {
+  static const _prefix = 'custom:';
+
+  final String id;
+  final String name;
+  final String? unit;
+
+  const new({required this.id, required this.name, this.unit});
+
+  @override
+  String get key => '$_prefix$id';
+
+  @override
+  BodyMeasure get measure => .count;
+
+  @override
+  Map<String, dynamic> toFields() => {'f': key, 'n': name, 'u': ?unit};
+
+  @override
+  bool operator ==(Object other) => other is CustomField && other.id == id;
+
+  @override
+  int get hashCode => id.hashCode;
+}
+
+/// One number on one day.
+class BodyValue {
+  final String id;
+  final BodyField field;
+
+  /// A calendar day, local midnight.
+  final DateTime day;
+
+  /// In the field's stored unit ([BodyMeasure]).
+  final double value;
+
+  /// Changed here, and not yet on the server.
+  final bool pending;
+
+  final DateTime updatedAt;
+
+  const new({
+    required this.id,
+    required this.field,
+    required this.day,
+    required this.value,
+    required this.pending,
+    required this.updatedAt,
+  });
+}
+
+/// A number to reach, such as a weight or a waist, sealed as an entry of its
+/// own: the target is a body value too.
+class BodyGoal {
+  final String id;
+  final BodyField field;
+
+  /// In the field's stored unit.
+  final double target;
+
+  /// The day to reach it by, if there is one.
+  final DateTime? by;
+
+  final DateTime updatedAt;
+
+  const new({required this.id, required this.field, required this.target, this.by, required this.updatedAt});
+}
+
+/// A calendar day as an entry seals it.
+String bodyDay(DateTime day) {
+  return '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-'
+      '${day.day.toString().padLeft(2, '0')}';
+}
+
+DateTime? _parseDay(Object? day) {
+  return switch (day) {
+    final String day => switch (DateTime.tryParse(day)) {
+      final DateTime parsed => DateTime(parsed.year, parsed.month, parsed.day),
+      null => null,
+    },
+    _ => null,
+  };
+}
+
+/// Body numbers (heart-of-yours#910): a weight, measurements, a day's food,
+/// calories spent, and goals on them, logged by the person themself, with or
+/// without a coach. End to end encrypted: each is sealed on this device under
+/// keys only the account's own devices hold, kept here as that ciphertext,
+/// and sent when the server can be reached, which stores what it can't open.
+///
+/// Health data under `docs/2026-09-05.health-data.md`: nothing here goes to
+/// analytics, a log or a crash report, and a failure is reported by its type
+/// alone ([onError] is the health reporter).
+///
+/// Opt-in (`Feature.body`). The data stays whole and synced whatever the
+/// switch says: an off device still carries what another device wrote.
+class Body with ChangeNotifier implements SignOutStateSentry {
+  final RemoteEntryService _service;
+  final LocalEntryService _local;
+  final EntryCipher _cipher;
+  final RemoteAccess _remote;
+  final void Function(dynamic error, {dynamic stacktrace})? onError;
+  final String Function() _newId;
+  final DateTime Function() _now;
+
+  new({
+    required this._service,
+    required this._local,
+    required this._cipher,
+    RemoteAccess? remote,
+    this.onError,
+    String Function()? newId,
+    DateTime Function()? now,
+  }) : _remote = remote ?? RemoteAccess(),
+       _newId = newId ?? uuidV7,
+       _now = now ?? DateTime.now {
+    _keys = _cipher.noteKeys.listen((_) => unawaited(_show()));
+  }
+
+  static Body of(BuildContext context) => Provider.of<Body>(context, listen: false);
+
+  static Body watch(BuildContext context) => Provider.of<Body>(context, listen: true);
+
+  /// The most an entry page asks for.
+  static const _page = 500;
+
+  late final StreamSubscription<void> _keys;
+
+  String? _userId;
+
+  String? get userId => _userId;
+
+  set userId(String? value) {
+    if (value == _userId) return;
+    _forget();
+    _userId = value;
+  }
+
+  CoachingStatus _status = .idle;
+
+  CoachingStatus get status => _status;
+
+  /// What this device holds, by id: ciphertext, as stored.
+  final _stored = <String, StoredEntry>{};
+
+  /// What each entry opened to, with the content it was opened from.
+  final _opened = <String, (String, OpenedEntry)>{};
+
+  var _values = <BodyField, List<BodyValue>>{};
+  var _goals = <BodyField, BodyGoal>{};
+  var _locked = 0;
+
+  /// Changes to [_stored] and the store, one after another.
+  Future<void>? _turn;
+
+  Future<void>? _flushing;
+  var _again = false;
+
+  Future<void>? _loading;
+
+  /// Entries changed here since the read on its way began.
+  Set<String>? _touched;
+
+  /// Entries the server refused for good since the app started: each waits
+  /// here until it is changed again.
+  final _refused = <String>{};
+
+  var _asked = false;
+
+  /// Every field with a value, in the order Heart lists them, a coach's own
+  /// after.
+  Iterable<BodyField> get fields => _values.keys;
+
+  /// [field]'s values, earliest day first; the later change where a day has
+  /// two.
+  List<BodyValue> valuesOf(BodyField field) => _values[field] ?? const [];
+
+  BodyValue? latest(BodyField field) => valuesOf(field).lastOrNull;
+
+  /// The value before [latest], to say how it moved.
+  BodyValue? previous(BodyField field) {
+    final values = valuesOf(field);
+    return values.length < 2 ? null : values[values.length - 2];
+  }
+
+  /// [field]'s value on [day], if one was logged.
+  BodyValue? on(BodyField field, DateTime day) {
+    final key = bodyDay(day);
+    return valuesOf(field).where((each) => bodyDay(each.day) == key).lastOrNull;
+  }
+
+  Iterable<BodyGoal> get goals => _goals.values;
+
+  BodyGoal? goalOf(BodyField field) => _goals[field];
+
+  /// How many entries wait for a key that hasn't reached this device.
+  int get locked => _locked;
+
+  /// Whether anything at all is logged here.
+  bool get isEmpty => _values.isEmpty && _goals.isEmpty;
+
+  /// Reads the entries: what this device holds first, then, after sending
+  /// what waits here, what changed on the server.
+  Future<void> load() {
+    if (_loading case final Future<void> running) return running;
+    late final Future<void> loading;
+    loading = _load().whenComplete(() {
+      if (identical(_loading, loading)) _loading = null;
+    });
+    return _loading = loading;
+  }
+
+  Future<void> _load() async {
+    final userId = _userId;
+    if (userId == null) return;
+    _asked = false;
+    await _loadHeld(userId);
+    if (userId != _userId) return;
+    if (!_remote.allowed) {
+      _status = .loaded;
+      notifyListeners();
+      return;
+    }
+    _status = .loading;
+    final touched = _touched = {};
+    notifyListeners();
+    try {
+      await flush();
+      await _readFeed(userId, touched);
+      if (userId != _userId) return;
+      _status = .loaded;
+    } catch (error, stacktrace) {
+      if (userId != _userId) return;
+      _status = .failed;
+      onError?.call(error, stacktrace: stacktrace);
+    } finally {
+      if (identical(_touched, touched)) _touched = null;
+    }
+    await _show();
+    unawaited(_shareKeys());
+  }
+
+  Future<void> _readFeed(String userId, Set<String> touched) async {
+    var cursor = await _local.getSealedEntriesCursor(userId);
+    while (true) {
+      final SealedEntryChanges page;
+      try {
+        page = await _service.getSealedEntries(since: cursor, limit: _page);
+      } on ServerRefusal catch (refusal) {
+        // a database moved: everything again, from the beginning
+        if (refusal.code != 'stale_cursor' || cursor == null) rethrow;
+        await _inTurn(userId, () => _local.restartSealedEntries(userId));
+        cursor = null;
+        continue;
+      }
+      await _inTurn(userId, () async {
+        await _local.takeSealedEntries(
+          userId,
+          entries: page.entries,
+          removed: [for (final gone in page.deleted) gone.id],
+          cursor: page.cursor ?? cursor,
+          keep: touched,
+        );
+        final stored = await _local.getSealedEntries(userId);
+        if (userId == _userId) _replace(stored);
+      });
+      if (userId != _userId || !page.hasMore || page.cursor == null) return;
+      cursor = page.cursor;
+    }
+  }
+
+  /// Reads again on coming back to the app, once anything was read.
+  Future<void> resume() async {
+    if (_status != .idle) await load();
+  }
+
+  Future<void> _loadHeld(String userId) async {
+    if (_stored.isNotEmpty) return;
+    try {
+      final held = await _local.getSealedEntries(userId);
+      if (userId != _userId || _stored.isNotEmpty) return;
+      _replace(held);
+      await _show();
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
+  }
+
+  void _replace(List<StoredEntry> entries) {
+    _stored
+      ..clear()
+      ..addAll({for (final each in entries) each.entry.id: each});
+  }
+
+  /// Logs [value] of [field] on [day], in the field's stored unit: in place
+  /// of what that day already says, or as a new entry. Kept here at once,
+  /// sealed, and sent when the server can be reached.
+  Future<void> log(BodyField field, DateTime day, double value) {
+    final id = on(field, day)?.id ?? _newId();
+    return _seal(id, {'k': 'value', ...field.toFields(), 'd': bodyDay(day), 'v': value});
+  }
+
+  /// Logs several values on [day] at once, as a check-in's form does.
+  Future<void> logAll(DateTime day, Map<BodyField, double> values) async {
+    for (final MapEntry(key: field, :value) in values.entries) {
+      await log(field, day, value);
+    }
+  }
+
+  /// Sets [field]'s goal, in place of the one it had.
+  Future<void> setGoal(BodyField field, double target, {DateTime? by}) {
+    final id = goalOf(field)?.id ?? _newId();
+    return _seal(id, {'k': 'goal', ...field.toFields(), 't': target, if (by != null) 'by': bodyDay(by)});
+  }
+
+  Future<void> removeGoal(BodyField field) async {
+    if (goalOf(field) case final BodyGoal goal) await remove(goal.id);
+  }
+
+  Future<void> _seal(String id, Map<String, dynamic> fields) async {
+    final userId = _userId;
+    if (userId == null) throw StateError('no account');
+    final content = await _cipher.sealEntry(id, fields);
+    if (userId != _userId) return;
+    final entry = SealedEntry(id: id, content: content, updatedAt: _now().toUtc());
+    await _inTurn(userId, () async {
+      final stored = (entry: entry, pending: true, deleted: false);
+      await _local.storeSealedEntries(userId, [stored]);
+      if (userId != _userId) return;
+      _stored[id] = stored;
+      _touched?.add(id);
+      _refused.remove(id);
+      _opened[id] = (content, ReadEntry(fields));
+    });
+    await _show();
+    unawaited(flush());
+  }
+
+  /// Removes the entry [id]: gone from here at once, and from the server when
+  /// it can be reached.
+  Future<void> remove(String id) async {
+    final userId = _userId;
+    if (userId == null) return;
+    await _inTurn(userId, () async {
+      final stored = _stored[id];
+      if (stored == null) return;
+      final removing = (
+        entry: SealedEntry(id: id, content: stored.entry.content, updatedAt: _now().toUtc()),
+        pending: true,
+        deleted: true,
+      );
+      await _local.storeSealedEntries(userId, [removing]);
+      if (userId != _userId) return;
+      _stored[id] = removing;
+      _touched?.add(id);
+      _refused.remove(id);
+    });
+    await _show();
+    unawaited(flush());
+  }
+
+  /// Sends what waits here. One run at a time: a call during a run gets one
+  /// more after it.
+  Future<void> flush() {
+    if (_flushing case final Future<void> running) {
+      _again = true;
+      return running;
+    }
+    return _flushing = _flushAll().whenComplete(() => _flushing = null);
+  }
+
+  Future<void> _flushAll() async {
+    do {
+      _again = false;
+      await _flushOnce();
+    } while (_again);
+  }
+
+  Future<void> _flushOnce() async {
+    final userId = _userId;
+    if (userId == null || !_remote.allowed) return;
+    final waiting = _stored.values.where((each) => each.pending && !_refused.contains(each.entry.id)).toList();
+    if (waiting.isEmpty) return;
+    // the account's other devices read what goes up only with the key
+    if (waiting.any((each) => !each.deleted)) await _shareKeys();
+    for (final (:entry, pending: _, :deleted) in waiting) {
+      try {
+        switch (deleted) {
+          case true:
+            await _sendRemoval(userId, entry);
+          case false:
+            await _send(userId, entry);
+        }
+      } catch (error, stacktrace) {
+        final failure = _remote.failureOf(error);
+        if (error is ServerRefusal && error.code == 'entry_removed') {
+          // removed on another device after this change was made: gone
+          await _drop(userId, entry.id);
+          continue;
+        }
+        if (error is! ServerRefusal || !error.isThrottle) onError?.call(error, stacktrace: stacktrace);
+        if (failure case .unanswered || .transient) break;
+        _refused.add(entry.id);
+      }
+      if (userId != _userId) return;
+    }
+    await _show();
+  }
+
+  Future<void> _send(String userId, SealedEntry entry) async {
+    final saved = await _service.putSealedEntry(entry);
+    await _inTurn(userId, () async {
+      final current = _stored[entry.id];
+      // changed again, or removed, while this one travelled: that goes next
+      if (current == null || current.deleted || current.entry.content != entry.content) return;
+      final sent = (entry: saved, pending: false, deleted: false);
+      await _local.storeSealedEntries(userId, [sent]);
+      if (userId != _userId) return;
+      _stored[entry.id] = sent;
+      _touched?.add(entry.id);
+    });
+  }
+
+  Future<void> _sendRemoval(String userId, SealedEntry entry) async {
+    final SealedEntry? stands;
+    try {
+      stands = await _service.deleteSealedEntry(entry.id, at: entry.updatedAt);
+    } catch (error) {
+      // never reached the server: gone either way
+      if (!_remote.isGone(error)) rethrow;
+      await _drop(userId, entry.id);
+      return;
+    }
+    await _inTurn(userId, () async {
+      if (_stored[entry.id] case (pending: _, deleted: true, entry: _)) {
+        switch (stands) {
+          // changed later on another device: that change stands
+          case final SealedEntry later:
+            final kept = (entry: later, pending: false, deleted: false);
+            await _local.storeSealedEntries(userId, [kept]);
+            if (userId != _userId) return;
+            _stored[entry.id] = kept;
+          case null:
+            await _local.deleteSealedEntry(userId, entry.id);
+            if (userId != _userId) return;
+            _stored.remove(entry.id);
+            _opened.remove(entry.id);
+        }
+        _touched?.add(entry.id);
+      }
+    });
+  }
+
+  Future<void> _drop(String userId, String id) {
+    return _inTurn(userId, () async {
+      await _local.deleteSealedEntry(userId, id);
+      if (userId != _userId) return;
+      _stored.remove(id);
+      _opened.remove(id);
+      _touched?.add(id);
+    });
+  }
+
+  Future<void> _shareKeys() async {
+    try {
+      await _cipher.shareNoteKeys();
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
+  }
+
+  /// Opens what changed since it was last opened, and shows every value and
+  /// goal but the removed.
+  Future<void> _show() async {
+    final userId = _userId;
+    final kept = _stored.values.where((each) => !each.deleted).toList();
+    final unopened = [
+      for (final each in kept)
+        if (_opened[each.entry.id]?.$1 != each.entry.content) each.entry,
+    ];
+    if (unopened.isNotEmpty) {
+      try {
+        final opened = await _cipher.openEntries(unopened);
+        if (userId != _userId) return;
+        for (final (index, entry) in unopened.indexed.where((each) => opened[each.$1] is! LockedEntry)) {
+          _opened[entry.id] = (entry.content, opened[index]);
+        }
+      } catch (error, stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+      }
+    }
+    final values = <BodyField, Map<String, BodyValue>>{};
+    final goals = <BodyField, BodyGoal>{};
+    var locked = 0;
+    for (final (:entry, :pending, deleted: _) in kept) {
+      final opened = switch (_opened[entry.id]) {
+        (final String content, final OpenedEntry opened) when content == entry.content => opened,
+        _ => const LockedEntry(),
+      };
+      switch (opened) {
+        case LockedEntry():
+          locked++;
+        case RefusedEntry():
+          break;
+        case ReadEntry(:final fields):
+          final field = BodyField.parse(fields);
+          if (field == null) continue;
+          switch (fields) {
+            case {'k': 'value', 'v': final num value}:
+              final day = _parseDay(fields['d']);
+              if (day == null) continue;
+              final shown = BodyValue(
+                id: entry.id,
+                field: field,
+                day: day,
+                value: value.toDouble(),
+                pending: pending,
+                updatedAt: entry.updatedAt,
+              );
+              final byDay = values[field] ??= {};
+              // two devices that each logged the day: the later stands
+              if (byDay[bodyDay(day)] case final BodyValue other when !other.updatedAt.isBefore(entry.updatedAt)) {
+                continue;
+              }
+              byDay[bodyDay(day)] = shown;
+            case {'k': 'goal', 't': final num target}:
+              if (goals[field] case final BodyGoal other when !other.updatedAt.isBefore(entry.updatedAt)) continue;
+              goals[field] = BodyGoal(
+                id: entry.id,
+                field: field,
+                target: target.toDouble(),
+                by: _parseDay(fields['by']),
+                updatedAt: entry.updatedAt,
+              );
+            // a kind a later build knows: kept, sent on untouched, not shown
+            default:
+              break;
+          }
+      }
+    }
+    int order(BodyField field) => switch (field) {
+      KnownField(:final metric) => metric.index,
+      CustomField() => BodyMetric.values.length,
+    };
+    final fields = values.keys.toList()..sort((a, b) => order(a).compareTo(order(b)));
+    _values = {
+      for (final field in fields) field: values[field]!.values.toList()..sort((a, b) => a.day.compareTo(b.day)),
+    };
+    _goals = goals;
+    _locked = locked;
+    notifyListeners();
+    if (locked > 0 && !_asked && _remote.allowed) {
+      _asked = true;
+      unawaited(_receive());
+    }
+  }
+
+  Future<void> _receive() async {
+    try {
+      await _cipher.receive();
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
+  }
+
+  Future<void> _inTurn(String userId, Future<void> Function() step) {
+    final turn = (_turn ?? Future<void>.value()).then((_) async {
+      if (userId == _userId) await step();
+    });
+    _turn = turn.then((_) {}, onError: (_) {});
+    return turn;
+  }
+
+  void _forget() {
+    _stored.clear();
+    _opened.clear();
+    _refused.clear();
+    _loading = null;
+    _touched = null;
+    _values = {};
+    _goals = {};
+    _locked = 0;
+    _status = .idle;
+  }
+
+  @override
+  void onSignOut() {
+    _forget();
+    _userId = null;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _keys.cancel();
+    _forget();
+    super.dispose();
+  }
+}

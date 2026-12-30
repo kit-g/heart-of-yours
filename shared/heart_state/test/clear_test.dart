@@ -309,6 +309,33 @@ class _NoNoteStore implements LocalNoteService {
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
+class _Body extends Body {
+  int calls = 0;
+
+  new() : super(service: _NoEntryService(), local: _NoEntryStore(), cipher: _NoEntryCipher());
+
+  @override
+  void onSignOut() => calls++;
+}
+
+class _NoEntryService implements RemoteEntryService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _NoEntryStore implements LocalEntryService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _NoEntryCipher implements EntryCipher {
+  @override
+  Stream<void> get noteKeys => const Stream.empty();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 class _NoNoteCipher implements NoteCipher {
   @override
   Stream<void> get noteKeys => const Stream.empty();
@@ -521,6 +548,7 @@ void main() {
     late _DeviceKeys keys;
     late _Messages messages;
     late _CoachNotes notes;
+    late _Body body;
     late _Library library;
     late _ClientPrograms clientPrograms;
     late _Timers timers;
@@ -555,6 +583,7 @@ void main() {
       keys = _DeviceKeys();
       messages = _Messages();
       notes = _CoachNotes();
+      body = _Body();
       library = _Library();
       clientPrograms = _ClientPrograms();
       timers = _Timers();
@@ -588,6 +617,7 @@ void main() {
             ChangeNotifierProvider<DeviceKeys>.value(value: keys),
             ChangeNotifierProvider<Messages>.value(value: messages),
             ChangeNotifierProvider<CoachNotes>.value(value: notes),
+            ChangeNotifierProvider<Body>.value(value: body),
             ChangeNotifierProvider<CoachLibrary>.value(value: library),
             ChangeNotifierProvider<ClientPrograms>.value(value: clientPrograms),
             ChangeNotifierProvider<Timers>.value(value: timers),
@@ -626,6 +656,7 @@ void main() {
         keys.calls,
         messages.calls,
         notes.calls,
+        body.calls,
         library.calls,
         clientPrograms.calls,
         timers.calls,
@@ -718,6 +749,7 @@ void main() {
     late _DeviceKeys keys;
     late _Messages messages;
     late _CoachNotes notes;
+    late _Body body;
     late _Library library;
     late _ClientPrograms clientPrograms;
     late _Timers timers;
@@ -755,6 +787,7 @@ void main() {
       keys = _DeviceKeys();
       messages = _Messages();
       notes = _CoachNotes();
+      body = _Body();
       library = _Library();
       clientPrograms = _ClientPrograms();
       timers = _Timers();
@@ -799,6 +832,7 @@ void main() {
             ChangeNotifierProvider<DeviceKeys>.value(value: keys),
             ChangeNotifierProvider<Messages>.value(value: messages),
             ChangeNotifierProvider<CoachNotes>.value(value: notes),
+            ChangeNotifierProvider<Body>.value(value: body),
             ChangeNotifierProvider<CoachLibrary>.value(value: library),
             ChangeNotifierProvider<ClientPrograms>.value(value: clientPrograms),
             ChangeNotifierProvider<Timers>.value(value: timers),
@@ -838,6 +872,7 @@ void main() {
         keys.calls,
         messages.calls,
         notes.calls,
+        body.calls,
         library.calls,
         clientPrograms.calls,
         timers.calls,
@@ -921,7 +956,7 @@ void main() {
       );
     });
 
-    test('the fan-out list is the twenty-seven known notifiers', () {
+    test('the fan-out list is the twenty-eight known notifiers', () {
       final fanned = _fannedOut(File('${_packageRoot().path}/lib/src/clear.dart').readAsStringSync()).toSet();
 
       expect(fanned, {
@@ -942,6 +977,7 @@ void main() {
         'HistoryFilter',
         'Messages',
         'CoachNotes',
+        'Body',
         'DayPlans',
         'PreviousExercises',
         'Programs',

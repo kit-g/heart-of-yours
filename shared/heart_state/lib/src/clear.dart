@@ -5,6 +5,7 @@ import 'anomalies.dart';
 import 'api_tokens.dart';
 import 'auth.dart';
 import 'backfill.dart';
+import 'body.dart';
 import 'charts.dart';
 import 'client_programs.dart';
 import 'coach_library.dart';
@@ -120,6 +121,7 @@ List<({void Function()? clear, void Function(String?)? key})> _sessionState(Buil
     (clear: Workouts.of(context).onSignOut, key: (id) => Workouts.of(context).userId = id),
     (clear: Messages.of(context).onSignOut, key: (id) => Messages.of(context).userId = id),
     (clear: CoachNotes.of(context).onSignOut, key: (id) => CoachNotes.of(context).userId = id),
+    (clear: Body.of(context).onSignOut, key: (id) => Body.of(context).userId = id),
     (clear: Alarms.of(context).onSignOut, key: null),
     (clear: ApiTokens.of(context).onSignOut, key: null),
     (clear: ConnectedApps.of(context).onSignOut, key: null),
