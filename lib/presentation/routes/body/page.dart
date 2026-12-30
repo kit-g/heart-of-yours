@@ -17,7 +17,9 @@ class _BodyPageState extends State<BodyPage> {
     super.initState();
     // what the device holds shows at once; the server's changes behind it
     scheduleMicrotask(() {
-      if (mounted) Body.of(context).load();
+      if (!mounted) return;
+      Body.of(context).load();
+      CheckIns.of(context).load();
     });
   }
 
@@ -25,6 +27,7 @@ class _BodyPageState extends State<BodyPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final body = Body.watch(context);
+    final requests = CheckIns.watch(context).given.toList();
     final custom = [
       for (final field in body.fields)
         if (field is CustomField) field,
@@ -41,6 +44,8 @@ class _BodyPageState extends State<BodyPage> {
               key: AppKeys.bodyPage,
               padding: const .only(bottom: 32),
               children: [
+                // what a coach asks for comes first: it has a date
+                for (final request in requests) CheckInCard(request: request),
                 if (body.locked > 0)
                   Padding(
                     padding: const .fromLTRB(16, 8, 16, 0),

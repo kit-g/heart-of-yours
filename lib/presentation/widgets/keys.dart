@@ -733,4 +733,15 @@ abstract final class AppKeys {
   static Key bodyLogGroup(String group) => Key('Body.logGroup.$group');
 
   static Key bodyValue(String id) => Key('Body.value.$id');
+
+  // check-ins (#910)
+  static const checkInFill = Key('CheckIn.fill');
+  static const checkInReminders = Key('CheckIn.reminders');
+  static const checkInForm = Key('CheckIn.form');
+  static const checkInNote = Key('CheckIn.note');
+  static const checkInSend = Key('CheckIn.send');
+
+  static Key checkInCard(String connectionId) => Key('CheckIn.card.$connectionId');
+
+  static Key checkInSent(String id) => Key('CheckIn.sent.$id');
 }

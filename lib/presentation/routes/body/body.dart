@@ -17,10 +17,12 @@ import 'package:heart/presentation/widgets/responsive/metrics.dart';
 import 'package:heart/presentation/widgets/timeline_chart.dart';
 import 'package:heart_charts/heart_charts.dart' show ChartThreshold;
 import 'package:heart_language/heart_language.dart';
+import 'package:heart_models/heart_models.dart' show CheckInCadence;
 import 'package:heart_state/heart_state.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
+part 'check_in.dart';
 part 'copy.dart';
 part 'field.dart';
 part 'form.dart';

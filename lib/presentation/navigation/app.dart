@@ -65,6 +65,7 @@ import 'package:heart/presentation/navigation/kept_templates.dart';
 import 'package:heart/presentation/navigation/pause.dart';
 import 'package:heart/presentation/navigation/program_calendar.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
+import 'package:heart/presentation/navigation/check_ins.dart';
 import 'package:heart/presentation/navigation/device_keys.dart';
 import 'package:heart/presentation/navigation/system_shortcuts.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
@@ -1042,7 +1043,10 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
                             child: DeviceKeysPresenter(
                               // the name of a template kept beside the one
                               // that replaced it (#448)
-                              child: KeptTemplatesPresenter(child: child ?? const SizedBox.shrink()),
+                              child: KeptTemplatesPresenter(
+                                // a client's check-in reminders follow Body (#910)
+                                child: CheckInsPresenter(child: child ?? const SizedBox.shrink()),
+                              ),
                             ),
                           ),
                         ),

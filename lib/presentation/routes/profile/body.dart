@@ -18,6 +18,8 @@ class _BodySection extends StatelessWidget {
     final preferences = Preferences.watch(context);
     final auth = Auth.watch(context);
     final weighed = bodyWeighed(context);
+    // a coach who set a schedule is the other moment it is offered at
+    final asked = context.select<CheckIns, bool>((checkIns) => checkIns.given.isNotEmpty);
 
     final Widget? child = switch (preferences) {
       _ when auth.isAnonymous => null,
@@ -25,14 +27,24 @@ class _BodySection extends StatelessWidget {
         onDismiss: () => preferences.acknowledgeDeclineNotice(_feature),
       ),
       _ when preferences.isOn(_feature) => _BodyCard(onOpen: onOpen),
-      _ when weighed && preferences.shouldOffer(_feature) => FeatureOffer(
+      _ when (weighed || asked) && preferences.shouldOffer(_feature) => FeatureOffer(
         key: AppKeys.bodyOffer,
         acceptKey: AppKeys.bodyAccept,
         declineKey: AppKeys.bodyDecline,
         icon: Feature.body.icon,
-        title: L.of(context).bodyOfferTitle,
-        body: L.of(context).bodyOfferBody,
-        onAnswer: (yes) => preferences.answerOffer(_feature, yes: yes),
+        title: switch (asked) {
+          true => L.of(context).bodyOfferCoachTitle,
+          false => L.of(context).bodyOfferTitle,
+        },
+        body: switch (asked) {
+          true => L.of(context).bodyOfferCoachBody,
+          false => L.of(context).bodyOfferBody,
+        },
+        onAnswer: (yes) {
+          preferences.answerOffer(_feature, yes: yes);
+          // the coach's ask was the yes's reason: remind of it, as asked
+          if (yes && asked && context.mounted) unawaited(_remindAll(CheckIns.of(context)));
+        },
         onShown: () => preferences.markOffered(_feature),
       ),
       _ => null,
@@ -55,6 +67,16 @@ class _BodySection extends StatelessWidget {
   }
 }
 
+Future<void> _remindAll(CheckIns checkIns) async {
+  for (final request in checkIns.given.toList()) {
+    try {
+      await checkIns.setReminders(request.connectionId, on: true);
+    } catch (error, stacktrace) {
+      reportHealthFailure(error, stacktrace: stacktrace);
+    }
+  }
+}
+
 /// The weight as last logged, how it moved, and the way to every body number.
 class _BodyCard extends StatefulWidget {
   final VoidCallback onOpen;
@@ -72,7 +94,9 @@ class _BodyCardState extends State<_BodyCard> {
   void initState() {
     super.initState();
     scheduleMicrotask(() {
-      if (mounted) Body.of(context).load();
+      if (!mounted) return;
+      Body.of(context).load();
+      CheckIns.of(context).load();
     });
   }
 
@@ -82,6 +106,9 @@ class _BodyCardState extends State<_BodyCard> {
     final body = Body.watch(context);
     final preferences = Preferences.watch(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
+    final due = context.select<CheckIns, CheckInRequest?>(
+      (checkIns) => checkIns.given.where((each) => each.openDue(DateTime.now()) != null).firstOrNull,
+    );
     final latest = body.latest(_weight);
     final previous = body.previous(_weight);
 
@@ -106,6 +133,7 @@ class _BodyCardState extends State<_BodyCard> {
                       Text(l.body, style: textTheme.titleMedium),
                       Text(
                         switch ((latest, previous)) {
+                          _ when due != null => checkInStanding(l, due),
                           (final BodyValue latest, final BodyValue previous) => l.bodyChange(
                             _weight.number(previous.value, preferences, l),
                             _weight.format(latest.value, preferences, l),

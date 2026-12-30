@@ -84,7 +84,7 @@ void main() {
     expect(server.checkIns, isEmpty);
     final shown = checkIns.sentOn(connection).single;
     expect(shown.pending, isTrue);
-    expect((shown.opened as OpenedTo).value.values, {weight: 63.2});
+    expect((shown.opened as OpenedTo<CheckInValues>).value.values, {weight: 63.2});
 
     access.account = true;
     await checkIns.load();
@@ -118,7 +118,7 @@ void main() {
 
     checkIns = build(coach);
     await checkIns.load();
-    expect((checkIns.sentOn(connection).single.opened as OpenedTo).value.values, {waist: 71.5});
+    expect((checkIns.sentOn(connection).single.opened as OpenedTo<CheckInValues>).value.values, {waist: 71.5});
 
     server.ended = true;
     await checkIns.load();
