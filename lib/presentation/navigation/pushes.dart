@@ -393,14 +393,16 @@ class _PushPresenterState extends State<PushPresenter> {
           case .resumed || null:
             await _offer(order, push, title: title);
           case .inactive || .hidden || .paused || .detached:
-            // what the app wouldn't say in front, it doesn't post either
-            final shown = switch ((title, widget.client, _said(push, title: title))) {
+            // what the app wouldn't say in front, it doesn't post either; but
+            // behind the shade nothing is on screen, so nothing is in view
+            final said = _said(push, title: title, inFront: false);
+            final shown = switch ((title, widget.client, said)) {
               (final String title, final PushClient client, _?) => await client.show(push, title: title),
               _ => false,
             };
             // held for the app's return only what it would say then: one it
             // wouldn't leaves the one held before
-            if (!shown && mounted && session == _session && _said(push, title: title) != null) {
+            if (!shown && mounted && session == _session && said != null) {
               _held = (order: order, push: push, title: title);
             }
         }
@@ -433,7 +435,8 @@ class _PushPresenterState extends State<PushPresenter> {
   /// [title] where it can't, and nothing for a push that shows nothing (one
   /// without a title, one silent by its topic), for what is already on
   /// screen, or for a program the switches hide.
-  (IconData, String, String?)? _said(Push push, {String? title}) {
+  (IconData, String, String?)? _said(Push push, {String? title, bool inFront = true}) {
+    bool onScreen(Shown subject) => inFront && inView(subject);
     final l = L.of(context);
     (IconData, String, String?)? titled(IconData icon) {
       return switch (title) {
@@ -450,7 +453,7 @@ class _PushPresenterState extends State<PushPresenter> {
         };
         // the conversation open in front of them shows the message itself
         if (title == null) return null;
-        if (thread?.connectionId case final String id when inView((.thread, id))) return null;
+        if (thread?.connectionId case final String id when onScreen((.thread, id))) return null;
         return switch (thread) {
           final Thread thread => (Icons.forum_outlined, l.pushNoteMessage(threadName(context, thread)), null),
           null => titled(Icons.forum_outlined),
@@ -458,7 +461,7 @@ class _PushPresenterState extends State<PushPresenter> {
       case .programReceived || .programChanged:
         final preferences = Preferences.of(context);
         final id = push.programId;
-        if (id == null || inView((.program, id))) return null;
+        if (id == null || onScreen((.program, id))) return null;
         final program = Programs.of(context).lookup(id);
         // a program the switches hide is as if never sent; one that didn't
         // arrive is judged by whether any program could show
@@ -494,10 +497,11 @@ class _PushPresenterState extends State<PushPresenter> {
         // who reacted is in the server's words alone
         return titled(cheerIcon);
       // read in the Coaching space: without it, nowhere to go
-      case .checkInReceived when !_space():
+      // read in the Coaching space, opened with this device's keys
+      case .checkInReceived when !_space() || !DeviceKeys.of(context).supported:
         return null;
       // the coach is reading that client's check-ins already
-      case .checkInReceived when inView((.client, push.connectionId ?? '')):
+      case .checkInReceived when onScreen((.client, push.connectionId ?? '')):
         return null;
       case .checkInReceived:
         return titled(Icons.assignment_turned_in_outlined);
@@ -625,7 +629,7 @@ class _PushPresenterState extends State<PushPresenter> {
           }
         }
       // a check-in is read on the client's page (#910)
-      case .checkInReceived when space:
+      case .checkInReceived when space && DeviceKeys.of(context).supported:
         if (push.connectionId case final String connectionId) {
           unawaited(CheckIns.of(context).load());
           router.goToCoachingClient(connectionId);
@@ -650,12 +654,12 @@ class _PushPresenterState extends State<PushPresenter> {
     }
   }
 
-  /// Whether this person has the Coaching space: Coach people on, and an
-  /// account that may coach.
   /// Whether a check-in due is this person's to hear of: Body and Your coach
   /// both on, as the server's reminders are (#910).
   bool _reminds() => bodyRuns(context) && Preferences.of(context).isOn(.yourCoach);
 
+  /// Whether this person has the Coaching space: Coach people on, and an
+  /// account that may coach.
   bool _space() => Preferences.of(context).isOn(.coachPeople) && (Auth.of(context).user?.mayCoach ?? false);
 
   /// Whether [connectionId] is one where this person coaches: its thread

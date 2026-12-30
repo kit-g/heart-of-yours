@@ -757,6 +757,8 @@ abstract final class AppKeys {
   static const coachingCheckInSave = Key('Coaching.checkIn.save');
   static const coachingCheckInStop = Key('Coaching.checkIn.stop');
   static const coachingCheckInUndoStop = Key('Coaching.checkIn.undoStop');
+  static const coachingCheckInStopConfirm = Key('Coaching.checkIn.stopConfirm');
+  static const coachingCheckInCadence = Key('Coaching.checkIn.cadence');
   static const coachingCheckInAddField = Key('Coaching.checkIn.addField');
   static const coachingCheckInFieldName = Key('Coaching.checkIn.fieldName');
   static const coachingCheckInFieldUnit = Key('Coaching.checkIn.fieldUnit');

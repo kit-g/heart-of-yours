@@ -27,6 +27,7 @@ import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart/presentation/widgets/timeline_chart.dart';
 import 'package:heart/presentation/widgets/cheer.dart';
 import 'package:heart/presentation/widgets/in_view.dart';
+import 'package:heart/presentation/widgets/confirm.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/menu.dart';
 import 'package:heart/presentation/widgets/person_name.dart';

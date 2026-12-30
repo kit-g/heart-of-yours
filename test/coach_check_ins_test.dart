@@ -415,4 +415,59 @@ void main() {
     reading.complete(const CheckInSchedules(schedules: []));
     await settle(tester);
   });
+
+  testWidgets("#940r3-1 a schedule whose fields don't open here can still be stopped", (tester) async {
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            'connectionId': 'c-sam',
+            'every': 'week',
+            'startsOn': '2026-12-28',
+            'content': 'not sealed for this device',
+            'updatedAt': '2026-12-01T00:00:00Z',
+          }),
+        ],
+      ),
+    );
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInStop), findsOneWidget);
+  });
+
+  testWidgets('#940r3-2 while a save runs, nothing in the editor changes', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    final devices = Completer<CryptoDevices>();
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) => devices.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInSave);
+    final waist = find.byKey(AppKeys.coachingCheckInField(const KnownField(.waist).key));
+    await tester.ensureVisible(waist);
+    await tester.tap(waist, warnIfMissed: false);
+    await tester.pump();
+    final checkbox = tester.widget<CheckboxListTile>(waist);
+    expect(checkbox.value, isFalse);
+    expect(checkbox.onChanged, isNull);
+    devices.complete(const CryptoDevices([]));
+    await settle(tester);
+  });
+
+  testWidgets('#940r3-5 a read again that fails after a good one keeps the way to ask', (tester) async {
+    await pump(tester);
+    await client(tester);
+    when(api.getCheckInSchedules()).thenThrow(Exception('offline'));
+    unawaited(CheckIns.of(contextOf(tester)).load());
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsOneWidget);
+  });
+
+  testWidgets("#940r3-6 opening a client's page again reads no check-ins again", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await open(tester, '/coaching/clients');
+    await client(tester);
+    verify(api.getCheckInSchedules()).called(1);
+  });
 }

@@ -45,7 +45,8 @@ class _CheckInsSection extends StatelessWidget {
                   ),
                   StillLocked() || NeverOpens() => null,
                 },
-                // fields this device can't read can't be changed into others
+                // fields this device can't read can't be changed into others,
+                // but the schedule can still be stopped
                 trailing: switch (request.fields) {
                   OpenedTo() => IconButton(
                     key: AppKeys.coachingCheckInEdit,
@@ -53,11 +54,16 @@ class _CheckInsSection extends StatelessWidget {
                     onPressed: () => _showScheduleEditor(context, connectionId: connectionId, request: request),
                     icon: const Icon(Icons.edit_outlined),
                   ),
-                  StillLocked() || NeverOpens() => null,
+                  StillLocked() || NeverOpens() => IconButton(
+                    key: AppKeys.coachingCheckInStop,
+                    tooltip: l.bodyCheckInStop,
+                    onPressed: () => _stopUnread(context, connectionId),
+                    icon: const Icon(Icons.stop_circle_outlined),
+                  ),
                 },
               ),
               // none, as far as the last whole read says: ask, while another reads
-              (null, .loaded, _) || (null, .loading, true) => Padding(
+              (null, .loaded, _) || (null, .loading || .failed, true) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
                   alignment: .centerLeft,
@@ -70,7 +76,7 @@ class _CheckInsSection extends StatelessWidget {
                 ),
               ),
               // a read that failed says nothing of whether there is one
-              (null, .failed, _) => Padding(
+              (null, .failed, false) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
                   alignment: .centerLeft,
@@ -122,6 +128,82 @@ class _CheckInsSection extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Stops a schedule this device can't read: nothing to put back, so it asks
+/// first.
+Future<void> _stopUnread(BuildContext context, String connectionId) async {
+  final l = L.of(context);
+  final checkIns = CheckIns.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  final sure = await confirmDestructive(
+    context,
+    title: l.bodyCheckInStop,
+    body: l.bodyCheckInStopUnread,
+    confirm: l.bodyCheckInStop,
+    cancel: l.cancel,
+    key: AppKeys.coachingCheckInStopConfirm,
+  );
+  if (!sure) return;
+  try {
+    await checkIns.stopSchedule(connectionId);
+  } catch (error, stacktrace) {
+    reportHealthFailure(error, stacktrace: stacktrace);
+    messenger.snack(l.bodyCheckInScheduleFailed);
+  }
+}
+
+/// How often a coach asks: the house switch when its four labels fit the
+/// width, else a row whose value opens them.
+class _Cadence extends StatelessWidget {
+  final CheckInCadence every;
+  final ValueChanged<CheckInCadence>? onChanged;
+
+  const new({required this.every, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final labels = {for (final cadence in CheckInCadence.values) cadence: _coachEvery(l, cadence)};
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (SettingSwitcher.widthOf(context, labels.values) <= constraints.maxWidth) {
+          return IgnorePointer(
+            ignoring: onChanged == null,
+            child: SettingSwitcher<CheckInCadence>(
+              key: AppKeys.coachingCheckInCadence,
+              value: every,
+              children: {for (final MapEntry(:key, :value) in labels.entries) key: Text(value)},
+              onValueChanged: (picked) {
+                if (picked != null) onChanged?.call(picked);
+              },
+            ),
+          );
+        }
+        return ListTile(
+          key: AppKeys.coachingCheckInCadence,
+          contentPadding: .zero,
+          enabled: onChanged != null,
+          leading: const Icon(Icons.repeat_rounded),
+          title: Text(labels[every]!),
+          trailing: const Icon(Icons.expand_more_rounded),
+          onTap: () async {
+            final box = context.findRenderObject() as RenderBox?;
+            if (box == null) return;
+            final origin = box.localToGlobal(Offset.zero);
+            final picked = await showMenu<CheckInCadence>(
+              context: context,
+              position: RelativeRect.fromLTRB(origin.dx, origin.dy + box.size.height, origin.dx + box.size.width, 0),
+              items: [
+                for (final MapEntry(:key, :value) in labels.entries) PopupMenuItem(value: key, child: Text(value)),
+              ],
+            );
+            if (picked != null) onChanged?.call(picked);
+          },
+        );
+      },
     );
   }
 }
@@ -265,10 +347,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   }
 
   void _toggle(BodyField field, bool on) {
-    _fields.value = switch (on) {
-      true => [..._fields.value.where((each) => each != field), field],
-      false => [..._fields.value.where((each) => each != field)],
-    };
+    final others = [..._fields.value.where((each) => each != field)];
+    _fields.value = on ? [...others, field] : others;
   }
 
   Future<void> _addField() async {
@@ -305,7 +385,9 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   /// Closes this editor, once what it did landed: unless it was closed
   /// already, when there is nothing of it left to close.
   void _close() {
-    if (mounted) Navigator.of(context).pop();
+    if (!mounted) return;
+    // this sheet's own route, whatever is over it
+    if (ModalRoute.of(context) case final ModalRoute<Object?> route) Navigator.of(context).removeRoute(route);
   }
 
   Future<void> _save() async {
@@ -364,43 +446,39 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
         children: [
           Semantics(header: true, child: Text(l.bodyCheckInAsk, style: textTheme.titleMedium)),
           const SizedBox(height: 8),
-          ValueListenableBuilder<CheckInCadence>(
-            valueListenable: _every,
-            builder: (context, every, _) => RadioGroup<CheckInCadence>(
-              groupValue: every,
-              onChanged: (value) {
-                if (value != null) _every.value = value;
-              },
-              child: Column(
-                children: [
-                  for (final cadence in CheckInCadence.values)
-                    RadioListTile<CheckInCadence>.adaptive(
-                      contentPadding: .zero,
-                      value: cadence,
-                      title: Text(_coachEvery(l, cadence)),
-                    ),
-                ],
-              ),
+          // how often: the house switch when the four fit, else a value
+          // that opens them; still while a change runs
+          ListenableBuilder(
+            listenable: Listenable.merge([_every, _busy]),
+            builder: (context, _) => _Cadence(
+              every: _every.value,
+              onChanged: _busy.value ? null : (picked) => _every.value = picked,
             ),
           ),
-          ValueListenableBuilder<DateTime>(
-            valueListenable: _startsOn,
-            builder: (context, day, _) => ListTile(
+          ListenableBuilder(
+            listenable: Listenable.merge([_startsOn, _busy]),
+            builder: (context, _) => ListTile(
               contentPadding: .zero,
+              enabled: !_busy.value,
               leading: const Icon(Icons.event_rounded),
               title: Text(l.bodyCheckInStarts),
-              trailing: Text(DateFormat.yMMMd(l.localeName).format(day), style: textTheme.bodyLarge),
+              trailing: Text(DateFormat.yMMMd(l.localeName).format(_startsOn.value), style: textTheme.bodyLarge),
               onTap: () async {
-                final picked = await showAdaptiveDatePicker(context, initialDate: day, title: l.bodyCheckInStarts);
-                if (picked != null) _startsOn.value = picked;
+                final picked = await showAdaptiveDatePicker(
+                  context,
+                  initialDate: _startsOn.value,
+                  title: l.bodyCheckInStarts,
+                );
+                if (picked != null && mounted) _startsOn.value = picked;
               },
             ),
           ),
           const Divider(),
           Text(l.bodyCheckInAsksFor, style: textTheme.titleSmall),
-          ValueListenableBuilder<List<BodyField>>(
-            valueListenable: _fields,
-            builder: (context, chosen, _) {
+          ListenableBuilder(
+            listenable: Listenable.merge([_fields, _busy]),
+            builder: (context, _) {
+              final chosen = _fields.value;
               final known = [for (final group in BodyGroup.values) ...group.fields];
               // a coach's own the schedule asks for is a row too, checked or not
               final asked = switch (widget.request?.fields) {
@@ -421,7 +499,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                         CustomField(:final String unit) => Text(unit),
                         _ => null,
                       },
-                      onChanged: (on) => _toggle(field, on ?? false),
+                      onChanged: _busy.value ? null : (on) => _toggle(field, on ?? false),
                     ),
                 ],
               );
@@ -440,10 +518,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     child: QuietButton(
                       key: AppKeys.coachingCheckInAddField,
                       icon: Icons.add_rounded,
-                      onPressed: switch (busy) {
-                        true => null,
-                        false => _addField,
-                      },
+                      onPressed: busy ? null : _addField,
                       child: Text(l.bodyCustomFieldAdd),
                     ),
                   ),
@@ -458,10 +533,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     ),
                   PrimaryButton.wide(
                     key: AppKeys.coachingCheckInSave,
-                    onPressed: switch (busy || _fields.value.isEmpty) {
-                      true => null,
-                      false => _save,
-                    },
+                    onPressed: busy || _fields.value.isEmpty ? null : _save,
                     child: Center(child: Text(l.save)),
                   ),
                   if (widget.request != null)
@@ -472,10 +544,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                           key: AppKeys.coachingCheckInStop,
                           danger: true,
                           plain: true,
-                          onPressed: switch (busy) {
-                            true => null,
-                            false => _stop,
-                          },
+                          onPressed: busy ? null : _stop,
                           child: Text(l.bodyCheckInStop),
                         ),
                       ),

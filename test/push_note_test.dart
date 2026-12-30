@@ -100,7 +100,12 @@ void main() {
     conversation('sam', 'Sam');
   }
 
-  Future<void> pump(WidgetTester tester, Map<String, Object> prefs, {Size size = const Size(400, 860)}) async {
+  Future<void> pump(
+    WidgetTester tester,
+    Map<String, Object> prefs, {
+    Size size = const Size(400, 860),
+    bool keys = true,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -116,7 +121,7 @@ void main() {
         signedIn: true,
       ),
       pushClient: client,
-      keyVault: MemoryKeyVault(),
+      keyVault: keys ? MemoryKeyVault() : null,
       settle: false,
     );
     await tester.pumpTimes();
@@ -214,6 +219,16 @@ void main() {
 
       expect(find.byType(ThreadPage), findsOneWidget);
       expect(note(), findsNothing);
+    });
+
+    testWidgets('#940r3-4 behind the shade, a message in the conversation open still goes to the tray', (tester) async {
+      await pump(tester, on);
+      HeartRouter.of(app(tester)).openThread('c-dana');
+      await tester.pumpTimes();
+      tester.binding.handleAppLifecycleStateChanged(.inactive);
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(.resumed));
+      await arrive(tester, {'topic': 'coaching.message', 'threadId': 't-dana'}, title: 'Dana messaged you');
+      expect(client.calls, contains('show coaching.message Dana messaged you'));
     });
 
     testWidgets('no note for a message in the conversation already open', (tester) async {
@@ -698,6 +713,13 @@ void main() {
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
       go(tester, '/coaching/clients/c-sam');
       await tester.pumpTimes();
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      expect(note(), findsNothing);
+    });
+
+    testWidgets('#940r3-3 on a device that keeps no keys, a check-in that came says nothing', (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, keys: false);
       await arrive(tester, received, title: 'Sam sent a check-in');
       expect(note(), findsNothing);
     });

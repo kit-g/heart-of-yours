@@ -7022,5 +7022,7 @@
   "bodyCheckInAnswersNone": "Nothing is due yet, so this one won't count for a date.",
   "@bodyCheckInAnswersNone": {"description": "Check-in form: nothing is due now or in the next two days, so this one answers no date (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInStopped": "Check-ins stopped",
-  "@bodyCheckInStopped": {"description": "Snack after a coach stops asking a client for check-ins, with Undo (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInStopped": {"description": "Snack after a coach stops asking a client for check-ins, with Undo (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInStopUnread": "This device can't read what it asks for, so it can't be put back as it was.",
+  "@bodyCheckInStopUnread": {"description": "Confirm before stopping a client's check-ins this device can't read, so can't be put back (#910)", "type": "text", "placeholders": {}}
 }

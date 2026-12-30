@@ -204,7 +204,10 @@ class _ClientViewState extends State<_ClientView> {
     final notes = CoachNotes.of(context);
     if (DeviceKeys.of(context).supported && notes.status == .idle) unawaited(notes.load());
     // check-ins are sealed for the two of them, under the same keys (#910)
-    if (DeviceKeys.of(context).supported) unawaited(CheckIns.of(context).load());
+    // read once a session, as notes are: a push, a resume or Retry reads again
+    if (DeviceKeys.of(context).supported && CheckIns.of(context).status == .idle) {
+      unawaited(CheckIns.of(context).load());
+    }
     final messages = Messages.of(context);
     var client = roster.client(connectionId);
     if (client == null) {
