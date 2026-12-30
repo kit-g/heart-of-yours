@@ -89,11 +89,10 @@ class BodyFieldPage extends StatelessWidget {
                   field: field,
                   goal: goal,
                   latest: latest,
-                  // where the way to it started: the value when it was set
+                  // where the way to it started: the last value from before the
+                  // day it was set, so a value that day or after never moves it
                   start: switch (goal) {
-                    final BodyGoal goal =>
-                      values.where((each) => !each.day.isAfter(goal.updatedAt.toLocal())).lastOrNull?.value ??
-                          values.firstOrNull?.value,
+                    final BodyGoal goal => bodyGoalStart(values, goal),
                     null => null,
                   },
                 ),
@@ -126,6 +125,15 @@ class BodyFieldPage extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Where the way to [goal] started: the last value from before the day it was
+/// set, so a value logged that day or after never moves it; the first one when
+/// none is older.
+double? bodyGoalStart(List<BodyValue> values, BodyGoal goal) {
+  final set = goal.updatedAt.toLocal();
+  final day = DateTime(set.year, set.month, set.day);
+  return (values.where((each) => each.day.isBefore(day)).lastOrNull ?? values.firstOrNull)?.value;
 }
 
 /// The goal on a field: what it is and how far is left, with a way to change
