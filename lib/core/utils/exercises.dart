@@ -79,7 +79,6 @@ class PendingExerciseEdits implements PendingExerciseEditService {
           .renamed => .renamed,
           .created => .created,
           .refused => .refused,
-          .nameTaken => .nameTaken,
         },
     };
   }
@@ -92,7 +91,6 @@ class PendingExerciseEdits implements PendingExerciseEditService {
       .renamed => OwedExercise.renamed,
       .created => OwedExercise.created,
       .refused => OwedExercise.refused,
-      .nameTaken => OwedExercise.nameTaken,
     };
     return _db.setExerciseEditPending(exerciseId, userId, owed);
   }

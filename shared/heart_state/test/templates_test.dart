@@ -996,6 +996,7 @@ void main() {
         await templates.sendingFolders;
 
         when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) async => theirs);
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [theirs]);
         when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenAnswer(
           (inv) async => inv.positionalArguments.first as Template,
         );
@@ -1100,6 +1101,59 @@ void main() {
         await templates.sendingFolders;
 
         expect((templates.single.name, templates.single.folderId), ('Renamed elsewhere', 'f1'));
+      });
+
+      test(
+        'a folder the server refuses is taken off the device, its templates unfiled, and told once (r5 #3)',
+        () async {
+          when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1')]);
+          await templates.init();
+          when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(
+            refusedAs({'code': 'bad_request', 'reason': 'name too long'}),
+          );
+          when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenAnswer(
+            (inv) async => inv.positionalArguments.first as Template,
+          );
+          final told = <String>[];
+          templates.onFolderRefused = (folder) => told.add(folder.name);
+
+          final made = await templates.createFolder('Push');
+          await templates.moveToFolder(templates.single, made);
+          await templates.sendingFolders;
+          await templates.sendingFolders;
+
+          expect(templates.folders, isEmpty);
+          expect(templates.single.folderId, isNull);
+          expect(told, ['Push']);
+          verifyNever(filing.moveTemplate(any, folderId: made.id));
+        },
+      );
+
+      test('a folder owed as made that the device could not read is kept owed, not settled (r5 #4)', () async {
+        final mine = fldr(id: 'f-mine', name: 'Push');
+        when(localFolders.getFolders('u1')).thenThrow(StateError('unreadable'));
+        when(localFolders.owed('u1')).thenAnswer((_) async => [(mine, OwedFolder.created)]);
+        await templates.init();
+
+        await templates.sendingFolders;
+
+        verifyNever(localFolders.settle('f-mine', any));
+        verifyNever(remoteFolders.createFolder(userId: anyNamed('userId'), folder: anyNamed('folder')));
+      });
+
+      test('a read that adopts a folder still takes the rest of the server\'s list (r5 #5)', () async {
+        await templates.init();
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(Exception('offline'));
+        await templates.createFolder('Push');
+        await templates.sendingFolders;
+        final theirs = fldr(id: 'theirs', name: 'Push');
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) async => theirs);
+        when(remoteFolders.getFolders(userId: 'u1'))
+            .thenAnswer((_) async => [theirs, fldr(id: 'legs', name: 'Legs', order: 1)]);
+
+        await templates.refresh();
+
+        expect(templates.folders.map((each) => each.id), containsAll(['theirs', 'legs']));
       });
 
       test('what waits on folders waits only on its own (r3 #8)', () async {

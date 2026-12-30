@@ -2342,6 +2342,18 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   Workout? lookup(String id) => _workouts[id];
 
+  /// Whether the server has [workoutId] (#917), once what of it is on its way
+  /// has landed ([landed]): what a step it caused waits for. Read from the
+  /// mirror when it is not in memory; one the device no longer holds is the
+  /// server's to say of.
+  Future<bool> isOnServer(String workoutId) async {
+    await landed(workoutId);
+    if (_workouts[workoutId] case final Workout held) return held.synced;
+    final uid = userId;
+    if (uid == null) return false;
+    return (await _localService.getWorkout(uid, workoutId))?.synced ?? true;
+  }
+
   /// Photos live in the server's bucket, so there is nowhere to put one without
   /// the remote leg — the callers hide the affordance in that case, and this
   /// answers null should one slip through.

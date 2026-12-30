@@ -166,6 +166,10 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// in them can go now. Set by the app.
   VoidCallback? onFoldersLanded;
 
+  /// Told that the server refused [folder], made offline (#917): it is gone
+  /// from the device, its templates unfiled. Once. Set by the app.
+  void Function(TemplateFolder folder)? onFolderRefused;
+
   /// Set once the programs exist, which come after the templates.
   SharedSessions? shared;
 
@@ -391,6 +395,9 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     // list below is the server's, and would take them back
     await _sendFolders(id);
     if (userId != id) return;
+    // an adoption on the way is the server's own answer, not a change made
+    // here meanwhile: the list below is newer than it
+    _foldersChangedMeanwhile = false;
     await _step(() async {
       final remoteFolders = (await _remoteFolderService.getFolders(userId: id)).toList();
       // a folder made, renamed or deleted here while the answer was on its
@@ -1284,12 +1291,19 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         case (.edited, final TemplateFolder mine):
           await _remoteFolderService.updateFolder(userId: uid, folderId: folderId, folder: mine);
         case _:
-          // owed for a folder no longer held: nothing to send
-          break;
+          // owed as made or renamed, and not held: the device could not read
+          // its folders. Owed still, for a launch that can
+          return true;
       }
     } catch (error, stacktrace) {
       if (_remote.failureOf(error) case .unanswered || .transient) return false;
       onError?.call(error, stacktrace: stacktrace);
+      // one made here that the server refuses is let go of here too: what is
+      // filed in it would be refused with it every send
+      if ((owed, folder, _remote.failureOf(error)) case (.created, final TemplateFolder mine, .answered)) {
+        await _refuseFolder(mine, uid);
+        return true;
+      }
     }
     if (userId != uid) return false;
     if ((_folderWrites[folderId] ?? 0) != written) {
@@ -1304,6 +1318,29 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     _owedFolders.remove(folderId);
     await _folderService.settle(folderId, uid);
     return true;
+  }
+
+  /// [mine], made here, refused by the server: gone from the device, what is
+  /// filed in it unfiled and owed nothing, as the server never had it. Told
+  /// once.
+  Future<void> _refuseFolder(TemplateFolder mine, String uid) async {
+    final id = mine.id!;
+    _owedFolders.remove(id);
+    _unfiledBy.remove(id);
+    _folders.removeWhere((each) => each.id == id);
+    final inside = [
+      for (final template in _templates)
+        if (template.folderId == id) template.id,
+    ];
+    _refileAll(id, null);
+    for (final templateId in [...inside, ..._owedFilings.keys.where((each) => _owedFilings[each] == id)]) {
+      _owedFilings.remove(templateId);
+      await _folderService.settleFiling(templateId);
+    }
+    await _folderService.deleteFolder(id, uid);
+    await _folderService.settle(id, uid);
+    notifyListeners();
+    if (!_disposed) onFolderRefused?.call(mine);
   }
 
   /// [mine], made here, turned out to be [theirs], the account's folder by

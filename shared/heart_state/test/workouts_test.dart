@@ -306,6 +306,15 @@ void main() {
       },
     );
 
+    test('a workout the device holds unsent but not in memory is not on the server (r5 #8)', () async {
+      final away = Workout(name: 'Away')
+        ..start = DateTime.utc(2026, 1, 1)
+        ..end = DateTime.utc(2026, 1, 1, 1);
+      when(local.getWorkout('u1', away.id)).thenAnswer((_) async => away);
+
+      expect(await sut.isOnServer(away.id), isFalse);
+    });
+
     test('what waits for a workout waits for its resend too (r4 #1)', () async {
       final gate = Completer<Workout>();
       await sut.startWorkout(source: .blank, name: 'Legs');

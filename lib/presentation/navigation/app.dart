@@ -74,7 +74,7 @@ import 'package:heart_api/heart_api.dart';
 import 'package:heart_db/heart_db.dart';
 import 'package:heart_health/heart_health.dart';
 import 'package:heart_language/heart_language.dart';
-import 'package:heart_models/heart_models.dart' show Exercise, Program;
+import 'package:heart_models/heart_models.dart' show Exercise, Program, TemplateFolder;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -305,10 +305,7 @@ class HeartApp extends StatelessWidget {
               ..namedFirst = exercises.sendOwedCreates
               ..foldersFirst = templates.sendOwedFolders
               // a step a workout caused waits for the workout (#917)
-              ..workoutFirst = (workoutId) async {
-                await workouts.landed(workoutId);
-                return workouts.lookup(workoutId)?.synced ?? true;
-              };
+              ..workoutFirst = workouts.isOnServer;
             // …and what waited for them goes once they land
             void resend() {
               unawaited(templates.refresh());
@@ -1214,10 +1211,12 @@ class _WorkoutTimeoutSchedulerState extends State<_WorkoutTimeoutScheduler> {
   Widget build(BuildContext context) => _RefusedCreates(child: widget.child);
 }
 
-/// Says once, where the user is, that an exercise made offline was not
-/// taken by the account (#917): its name was already used on another device,
-/// or the server refused it. It stays on the phone, and renaming it asks
-/// again. Below Localizations, so it reaches a [ScaffoldMessenger].
+/// Says once, where the user is, what became of a create made offline that
+/// the account would not take as it was (#917): an exercise whose name it
+/// already had, renamed with a number and saved, or one it refused, kept on
+/// the device; a folder it refused, its templates unfiled. Below
+/// Localizations, so it reaches a [ScaffoldMessenger] and the copy that
+/// numbers a name.
 class _RefusedCreates extends StatefulWidget {
   final Widget child;
 
@@ -1229,31 +1228,41 @@ class _RefusedCreates extends StatefulWidget {
 
 class _RefusedCreatesState extends State<_RefusedCreates> {
   Exercises? _exercises;
+  Templates? _templates;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final exercises = Exercises.of(context);
-    if (identical(exercises, _exercises)) return;
-    _exercises?.onCreateRefused = null;
-    _exercises = exercises..onCreateRefused = _refused;
+    final copy = L.of(context);
+    _exercises = Exercises.of(context)
+      ..onCreateRefused = _refused
+      ..onCreateRenamed = _renamed
+      ..numbered = copy.exerciseNumberedName;
+    _templates = Templates.of(context)..onFolderRefused = _folderRefused;
   }
 
   @override
   void dispose() {
-    _exercises?.onCreateRefused = null;
+    _exercises
+      ?..onCreateRefused = null
+      ..onCreateRenamed = null
+      ..numbered = null;
+    _templates?.onFolderRefused = null;
     super.dispose();
   }
 
-  void _refused(Exercise exercise, {required bool nameTaken}) {
+  void _say(String Function(L copy) text) {
     if (!mounted) return;
-    final copy = L.of(context);
-    final text = switch (nameTaken) {
-      true => copy.exerciseCreateNameTaken(exercise.name),
-      false => copy.exerciseCreateRefused(exercise.name),
-    };
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text(L.of(context)))));
   }
+
+  void _refused(Exercise exercise) => _say((copy) => copy.exerciseCreateRefused(exercise.name));
+
+  void _renamed(Exercise exercise, {required String from}) {
+    _say((copy) => copy.exerciseCreateRenamed(from, exercise.name));
+  }
+
+  void _folderRefused(TemplateFolder folder) => _say((copy) => copy.folderCreateRefused(folder.name));
 
   @override
   Widget build(BuildContext context) => widget.child;

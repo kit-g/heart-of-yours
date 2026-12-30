@@ -72,12 +72,20 @@ Look for these, and treat each as a finding:
   lands once. What names one (a workout, a template, a program's rows) waits
   for it through `namedFirst`, which answers whether it may go; held back, a
   row stays owed (`NamedNotYetSent`) and goes when the create lands.
-- **A name the account already has.** The server answers such a create with
-  its own row and creates nothing. A folder takes it over (adoption is a
-  refiling, and what was done to the device's meanwhile is done to it). An
-  exercise does not: nothing re-keys a user's history behind their back. It
-  stays on the device, marked `refused`, holding what names it, and the user
-  is told once (`onCreateRefused`); renaming it asks again.
+- **Never held for good.** A create the server won't take as it is never
+  keeps itself, or what names it, off the server. An exercise whose name the
+  account already has (made on another device meanwhile) takes the next free
+  number of its name on the device and goes again; once it lands, what names
+  it goes up as usual, and the user is told once that "Move history" can
+  merge the two (`onCreateRenamed`). An exercise refused for anything else
+  stays on the device, marked `refused`, and what names it is let go, to be
+  refused in turn the way each of those rows already is; the refusal is
+  reported once and the user told once (`onCreateRefused`). A folder the
+  server refuses is taken off the device and its templates unfiled
+  (`onFolderRefused`). A folder whose name the account already has becomes
+  the account's, as the account has it: a rename or delete made to the
+  device's meanwhile is let go, and what the device filed in it is filed in
+  the account's. Only no answer (`_waits`) stops a pass.
 - **Pins and filings.** A pinned note and a template's folder are owed the same
   way (`ExerciseNoteService.owed`, `LocalTemplateFolderService.owedFilings`),
   and a read of the server keeps the device's copy of each until it is sent.

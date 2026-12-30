@@ -134,15 +134,12 @@ enum PendingExerciseEdit {
   /// whole exercise.
   created,
 
-  /// The exercise itself, which the server would not take as it is (#917):
-  /// a name the account already has, made on another device meanwhile, or a
-  /// refusal. It stays the device's, and what names it stays here with it,
-  /// until the user changes it ([Exercises.onCreateRefused]).
+  /// The exercise itself, which the server refused as it is (#917): a
+  /// category or a target it doesn't take. It stays the device's, and what
+  /// names it is let go to the server to be refused in turn, never held for
+  /// good. The user is told once ([Exercises.onCreateRefused]); an edit asks
+  /// again.
   refused,
-
-  /// [refused] for its name: the account already has an exercise called
-  /// that. Only a new name asks again.
-  nameTaken,
 }
 
 /// Which of the user's own exercises hold an edit the account has not had
@@ -239,11 +236,18 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// holders exist.
   void Function(Set<ExerciseId> renamed)? onOwnRenamed;
 
-  /// Told that the server would not take [exercise], made offline (#917):
-  /// [nameTaken] when the account already has an exercise by its name. Once
-  /// for each refusal; the exercise stays the device's, marked, until the
-  /// user changes it. Set by the app.
-  void Function(Exercise exercise, {required bool nameTaken})? onCreateRefused;
+  /// Told that the server refused [exercise], made offline (#917). Once for
+  /// each refusal; the exercise stays the device's, marked, until the user
+  /// changes it. Set by the app.
+  void Function(Exercise exercise)? onCreateRefused;
+
+  /// Told that [exercise], made offline, was renamed from [from]: the account
+  /// already had an exercise by that name (#917). Once. Set by the app.
+  void Function(Exercise exercise, {required String from})? onCreateRenamed;
+
+  /// The name [name] takes as the [number]th of its name, for one the account
+  /// already has: copy, so the app's. Set by the app.
+  String Function(String name, int number)? numbered;
 
   /// Told that exercises made offline reached the server (#917): what was
   /// held back for naming them can go now. Set by the app.
@@ -1109,7 +1113,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// owed; refused, it is let go and reported, and the server's copy comes
   /// back with the next read.
   Future<void> _sendNote(String exerciseId, String owner, int written) async {
-    if (_pending[exerciseId] case .created || .refused || .nameTaken) return;
+    if (_pending[exerciseId] == .created) return;
     try {
       await _noteService!.sync(exerciseId, _notes[exerciseId]);
     } catch (error, stacktrace) {
@@ -1291,6 +1295,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     _exercises[exercise.id] = exercise;
     if (owner != null && _remote.account) await _markPending(exercise.id, owner, .created);
     notifyListeners();
+    if (_creating != null) _createsAgain = true;
     if (owner != null && _remote.allowed) unawaited(_queueCreates(owner));
   }
 
@@ -1307,10 +1312,20 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     if (_creating case final running?) return running;
     late final Future<void> pass;
     pass = _step(() => _sendCreates(owner)).whenComplete(() {
-      if (identical(_creating, pass)) _creating = null;
+      if (!identical(_creating, pass)) return;
+      _creating = null;
+      // written again while the pass was out, after it tried them: another
+      if (_createsAgain && _owedCreates.isNotEmpty && userId == owner && _remote.allowed) {
+        _createsAgain = false;
+        unawaited(_queueCreates(owner));
+      }
     });
     return _creating = pass;
   }
+
+  /// An exercise made or edited while a pass was out (#917): the pass may
+  /// have tried it already.
+  bool _createsAgain = false;
 
   /// The ids of the own exercises the server has yet to have.
   Iterable<ExerciseId> get _owedCreates =>
@@ -1353,65 +1368,89 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   ///
   /// Answers whether the server answered at all.
   Future<bool> _sendCreate(Exercise mine, String owner) async {
-    final Exercise theirs;
-    final bool created;
-    try {
-      (row: theirs, :created) = switch (_replayService) {
-        final RemoteExerciseReplayService replay => await replay.replayExercise(mine),
-        null => (row: await _remoteService.makeExercise(mine), created: true),
-      };
-    } catch (error, stacktrace) {
-      if (_waits(error)) return false;
-      onError?.call(error, stacktrace: stacktrace);
-      // a refusal of the create itself: what it says, a category or a target
-      // the server doesn't take. Anything else answered (a sign-in that
-      // failed, a reply this build can't read, a size refused) is no word on
-      // the exercise: it stays owed, asked again with the next pass
-      if (!_refusesCreate(error)) return false;
-      await _refuse(mine, owner, nameTaken: false);
-      return true;
-    }
-    if (userId != owner) return true;
-    if (theirs.id != mine.id) {
-      await _refuse(mine, owner, nameTaken: true);
-      return true;
-    }
-    final owed = switch (_exercises[mine.id]) {
-      // edited while the create was out: the server has the copy before it
-      final Exercise edited when !identical(edited, mine) =>
-        edited.name == theirs.name ? PendingExerciseEdit.named : PendingExerciseEdit.renamed,
-      // the server already had it, the answer to an earlier send lost (#801's
-      // twin): its copy is that send's, and this one is owed as an edit
-      _ when theirs.name != mine.name => PendingExerciseEdit.renamed,
-      _ when !created => PendingExerciseEdit.named,
-      // the create carries no archive
-      _ when mine.isArchived => PendingExerciseEdit.named,
-      _ => null,
-    };
-    await _markPending(mine.id, owner, owed);
-    // a unit set while the server lacked it waited for it (#917)
-    if (_units[mine.id] case final MeasurementUnit unit when userId == owner) {
+    var sending = mine;
+    // the account's names, as far as the device knows them: the server says
+    // only that the one sent is taken
+    final known = {for (final each in _exercises.values) each.name.toLowerCase()};
+    for (var number = 2; ; number++) {
+      final Exercise theirs;
+      final bool created;
       try {
-        await _remoteService.saveUnitPreference(mine.id, unit);
-      } catch (e, s) {
-        onError?.call(e, stacktrace: s);
+        (row: theirs, :created) = switch (_replayService) {
+          final RemoteExerciseReplayService replay => await replay.replayExercise(sending),
+          null => (row: await _remoteService.makeExercise(sending), created: true),
+        };
+      } catch (error, stacktrace) {
+        if (_waits(error)) return false;
+        onError?.call(error, stacktrace: stacktrace);
+        // a refusal of the create itself: what it says, a category or a
+        // target the server doesn't take. Anything else answered (a sign-in
+        // that failed, a reply this build can't read, a size refused) is no
+        // word on the exercise: it stays owed, asked again with the next pass
+        if (_refusesCreate(error)) await _refuse(sending, owner);
+        return true;
       }
+      if (userId != owner) return true;
+      // a name the account already has, made on another device meanwhile:
+      // this one takes the next free number of it and goes again, so it and
+      // what names it reach the server, the two for the user to merge with a
+      // move of history if they are one. A namer is the app's, and copy
+      if (theirs.id != sending.id) {
+        final name = switch (numbered) {
+          final namer? when number < 100 => [
+            for (var n = number; n < 100; n++) namer(mine.name, n),
+          ].where((each) => !known.contains(each.toLowerCase()) && each != sending.name).firstOrNull,
+          _ => null,
+        };
+        if (name == null) {
+          await _refuse(sending, owner);
+          return true;
+        }
+        sending = sending.renamed(name);
+        await _service.storeExercises([sending.copyWith(isMine: true)], userId: owner);
+        if (userId != owner) return true;
+        _exercises[mine.id] = sending;
+        notifyListeners();
+        continue;
+      }
+      final owed = switch (_exercises[mine.id]) {
+        // edited while the create was out: the server has the copy before it
+        final Exercise edited when !identical(edited, sending) =>
+          edited.name == theirs.name ? PendingExerciseEdit.named : PendingExerciseEdit.renamed,
+        // the server already had it, the answer to an earlier send lost (#801's
+        // twin): its copy is that send's, and this one is owed as an edit
+        _ when theirs.name != sending.name => PendingExerciseEdit.renamed,
+        _ when !created => PendingExerciseEdit.named,
+        // the create carries no archive
+        _ when sending.isArchived => PendingExerciseEdit.named,
+        _ => null,
+      };
+      await _markPending(mine.id, owner, owed);
+      if (!identical(sending, mine) && userId == owner && !_disposed) {
+        onCreateRenamed?.call(sending, from: mine.name);
+        _renamed({mine.id});
+      }
+      // a unit set while the server lacked it waited for it (#917)
+      if (_units[mine.id] case final MeasurementUnit unit when userId == owner) {
+        try {
+          await _remoteService.saveUnitPreference(mine.id, unit);
+        } catch (e, s) {
+          onError?.call(e, stacktrace: s);
+        }
+      }
+      return true;
     }
-    return true;
   }
 
   static bool _refusesCreate(Object error) => error is ServerRefusal && const {400, 409, 422}.contains(error.status);
 
   /// Whether [exerciseId], made here, was not taken by the server.
-  bool _isRefused(ExerciseId exerciseId) => switch (_pending[exerciseId]) {
-    .refused || .nameTaken => true,
-    _ => false,
-  };
+  bool _isRefused(ExerciseId exerciseId) => _pending[exerciseId] == .refused;
 
-  /// [mine]'s create was answered and not taken: marked so, and told once.
-  Future<void> _refuse(Exercise mine, String owner, {required bool nameTaken}) async {
-    await _markPending(mine.id, owner, nameTaken ? PendingExerciseEdit.nameTaken : PendingExerciseEdit.refused);
-    if (userId == owner && !_disposed) onCreateRefused?.call(_exercises[mine.id] ?? mine, nameTaken: nameTaken);
+  /// [mine]'s create was refused: marked so, and told once.
+  Future<void> _refuse(Exercise mine, String owner) async {
+    await _markPending(mine.id, owner, .refused);
+    if (userId == owner && !_disposed) onCreateRefused?.call(_exercises[mine.id] ?? mine);
   }
 
   /// Sends the exercises made offline, when there are any (#917), and
@@ -1425,9 +1464,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     final asked = named?.toSet();
     bool among(ExerciseId id) => asked == null || asked.contains(id);
     if (owner != null && _remote.allowed && _owedCreates.any(among)) await _queueCreates(owner);
-    return !_pending.entries.any(
-      (each) => (each.value == .created || each.value == .refused || each.value == .nameTaken) && among(each.key),
-    );
+    // one refused is let go: what names it is the server's to refuse in turn
+    return !_owedCreates.any(among);
   }
 
   /// Whether [exerciseId], made on this device, was not taken by the server
@@ -1451,17 +1489,13 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       for (final sync in _editedInSync) {
         sync.add(exercise.id);
       }
-      final before = _exercises[exercise.id];
       await _service.storeExercises([exercise.copyWith(isMine: true)], userId: owner);
       if (userId != owner) return;
       _exercises[exercise.id] = exercise;
       // the name taken still: nothing to ask again
-      if (_pending[exercise.id] == .nameTaken && before?.name == exercise.name) {
-        notifyListeners();
-        return;
-      }
       await _markPending(exercise.id, owner, .created);
       notifyListeners();
+      if (_creating != null) _createsAgain = true;
       if (_remote.allowed) unawaited(_queueCreates(owner));
       return;
     }
@@ -1545,7 +1579,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     var sent = switch (edit) {
       // listed, so its create landed and only its mark is left: the device's
       // copy is the one it sent, name and all
-      .renamed || .created || .refused || .nameTaken => mine,
+      .renamed || .created || .refused => mine,
       .named => named,
     };
     try {
