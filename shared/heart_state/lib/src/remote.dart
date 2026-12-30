@@ -97,7 +97,7 @@ class RemoteAccess {
 
   /// [owedAnswerOf], with a [OwedAnswer.skip] counted against the row:
   /// [rowId] of [kind], owed to [userId]'s account. Skipped on
-  /// [skipLaunches] launches, it is read as [OwedAnswer.refused] from then on,
+  /// three launches, it is read as [OwedAnswer.refused] from then on,
   /// for its owner to let go of and report, once.
   Future<OwedAnswer> owedAnswerFor(
     Object error, {
@@ -108,19 +108,45 @@ class RemoteAccess {
     final answer = owedAnswerOf(error);
     if (answer != .skip) return answer;
     final key = (kind, rowId, userId);
-    final tries = await (_triedThisLaunch[key] ??= _tries.countTry(kind, rowId, userId));
-    return tries >= skipLaunches ? .refused : .skip;
+    final int tries;
+    try {
+      tries = await (_triedThisLaunch[key] ??= _tries.countTry(kind, rowId, userId));
+    } catch (_) {
+      // the store could not count it: skipped, uncounted, and counted again
+      // on the next pass rather than never
+      _triedThisLaunch.remove(key);
+      return .skip;
+    }
+    return tries >= _skipLaunches ? .refused : .skip;
   }
 
   /// [rowId] of [kind] has had its answer, landed or refused: its skips are
   /// forgotten.
+  ///
+  /// Never throws: a count the store keeps is the next launch's to forget,
+  /// and no caller's answer should turn on it.
   Future<void> answered({required String kind, required String rowId, required String userId}) async {
     _triedThisLaunch.remove((kind, rowId, userId));
-    await _tries.forgetTries(kind, rowId, userId);
+    try {
+      await _tries.forgetTries(kind, rowId, userId);
+    } catch (_) {
+      // kept: at worst the row's next skip starts from an older count
+    }
+  }
+
+  /// Counts [rowId] of [kind] once, kept across launches: answers whether
+  /// this is the first time, for what is to be said only once (a refusal
+  /// reported). Never throws; a count the store cannot keep is a first.
+  Future<bool> firstTime({required String kind, required String rowId, required String userId}) async {
+    try {
+      return await _tries.countTry(kind, rowId, userId) == 1;
+    } catch (_) {
+      return true;
+    }
   }
 
   /// The launches a row is skipped on before it is read as refused.
-  static const skipLaunches = 3;
+  static const _skipLaunches = 3;
 
   /// Each row counted this launch, once: a launch is one try however many
   /// passes go by it.
@@ -138,7 +164,9 @@ class RemoteAccess {
         transient: status == 408 || status == 425 || status == 429 || status >= 500,
       ),
       UpgradeRequired() || AccountDeleted() => .wait,
-      FormatException() || TypeError() || ArgumentError() => .skip,
+      // this build's own failure, building the body or reading the answer:
+      // every Error is a bug, and the same next time
+      FormatException() || Error() => .skip,
       _ => .wait,
     };
   }
@@ -147,7 +175,7 @@ class RemoteAccess {
   /// owed write's row. [transient] is the client's own reading of the status
   /// (its retry policy's), so the two never disagree.
   ///
-  /// The gateway's own answers ([gatewayCodes], or a 403 or 404 with no code:
+  /// The gateway's own answers ([_gatewayCodes], or a 403 or 404 with no code:
   /// a path outside the API) say nothing of the row, and wait.
   static OwedAnswer owedAnswerOfStatus(int status, {String? code, required bool transient}) {
     return switch ((status, code)) {
@@ -155,7 +183,7 @@ class RemoteAccess {
       // a 2xx this build could not read: it will not read it next time either
       (>= 200 && < 300, _) => .skip,
       (401 || 426, _) => .wait,
-      (_, final String code) when gatewayCodes.contains(code) => .wait,
+      (_, final String code) when _gatewayCodes.contains(code) => .wait,
       (>= 400 && < 500, String()) => .refused,
       (400 || 409 || 413 || 422, null) => .refused,
       _ => .wait,
@@ -164,7 +192,7 @@ class RemoteAccess {
 
   /// What heart-api's gateway answers with before the API is reached: a path
   /// with no route, and every other refusal of its own.
-  static const gatewayCodes = {'route_not_found', 'gateway_rejected'};
+  static const _gatewayCodes = {'route_not_found', 'gateway_rejected'};
 
   /// Whether [error] says the thing asked about is not there: a 404, named
   /// or not. For a delete, done; for a read, none.
@@ -237,7 +265,7 @@ enum OwedAnswer {
   /// This build could not build the row's body, or read its answer: what
   /// fails is the row, and would fail the same way next time. It stays owed,
   /// the pass goes on to the next, and after
-  /// [RemoteAccess.skipLaunches] launches it is refused.
+  /// three launches it is refused.
   skip,
 
   /// The server answered of the row and rejects it: a 4xx naming the row's
