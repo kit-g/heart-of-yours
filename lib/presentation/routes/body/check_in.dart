@@ -39,12 +39,12 @@ class CheckInCard extends StatelessWidget {
 
     return Padding(
       padding: const .fromLTRB(16, 16, 16, 0),
-      child: DecoratedBox(
+      // a Material, so the rows' ink shows on it
+      child: Material(
         key: AppKeys.checkInCard(request.connectionId),
-        decoration: BoxDecoration(
-          color: colorScheme.surfaceContainer,
-          borderRadius: const .all(.circular(12)),
-        ),
+        color: colorScheme.surfaceContainer,
+        borderRadius: const .all(.circular(12)),
+        clipBehavior: .antiAlias,
         child: Padding(
           padding: const .fromLTRB(16, 12, 8, 8),
           child: Column(

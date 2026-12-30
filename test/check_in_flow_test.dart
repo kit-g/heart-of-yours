@@ -248,4 +248,32 @@ void main() {
     await tester.pump();
     expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.checkInSend)).onPressed, isNull);
   });
+
+  testWidgets("#939-8 Body going off leaves the client's reminder choice as it is", (tester) async {
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            ...request(due: [today()]).schedule.toMap(),
+            'reminders': true,
+          }),
+        ],
+      ),
+    );
+    when(api.putCheckInReminders(any, on: anyNamed('on'), at: anyNamed('at'))).thenAnswer(
+      (invocation) async => CheckInSchedule.fromJson({
+        ...request(due: [today()]).schedule.toMap(),
+        'reminders': invocation.namedArguments[#on],
+      }),
+    );
+    await pump(tester);
+    await open(tester, '/profile/body');
+    await settle(tester);
+    expect(CheckIns.of(contextOf(tester)).given.single.schedule.reminders, isTrue);
+
+    Preferences.of(contextOf(tester)).setFeature(.body, on: false);
+    await settle(tester);
+    verifyNever(api.putCheckInReminders(any, on: anyNamed('on'), at: anyNamed('at')));
+    expect(CheckIns.of(contextOf(tester)).given.single.schedule.reminders, isTrue);
+  });
 }

@@ -305,6 +305,26 @@ void main() {
     expect((checkIns.given.single.fields as OpenedTo<List<BodyField>>).value, [weight, waist]);
   });
 
+  test('#939-9 a schedule set while the others are being opened breaks nothing', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    checkIns.dispose();
+
+    known = {connection, 'c2'};
+    checkIns = build(coach);
+    cipher.opening = Completer();
+    final loading = checkIns.load();
+    await pumpEventQueue();
+    final setting = checkIns.setSchedule('c2', every: .month, startsOn: DateTime(2027, 1, 4), fields: [waist]);
+    await pumpEventQueue();
+    cipher.opening!.complete();
+    await loading;
+    await setting;
+
+    expect(errors, isEmpty);
+    expect({for (final each in checkIns.requests) each.connectionId}, {connection, 'c2'});
+  });
+
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
@@ -454,8 +474,12 @@ class _Cipher implements CheckInCipher {
     return 'sealed:$session:$kind:$itemId:${base64.encode(utf8.encode(jsonEncode(fields)).reversed.toList())}';
   }
 
+  /// Holds every opening until a test lets it go.
+  Completer<void>? opening;
+
   @override
   Future<List<OpenedEntry>> openForTwo(String threadId, String kind, List<SealedForTwo> items) async {
+    await opening?.future;
     if (locked) return [for (final _ in items) const LockedEntry()];
     return [
       for (final item in items)
