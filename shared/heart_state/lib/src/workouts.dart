@@ -152,9 +152,19 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   @override
   void dispose() {
+    _disposed = true;
     stopwatch.removeListener(notifyListeners);
     stopwatch.dispose();
     super.dispose();
+  }
+
+  /// A send behind the device's copy can land after the app is gone (#917):
+  /// there is nobody left to tell.
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
   }
 
   static Workouts of(BuildContext context) {

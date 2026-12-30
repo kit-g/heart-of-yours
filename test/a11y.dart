@@ -1571,6 +1571,11 @@ void a11y({required int shard}) {
     // the session's token is on the client, so the remote leg opens for the
     // screens that read the account (see stubStartup)
     when(api.isAuthenticated).thenReturn(true);
+    // a workout the mirror owes goes unanswered, as if offline, unless a
+    // screen says otherwise: an unstubbed answer is a Fake, read as this
+    // build's own failure (#917), and every owed workout would be tried
+    when(api.replayWorkout(any)).thenThrow(const SocketException('offline'));
+    when(api.editWorkout(any)).thenThrow(const SocketException('offline'));
     // a client's record is the three reads in one (#784): it answers with
     // whatever each of them is stubbed to
     when(api.getClientRecord(any)).thenAnswer((invocation) async {
