@@ -724,6 +724,14 @@ void main() {
       expect(note(), findsNothing);
     });
 
+    testWidgets('#940r4-13 a push the app would say nothing of reads nothing either', (tester) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'off'});
+      clearInteractions(api);
+      await arrive(tester, due, title: 'Your check-in is due');
+      verifyNever(api.getCheckInSchedules());
+    });
+
     testWidgets('#940-13 with no Coaching space, a check-in that came says nothing', (tester) async {
       student();
       await pump(tester, {'feature-yourCoach': 'on', 'feature-coachPeople': 'off'});

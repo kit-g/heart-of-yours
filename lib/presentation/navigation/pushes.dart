@@ -579,8 +579,13 @@ class _PushPresenterState extends State<PushPresenter> {
         }
       // read behind the note, which never waits on a read of them all: the
       // tap reads them again
-      case .checkInReceived || .checkInDue:
+      // only what the app would say: a push it says nothing of reads nothing
+      case .checkInReceived when _space() && DeviceKeys.of(context).supported:
         unawaited(CheckIns.of(context).load());
+      case .checkInDue when _reminds():
+        unawaited(CheckIns.of(context).load());
+      case .checkInReceived || .checkInDue:
+        break;
       // nothing to fetch: the tap opens where the news is read
       case .workoutDigest || .commentCreated || null:
         break;

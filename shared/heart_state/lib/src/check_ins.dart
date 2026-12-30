@@ -289,6 +289,22 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   CoachingStatus get status => _status;
 
+  /// The fields of a coach's own that their schedules ask for, by name: kept
+  /// with the coaching, in each schedule, so every device of the coach's that
+  /// opens one has them to ask for again.
+  List<CustomField> get ownFields {
+    final own = <String, CustomField>{
+      for (final request in _requests.values)
+        if ((request.asCoach, request.fields) case (true, OpenedTo(value: final fields)))
+          for (final field in fields.whereType<CustomField>()) field.id: field,
+    };
+    return [...own.values]..sort((a, b) => a.name.compareTo(b.name));
+  }
+
+  /// A field of a coach's own, such as "steps a day": asked for once a
+  /// schedule that has it is saved.
+  CustomField newField(String name, {String? unit}) => CustomField(id: _newId(), name: name, unit: unit);
+
   /// Whether a read of the server ever ended here this session: a read again
   /// shows what the last one said meanwhile, not a spinner.
   bool get hasRead => _hasRead;

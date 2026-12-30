@@ -470,4 +470,30 @@ void main() {
     await client(tester);
     verify(api.getCheckInSchedules()).called(1);
   });
+
+  testWidgets("#940r4-12 a coach's own field lives with the coaching, and Body's store is untouched", (tester) async {
+    await pump(tester, prefs: {'feature-body': 'off'});
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    expect(find.text('Grip'), findsOneWidget, reason: 'asked for in the editor');
+    verifyNever(db.storeSealedEntries(any, any));
+  });
+
+  testWidgets('#940r4-14 an Undo that fails says so', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) async => null);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInUndoStop));
+    await settle(tester, 20);
+    expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
+  });
 }

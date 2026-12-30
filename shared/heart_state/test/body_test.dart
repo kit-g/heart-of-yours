@@ -56,16 +56,16 @@ void main() {
     cipher.dispose();
   });
 
-  test("a coach's own field made on one device is one of theirs on the other", () async {
-    final field = await body.keepField('Grip', unit: 'kg');
+  test("#940r4-12 a coach's own field kept here before it moved to the coaching goes", () async {
+    server.entries['f1'] = SealedEntry(
+      id: 'f1',
+      content: _Cipher.sealed('f1', {'k': 'field', 'f': 'custom:grip', 'n': 'Grip', 'u': 'kg'}),
+      updatedAt: DateTime.utc(2026, 12, 28),
+    );
+    await body.load();
+    await pumpEventQueue();
     await body.flush();
-
-    // the other device: its own store, the same server and account
-    store = _Store();
-    final other = build();
-    addTearDown(other.dispose);
-    await other.load();
-    expect(other.ownFields, [field]);
+    expect(server.entries, isEmpty);
   });
 
   test('a value is kept here sealed, shown at once, and sent', () async {

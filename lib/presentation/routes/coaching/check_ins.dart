@@ -63,7 +63,9 @@ class _CheckInsSection extends StatelessWidget {
                 },
               ),
               // none, as far as the last whole read says: ask, while another reads
-              (null, .loaded, _) || (null, .loading || .failed, true) => Padding(
+              // only a read of the server says there is none: one of this
+              // device's alone may not know of one set elsewhere
+              (null, .loaded || .loading || .failed, true) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
                   alignment: .centerLeft,
@@ -88,7 +90,7 @@ class _CheckInsSection extends StatelessWidget {
                   ),
                 ),
               ),
-              (null, .idle, _) || (null, .loading, false) => const Padding(
+              (null, .idle, _) || (null, .loaded || .loading, false) => const Padding(
                 padding: .symmetric(horizontal: 16, vertical: 8),
                 child: Align(alignment: .centerLeft, child: CircularProgressIndicator.adaptive()),
               ),
@@ -292,7 +294,6 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn checkIn, List<SentCh
 /// Sets or changes a client's check-in schedule: how often, from when, and
 /// which fields it asks for, a coach's own among them, or stops it.
 Future<void> _showScheduleEditor(BuildContext context, {required String connectionId, CheckInRequest? request}) {
-  unawaited(Body.of(context).load());
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
@@ -353,18 +354,16 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
 
   Future<void> _addField() async {
     final l = L.of(context);
-    final body = Body.of(context);
+    final checkIns = CheckIns.of(context);
     final named = await showBrandedDialog<({String name, String? unit})>(
       context,
       title: Text(l.bodyCustomFieldAdd),
       content: const _OwnFieldForm(),
     );
     if (named == null || !mounted) return;
-    await _run(() async {
-      final field = await body.keepField(named.name, unit: named.unit);
-      // the editor may have closed meanwhile: the field is kept either way
-      if (mounted) _toggle(field, true);
-    });
+    // the coach's own, kept with the coaching: in the schedule it is saved
+    // in, where the coach's other devices open it too
+    _toggle(checkIns.newField(named.name, unit: named.unit), true);
   }
 
   /// Runs [step], one at a time: a failure is reported as health data and
@@ -409,8 +408,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     final l = L.of(context);
     final checkIns = CheckIns.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    final (every, startsOn, fields) = (_every.value, _startsOn.value, _fields.value);
+    // put back as it stood, not as the editor was left unsaved
+    final request = widget.request;
     final connectionId = widget.connectionId;
+    final failed = l.bodyCheckInScheduleFailed;
     await _run(() async {
       await checkIns.stopSchedule(connectionId);
       _close();
@@ -419,13 +420,22 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
         action: SnackBarAction(
           key: AppKeys.coachingCheckInUndoStop,
           label: l.undo,
-          onPressed: () => unawaited(
-            checkIns
-                .setSchedule(connectionId, every: every, startsOn: startsOn, fields: fields)
-                .catchError(
-                  (Object error, StackTrace stacktrace) => reportHealthFailure(error, stacktrace: stacktrace),
-                ),
-          ),
+          onPressed: () async {
+            if (request == null) return;
+            final OpenedTo(value: fields) = request.fields as OpenedTo<List<BodyField>>;
+            try {
+              await checkIns.setSchedule(
+                connectionId,
+                every: request.schedule.every,
+                startsOn: request.schedule.startsOn,
+                fields: fields,
+              );
+            } catch (error, stacktrace) {
+              reportHealthFailure(error, stacktrace: stacktrace);
+              // it isn't back: said, so nobody believes it is
+              messenger.snack(failed);
+            }
+          },
         ),
       );
     });
@@ -435,7 +445,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final ThemeData(:textTheme) = Theme.of(context);
-    final own = Body.watch(context).ownFields;
+    final own = CheckIns.watch(context).ownFields;
 
     return SingleChildScrollView(
       padding: .fromLTRB(16, 20, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),

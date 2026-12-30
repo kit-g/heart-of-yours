@@ -524,6 +524,19 @@ void main() {
     expect(checkIns.movedFrom(connection, first, waist), isNull);
   });
 
+  test("#940r4-12 a coach's own field is theirs on every device that opens the schedule", () async {
+    checkIns = build(coach);
+    final grip = checkIns.newField('Grip', unit: 'kg');
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, grip]);
+    checkIns.dispose();
+
+    // the coach's other device: its own store
+    store = _Store();
+    checkIns = build(coach);
+    await checkIns.load();
+    expect(checkIns.ownFields, [grip]);
+  });
+
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);

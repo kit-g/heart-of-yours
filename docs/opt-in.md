@@ -220,6 +220,9 @@ ticket doesn't say:
   Nobody else is asked; the switch is in Settings › Features for them, and
   only where the device can keep an account's keys. Whether the first reach
   for the card should ask too is open for the Body redesign.
+  A coach's side of check-ins is Coach people's, not Body's: its section,
+  editor and pushes need no Body switch, and its own fields are kept in its
+  schedules, never in the coach's Body store.
 
 ### Default on
 

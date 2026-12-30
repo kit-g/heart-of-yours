@@ -334,7 +334,6 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   var _values = <BodyField, List<BodyValue>>{};
   var _goals = <BodyField, BodyGoal>{};
-  var _ownFields = <CustomField>[];
   var _locked = 0;
 
   /// The entries each standing one outlived, by its id.
@@ -392,18 +391,6 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   }
 
   Iterable<BodyGoal> get goals => _goals.values;
-
-  /// A coach's own fields, kept to ask for again (#910): entries of the
-  /// coach's, sealed, as their check-ins' values are.
-  List<CustomField> get ownFields => _ownFields;
-
-  /// Keeps a field of the coach's own, such as "steps a day", to ask clients
-  /// for: answers it.
-  Future<CustomField> keepField(String name, {String? unit}) async {
-    final field = CustomField(id: _newId(), name: name, unit: unit);
-    await _seal(field.id, {'k': 'field', ...field.toFields()});
-    return field;
-  }
 
   BodyGoal? goalOf(BodyField field) => _goals[field];
 
@@ -806,10 +793,11 @@ class Body with ChangeNotifier implements SignOutStateSentry {
         ]..sort((a, b) => a.day.compareTo(b.day)),
     };
     _goals = {for (final MapEntry(key: field, value: each) in goals.entries) field: each.first};
-    _ownFields = [
-      for (final (id: _, at: _, pending: _, :field, :fields) in read)
-        if ((fields, field) case ({'k': 'field'}, final CustomField field)) field,
-    ]..sort((a, b) => a.name.compareTo(b.name));
+    // a coach's own field kept here before it moved to the coaching (#910):
+    // its schedule carries it now, so the copy here goes
+    for (final (:id, at: _, :pending, field: _, :fields) in read) {
+      if (fields case {'k': 'field'} when !pending) unawaited(_removeOne(id).catchError((Object _) {}));
+    }
     // what each standing entry outlived: merged into it when it is written,
     // and gone with it when it is removed
     _shadowed = {
@@ -859,7 +847,6 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _touched = null;
     _values = {};
     _goals = {};
-    _ownFields = [];
     _locked = 0;
     _shadowed = {};
     _status = .idle;
