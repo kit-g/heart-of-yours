@@ -1065,9 +1065,11 @@ class _LocalFolders implements LocalTemplateFolderService {
   @override
   Future<void> storeFolders(Iterable<TemplateFolder> folders, String userId) async {
     _folders.mirrored
-      ..clear()
-      ..addAll(folders);
+      ..removeWhere((each) => !_owed.containsKey(each.id))
+      ..addAll(folders.where((each) => !_owed.containsKey(each.id)));
   }
+
+  final _owed = <String?, OwedFolder>{};
 
   @override
   Future<void> storeFolder(TemplateFolder folder, String userId) async => _folders.mirrored.add(folder);
@@ -1076,6 +1078,31 @@ class _LocalFolders implements LocalTemplateFolderService {
   Future<void> deleteFolder(String folderId, String userId) async {
     _folders.mirrored.removeWhere((each) => each.id == folderId);
   }
+
+  @override
+  Future<void> owe(TemplateFolder folder, String userId, OwedFolder owed) async {
+    _owed[folder.id] = owed;
+    _folders.mirrored.removeWhere((each) => each.id == folder.id);
+    if (owed != .deleted) _folders.mirrored.add(folder);
+  }
+
+  @override
+  Future<List<(TemplateFolder, OwedFolder)>> owed(String userId) async => const [];
+
+  @override
+  Future<void> settle(String folderId, String userId) async => _owed.remove(folderId);
+
+  @override
+  Future<void> adopt(String mine, TemplateFolder theirs, String userId) async {}
+
+  @override
+  Future<void> oweFiling(String templateId, String? folderId) async {}
+
+  @override
+  Future<Map<String, String?>> owedFilings(String userId) async => const {};
+
+  @override
+  Future<void> settleFiling(String templateId) async {}
 }
 
 class _RemoteFolders implements ApiTemplateFolderService {

@@ -55,6 +55,7 @@ void main() {
     notes.values.clear();
     notes.sent.clear();
     notes.fails = false;
+    notes.owing.clear();
     access.account = true;
 
     when(preferences.getExercisePreferences()).thenAnswer((_) async => <ExercisePreference>[]);
@@ -63,6 +64,7 @@ void main() {
     when(local.storeExercises(any)).thenAnswer((_) async {});
 
     when(remote.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+    when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
 
     // an empty library under a fresh stamp, unless a test says otherwise
     when(library.getLibrary(cached: anyNamed('cached')))
@@ -97,14 +99,60 @@ void main() {
     expect(notes.values, isEmpty);
   });
 
-  test('failed signed-in pin leaves local default intact', () async {
-    await sut.setNote('bench', 'Original');
+  test(
+    'a pin made with the server out of reach shows at once, stays owed, and goes up with the next send (#917)',
+    () async {
+      await sut.setNote('bench', 'Original');
+      await pumpEventQueue();
+      expect(notes.sent, [('bench', 'Original')]);
+      expect(notes.owing, isEmpty, reason: 'the server has it');
+
+      notes.fails = true;
+      await sut.setNote('bench', 'Changed');
+      await pumpEventQueue();
+      expect(sut.noteFor('bench'), 'Changed', reason: 'the device has it, offline too');
+      expect(notes.owing, {'bench': 'Changed'});
+      expect(sut.hasPendingEdits, isTrue);
+
+      notes.fails = false;
+      sut.isInitialized = true;
+      await sut.sendPendingEdits();
+      expect(notes.sent.last, ('bench', 'Changed'));
+      expect(notes.owing, isEmpty);
+      expect(sut.hasPendingEdits, isFalse);
+
+      await expectLater(sut.setNote('bench', 'x' * 201), throwsArgumentError);
+      sut.onSignOut();
+      expect(sut.noteFor('bench'), isNull);
+    },
+  );
+
+  test("a pin still owed is not taken back by the account's older copy, and goes up first (#917)", () async {
+    final bench = ex('Bench Press');
+    when(library.getLibrary(cached: anyNamed('cached')))
+        .thenAnswer((_) async => ((exercises: <Exercise>[bench], glossary: SearchGlossary.empty()), stamp));
     notes.fails = true;
-    await expectLater(sut.setNote('bench', 'Changed'), throwsStateError);
-    expect(sut.noteFor('bench'), 'Original');
-    await expectLater(sut.setNote('bench', 'x' * 201), throwsArgumentError);
-    sut.onSignOut();
-    expect(sut.noteFor('bench'), isNull);
+    await sut.setNote(bench.id, 'Mine');
+    await pumpEventQueue();
+    when(preferences.getExercisePreferences()).thenAnswer(
+      (_) async => [ExercisePreference(exerciseId: bench.id, note: 'Theirs')],
+    );
+
+    // still out of reach: the account's copy is older, and the pin stands
+    final reopened = build()..userId = 'u1';
+    await reopened.init();
+    await reopened.refreshing;
+    expect(reopened.noteFor(bench.id), 'Mine');
+    expect(notes.values[bench.id], 'Mine');
+    expect(notes.owing, {bench.id: 'Mine'});
+
+    // back: it is sent before the account's copy is read
+    notes.fails = false;
+    final online = build()..userId = 'u1';
+    await online.init();
+    await online.refreshing;
+    expect(notes.sent.last, (bench.id, 'Mine'));
+    expect(notes.owing, isEmpty);
   });
 
   group('Provider helpers', () {
@@ -1099,6 +1147,104 @@ void main() {
     });
   });
 
+  group('an exercise made with the server out of reach (#917)', () {
+    late _Pending pending;
+    late _MoveFake moves;
+    late List<Object> errors;
+    final mine = Exercise.fromJson({
+      'id': 'own-9',
+      'name': 'Cable Fly',
+      'category': 'Machine',
+      'target': 'Chest',
+      'own': 1,
+    });
+    final offline = Exception('Connection failed');
+
+    setUp(() {
+      pending = _Pending();
+      moves = _MoveFake();
+      errors = [];
+      sut =
+          Exercises(
+              onError: (e, {stacktrace}) => errors.add(e as Object),
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              moveService: moves,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+      clearInteractions(remote);
+    });
+
+    test('shows at once, stays owed, and goes up before the next list is read', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(sut.lookup(mine.id)?.name, 'Cable Fly');
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created});
+      expect(errors, isEmpty, reason: 'offline is no fault');
+
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
+      await sut.sendPendingEdits();
+
+      expect(pending.marked['u1'], isEmpty);
+      verify(remote.makeExercise(argThat(predicate<Exercise>((each) => each.id == mine.id)))).called(2);
+      expect(sut.lookup(mine.id), isNotNull);
+    });
+
+    test('an edit made before the server has it goes with the create', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.creating;
+
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created}, reason: 'still the create it was');
+      verifyNever(remote.editExercise(any));
+
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      await sut.sendOwedCreates();
+
+      final sent = verify(remote.makeExercise(captureAny)).captured.last as Exercise;
+      expect(sent.name, 'Low Cable Fly');
+      expect(pending.marked['u1'], isEmpty);
+    });
+
+    test('one the account already had by its name becomes that one, and the device follows', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
+      final adopted = <(String, String)>[];
+      sut.onOwnAdopted = (from, to) => adopted.add((from, to.id));
+
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(sut.lookup(mine.id), isNull);
+      expect(sut.lookup(theirs.id)?.name, 'Cable Fly');
+      expect(moves.adopted, [(mine.id, theirs.id)]);
+      expect(adopted, [(mine.id, theirs.id)]);
+      expect(pending.marked['u1'], isEmpty);
+    });
+
+    test('what names it waits for it', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+
+      await sut.sendOwedCreates();
+
+      expect(pending.marked['u1'], isEmpty);
+    });
+  });
+
   group('editExercise (#616)', () {
     late _Renames renames;
     final own = Exercise.fromJson({
@@ -1122,6 +1268,7 @@ void main() {
       )..userId = 'u1';
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       await sut.makeExercise(own);
+      await sut.creating;
       clearInteractions(remote);
     });
 
@@ -1190,6 +1337,7 @@ void main() {
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       when(remote.getOwnExercises()).thenAnswer((_) async => [own]);
       await sut.makeExercise(own);
+      await sut.creating;
       sut.isInitialized = true;
       clearInteractions(remote);
       clearInteractions(local);
@@ -1306,6 +1454,7 @@ void main() {
         pendingService: pending,
       )..userId = 'u1';
       await sut.makeExercise(own);
+      await sut.creating;
       sut.isInitialized = true;
       renames.failure = offline;
       await sut.editExercise(own.renamed('Sled Push'));
@@ -1340,6 +1489,7 @@ void main() {
         'own': 1,
       });
       await sut.makeExercise(other);
+      await sut.creating;
       renames.failure = offline;
       await sut.editExercise(own.renamed('Half-kneeling Press'));
       renames.failure = null;
@@ -1427,6 +1577,7 @@ void main() {
             ..userId = 'u1'
             ..onOwnRenamed = told.add;
       await sut.makeExercise(own);
+      await sut.creating;
       sut.isInitialized = true;
 
       // as it is held: nobody to tell
@@ -1462,6 +1613,7 @@ void main() {
             ..userId = 'u1'
             ..onOwnRenamed = told.add;
       await sut.makeExercise(own);
+      await sut.creating;
       sut.isInitialized = true;
       renames.failure = offline;
       await sut.editExercise(own.renamed('Sled Push'));
@@ -2169,6 +2321,11 @@ class _MoveFake implements ExerciseMoveService {
     if (mirrorFails) throw StateError('locked');
     mirrored.add((report, userId));
   }
+
+  final adopted = <(String, String)>[];
+
+  @override
+  Future<void> adopt(String mine, String theirs, {required String userId}) async => adopted.add((mine, theirs));
 }
 
 class _Pending implements PendingExerciseEditService {

@@ -64,3 +64,15 @@ Look for these, and treat each as a finding:
 - **Server-only lists.** `Coaching`, `Roster`, `CoachLibrary` and `Pushes`
   keep their last copy through `Snapshot`. `Preferences.lastMayCoach` keeps the
   Coaching tab's answer.
+- **Creates the app names first.** A custom exercise, a template folder and a
+  program take an id on the device and are owed until the server has it
+  (#917): `Exercises.makeExercise` marks `PendingExerciseEdit.created`,
+  `Templates.createFolder` owes `OwedFolder.created`, and `Programs` sends its
+  owed rows one after another on `_queue`. A resend carries the same id, so it
+  lands once. The server still answers a name the account already has with
+  that row: the device's copy is adopted onto it (`onOwnAdopted`,
+  `LocalTemplateFolderService.adopt`). What names an exercise made offline (a
+  workout, a template, a program) waits for it through `namedFirst`.
+- **Pins and filings.** A pinned note and a template's folder are owed the same
+  way (`ExerciseNoteService.owed`, `LocalTemplateFolderService.owedFilings`),
+  and a read of the server keeps the device's copy of each until it is sent.

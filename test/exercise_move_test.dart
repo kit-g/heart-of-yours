@@ -321,6 +321,9 @@ class _Moves implements ExerciseMoveService {
   Future<void> mirror(ExerciseMoveReport report, {required String userId}) async {
     mirrored.add(report.sourceId);
   }
+
+  @override
+  Future<void> adopt(String mine, String theirs, {required String userId}) async {}
 }
 
 // The template filing services: nothing in a move reaches them.

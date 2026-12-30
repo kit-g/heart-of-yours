@@ -931,16 +931,21 @@ void main() {
         verify(localFolders.storeFolders(argThat(equals(fresh)), 'u1')).called(1);
       });
 
-      test('createFolder is remote-first: the server\'s copy is kept and mirrored', () async {
-        final minted = fldr(id: 'server-1', name: 'Push');
-        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) async => minted);
+      test('createFolder shows a folder of its own at once, and the server has it behind (#917)', () async {
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer(
+          (inv) async => inv.namedArguments[#folder] as TemplateFolder,
+        );
 
         final created = await templates.createFolder('Push');
 
-        expect(created.id, 'server-1');
-        expect(templates.folders, [minted]);
+        expect(created.id, isNotNull, reason: 'minted on the device');
+        expect(templates.folders, [created]);
         expect(probe.notifications, 1);
-        verify(localFolders.storeFolder(minted, 'u1')).called(1);
+        verify(localFolders.owe(created, 'u1', OwedFolder.created)).called(1);
+
+        await templates.sendingFolders;
+        verify(remoteFolders.createFolder(userId: 'u1', folder: created)).called(1);
+        verify(localFolders.settle(created.id, 'u1')).called(1);
       });
 
       test('createFolder hands the next position to the server', () async {
@@ -951,6 +956,7 @@ void main() {
         );
 
         await templates.createFolder('Pull');
+        await templates.sendingFolders;
 
         final sent =
             verify(
@@ -960,35 +966,67 @@ void main() {
         expect(sent.order, 4);
       });
 
-      test('a rejected createFolder throws and keeps nothing', () async {
-        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(
-          refusedAs({'code': 'bad_request', 'reason': 'you already have a folder called "Push"'}),
-        );
+      test('a folder made offline is kept and owed, and the next read sends it before it lists (#917)', () async {
+        await templates.init();
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(Exception('offline'));
 
-        await expectLater(templates.createFolder('Push'), throwsA(isA<ServerRefusal>()));
-        expect(templates.folders, isEmpty);
-        verifyNever(localFolders.storeFolder(any, any));
+        final created = await templates.createFolder('Push');
+        await templates.sendingFolders;
+
+        expect(templates.folders, [created]);
+        verifyNever(localFolders.settle(any, any));
+
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer(
+          (inv) async => inv.namedArguments[#folder] as TemplateFolder,
+        );
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [created]);
+        await templates.refresh();
+
+        expect(templates.folders.map((each) => each.id), [created.id]);
+        verify(localFolders.settle(created.id, 'u1')).called(1);
       });
 
-      test('renameFolder refreshes the copy every filed template nests', () async {
+      test('one the account already had by its name becomes that one, what is filed in it with it (#917)', () async {
+        final theirs = fldr(id: 'theirs', name: 'Push');
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(Exception('offline'));
+        when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1')]);
+        await templates.init();
+        final mine = await templates.createFolder('Push');
+        await templates.moveToFolder(templates.single, mine);
+        await templates.sendingFolders;
+
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) async => theirs);
+        when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenAnswer(
+          (inv) async => inv.positionalArguments.first as Template,
+        );
+        await templates.refresh();
+
+        expect(templates.folders.map((each) => each.id), ['theirs']);
+        expect(templates.single.folderId, 'theirs');
+        verify(localFolders.adopt(mine.id, theirs, 'u1')).called(1);
+        verify(filing.moveTemplate(any, folderId: 'theirs')).called(1);
+      });
+
+      test('renameFolder refreshes the copy every filed template nests, and is sent behind', () async {
         final folder = fldr(id: 'f1', name: 'Push');
         when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);
         when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', folder: folder)]);
         await templates.init();
-
-        final renamed = folder.copyWith(name: 'Legs');
         when(
           remoteFolders.updateFolder(userId: 'u1', folderId: 'f1', folder: anyNamed('folder')),
-        ).thenAnswer((_) async => renamed);
+        ).thenAnswer((inv) async => inv.namedArguments[#folder] as TemplateFolder);
 
-        await templates.renameFolder(folder, 'Legs');
+        final renamed = await templates.renameFolder(folder, 'Legs');
 
         expect(templates.folders.single.name, 'Legs');
         expect(templates.single.folder?.name, 'Legs');
-        verify(localFolders.storeFolder(renamed, 'u1')).called(1);
+        verify(localFolders.owe(renamed, 'u1', OwedFolder.edited)).called(1);
+        await templates.sendingFolders;
+        verify(remoteFolders.updateFolder(userId: 'u1', folderId: 'f1', folder: renamed)).called(1);
+        verify(localFolders.settle('f1', 'u1')).called(1);
       });
 
-      test('deleteFolder unfiles its templates, in memory and in the mirror', () async {
+      test('deleteFolder unfiles its templates at once, and tells the server behind', () async {
         final folder = fldr(id: 'f1');
         when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);
         when(local.getTemplates('u1')).thenAnswer((_) async => [tmpl(id: 't1', folder: folder)]);
@@ -1000,17 +1038,18 @@ void main() {
 
         expect(templates.folders, isEmpty);
         expect(templates.single.folder, isNull);
-        verify(localFolders.deleteFolder('f1', 'u1')).called(1);
+        verify(localFolders.owe(folder, 'u1', OwedFolder.deleted)).called(1);
+        await templates.sendingFolders;
+        verify(remoteFolders.deleteFolder(userId: 'u1', folderId: 'f1')).called(1);
+        verify(localFolders.settle('f1', 'u1')).called(1);
       });
 
-      test('moveToFolder files optimistically and keeps the server\'s copy', () async {
+      test('moveToFolder files at once, and the server has it behind', () async {
         final folder = fldr(id: 'f1');
         final template = tmpl(id: 't1', name: 'Push day');
         when(localFolders.getFolders('u1')).thenAnswer((_) async => [folder]);
         when(local.getTemplates('u1')).thenAnswer((_) async => [template]);
         await templates.init();
-
-        // the server answers with the template wearing its new folder
         when(filing.moveTemplate(any, folderId: 'f1')).thenAnswer(
           (_) async => tmpl(id: 't1', name: 'Push day', folder: folder),
         );
@@ -1018,22 +1057,29 @@ void main() {
         await templates.moveToFolder(template, folder);
 
         expect(templates.single.folderId, 'f1');
-        verify(local.storeTemplates(any, userId: 'u1')).called(1);
+        verify(localFolders.oweFiling('t1', 'f1')).called(1);
+        await templates.sendingFolders;
+        verify(filing.moveTemplate(any, folderId: 'f1')).called(1);
+        verify(localFolders.settleFiling('t1')).called(1);
       });
 
-      test('a rejected move rolls back and reports', () async {
+      test('a move made offline stays where the device put it through a read of the server (#917)', () async {
         final folder = fldr(id: 'f1');
         final template = tmpl(id: 't1');
         when(localFolders.getFolders('u1')).thenAnswer((_) async => [folder]);
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);
         when(local.getTemplates('u1')).thenAnswer((_) async => [template]);
         await templates.init();
-
-        when(filing.moveTemplate(any, folderId: 'f1')).thenThrow({'error': 'not found'});
+        when(filing.moveTemplate(any, folderId: 'f1')).thenThrow(Exception('offline'));
 
         await templates.moveToFolder(template, folder);
+        await templates.sendingFolders;
+        // the server's copy is unfiled still
+        when(remote.getTemplates()).thenAnswer((_) async => [tmpl(id: 't1', name: 'Changed elsewhere')]);
+        await templates.refresh();
 
-        expect(templates.single.folderId, isNull);
-        verifyNever(local.storeTemplates(any, userId: 'u1'));
+        expect(templates.single.folderId, 'f1');
+        verifyNever(localFolders.settleFiling(any));
       });
 
       test('moving a template to where it already is does nothing', () async {

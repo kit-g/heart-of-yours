@@ -17,19 +17,22 @@ void main() {
     await local.storeExercises([mine, other], userId: 'u1');
     expect(await local.getPendingExerciseEdits('u1'), isEmpty);
 
-    await local.setExerciseEditPending(mine.id, 'u1', pending: true);
-    expect(await local.getPendingExerciseEdits('u1'), {mine.id: false});
-    await local.setExerciseEditPending(mine.id, 'u1', pending: true, renamed: true);
-    expect(await local.getPendingExerciseEdits('u1'), {mine.id: true});
+    await local.setExerciseEditPending(mine.id, 'u1', .edited);
+    expect(await local.getPendingExerciseEdits('u1'), {mine.id: OwedExercise.edited});
+    await local.setExerciseEditPending(mine.id, 'u1', .renamed);
+    expect(await local.getPendingExerciseEdits('u1'), {mine.id: OwedExercise.renamed});
+    await local.setExerciseEditPending(other.id, 'u1', .created);
+    expect((await local.getPendingExerciseEdits('u1'))[other.id], OwedExercise.created, reason: 'made offline (#917)');
+    await local.setExerciseEditPending(other.id, 'u1', null);
 
     // the store writes the model's keys only, so the mark stays through it
     await local.storeExercises([mine.copyWith(target: .back)], userId: 'u1');
     final reopened = await LocalDatabase.init(other: db);
-    expect(await reopened.getPendingExerciseEdits('u1'), {mine.id: true});
+    expect(await reopened.getPendingExerciseEdits('u1'), {mine.id: OwedExercise.renamed});
     final (_, stored) = await reopened.getExercises(userId: 'u1');
     expect(stored.firstWhere((each) => each.id == mine.id).target, Target.back);
 
-    await reopened.setExerciseEditPending(mine.id, 'u1', pending: false);
+    await reopened.setExerciseEditPending(mine.id, 'u1', null);
     expect(await reopened.getPendingExerciseEdits('u1'), isEmpty);
   });
 
@@ -65,7 +68,7 @@ void main() {
     final local = await LocalDatabase.init(other: db);
     final mine = own('Landmine press');
     await local.storeExercises([mine], userId: 'u1');
-    await local.setExerciseEditPending(mine.id, 'u2', pending: true);
+    await local.setExerciseEditPending(mine.id, 'u2', .edited);
     expect(await local.getPendingExerciseEdits('u1'), isEmpty);
     expect(await local.getPendingExerciseEdits('u2'), isEmpty);
   });

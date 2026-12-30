@@ -62,14 +62,24 @@ class PendingExerciseEdits implements PendingExerciseEditService {
   @override
   Future<Map<String, PendingExerciseEdit>> read(String userId) async {
     return {
-      for (final MapEntry(key: id, value: renamed) in (await _db.getPendingExerciseEdits(userId)).entries)
-        id: renamed ? .renamed : .named,
+      for (final MapEntry(key: id, value: owed) in (await _db.getPendingExerciseEdits(userId)).entries)
+        id: switch (owed) {
+          .edited => .named,
+          .renamed => .renamed,
+          .created => .created,
+        },
     };
   }
 
   @override
   Future<void> mark(String exerciseId, String userId, PendingExerciseEdit? edit) {
-    return _db.setExerciseEditPending(exerciseId, userId, pending: edit != null, renamed: edit == .renamed);
+    final owed = switch (edit) {
+      null => null,
+      .named => OwedExercise.edited,
+      .renamed => OwedExercise.renamed,
+      .created => OwedExercise.created,
+    };
+    return _db.setExerciseEditPending(exerciseId, userId, owed);
   }
 }
 
@@ -84,8 +94,14 @@ class ExerciseNotes implements ExerciseNoteService {
   Future<Map<String, String>> read(String userId) => _db.getExerciseNotes(userId);
 
   @override
-  Future<void> store(String exerciseId, String userId, String? note, {bool pending = false}) =>
-      _db.setExerciseNote(exerciseId, userId, note, pending: pending);
+  Future<void> store(String exerciseId, String userId, String? note, {bool pending = false, bool owed = false}) =>
+      _db.setExerciseNote(exerciseId, userId, note, pending: pending, owed: owed);
+
+  @override
+  Future<Map<String, String?>> owed(String userId) => _db.getOwedExerciseNotes(userId);
+
+  @override
+  Future<void> settle(String exerciseId, String userId) => _db.settleExerciseNote(exerciseId, userId);
 
   @override
   Future<void> sync(String exerciseId, String? note) => _api.setExerciseNote(exerciseId, note);
@@ -112,6 +128,11 @@ class ExerciseMoves implements ExerciseMoveService {
       userId: userId,
       deleteSource: report.sourceDeleted,
     );
+  }
+
+  @override
+  Future<void> adopt(String mine, String theirs, {required String userId}) {
+    return _db.moveExerciseHistory(sourceId: mine, targetId: theirs, userId: userId, deleteSource: true);
   }
 }
 

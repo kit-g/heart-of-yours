@@ -8,8 +8,12 @@ class NoteStore implements ExerciseNoteService {
   @override
   Future<Map<String, String>> read(String userId) async => Map.of(values);
 
+  /// The pins owed to the account, by exercise (#917).
+  final owing = <String, String?>{};
+
   @override
-  Future<void> store(String exerciseId, String userId, String? note, {bool pending = false}) async {
+  Future<void> store(String exerciseId, String userId, String? note, {bool pending = false, bool owed = false}) async {
+    if (owed) owing[exerciseId] = note;
     switch (note) {
       case String text:
         values[exerciseId] = text;
@@ -23,4 +27,10 @@ class NoteStore implements ExerciseNoteService {
     if (fails) throw StateError('offline');
     sent.add((exerciseId, note));
   }
+
+  @override
+  Future<Map<String, String?>> owed(String userId) async => Map.of(owing);
+
+  @override
+  Future<void> settle(String exerciseId, String userId) async => owing.remove(exerciseId);
 }

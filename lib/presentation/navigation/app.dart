@@ -282,12 +282,17 @@ class HeartApp extends StatelessWidget {
             // templates and the workouts holding a copy read it again. Here
             // because this is the first place that sees all three.
             final workouts = Workouts.of(context);
-            Exercises.of(context).onOwnRenamed = (renamed) {
-              templates.reread();
-              for (final id in renamed) {
-                workouts.reread(id, active: true);
-              }
-            };
+            final exercises = Exercises.of(context)
+              ..onOwnRenamed = (renamed) {
+                templates.reread();
+                for (final id in renamed) {
+                  workouts.reread(id, active: true);
+                }
+              };
+            // an own exercise made offline goes up before what names it (#917)
+            workouts.namedFirst = exercises.sendOwedCreates;
+            templates.namedFirst = exercises.sendOwedCreates;
+            programs.namedFirst = exercises.sendOwedCreates;
             return programs;
           },
         ),
@@ -371,12 +376,36 @@ class HeartApp extends StatelessWidget {
           ),
         ),
         ChangeNotifierProvider<Goals>(
-          create: (context) => Goals(
-            service: LocalGoals(db),
-            remoteService: api,
-            remote: RemoteAccess.of(context),
-            onError: reportToSentry,
-          ),
+          create: (context) {
+            final goals = Goals(
+              service: LocalGoals(db),
+              remoteService: api,
+              remote: RemoteAccess.of(context),
+              onError: reportToSentry,
+            );
+            // an own exercise made offline that the account already had by
+            // its name (#917): the mirror was re-keyed onto that one, so
+            // everything that reads it reads it again, as after a move of
+            // history. Here because this is the first place that sees them all.
+            final (templates, workouts, timers, charts, previous, programs) = (
+              Templates.of(context),
+              Workouts.of(context),
+              Timers.of(context),
+              Charts.of(context),
+              PreviousExercises.of(context),
+              Programs.of(context),
+            );
+            Exercises.of(context).onOwnAdopted = (mine, _) {
+              unawaited(templates.reread());
+              unawaited(workouts.reread(mine, active: true));
+              unawaited(timers.init());
+              unawaited(goals.init());
+              unawaited(charts.reload());
+              unawaited(previous.init());
+              unawaited(programs.reread());
+            };
+            return goals;
+          },
         ),
         // Workouts planned for a day to come (#871): on this device only, as
         // nothing on the server holds one yet. Read whatever the switch says;

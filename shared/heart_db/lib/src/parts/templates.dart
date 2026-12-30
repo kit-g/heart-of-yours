@@ -147,6 +147,10 @@ mixin _Templates on _LocalDatabase implements TemplateService {
           ))
             row['id']: row['pending_base'],
         };
+        // a filing owed the same way (heart-of-yours#917)
+        final filings = {
+          for (final row in await txn.query(_templates, columns: ['id'], where: 'filing_owed = 1')) row['id'],
+        };
         final batch = txn.batch();
 
         for (final template in templates) {
@@ -179,6 +183,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
               // exercises this build could not read (#277)
               'unread': _Workouts._encodeUnread(template.unread),
               'pending_base': owed[template.id],
+              'filing_owed': filings.contains(template.id) ? 1 : 0,
             },
             conflictAlgorithm: .replace,
           );

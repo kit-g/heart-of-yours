@@ -123,8 +123,8 @@ class _TemplatesLayoutState extends State<_TemplatesLayout> {
                   ),
                 ),
                 actions: [
-                  // folders are the server's — it mints their ids — so there
-                  // are none to make without an account
+                  // folders are an account's, sent to it behind the device's
+                  // copy (#917), so there are none to make without one
                   if (!isAnonymous)
                     IconButton(
                       tooltip: newFolder,

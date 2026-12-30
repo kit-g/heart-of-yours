@@ -33,6 +33,51 @@ class LocalTemplateFolders implements LocalTemplateFolderService {
   Future<void> deleteFolder(String folderId, String userId) {
     return _db.deleteTemplateFolder(folderId, userId: userId);
   }
+
+  @override
+  Future<void> owe(TemplateFolder folder, String userId, OwedFolder owed) {
+    return _db.oweTemplateFolder(folder, userId: userId, owed: _change(owed));
+  }
+
+  @override
+  Future<List<(TemplateFolder, OwedFolder)>> owed(String userId) async {
+    return [
+      for (final (folder, change) in await _db.getOwedTemplateFolders(userId))
+        (
+          folder,
+          switch (change) {
+            .created => OwedFolder.created,
+            .edited => OwedFolder.edited,
+            .deleted => OwedFolder.deleted,
+          },
+        ),
+    ];
+  }
+
+  @override
+  Future<void> settle(String folderId, String userId) => _db.settleTemplateFolder(folderId, userId: userId);
+
+  @override
+  Future<void> adopt(String mine, TemplateFolder theirs, String userId) {
+    return _db.adoptTemplateFolder(mine, theirs, userId: userId);
+  }
+
+  @override
+  Future<void> oweFiling(String templateId, String? folderId) => _db.oweTemplateFiling(templateId, folderId: folderId);
+
+  @override
+  Future<Map<String, String?>> owedFilings(String userId) => _db.getOwedTemplateFilings(userId);
+
+  @override
+  Future<void> settleFiling(String templateId) => _db.settleTemplateFiling(templateId);
+
+  static OwedFolderChange _change(OwedFolder owed) {
+    return switch (owed) {
+      .created => .created,
+      .edited => .edited,
+      .deleted => .deleted,
+    };
+  }
 }
 
 /// Presents [LocalDatabase] as the [PendingTemplateService] the [Templates]

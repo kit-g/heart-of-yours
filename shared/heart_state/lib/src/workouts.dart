@@ -166,6 +166,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   String? userId;
 
+  /// What the sends to the server wait behind (#917): the user's own
+  /// exercises made offline, which the server refuses a row to name before
+  /// it has them. Set by the app; it never throws.
+  Future<void> Function()? namedFirst;
+
   WorkoutId? _activeWorkoutId;
 
   /// Whether History has what the device holds: set once the mirror is read,
@@ -752,6 +757,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _push(Workout active, String uid, int written) async {
     final Workout saved;
     try {
+      if (namedFirst case final first?) await first();
       saved = await _remoteService.saveWorkout(active);
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
@@ -875,6 +881,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// edit it was. Without [_replay] there is no telling the two apart, and the
   /// create's answer is taken as it always was.
   Future<Workout> _sendPending(Workout workout) async {
+    if (namedFirst case final first?) await first();
     final replay = _replay;
     if (replay == null) return _remoteService.saveWorkout(workout);
     final (:row, :created) = await replay(workout);
@@ -912,6 +919,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _pushEdit(Workout workout, String uid, int written) async {
     final Workout edited;
     try {
+      if (namedFirst case final first?) await first();
       edited = await _remoteService.editWorkout(workout);
     } catch (error, stacktrace) {
       // A refused or unreachable edit still happened on the device, and is
