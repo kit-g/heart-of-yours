@@ -508,6 +508,41 @@ class HeartApp extends StatelessWidget {
             onError: reportHealthFailure,
           ),
         ),
+        // Check-ins (#910): a coach's schedule and a client's check-ins,
+        // sealed for the two of them under their conversation's thread keys.
+        ChangeNotifierProvider<CheckIns>(
+          create: (context) => CheckIns(
+            service: RemoteCheckIns(api),
+            local: LocalCheckIns(db),
+            cipher: DeviceKeys.of(context),
+            remote: RemoteAccess.of(context),
+            onError: reportHealthFailure,
+            connections: () => [
+              for (final each in Coaching.of(context).all)
+                if ((each.status == .active || each.status == .paused) && each.role != .peer) ?each.connectionId,
+            ],
+            peersOf: (connectionId) async {
+              final me = Auth.of(context).user?.id;
+              final connection = Coaching.of(context).all
+                  .where((each) => each.connectionId == connectionId)
+                  .firstOrNull;
+              if (me == null || connection == null) return null;
+              final fingerprint = Preferences.of(context).coachFingerprint(connectionId);
+              final thread = await Messages.of(context).threadFor(connectionId);
+              // a connection to someone this account coaches is a coach's
+              return switch (connection.role) {
+                .coach => (threadId: thread.id, coachId: me, clientId: connection.targetId, fingerprint: null),
+                .student => (
+                  threadId: thread.id,
+                  coachId: connection.targetId,
+                  clientId: me,
+                  fingerprint: fingerprint,
+                ),
+                .peer => null,
+              };
+            },
+          ),
+        ),
         // A coach's work on a client's copy (#558): server-only, read when
         // the coach opens it.
         ChangeNotifierProvider<ClientPrograms>(

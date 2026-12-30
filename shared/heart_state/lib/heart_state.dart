@@ -19,6 +19,7 @@ export 'src/side_pairs.dart';
 export 'src/auth.dart';
 export 'src/backfill.dart';
 export 'src/body.dart';
+export 'src/check_ins.dart';
 export 'src/charts.dart';
 export 'src/clear.dart';
 export 'src/exercises.dart';
