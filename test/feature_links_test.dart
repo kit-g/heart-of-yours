@@ -140,8 +140,11 @@ void main() {
     tester.view.physicalSize = const Size(1194, 420);
     await tester.pumpTimes();
     // the last row every account sees: far below the fold. The coaching rows
-    // after it show only for a coach, or once an invitation has asked (#566)
-    final last = Feature.values.lastWhere((feature) => feature != .coachPeople && feature != .yourCoach);
+    // after it show only for a coach, or once an invitation has asked (#566),
+    // and Body only where the keys can be kept (#910), which a test has not
+    final last = Feature.values.lastWhere(
+      (feature) => feature != .coachPeople && feature != .yourCoach && feature != .body,
+    );
     router.config.go('/profile/settings/features?feature=${last.value}');
     await tester.pumpTimes(25);
 
