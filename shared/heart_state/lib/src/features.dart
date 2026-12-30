@@ -194,7 +194,8 @@ enum Feature {
   /// them, and each check-in sent is the consent for what reaches the coach.
   /// End to end encrypted; the server stores what it can't open. Asked once,
   /// in context, on Profile: once Apple Health or Health Connect holds a
-  /// weighing (`docs/opt-in.md` says why, and what is open). Off, the card,
+  /// weighing, or once a coach's check-in schedule arrives (`docs/opt-in.md`
+  /// says why, and what is open). Off, the card,
   /// the page and the check-ins are gone, and the entries stay, synced and
   /// inert.
   body('body');

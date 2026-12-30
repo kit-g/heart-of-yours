@@ -33,24 +33,26 @@ void main() {
 
   CheckIns build(String me) {
     return CheckIns(
-      service: server,
-      local: store,
-      cipher: cipher,
-      remote: access,
-      sideOf: (id, me) => switch (known.contains(id)) {
-        true => (coachId: coach, clientId: client, fingerprint: null),
-        false => null,
-      },
-      threadOf: (id) async {
-        threadAsks++;
-        if (!threadReachable) throw const ServerFailed(503);
-        return 't1';
-      },
-      connections: () => [...known],
-      onError: (error, {stacktrace}) => errors.add(error),
-      newId: () => 'k${ids++}',
-      now: () => DateTime.utc(2027, 1, 4, 18),
-    )..userId = me;
+        service: server,
+        local: store,
+        cipher: cipher,
+        remote: access,
+        sideOf: (id, me) => switch (known.contains(id)) {
+          true => (coachId: coach, clientId: client, fingerprint: null),
+          false => null,
+        },
+        threadOf: (id) async {
+          threadAsks++;
+          if (!threadReachable) throw const ServerFailed(503);
+          return 't1';
+        },
+        connections: () => [...known],
+        onError: (error, {stacktrace}) => errors.add(error),
+        newId: () => 'k${ids++}',
+        now: () => DateTime.utc(2027, 1, 4, 18),
+      )
+      ..userId = me
+      ..remindersAllowed = true;
   }
 
   setUp(() {
@@ -325,6 +327,96 @@ void main() {
     expect({for (final each in checkIns.requests) each.connectionId}, {connection, 'c2'});
   });
 
+  Future<void> given({required List<String> due, String startsOn = '2027-01-04'}) async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime.parse(startsOn), fields: [weight]);
+    server.schedules[connection] = CheckInSchedule.fromJson({
+      ...server.schedules[connection]!.toMap(),
+      'due': [
+        for (final day in due) {'dueOn': day},
+      ],
+    });
+    checkIns.dispose();
+    checkIns = build(client);
+    await checkIns.load();
+  }
+
+  test('#939r2-3 a check-in sent early answers its date, so the next is the one after', () async {
+    await given(due: const [], startsOn: '2027-01-06');
+    await checkIns.send(connection, dueOn: DateTime(2027, 1, 6), values: {weight: 63});
+    expect(checkIns.given.single.nextDue(DateTime(2027, 1, 4)), DateTime(2027, 1, 13));
+  });
+
+  test("#939r2-4 a read of the server keeps a date answered by a check-in that hasn't gone yet", () async {
+    await given(due: const ['2027-01-04']);
+    server.putFails = const ServerFailed(503);
+    await checkIns.send(connection, dueOn: DateTime(2027, 1, 4), values: {weight: 63});
+    await checkIns.load();
+    expect(checkIns.given.single.openDue(DateTime(2027, 1, 4)), isNull);
+  });
+
+  test('#939r2-5 a check-in filled in with no way to seal it yet is kept, and goes once there is', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    // a fresh launch, offline, the thread never read here
+    threadReachable = false;
+    checkIns = build(client);
+    await checkIns.load();
+    final id = await checkIns.send(connection, dueOn: DateTime(2027, 1, 4), values: {weight: 63});
+    expect(checkIns.sentOn(connection).map((each) => each.id), [id]);
+    expect(checkIns.given.single.openDue(DateTime(2027, 1, 4)), isNull);
+
+    threadReachable = true;
+    await checkIns.flush();
+    expect(server.checkIns.keys, [id]);
+    expect(errors, isEmpty);
+  });
+
+  test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
+    checkIns = build(coach);
+    server.holdRead = Completer();
+    final hold = server.holdRead!;
+    final loading = checkIns.load();
+    await pumpEventQueue();
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    hold.complete();
+    await loading;
+    expect(checkIns.requests.map((each) => each.connectionId), [connection]);
+  });
+
+  test('#940r2-2 reminders: the choice is kept here, the server hears it only with Body and Your coach on', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.remindersAllowed = true;
+    await checkIns.setReminders(connection, on: true);
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isTrue);
+
+    checkIns.remindersAllowed = false;
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isFalse);
+    expect(checkIns.remindsOf(connection), isTrue, reason: 'the choice stands');
+
+    checkIns.remindersAllowed = true;
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isTrue);
+  });
+
+  test('#940r2-2 switched off offline, reminders go off once the server can be reached', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.remindersAllowed = true;
+    await checkIns.setReminders(connection, on: true);
+    await checkIns.flush();
+
+    access.account = false;
+    checkIns.remindersAllowed = false;
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isTrue);
+
+    access.account = true;
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isFalse);
+  });
+
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
@@ -339,8 +431,18 @@ class _Server implements RemoteCheckInService {
   final checkIns = <String, CheckIn>{};
   var ended = false;
 
+  /// Holds the next read of the schedules, as it was when asked, until let go.
+  Completer<void>? holdRead;
+
   @override
-  Future<CheckInSchedules> getCheckInSchedules() async => CheckInSchedules(schedules: [...schedules.values]);
+  Future<CheckInSchedules> getCheckInSchedules() async {
+    final read = CheckInSchedules(schedules: [...schedules.values]);
+    if (holdRead case final Completer<void> hold) {
+      holdRead = null;
+      await hold.future;
+    }
+    return read;
+  }
 
   @override
   Future<CheckInSchedule> putCheckInSchedule(CheckInSchedule schedule) async =>
@@ -358,8 +460,14 @@ class _Server implements RemoteCheckInService {
     return schedules[connectionId] = CheckInSchedule.fromJson({...schedule.toMap(), 'reminders': on});
   }
 
+  /// What sending a check-in throws, when a test says.
+  Object? putFails;
+
   @override
-  Future<CheckIn> putCheckIn(CheckIn checkIn) async => checkIns[checkIn.id] = checkIn;
+  Future<CheckIn> putCheckIn(CheckIn checkIn) async {
+    if (putFails case final Object failure) throw failure;
+    return checkIns[checkIn.id] = checkIn;
+  }
 
   @override
   Future<CheckIn?> deleteCheckIn(String id, {required DateTime at}) async {
@@ -439,6 +547,21 @@ class _Store implements LocalCheckInService {
   Future<void> storeOwedReminders(String userId, Map<String, ({bool on, DateTime at})> reminders) async {
     owed[userId] = {...reminders};
   }
+
+  final choices = <String, Map<String, bool>>{};
+  final drafts = <String, List<Map<String, dynamic>>>{};
+
+  @override
+  Future<Map<String, bool>> getReminderChoices(String userId) async => {...?choices[userId]};
+
+  @override
+  Future<void> storeReminderChoices(String userId, Map<String, bool> kept) async => choices[userId] = {...kept};
+
+  @override
+  Future<List<Map<String, dynamic>>> getCheckInDrafts(String userId) async => [...?drafts[userId]];
+
+  @override
+  Future<void> storeCheckInDrafts(String userId, List<Map<String, dynamic>> kept) async => drafts[userId] = [...kept];
 }
 
 /// Seals in the clear, reversed, so no value shows: the real sealing is

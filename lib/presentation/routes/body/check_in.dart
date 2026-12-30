@@ -87,7 +87,9 @@ class CheckInCard extends StatelessWidget {
                 key: AppKeys.checkInReminders,
                 contentPadding: const .only(left: 36, right: 8),
                 title: Text(l.bodyCheckInReminders, style: textTheme.bodyMedium),
-                value: request.schedule.reminders ?? false,
+                // the client's choice, whatever Body and Your coach let the
+                // server do with it
+                value: checkIns.remindsOf(request.connectionId),
                 onChanged: (on) async {
                   try {
                     await checkIns.setReminders(request.connectionId, on: on);
@@ -115,7 +117,7 @@ class CheckInCard extends StatelessWidget {
                   },
                   trailing: IconButton(
                     tooltip: l.bodyCheckInTakeBack,
-                    onPressed: () => checkIns.takeBack(each.id),
+                    onPressed: () => _takeBack(context, each.id),
                     icon: const Icon(Icons.undo_rounded),
                   ),
                 ),
@@ -124,6 +126,19 @@ class CheckInCard extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// Takes back the check-in [id]; a failure is reported as health data and
+/// said.
+Future<void> _takeBack(BuildContext context, String id) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final failed = L.of(context).bodySaveFailed;
+  try {
+    await CheckIns.of(context).takeBack(id);
+  } catch (error, stacktrace) {
+    reportHealthFailure(error, stacktrace: stacktrace);
+    messenger.snack(failed);
   }
 }
 
@@ -212,8 +227,15 @@ class _CheckInFormState extends State<_CheckInForm> {
   }
 
   Future<void> _send() async {
-    final values = _values(Preferences.of(context));
-    final navigator = Navigator.of(context);
+    final preferences = Preferences.of(context);
+    final values = _values(preferences);
+    // the client's own, kept as Body keeps them: only what they wrote or
+    // changed, and a health reading they kept as it started
+    final own = {
+      for (final MapEntry(key: field, value: value) in values.entries)
+        if (_controllers[field]!.text != widget.starts[field]?.text || widget.starts[field]?.start.source != null)
+          field: value,
+    };
     final body = Body.of(context);
     final checkIns = CheckIns.of(context);
     _sending.value = true;
@@ -233,11 +255,11 @@ class _CheckInFormState extends State<_CheckInForm> {
       }
       return;
     }
-    // sent: the form closes, whatever logging the numbers as the client's own
-    // comes to, which is no reason to send again
-    navigator.pop();
+    // sent: the form closes, if it is still open, whatever logging the
+    // numbers as the client's own comes to, which is no reason to send again
+    if (mounted) Navigator.of(context).pop();
     try {
-      await body.logAll(widget.today, values);
+      await body.logAll(widget.today, own);
     } catch (error, stacktrace) {
       reportHealthFailure(error, stacktrace: stacktrace);
     }

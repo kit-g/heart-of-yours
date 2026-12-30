@@ -137,6 +137,57 @@ mixin _CheckIns on _LocalDatabase {
 
   static String _remindersKey(String userId) => 'check_in_reminders:$userId';
 
+  static String _choicesKey(String userId) => 'check_in_choices:$userId';
+
+  static String _draftsKey(String userId) => 'check_in_drafts:$userId';
+
+  Future<Object?> _blob(String key) async {
+    final rows = await _db.query(_syncs, columns: ['version'], where: 'table_name = ?', whereArgs: [key]);
+    return switch (rows) {
+      [{'version': final String body}] => jsonDecode(body),
+      _ => null,
+    };
+  }
+
+  Future<void> _keepBlob(String key, Object? value, {required bool empty}) {
+    return switch (empty) {
+      true => _db.delete(_syncs, where: 'table_name = ?', whereArgs: [key]),
+      false => _db.insert(_syncs, {'table_name': key, 'version': jsonEncode(value)}, conflictAlgorithm: .replace),
+    };
+  }
+
+  /// Whether this client wants reminders, by connection: the choice itself,
+  /// whatever the server was last told.
+  Future<Map<String, bool>> getReminderChoices(String userId) async {
+    return switch (await _blob(_choicesKey(userId))) {
+      final Map map => {
+        for (final MapEntry(:key, :value) in map.entries)
+          if (value case final bool on) '$key': on,
+      },
+      _ => {},
+    };
+  }
+
+  Future<void> storeReminderChoices(String userId, Map<String, bool> choices) {
+    return _keepBlob(_choicesKey(userId), choices, empty: choices.isEmpty);
+  }
+
+  /// Check-ins filled in here that couldn't be sealed yet, as their owner
+  /// wrote them: on this device only, as any health value kept here.
+  Future<List<Map<String, dynamic>>> getCheckInDrafts(String userId) async {
+    return switch (await _blob(_draftsKey(userId))) {
+      final List list => [
+        for (final each in list)
+          if (each is Map) each.cast<String, dynamic>(),
+      ],
+      _ => [],
+    };
+  }
+
+  Future<void> storeCheckInDrafts(String userId, List<Map<String, dynamic>> drafts) {
+    return _keepBlob(_draftsKey(userId), drafts, empty: drafts.isEmpty);
+  }
+
   /// The reminder choices made here and not yet on the server, by connection.
   Future<Map<String, ({bool on, DateTime at})>> getOwedReminders(String userId) async {
     final rows = await _db.query(

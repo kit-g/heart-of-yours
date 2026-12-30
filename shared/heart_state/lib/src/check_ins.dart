@@ -61,6 +61,16 @@ abstract interface class LocalCheckInService {
   Future<Map<String, ({bool on, DateTime at})>> getOwedReminders(String userId);
 
   Future<void> storeOwedReminders(String userId, Map<String, ({bool on, DateTime at})> owed);
+
+  /// Whether this client wants reminders, by connection: the choice itself.
+  Future<Map<String, bool>> getReminderChoices(String userId);
+
+  Future<void> storeReminderChoices(String userId, Map<String, bool> choices);
+
+  /// Check-ins filled in here and not yet sealed, as written.
+  Future<List<Map<String, dynamic>>> getCheckInDrafts(String userId);
+
+  Future<void> storeCheckInDrafts(String userId, List<Map<String, dynamic>> drafts);
 }
 
 /// The two people of a connection and the thread their check-ins are sealed
@@ -101,9 +111,16 @@ class CheckInRequest {
   /// doesn't know whose side it is on.
   final bool? asCoach;
 
-  const new({required this.schedule, required this.fields, required this.asCoach});
+  /// The dates a check-in held here answers, early ones among them: the
+  /// schedule's own list has only the dates that came, and the server's copy
+  /// knows nothing of one not yet sent.
+  final Set<DateTime> answered;
+
+  const new({required this.schedule, required this.fields, required this.asCoach, this.answered = const {}});
 
   String get connectionId => schedule.connectionId;
+
+  bool _answeredHere(DateTime due) => answered.contains(DateTime(due.year, due.month, due.day));
 
   /// The latest due date that has come and has nothing sent for it, by the
   /// device's own calendar: late once its day is over. Null when every date
@@ -112,7 +129,10 @@ class CheckInRequest {
     final day = DateTime(today.year, today.month, today.day);
     return schedule.due
         .where(
-          (each) => each.checkInId == null && !DateTime(each.dueOn.year, each.dueOn.month, each.dueOn.day).isAfter(day),
+          (each) =>
+              each.checkInId == null &&
+              !_answeredHere(each.dueOn) &&
+              !DateTime(each.dueOn.year, each.dueOn.month, each.dueOn.day).isAfter(day),
         )
         .map((each) => each.dueOn)
         .firstOrNull;
@@ -122,13 +142,15 @@ class CheckInRequest {
   DateTime? nextDue(DateTime today) {
     final day = DateTime(today.year, today.month, today.day);
     // one already answered, early or today, is not next
-    bool answered(DateTime due) => schedule.due.any(
-      (each) =>
-          each.checkInId != null &&
-          each.dueOn.year == due.year &&
-          each.dueOn.month == due.month &&
-          each.dueOn.day == due.day,
-    );
+    bool answered(DateTime due) =>
+        _answeredHere(due) ||
+        schedule.due.any(
+          (each) =>
+              each.checkInId != null &&
+              each.dueOn.year == due.year &&
+              each.dueOn.month == due.month &&
+              each.dueOn.day == due.day,
+        );
     return schedule
         .dueDates(from: day, to: day.add(const Duration(days: 62)))
         .where((due) => !answered(due))
@@ -204,10 +226,21 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     this.onError,
     String Function()? newId,
     DateTime Function()? now,
+    this._sides,
   }) : _remote = remote ?? RemoteAccess(),
        _newId = newId ?? uuidV7,
        _now = now ?? DateTime.now {
     _keys = _cipher.threadKeys.listen((_) => unawaited(_show()));
+    _sides?.addListener(_sidesChanged);
+  }
+
+  /// What says whose side a connection is on: the connections, read after a
+  /// launch has shown what is held. Once they come, a schedule whose side was
+  /// unknown is the coach's or given.
+  final Listenable? _sides;
+
+  void _sidesChanged() {
+    if (_userId != null && _schedules.isNotEmpty) unawaited(_show());
   }
 
   static CheckIns of(BuildContext context) => Provider.of<CheckIns>(context, listen: false);
@@ -236,6 +269,63 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   final _openedCheckIns = <String, (String, Sealed<CheckInValues>)>{};
   final _threads = <String, String>{};
   var _reminders = <String, ({bool on, DateTime at})>{};
+
+  /// The client's own choice of reminders, by connection: kept here whatever
+  /// the server was last told, so switching Body or Your coach off and on
+  /// finds it as it was.
+  var _choices = <String, bool>{};
+
+  /// Check-ins filled in here that couldn't be sealed yet: no thread or no
+  /// keys on this device so far. Sealed and sent once there are.
+  var _drafts = <String, _Draft>{};
+
+  /// The schedules set or stopped here while a read was on its way: that
+  /// read's copy of them is older.
+  Set<String>? _scheduleTouched;
+
+  bool? _allowed;
+
+  /// Whether the server may remind this client at all: Body and Your coach
+  /// both on. Off, every reminder goes off on the server, owed until it
+  /// lands; on again, each goes back to the client's choice. Null until the
+  /// app says.
+  set remindersAllowed(bool value) {
+    if (value == _allowed) return;
+    _allowed = value;
+    final userId = _userId;
+    if (userId == null) return;
+    unawaited(_oweAll(userId).then((_) => flush()));
+  }
+
+  /// Owes the server every given schedule's reminders as they should stand:
+  /// kept only when that changed anything.
+  Future<void> _oweAll(String userId) {
+    return _inTurn(userId, () async {
+      final before = {..._reminders};
+      for (final request in given.toList()) {
+        _owe(request.connectionId);
+      }
+      final same =
+          before.length == _reminders.length && before.entries.every((each) => _reminders[each.key] == each.value);
+      if (!same) {
+        await _local.storeOwedReminders(userId, _reminders);
+      }
+    });
+  }
+
+  /// Whether this client chose to be reminded of [connectionId]'s check-ins.
+  bool remindsOf(String connectionId) => _choices[connectionId] ?? _schedules[connectionId]?.reminders ?? false;
+
+  /// Owes the server [connectionId]'s reminders as they should stand, unless
+  /// it already has them so.
+  void _owe(String connectionId) {
+    final allowed = _allowed;
+    if (allowed == null) return;
+    final on = allowed && remindsOf(connectionId);
+    if (_reminders[connectionId] == null && (_schedules[connectionId]?.reminders ?? false) == on) return;
+    _reminders[connectionId] = (on: on, at: _now().toUtc());
+  }
+
   var _requests = <String, CheckInRequest>{};
   var _sent = <String, List<SentCheckIn>>{};
 
@@ -285,13 +375,26 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
     _status = .loading;
     final touched = _touched = {};
+    final scheduleTouched = _scheduleTouched = {};
     notifyListeners();
     try {
       await flush();
       final read = await _service.getCheckInSchedules();
       await _inTurn(userId, () async {
-        // a reminder choice made here and not yet sent stays the one shown
-        final schedules = [for (final each in read.schedules) _withOwed(each)];
+        // a reminder choice made here and not yet sent stays the one shown;
+        // one set or stopped here meanwhile stands as it is here
+        final schedules = [
+          for (final each in read.schedules)
+            if (!scheduleTouched.contains(each.connectionId)) _withOwed(each),
+          for (final connectionId in scheduleTouched) ?_schedules[connectionId],
+        ];
+        // a choice another of this client's devices made, while this one has none
+        for (final each in schedules) {
+          if (each.reminders case final bool on when !_choices.containsKey(each.connectionId) && on) {
+            _choices[each.connectionId] = on;
+          }
+        }
+        await _local.storeReminderChoices(userId, _choices);
         await _local.replaceCheckInSchedules(userId, schedules);
         if (userId == _userId) _schedules = {for (final each in schedules) each.connectionId: each};
       });
@@ -313,8 +416,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       onError?.call(error, stacktrace: stacktrace);
     } finally {
       if (identical(_touched, touched)) _touched = null;
+      if (identical(_scheduleTouched, scheduleTouched)) _scheduleTouched = null;
     }
     await _show();
+    // what Body and Your coach let the server remind of, now the schedules
+    // are known
+    if (_allowed != null && userId == _userId) {
+      await _oweAll(userId);
+      unawaited(flush());
+    }
     if (_status == .loaded) await _reseal(userId);
   }
 
@@ -372,13 +482,19 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }
 
   Future<void> _loadHeld(String userId) async {
-    if (_stored.isNotEmpty || _schedules.isNotEmpty) return;
+    if (_stored.isNotEmpty || _schedules.isNotEmpty || _drafts.isNotEmpty) return;
     try {
       final schedules = await _local.getCheckInSchedules(userId);
       final checkIns = await _local.getCheckIns(userId);
       final reminders = await _local.getOwedReminders(userId);
+      final choices = await _local.getReminderChoices(userId);
+      final drafts = await _local.getCheckInDrafts(userId);
       if (userId != _userId) return;
       _reminders = reminders;
+      _choices = choices;
+      _drafts = {
+        for (final each in drafts.map(_Draft.parse).nonNulls) each.id: each,
+      };
       _schedules = {for (final each in schedules) each.connectionId: each};
       _stored
         ..clear()
@@ -474,45 +590,111 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }) async {
     final userId = _userId;
     if (userId == null) throw StateError('no account');
-    final peers = await _peersFor(connectionId) ?? (throw StateError('no thread'));
     final checkInId = id ?? _newId();
-    final fields = _checkInFields(values, note);
-    final content = await _cipher.sealForTwo(
-      peers.threadId,
-      itemId: checkInId,
-      connectionId: connectionId,
-      kind: checkInKind,
-      fields: fields,
-      lengths: SealedEntry.lengths,
-    );
-    final now = _now().toUtc();
-    final checkIn = CheckIn(
-      id: checkInId,
-      connectionId: connectionId,
-      clientId: userId,
-      dueOn: dueOn ?? _stored[checkInId]?.checkIn.dueOn,
-      content: content,
-      sentAt: _stored[checkInId]?.checkIn.sentAt ?? now,
-      updatedAt: now,
-    );
-    await _inTurn(userId, () async {
-      final stored = (checkIn: checkIn, pending: true, deleted: false);
-      await _local.storeCheckIns(userId, [stored]);
-      if (userId != _userId) return;
-      _stored[checkInId] = stored;
-      _touched?.add(checkInId);
-      _refused.remove(checkInId);
-      _openedCheckIns[checkInId] = (content, OpenedTo<CheckInValues>((values: values, note: note)));
-      // answered here at once, and so after a relaunch too: the date is never
-      // offered again for a second one
-      if (_schedules[connectionId] case final CheckInSchedule schedule) {
-        _schedules[connectionId] = _answered(schedule, checkIn);
-        await _local.replaceCheckInSchedules(userId, _schedules.values);
-      }
-    });
+    final dated = dueOn ?? _stored[checkInId]?.checkIn.dueOn;
+    final sealed = await _sealed(userId, connectionId, checkInId, dueOn: dated, values: values, note: note);
+    // nothing to seal it with yet: kept as written, and sealed once there is
+    if (sealed == null) {
+      final draft = _Draft(
+        id: checkInId,
+        connectionId: connectionId,
+        dueOn: dated,
+        values: values,
+        note: note,
+        at: _now().toUtc(),
+      );
+      await _inTurn(userId, () async {
+        _drafts[checkInId] = draft;
+        await _local.storeCheckInDrafts(userId, [for (final each in _drafts.values) each.toFields()]);
+      });
+      await _show();
+      unawaited(flush());
+      return checkInId;
+    }
+    await _keep(userId, sealed, values: values, note: note);
     await _show();
     unawaited(flush());
     return checkInId;
+  }
+
+  /// [values] and [note] sealed as the check-in [id], or null while this
+  /// device can't: no thread known, or no keys running.
+  Future<CheckIn?> _sealed(
+    String userId,
+    String connectionId,
+    String id, {
+    required DateTime? dueOn,
+    required Map<BodyField, double> values,
+    required String? note,
+    DateTime? sentAt,
+  }) async {
+    final peers = await _peersFor(connectionId);
+    if (peers == null) return null;
+    final String content;
+    try {
+      content = await _cipher.sealForTwo(
+        peers.threadId,
+        itemId: id,
+        connectionId: connectionId,
+        kind: checkInKind,
+        fields: _checkInFields(values, note),
+        lengths: SealedEntry.lengths,
+      );
+    } on StateError {
+      // the keys aren't running
+      return null;
+    }
+    final now = _now().toUtc();
+    return CheckIn(
+      id: id,
+      connectionId: connectionId,
+      clientId: userId,
+      dueOn: dueOn,
+      content: content,
+      sentAt: sentAt ?? _stored[id]?.checkIn.sentAt ?? now,
+      updatedAt: now,
+    );
+  }
+
+  /// Keeps [checkIn] here, owed, as what was written.
+  Future<void> _keep(String userId, CheckIn checkIn, {required Map<BodyField, double> values, String? note}) {
+    return _inTurn(userId, () async {
+      final stored = (checkIn: checkIn, pending: true, deleted: false);
+      await _local.storeCheckIns(userId, [stored]);
+      if (userId != _userId) return;
+      _stored[checkIn.id] = stored;
+      _touched?.add(checkIn.id);
+      _refused.remove(checkIn.id);
+      _openedCheckIns[checkIn.id] = (checkIn.content, OpenedTo<CheckInValues>((values: values, note: note)));
+      // answered here at once, and so after a relaunch too: the date is never
+      // offered again for a second one
+      if (_schedules[checkIn.connectionId] case final CheckInSchedule schedule) {
+        _schedules[checkIn.connectionId] = _answered(schedule, checkIn);
+        await _local.replaceCheckInSchedules(userId, _schedules.values);
+      }
+    });
+  }
+
+  /// Seals what was written here before it could be: once it can, it is a
+  /// check-in like any other.
+  Future<void> _sealDrafts(String userId) async {
+    for (final draft in [..._drafts.values]) {
+      final sealed = await _sealed(
+        userId,
+        draft.connectionId,
+        draft.id,
+        dueOn: draft.dueOn,
+        values: draft.values,
+        note: draft.note,
+        sentAt: draft.at,
+      );
+      if (sealed == null || userId != _userId) continue;
+      await _keep(userId, sealed, values: draft.values, note: draft.note);
+      await _inTurn(userId, () async {
+        _drafts.remove(draft.id);
+        await _local.storeCheckInDrafts(userId, [for (final each in _drafts.values) each.toFields()]);
+      });
+    }
   }
 
   static Map<String, dynamic> _checkInFields(Map<BodyField, double> values, String? note) {
@@ -530,6 +712,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final userId = _userId;
     if (userId == null) return;
     await _inTurn(userId, () async {
+      // one never sealed: gone, with nothing to tell the server
+      if (_drafts.remove(id) != null) {
+        await _local.storeCheckInDrafts(userId, [for (final each in _drafts.values) each.toFields()]);
+        return;
+      }
       final stored = _stored[id];
       if (stored == null) return;
       final removing = (
@@ -576,7 +763,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   Future<void> _flushOnce() async {
     final userId = _userId;
-    if (userId == null || !_remote.allowed) return;
+    if (userId == null) return;
+    // sealing needs no network, only the thread and the keys
+    await _sealDrafts(userId);
+    if (!_remote.allowed || userId != _userId) return;
     final waiting = _stored.values.where((each) => each.pending && !_refused.contains(each.checkIn.id)).toList();
     for (final (:checkIn, pending: _, :deleted) in waiting) {
       try {
@@ -614,7 +804,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         final saved = await _service.putCheckInReminders(connectionId, on: on, at: at);
         await _inTurn(userId, () async {
           // chosen again while this one travelled: that goes next
-          if (_reminders[connectionId]?.at != at) return;
+          if (_reminders[connectionId] != (on: on, at: at)) return;
           _reminders.remove(connectionId);
           await _local.storeOwedReminders(userId, _reminders);
           _schedules[connectionId] = saved;
@@ -762,10 +952,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         updatedAt: _now().toUtc(),
       ),
     );
-    if (userId != _userId) return;
-    _schedules[connectionId] = saved;
-    _openedSchedules[connectionId] = (saved.content, OpenedTo(fields));
-    await _inTurn(userId, () => _local.replaceCheckInSchedules(userId, _schedules.values));
+    await _inTurn(userId, () async {
+      _schedules[connectionId] = saved;
+      _openedSchedules[connectionId] = (saved.content, OpenedTo(fields));
+      _scheduleTouched?.add(connectionId);
+      await _local.replaceCheckInSchedules(userId, _schedules.values);
+    });
     await _show();
   }
 
@@ -774,27 +966,34 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final userId = _userId;
     if (userId == null) return;
     final stands = await _service.deleteCheckInSchedule(connectionId, at: _now().toUtc());
-    if (userId != _userId) return;
-    switch (stands) {
-      case final CheckInSchedule later:
-        _schedules[connectionId] = later;
-      case null:
-        _schedules.remove(connectionId);
-    }
-    await _inTurn(userId, () => _local.replaceCheckInSchedules(userId, _schedules.values));
+    await _inTurn(userId, () async {
+      switch (stands) {
+        case final CheckInSchedule later:
+          _schedules[connectionId] = later;
+        case null:
+          _schedules.remove(connectionId);
+      }
+      _scheduleTouched?.add(connectionId);
+      await _local.replaceCheckInSchedules(userId, _schedules.values);
+    });
     await _show();
   }
 
-  /// Whether this client is reminded when [connectionId]'s check-in is due:
-  /// shown at once, kept here, and sent when the server can be reached. The
-  /// later of two choices stands.
+  /// Whether this client wants to be reminded when [connectionId]'s check-in
+  /// is due: the choice is kept here at once, and the server is owed it, as
+  /// far as Body and Your coach let it remind at all ([remindersAllowed]).
   Future<void> setReminders(String connectionId, {required bool on}) async {
     final userId = _userId;
     if (userId == null) return;
     await _inTurn(userId, () async {
-      _reminders[connectionId] = (on: on, at: _now().toUtc());
+      _choices[connectionId] = on;
+      await _local.storeReminderChoices(userId, _choices);
+      _owe(connectionId);
       await _local.storeOwedReminders(userId, _reminders);
-      if (_schedules[connectionId] case final CheckInSchedule schedule) {
+      if ((_schedules[connectionId], _reminders[connectionId]) case (
+        final CheckInSchedule schedule,
+        (:final on, at: _),
+      )) {
         _schedules[connectionId] = _copy(schedule, reminders: on);
         await _local.replaceCheckInSchedules(userId, _schedules.values);
       }
@@ -875,6 +1074,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             (:final coachId, clientId: _, fingerprint: _) => coachId == userId,
             null => null,
           },
+          answered: {
+            for (final (:checkIn, pending: _, deleted: _) in kept)
+              if ((checkIn.connectionId, checkIn.dueOn) case (final id, final DateTime due)
+                  when id == schedule.connectionId)
+                DateTime(due.year, due.month, due.day),
+            for (final draft in _drafts.values)
+              if ((draft.connectionId, draft.dueOn) case (final id, final DateTime due)
+                  when id == schedule.connectionId)
+                DateTime(due.year, due.month, due.day),
+          },
         ),
     };
     final sent = <String, List<SentCheckIn>>{};
@@ -887,6 +1096,24 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             (final String content, final opened) when content == checkIn.content => opened,
             _ => const StillLocked(),
           },
+        ),
+      );
+    }
+    // written here and not sealed yet: sent, as far as its writer is concerned
+    for (final draft in _drafts.values) {
+      (sent[draft.connectionId] ??= []).add(
+        SentCheckIn(
+          checkIn: CheckIn(
+            id: draft.id,
+            connectionId: draft.connectionId,
+            clientId: userId,
+            dueOn: draft.dueOn,
+            content: '',
+            sentAt: draft.at,
+            updatedAt: draft.at,
+          ),
+          pending: true,
+          opened: OpenedTo((values: draft.values, note: draft.note)),
         ),
       );
     }
@@ -936,6 +1163,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _openedCheckIns.clear();
     _threads.clear();
     _reminders = {};
+    _choices = {};
+    _drafts = {};
+    _scheduleTouched = null;
+    _allowed = null;
     _requests = {};
     _sent = {};
     _refused.clear();
@@ -952,10 +1183,78 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     notifyListeners();
   }
 
+  var _disposed = false;
+
+  /// Owed work finishing after the app let go of this tells nobody.
+  @override
+  void notifyListeners() {
+    if (!_disposed) super.notifyListeners();
+  }
+
   @override
   void dispose() {
+    _disposed = true;
+    _sides?.removeListener(_sidesChanged);
     _keys.cancel();
     _forget();
     super.dispose();
+  }
+}
+
+/// A check-in written here before it could be sealed: what its writer wrote,
+/// kept on this device only, as any health value kept here is.
+class _Draft {
+  final String id;
+  final String connectionId;
+  final DateTime? dueOn;
+  final Map<BodyField, double> values;
+  final String? note;
+  final DateTime at;
+
+  const new({
+    required this.id,
+    required this.connectionId,
+    required this.dueOn,
+    required this.values,
+    required this.note,
+    required this.at,
+  });
+
+  Map<String, dynamic> toFields() {
+    return {
+      'id': id,
+      'c': connectionId,
+      if (dueOn case final DateTime due) 'd': due.toIso8601String(),
+      'v': [
+        for (final MapEntry(key: field, :value) in values.entries) {...field.toFields(), 'v': value},
+      ],
+      'n': ?note,
+      'at': at.toIso8601String(),
+    };
+  }
+
+  static _Draft? parse(Map<String, dynamic> fields) {
+    return switch (fields) {
+      {'id': final String id, 'c': final String connectionId, 'v': final List values, 'at': final String at} => _Draft(
+        id: id,
+        connectionId: connectionId,
+        dueOn: switch (fields['d']) {
+          final String day => DateTime.tryParse(day),
+          _ => null,
+        },
+        values: {
+          for (final each in values)
+            if (each is Map)
+              if ((BodyField.parse(each.cast<String, dynamic>()), each['v']) case (
+                final BodyField field,
+                final num value,
+              ))
+                field: value.toDouble(),
+        },
+        note: fields['n'] as String?,
+        at: DateTime.parse(at),
+      ),
+      _ => null,
+    };
   }
 }

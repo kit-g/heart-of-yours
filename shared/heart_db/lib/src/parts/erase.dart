@@ -64,8 +64,15 @@ mixin _Erase on _LocalDatabase {
         batch.delete(_sealedEntries, where: 'user_id = ?', whereArgs: [userId]);
         batch.delete(_checkInSchedules, where: 'user_id = ?', whereArgs: [userId]);
         batch.delete(_checkIns, where: 'user_id = ?', whereArgs: [userId]);
-        batch.delete(_syncs, where: 'table_name LIKE ?', whereArgs: ['check_ins:$userId:%']);
-        batch.delete(_syncs, where: 'table_name = ?', whereArgs: ['check_in_reminders:$userId']);
+        // by its prefix, as written: an id's own _ or % is no wildcard
+        batch.delete(
+          _syncs,
+          where: 'substr(table_name, 1, length(?)) = ?',
+          whereArgs: ['check_ins:$userId:', 'check_ins:$userId:'],
+        );
+        for (final key in ['check_in_reminders', 'check_in_choices', 'check_in_drafts']) {
+          batch.delete(_syncs, where: 'table_name = ?', whereArgs: ['$key:$userId']);
+        }
         batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_SealedEntries._cursorKey(userId)]);
         batch.delete(_templateFolders, where: 'user_id = ?', whereArgs: [userId]);
         // per-exercise rest timers and unit overrides
