@@ -235,7 +235,8 @@ const _migrations = <int, List<String>>{
   41: [
     forgetPlacedThreadItems,
   ],
-  42: [
+  // 42 is #917's (template_folders.owed and the rest)
+  43: [
     createSealedEntries,
   ],
 };
