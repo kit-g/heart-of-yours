@@ -1240,6 +1240,19 @@ void main() {
   });
 
   group('create', () {
+    test('asked for twice while it runs, what is owed goes once (#917)', () async {
+      remote.failing = true;
+      await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      remote
+        ..failing = false
+        ..calls.clear();
+
+      await Future.wait([programs.sendOwed(), programs.sendOwed()]);
+      await programs.sendOwed();
+
+      expect(remote.calls.where((each) => each.startsWith('replayProgram')), hasLength(1));
+    });
+
     test('an edit or a step of a program whose create is held waits behind the create (#917)', () async {
       final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
       programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);

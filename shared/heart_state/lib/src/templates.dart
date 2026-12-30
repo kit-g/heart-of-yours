@@ -868,7 +868,10 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       // waiting on what it names is no failure: owed, from itself when the
       // server has never had it, it goes with the next read's sends (#917)
       if (error is NamedNotYetSent) {
-        await _owe(template, base ?? template);
+        // from itself only when the server has never had it: one it has,
+        // whose copy could not be read, owed from itself would come back as
+        // a copy kept beside the server's
+        await _owe(template, template.local ? template : base);
         return template;
       }
       if (_remote.failureOf(error) case .unanswered || .transient || .answered) await _owe(template, base);

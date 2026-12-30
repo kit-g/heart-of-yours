@@ -254,11 +254,32 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
   /// Sends whatever the server is still owed: for when what held rows back
   /// has landed (#917).
-  Future<void> sendOwed() async {
+  Future<void> sendOwed() {
     final uid = userId;
-    if (uid == null || !_remote.allowed) return;
-    await _step(() => _flush(uid));
+    if (uid == null || !_remote.allowed) return Future.value();
+    // one at a time: asked while one runs, one more goes after it, for
+    // what was owed since it began
+    if (_flushing case final running?) {
+      _flushAgain = true;
+      return running;
+    }
+    late final Future<void> flush;
+    flush = _step(() => _flush(uid)).whenComplete(() {
+      if (!identical(_flushing, flush)) return;
+      _flushing = null;
+      if (_flushAgain) {
+        _flushAgain = false;
+        unawaited(sendOwed());
+      }
+    });
+    return _flushing = flush;
   }
+
+  /// The flush [sendOwed] started, while it runs.
+  Future<void>? _flushing;
+
+  /// Asked for again while [_flushing] ran.
+  bool _flushAgain = false;
 
   final _programs = <String, Program>{};
   final _actions = <String, List<ProgramAction>>{};
@@ -583,7 +604,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       return;
     }
 
-    await _step(() => _flush(id));
+    // the one flush at a time, as every other ([sendOwed])
+    await sendOwed();
 
     await _step(() async {
       final programs = _merged(await _remoteService.getPrograms());
