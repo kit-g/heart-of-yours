@@ -40,18 +40,22 @@ class LocalEntries implements LocalEntryService {
   Future<void> takeSealedEntries(
     String userId, {
     required Iterable<SealedEntry> entries,
-    required Iterable<String> removed,
+    required Iterable<({String id, DateTime deletedAt})> removed,
     required String? cursor,
-    Set<String> keep = const {},
   }) {
-    return _db.takeSealedEntries(userId, entries: entries, removed: removed, cursor: cursor, keep: keep);
+    return _db.takeSealedEntries(userId, entries: entries, removed: removed, cursor: cursor);
   }
 
   @override
   Future<String?> getSealedEntriesCursor(String userId) => _db.getSealedEntriesCursor(userId);
 
   @override
-  Future<void> restartSealedEntries(String userId) => _db.restartSealedEntries(userId);
+  Future<void> forgetSealedEntriesCursor(String userId) => _db.forgetSealedEntriesCursor(userId);
+
+  @override
+  Future<void> keepListedSealedEntries(String userId, Set<String> listed) {
+    return _db.keepListedSealedEntries(userId, listed);
+  }
 
   @override
   Future<void> deleteSealedEntry(String userId, String id) => _db.deleteSealedEntry(userId, id);

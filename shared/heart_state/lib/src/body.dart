@@ -36,20 +36,23 @@ abstract interface class LocalEntryService {
   Future<void> storeSealedEntries(String userId, Iterable<StoredEntry> entries);
 
   /// One page of the feed, and where the next starts, together. What waits to
-  /// be sent stays, and so do the entries [keep] names.
+  /// be sent stays, and so does what changed here after the page's word on it.
   Future<void> takeSealedEntries(
     String userId, {
     required Iterable<SealedEntry> entries,
-    required Iterable<String> removed,
+    required Iterable<({String id, DateTime deletedAt})> removed,
     required String? cursor,
-    Set<String> keep,
   });
 
   Future<String?> getSealedEntriesCursor(String userId);
 
-  /// Forgets the feed's place and what the server placed: the next read
-  /// starts from the beginning.
-  Future<void> restartSealedEntries(String userId);
+  /// Forgets the feed's place, every row kept: the next read starts from the
+  /// beginning.
+  Future<void> forgetSealedEntriesCursor(String userId);
+
+  /// After a whole read from the beginning: forgets what the server no longer
+  /// has, all but [listed] and what waits to be sent.
+  Future<void> keepListedSealedEntries(String userId, Set<String> listed);
 
   Future<void> deleteSealedEntry(String userId, String id);
 }
@@ -314,6 +317,12 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   var _goals = <BodyField, BodyGoal>{};
   var _locked = 0;
 
+  /// The entries each standing one outlived, by its id.
+  var _shadowed = <String, List<String>>{};
+
+  /// Which call to [_show] is the latest.
+  var _shows = 0;
+
   /// Changes to [_stored] and the store, one after another.
   Future<void>? _turn;
 
@@ -411,8 +420,20 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     unawaited(_shareKeys());
   }
 
+  /// Reads the feed from where this device stands. A read from the beginning
+  /// (a first one, or after `stale_cursor`) that reaches the end also forgets
+  /// what the server no longer lists: until then, every row stays, so a read
+  /// cut short loses nothing.
+  ///
+  /// A page with entries this build can't read is taken, and the feed stops
+  /// short of it: moving past would lose them, and a later build reads them.
   Future<void> _readFeed(String userId, Set<String> touched) async {
     var cursor = await _local.getSealedEntriesCursor(userId);
+    // from the beginning: what the server lists, to forget the rest after
+    Set<String>? listed = switch (cursor) {
+      null => {},
+      String() => null,
+    };
     while (true) {
       final SealedEntryChanges page;
       try {
@@ -420,23 +441,38 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       } on ServerRefusal catch (refusal) {
         // a database moved: everything again, from the beginning
         if (refusal.code != 'stale_cursor' || cursor == null) rethrow;
-        await _inTurn(userId, () => _local.restartSealedEntries(userId));
+        await _inTurn(userId, () => _local.forgetSealedEntriesCursor(userId));
         cursor = null;
+        listed = {};
         continue;
       }
+      final unread = page.unread.isNotEmpty;
+      if (unread) onError?.call(const FormatException('unread_entries'));
       await _inTurn(userId, () async {
         await _local.takeSealedEntries(
           userId,
           entries: page.entries,
-          removed: [for (final gone in page.deleted) gone.id],
-          cursor: page.cursor ?? cursor,
-          keep: touched,
+          removed: page.deleted,
+          cursor: switch (unread) {
+            true => cursor,
+            false => page.cursor ?? cursor,
+          },
         );
         final stored = await _local.getSealedEntries(userId);
         if (userId == _userId) _replace(stored);
       });
-      if (userId != _userId || !page.hasMore || page.cursor == null) return;
+      listed?.addAll(page.entries.map((each) => each.id));
+      if (userId != _userId || unread) return;
+      if (!page.hasMore || page.cursor == null) break;
       cursor = page.cursor;
+    }
+    // whole: what this device changed while it read stays too
+    if (listed case final Set<String> listed) {
+      await _inTurn(userId, () async {
+        await _local.keepListedSealedEntries(userId, {...listed, ...touched});
+        final stored = await _local.getSealedEntries(userId);
+        if (userId == _userId) _replace(stored);
+      });
     }
   }
 
@@ -466,9 +502,14 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// Logs [value] of [field] on [day], in the field's stored unit: in place
   /// of what that day already says, or as a new entry. Kept here at once,
   /// sealed, and sent when the server can be reached.
-  Future<void> log(BodyField field, DateTime day, double value) {
+  Future<void> log(BodyField field, DateTime day, double value) async {
     final id = on(field, day)?.id ?? _newId();
-    return _seal(id, {'k': 'value', ...field.toFields(), 'd': bodyDay(day), 'v': value});
+    // another device's entry for the same day, outlived: merged into this one
+    final older = [...?_shadowed[id]];
+    await _seal(id, {'k': 'value', ...field.toFields(), 'd': bodyDay(day), 'v': value});
+    for (final each in older) {
+      await _removeOne(each);
+    }
   }
 
   /// Logs several values on [day] at once, as a check-in's form does.
@@ -479,9 +520,13 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// Sets [field]'s goal, in place of the one it had.
-  Future<void> setGoal(BodyField field, double target, {DateTime? by}) {
+  Future<void> setGoal(BodyField field, double target, {DateTime? by}) async {
     final id = goalOf(field)?.id ?? _newId();
-    return _seal(id, {'k': 'goal', ...field.toFields(), 't': target, if (by != null) 'by': bodyDay(by)});
+    final older = [...?_shadowed[id]];
+    await _seal(id, {'k': 'goal', ...field.toFields(), 't': target, if (by != null) 'by': bodyDay(by)});
+    for (final each in older) {
+      await _removeOne(each);
+    }
   }
 
   Future<void> removeGoal(BodyField field) async {
@@ -507,9 +552,16 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     unawaited(flush());
   }
 
-  /// Removes the entry [id]: gone from here at once, and from the server when
-  /// it can be reached.
+  /// Removes the entry [id], and any older one of the same day or goal it
+  /// outlived: gone from here at once, and from the server when it can be
+  /// reached.
   Future<void> remove(String id) async {
+    for (final each in [id, ...?_shadowed[id]]) {
+      await _removeOne(each);
+    }
+  }
+
+  Future<void> _removeOne(String id) async {
     final userId = _userId;
     if (userId == null) return;
     await _inTurn(userId, () async {
@@ -565,8 +617,13 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       } catch (error, stacktrace) {
         final failure = _remote.failureOf(error);
         if (error is ServerRefusal && error.code == 'entry_removed') {
-          // removed on another device after this change was made: gone
-          await _drop(userId, entry.id);
+          // removed on another device after this change was made: gone, unless
+          // it was changed here again while this one travelled
+          try {
+            await _drop(userId, entry);
+          } catch (error, stacktrace) {
+            onError?.call(error, stacktrace: stacktrace);
+          }
           continue;
         }
         if (error is! ServerRefusal || !error.isThrottle) onError?.call(error, stacktrace: stacktrace);
@@ -597,9 +654,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     try {
       stands = await _service.deleteSealedEntry(entry.id, at: entry.updatedAt);
     } catch (error) {
-      // never reached the server: gone either way
+      // the server no longer has it: gone either way
       if (!_remote.isGone(error)) rethrow;
-      await _drop(userId, entry.id);
+      await _drop(userId, entry);
       return;
     }
     await _inTurn(userId, () async {
@@ -622,13 +679,15 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     });
   }
 
-  Future<void> _drop(String userId, String id) {
+  /// Forgets [entry], while what is stored of it is still what was sent.
+  Future<void> _drop(String userId, SealedEntry entry) {
     return _inTurn(userId, () async {
-      await _local.deleteSealedEntry(userId, id);
+      if (_stored[entry.id]?.entry.content != entry.content) return;
+      await _local.deleteSealedEntry(userId, entry.id);
       if (userId != _userId) return;
-      _stored.remove(id);
-      _opened.remove(id);
-      _touched?.add(id);
+      _stored.remove(entry.id);
+      _opened.remove(entry.id);
+      _touched?.add(entry.id);
     });
   }
 
@@ -641,18 +700,21 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// Opens what changed since it was last opened, and shows every value and
-  /// goal but the removed.
+  /// goal but the removed. Calls overlap (a key arriving, a send, a read):
+  /// only the latest to start shows what it found, from what is stored once
+  /// its opening is done, so an older one never puts back a stale copy.
   Future<void> _show() async {
     final userId = _userId;
-    final kept = _stored.values.where((each) => !each.deleted).toList();
+    final generation = ++_shows;
     final unopened = [
-      for (final each in kept)
-        if (_opened[each.entry.id]?.$1 != each.entry.content) each.entry,
+      for (final each in _stored.values)
+        if (!each.deleted && _opened[each.entry.id]?.$1 != each.entry.content) each.entry,
     ];
     if (unopened.isNotEmpty) {
       try {
         final opened = await _cipher.openEntries(unopened);
         if (userId != _userId) return;
+        // kept whoever shows: a key is a key
         for (final (index, entry) in unopened.indexed.where((each) => opened[each.$1] is! LockedEntry)) {
           _opened[entry.id] = (entry.content, opened[index]);
         }
@@ -660,70 +722,79 @@ class Body with ChangeNotifier implements SignOutStateSentry {
         onError?.call(error, stacktrace: stacktrace);
       }
     }
-    final values = <BodyField, Map<String, BodyValue>>{};
-    final goals = <BodyField, BodyGoal>{};
-    var locked = 0;
-    for (final (:entry, :pending, deleted: _) in kept) {
-      final opened = switch (_opened[entry.id]) {
-        (final String content, final OpenedEntry opened) when content == entry.content => opened,
-        _ => const LockedEntry(),
-      };
-      switch (opened) {
-        case LockedEntry():
-          locked++;
-        case RefusedEntry():
-          break;
-        case ReadEntry(:final fields):
-          final field = BodyField.parse(fields);
-          if (field == null) continue;
-          switch (fields) {
-            case {'k': 'value', 'v': final num value}:
-              final day = _parseDay(fields['d']);
-              if (day == null) continue;
-              final shown = BodyValue(
-                id: entry.id,
-                field: field,
-                day: day,
-                value: value.toDouble(),
-                pending: pending,
-                updatedAt: entry.updatedAt,
-              );
-              final byDay = values[field] ??= {};
-              // two devices that each logged the day: the later stands
-              if (byDay[bodyDay(day)] case final BodyValue other when !other.updatedAt.isBefore(entry.updatedAt)) {
-                continue;
-              }
-              byDay[bodyDay(day)] = shown;
-            case {'k': 'goal', 't': final num target}:
-              if (goals[field] case final BodyGoal other when !other.updatedAt.isBefore(entry.updatedAt)) continue;
-              goals[field] = BodyGoal(
-                id: entry.id,
-                field: field,
-                target: target.toDouble(),
-                by: _parseDay(fields['by']),
-                updatedAt: entry.updatedAt,
-              );
-            // a kind a later build knows: kept, sent on untouched, not shown
-            default:
-              break;
-          }
-      }
-    }
+    if (generation != _shows || userId != _userId) return;
+    final readings = [
+      for (final (:entry, :pending, :deleted) in _stored.values)
+        if (!deleted)
+          (
+            entry: entry,
+            pending: pending,
+            opened: switch (_opened[entry.id]) {
+              (final String content, final OpenedEntry opened) when content == entry.content => opened,
+              _ => const LockedEntry(),
+            },
+          ),
+    ];
+    // the latest change first: of two for one day, or one goal, it stands
+    final read = [
+      for (final (:entry, :pending, :opened) in readings)
+        if (opened case ReadEntry(:final fields))
+          if (BodyField.parse(fields) case final BodyField field)
+            (id: entry.id, at: entry.updatedAt, pending: pending, field: field, fields: fields),
+    ]..sort((a, b) => b.at.compareTo(a.at));
+    final days = _groups(
+      [
+        for (final (:id, :at, :pending, :field, :fields) in read)
+          if ((fields, _parseDay(fields['d'])) case ({'k': 'value', 'v': final num value}, final DateTime day))
+            BodyValue(id: id, field: field, day: day, value: value.toDouble(), pending: pending, updatedAt: at),
+      ],
+      (BodyValue each) => (each.field, bodyDay(each.day)),
+    );
+    final goals = _groups(
+      [
+        for (final (:id, :at, pending: _, :field, :fields) in read)
+          if (fields case {'k': 'goal', 't': final num target})
+            BodyGoal(id: id, field: field, target: target.toDouble(), by: _parseDay(fields['by']), updatedAt: at),
+      ],
+      (BodyGoal each) => each.field,
+    );
     int order(BodyField field) => switch (field) {
       KnownField(:final metric) => metric.index,
       CustomField() => BodyMetric.values.length,
     };
-    final fields = values.keys.toList()..sort((a, b) => order(a).compareTo(order(b)));
+    final standing = [for (final each in days.values) each.first];
+    final fields = {for (final each in standing) each.field}.toList()..sort((a, b) => order(a).compareTo(order(b)));
     _values = {
-      for (final field in fields) field: values[field]!.values.toList()..sort((a, b) => a.day.compareTo(b.day)),
+      for (final field in fields)
+        field: [
+          for (final each in standing)
+            if (each.field == field) each,
+        ]..sort((a, b) => a.day.compareTo(b.day)),
     };
-    _goals = goals;
-    _locked = locked;
+    _goals = {for (final MapEntry(key: field, value: each) in goals.entries) field: each.first};
+    // what each standing entry outlived: merged into it when it is written,
+    // and gone with it when it is removed
+    _shadowed = {
+      for (final group in days.values)
+        if (group.length > 1) group.first.id: [for (final each in group.skip(1)) each.id],
+      for (final group in goals.values)
+        if (group.length > 1) group.first.id: [for (final each in group.skip(1)) each.id],
+    };
+    _locked = readings.where((each) => each.opened is LockedEntry).length;
     notifyListeners();
-    if (locked > 0 && !_asked && _remote.allowed) {
+    // a kind a later build knows is kept, sent on untouched, and not shown
+    if (_locked > 0 && !_asked && _remote.allowed) {
       _asked = true;
       unawaited(_receive());
     }
+  }
+
+  /// [items] by [key], each group in the order [items] came in.
+  static Map<K, List<T>> _groups<T, K>(List<T> items, K Function(T) key) {
+    return items.fold(
+      {},
+      (groups, each) => groups..update(key(each), (group) => group..add(each), ifAbsent: () => [each]),
+    );
   }
 
   Future<void> _receive() async {
@@ -751,6 +822,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _values = {};
     _goals = {};
     _locked = 0;
+    _shadowed = {};
     _status = .idle;
   }
 

@@ -452,10 +452,11 @@ class HeartApp extends StatelessWidget {
             vault: keyVault,
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
-            // a coach's notes are Coach people's: off, a new device of the
-            // account's hears nothing of them (keys only one who wrote notes
+            // a coach's notes are Coach people's, and body numbers Body's
+            // (#910), which the same keys lock: with both off, a new device
+            // of the account's hears nothing of them (keys only one who wrote
             // holds, so the entitlement adds nothing here)
-            sharesNoteKeys: () => Preferences.of(context).isOn(.coachPeople),
+            sharesNoteKeys: () => Preferences.of(context).isOn(.coachPeople) || Preferences.of(context).isOn(.body),
             kind: FormFactorWatch.thisDevice,
           ),
         ),

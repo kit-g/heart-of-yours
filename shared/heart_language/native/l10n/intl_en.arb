@@ -1,5 +1,5 @@
 {
-  "iosHealthShareUsageDescription": "Heart shows your resting heart rate, sleep and body data alongside your training, so you can see how they move together. This data stays on your device — Heart never uploads it.",
+  "iosHealthShareUsageDescription": "Heart shows your resting heart rate, sleep and body data alongside your training, so you can see how they move together. This data stays on your device. It leaves only if you send it yourself, encrypted, in a check-in to your coach.",
   "@iosHealthShareUsageDescription": {
     "description": "iOS Health permission sheet: NSHealthShareUsageDescription. Native InfoPlist.strings and the English plist fallback are generated on translation import.",
     "type": "text",
