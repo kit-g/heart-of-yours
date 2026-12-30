@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show SocketException;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_state/heart_state.dart';
@@ -32,6 +33,10 @@ void main() {
     ('a reply that would not parse', const FormatException('unreadable'), .skip),
     ('a body that could not be built', TypeError(), .skip),
     ('a value the body would not take', ArgumentError('weight'), .skip),
+    ('a field the answer lacked', NoSuchMethodError.withInvocation(Object(), Invocation.getter(#weight)), .skip),
+    ('a state this build did not expect', StateError('no element'), .skip),
+    ('a case this build does not handle', UnsupportedError('kind'), .skip),
+    ('a socket that closed', const SocketException('closed'), .wait),
     // the server's word on the row
     ('a 400 with a code', refusedAs({'code': 'invalid_category'}), .refused),
     ('a 400 without one', const ServerFailed(400), .refused),
@@ -85,6 +90,15 @@ void main() {
       expect(await answer(testAccess(tries: kept)), OwedAnswer.skip);
     });
 
+    test('a count the store cannot keep is skipped, and asked again next pass (#917)', () async {
+      final broken = _Tries()..fails = true;
+      final launch = testAccess(tries: broken);
+      expect(await answer(launch), OwedAnswer.skip);
+      broken.fails = false;
+      expect(await answer(launch), OwedAnswer.skip);
+      expect(broken.counts.values.single, 1, reason: 'not kept from the failed count');
+    });
+
     test('anything else is what it is, uncounted', () async {
       final kept = _Tries();
       final launch = testAccess(tries: kept);
@@ -100,9 +114,11 @@ void main() {
 /// The device's store of counts, outliving a launch ([RemoteAccess]).
 class _Tries implements OwedTryService {
   final counts = <(String, String, String), int>{};
+  bool fails = false;
 
   @override
   Future<int> countTry(String kind, String rowId, String userId) async {
+    if (fails) throw StateError('locked');
     return counts[(kind, rowId, userId)] = (counts[(kind, rowId, userId)] ?? 0) + 1;
   }
 
