@@ -168,8 +168,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   /// What the sends to the server wait behind (#917): the user's own
   /// exercises made offline, which the server refuses a row to name before
-  /// it has them. Set by the app; it never throws.
-  Future<void> Function()? namedFirst;
+  /// it has them, and the folders a row is filed in. Answers whether what
+  /// names the exercises given (any, for null) may go now; false leaves the
+  /// row owed, for the next send ([NamedNotYetSent]). Set by the app; it
+  /// never throws.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
 
   WorkoutId? _activeWorkoutId;
 
@@ -757,10 +760,12 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _push(Workout active, String uid, int written) async {
     final Workout saved;
     try {
-      if (namedFirst case final first?) await first();
+      if (_namedSent(active) case final wait?) await wait;
       saved = await _remoteService.saveWorkout(active);
     } catch (error, stacktrace) {
-      onError?.call(error, stacktrace: stacktrace);
+      // what it names is still owed: the workout is too, and goes with the
+      // next send (#917)
+      if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
       return;
     }
     if (userId != uid) return;
@@ -862,7 +867,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
           _absorb([saved]);
           await _localService.storeWorkoutHistory([saved], id);
         } catch (error, stacktrace) {
-          onError?.call(error, stacktrace: stacktrace);
+          if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
         }
       }
       if (pending.isNotEmpty) _historyWritten();
@@ -881,7 +886,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// edit it was. Without [_replay] there is no telling the two apart, and the
   /// create's answer is taken as it always was.
   Future<Workout> _sendPending(Workout workout) async {
-    if (namedFirst case final first?) await first();
+    if (_namedSent(workout) case final wait?) await wait;
     final replay = _replay;
     if (replay == null) return _remoteService.saveWorkout(workout);
     final (:row, :created) = await replay(workout);
@@ -919,14 +924,15 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _pushEdit(Workout workout, String uid, int written) async {
     final Workout edited;
     try {
-      if (namedFirst case final first?) await first();
+      if (_namedSent(workout) case final wait?) await wait;
       edited = await _remoteService.editWorkout(workout);
     } catch (error, stacktrace) {
       // A refused or unreachable edit still happened on the device, and is
       // owed: the mirror's row stays unsynced.
-      onError?.call(error, stacktrace: stacktrace);
+      if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
       return;
     }
+
     if (userId != uid || !_isLast(workout.id, written)) return;
     // into memory before anything is awaited: a newer edit or another
     // session can't come between the check and the copy
@@ -936,6 +942,18 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     }
     _historyWritten();
     await _localService.storeWorkoutHistory([edited], uid);
+  }
+
+  /// Throws [NamedNotYetSent] while an exercise [workout] names is not on
+  /// the server yet ([namedFirst]).
+  ///
+  /// Null without a [namedFirst], so a send waits on nothing it needn't.
+  Future<void>? _namedSent(Workout workout) {
+    final first = namedFirst;
+    if (first == null) return null;
+    return () async {
+      if (!await first([for (final exercise in workout) exercise.exercise.id])) throw const NamedNotYetSent();
+    }();
   }
 
   /// Writes an edit to a finished workout that the server has not seen: the

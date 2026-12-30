@@ -56,6 +56,7 @@ void main() {
     notes.sent.clear();
     notes.fails = false;
     notes.owing.clear();
+    notes.settleFails = false;
     access.account = true;
 
     when(preferences.getExercisePreferences()).thenAnswer((_) async => <ExercisePreference>[]);
@@ -126,6 +127,23 @@ void main() {
       expect(sut.noteFor('bench'), isNull);
     },
   );
+
+  test("a mirror that can't settle a pin leaves it owed, reported, and the launch goes on (#917)", () async {
+    notes.fails = true;
+    await sut.setNote('bench', 'Mine');
+    await pumpEventQueue();
+    notes
+      ..fails = false
+      ..settleFails = true;
+    final errors = <Object?>[];
+    final reopened = build(onError: (e, {stacktrace}) => errors.add(e))..userId = 'u1';
+
+    await reopened.init();
+    await reopened.refreshing;
+
+    expect(errors, [isA<StateError>()]);
+    expect(notes.owing, {'bench': 'Mine'});
+  });
 
   test("a pin still owed is not taken back by the account's older copy, and goes up first (#917)", () async {
     final bench = ex('Bench Press');
@@ -1231,6 +1249,87 @@ void main() {
       expect(moves.adopted, [(mine.id, theirs.id)]);
       expect(adopted, [(mine.id, theirs.id)]);
       expect(pending.marked['u1'], isEmpty);
+    });
+
+    test('a pass under way is joined, not queued again (#917)', () async {
+      final gate = Completer<Exercise>();
+      when(remote.makeExercise(any)).thenAnswer((_) => gate.future);
+      await sut.makeExercise(mine);
+
+      final waits = [
+        sut.sendOwedCreates([mine.id]),
+        sut.sendOwedCreates([mine.id]),
+        sut.sendOwedCreates(),
+      ];
+      gate.complete(mine);
+      expect(await Future.wait(waits), [true, true, true]);
+      verify(remote.makeExercise(any)).called(1);
+    });
+
+    test('what names one still owed may not go; what names others may (#917)', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(await sut.sendOwedCreates([mine.id]), isFalse);
+      expect(await sut.sendOwedCreates(['bench']), isTrue);
+    });
+
+    test('adopted, it keeps what the lifter set that the account says nothing of, and its owed pin (#917)', () async {
+      final tagged = Exercise.fromJson({
+        ...mine.toMap(),
+        'movement': {
+          'groups': ['fly'],
+        },
+      });
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      sut =
+          Exercises(
+              onError: (e, {stacktrace}) => errors.add(e as Object),
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              moveService: moves,
+              noteService: notes,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(tagged);
+      await sut.creating;
+      notes.fails = true;
+      await sut.setNote(tagged.id, 'Squeeze');
+      await pumpEventQueue();
+
+      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
+      notes.fails = false;
+      await sut.sendPendingEdits();
+
+      expect(sut.lookup(theirs.id)?.movement.groups, ['fly']);
+      expect(sut.noteFor(theirs.id), 'Squeeze');
+      expect(notes.sent.last, (theirs.id, 'Squeeze'), reason: 'the pin goes up under the exercise it is on now');
+      expect(errors, isEmpty);
+    });
+
+    test('one the workout under way holds waits to be adopted until it is let go (#917)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      var held = true;
+      sut.isHeld = (id) => held && id == mine.id;
+      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
+
+      await sut.makeExercise(mine);
+      await sut.creating;
+      expect(sut.lookup(mine.id), isNotNull);
+      expect(moves.adopted, isEmpty);
+      expect(await sut.sendOwedCreates([mine.id]), isFalse, reason: 'still owed');
+
+      held = false;
+      expect(await sut.sendOwedCreates([mine.id]), isFalse, reason: 'adopted: what names it is to be read again');
+      expect(moves.adopted, [(mine.id, theirs.id)]);
     });
 
     test('what names it waits for it', () async {

@@ -1290,6 +1290,62 @@ void main() {
       },
     );
 
+    test('deleted while its create is out, it stays deleted when the answer lands (#917)', () async {
+      remote.replaying = Completer();
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+
+      await programs.delete(created, keepTemplates: false);
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(programs.lookup(created.id!), isNull);
+      expect(local.programs[uid] ?? const <Program>[], isEmpty, reason: 'not written back by the late answer');
+      expect(remote.calls.last, 'deleteProgram ${created.id} false');
+    });
+
+    test("a session joined before the program's create lands goes with all of its sessions (#917)", () async {
+      var onServer = false;
+      programs.namedFirst = (_) async => onServer;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      Template filed(Template each) => Template.fromJson({...each.toMap(), 'programId': created.id});
+      when(templates.getTemplates(uid)).thenAnswer((_) async => [filed(session('s1')), filed(session('s2', order: 1))]);
+      onServer = true;
+
+      await programs.join(programs.lookup(created.id!)!, session('s2', order: 1));
+      await programs.sending;
+
+      expect(remote.calls, contains('replayProgram ${created.id} s1,s2'));
+      expect(programs.lookup(created.id!)!.sessions, ['s1', 's2']);
+    });
+
+    test('a step taken on a program the server has yet to have goes behind its create (#917)', () async {
+      remote.replaying = Completer();
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+
+      final paused = await programs.act(created, .pause);
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(remote.calls, ['replayProgram ${created.id} s1', 'replayProgramAction ${paused.id}']);
+      expect(local.owed, isEmpty);
+    });
+
+    test('rows naming an exercise still owed wait, owed, and go once it lands (#917)', () async {
+      var onServer = false;
+      programs.namedFirst = (_) async => onServer;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      expect(remote.calls, isEmpty);
+      expect(local.owed.map((each) => each.row), contains(ProgramRow.program));
+
+      onServer = true;
+      await programs.sendOwed();
+      expect(remote.calls.single, startsWith('replayProgram ${created.id}'));
+    });
+
     test('a template the account already holds joins through its own filing', () async {
       // the server made the program and filed none of them: they were not new
       remote.programAnswer = (program) => Program.fromJson({...program.toMap(), 'sessions': <String>[]});

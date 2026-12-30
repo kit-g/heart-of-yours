@@ -195,7 +195,8 @@ mixin _Templates on _LocalDatabase implements TemplateService {
 
           // The nested folder rides along on every filed template, so the
           // mirror row it points at can be kept fresh in the same write.
-          if (template.folder case final TemplateFolder folder when userId != null && !owedFolders.contains(folder.id)) {
+          if (template.folder case final TemplateFolder folder
+              when userId != null && !owedFolders.contains(folder.id)) {
             batch.insert(
               _templateFolders,
               folder.toDbRow(userId),

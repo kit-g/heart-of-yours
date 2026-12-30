@@ -296,10 +296,31 @@ class HeartApp extends StatelessWidget {
                   workouts.reread(id, active: true);
                 }
               };
-            // an own exercise made offline goes up before what names it (#917)
+            // an own exercise made offline goes up before what names it, and
+            // a folder before the sessions filed in it (#917)
             workouts.namedFirst = exercises.sendOwedCreates;
             templates.namedFirst = exercises.sendOwedCreates;
-            programs.namedFirst = exercises.sendOwedCreates;
+            programs.namedFirst = (named) async =>
+                await exercises.sendOwedCreates(named) && await templates.sendOwedFolders();
+            // …and what waited for them goes once they land
+            void resend() {
+              unawaited(workouts.syncPendingWorkouts());
+              unawaited(templates.refresh());
+              unawaited(programs.sendOwed());
+            }
+
+            exercises
+              ..onCreatesLanded = resend
+              // rows held by the workout under way or the template open in the
+              // editor stay where they are: adopted once they are let go
+              ..isHeld = (id) => {
+                ...?workouts.activeWorkout?.map((each) => each.exercise.id),
+                ...?templates.editable?.map((each) => each.exercise.id),
+              }.contains(id);
+            templates.onFoldersLanded = () {
+              unawaited(templates.refresh());
+              unawaited(programs.sendOwed());
+            };
             return programs;
           },
         ),

@@ -5,6 +5,9 @@ class NoteStore implements ExerciseNoteService {
   final sent = <(String, String?)>[];
   bool fails = false;
 
+  /// The mirror's own write failing (#917).
+  bool settleFails = false;
+
   @override
   Future<Map<String, String>> read(String userId) async => Map.of(values);
 
@@ -32,5 +35,8 @@ class NoteStore implements ExerciseNoteService {
   Future<Map<String, String?>> owed(String userId) async => Map.of(owing);
 
   @override
-  Future<void> settle(String exerciseId, String userId) async => owing.remove(exerciseId);
+  Future<void> settle(String exerciseId, String userId) async {
+    if (settleFails) throw StateError('locked');
+    owing.remove(exerciseId);
+  }
 }

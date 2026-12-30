@@ -103,7 +103,11 @@ void main() {
   test("a template stored with its folder's older copy leaves the folder's owed rename and deletion alone", () async {
     final folder = TemplateFolder(id: 'f1', name: 'Push');
     await local.storeTemplateFolder(folder, userId: 'u1');
-    await local.oweTemplateFolder(folder.copyWith(name: 'Legs'), userId: 'u1', owed: .edited);
+    await local.oweTemplateFolder(
+      folder.copyWith(name: 'Legs'),
+      userId: 'u1',
+      owed: .edited,
+    );
 
     await local.storeTemplates([template('t1', folder: folder)], userId: 'u1');
 
