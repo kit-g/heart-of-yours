@@ -6,11 +6,7 @@ mixin _OwedTries on _LocalDatabase {
   /// Counts one more launch for [rowId] of [kind], and answers the count.
   Future<int> countOwedTry(String kind, String rowId, String userId) {
     return _db.transaction((txn) async {
-      await txn.rawInsert(
-        'INSERT INTO $_owedTries (user_id, kind, row_id, tries) VALUES (?, ?, ?, 1) '
-        'ON CONFLICT (user_id, kind, row_id) DO UPDATE SET tries = tries + 1',
-        [userId, kind, rowId],
-      );
+      await txn.rawInsert(sql.countOwedTry, [userId, kind, rowId]);
       final rows = await txn.query(
         _owedTries,
         columns: ['tries'],

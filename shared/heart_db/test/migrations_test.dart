@@ -1112,8 +1112,10 @@ void main() {
       for (final row in await db.rawQuery('PRAGMA table_info($table)')) row['name'] as String,
     };
     expect(await columns('exercise_details'), containsAll(['note_owed', 'unit_owed']));
-    expect(await columns('template_folders'), isNot(contains('owed')), reason: 'folders stay server first');
-    expect(await columns('templates'), isNot(contains('filing_owed')));
+    // folders and templates stay server first: nothing of theirs is owed
+    for (final table in ['template_folders', 'templates']) {
+      expect((await columns(table)).where((each) => each == 'owed' || each.endsWith('_owed')), isEmpty, reason: table);
+    }
     final tries = await db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'owed_tries'");
     expect(tries, hasLength(1), reason: 'the launches a skipped row went unsent on');
     await db.close();
