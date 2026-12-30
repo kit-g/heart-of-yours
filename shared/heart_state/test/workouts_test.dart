@@ -481,6 +481,12 @@ void main() {
       expect(await broken.isOnServer(done.id), isTrue);
     });
 
+    test('once gone, the workouts tell nobody (#917)', () async {
+      final gone = Workouts(service: local, remoteService: remote, remote: testAccess())..dispose();
+
+      expect(gone.notifyListeners, returnsNormally);
+    });
+
     test('a resend with no answer stops the pass: the rest would fare the same (#917)', () async {
       final a = Workout(name: 'A')
         ..start = DateTime.utc(2026, 1, 1)
