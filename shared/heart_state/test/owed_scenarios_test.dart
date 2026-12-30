@@ -95,6 +95,85 @@ void main() {
     verifyNever(world.filing.moveTemplate(any, folderId: anyNamed('folderId')));
   });
 
+  test('an exercise, a workout of it and the program step it caused, made offline, go up in that order', () async {
+    final program = await world.programs.create(
+      Program(name: 'Split'),
+      sessions: [Template.empty(id: 't1', order: 0)],
+    );
+    await world.programs.sending;
+    world
+      ..sent.clear()
+      ..goOffline();
+
+    final fly = exercise('own-fly', 'Cable Fly');
+    await world.exercises.makeExercise(fly);
+    final done = await world.workouts.logWorkout(workoutOf(fly));
+    await world.programs.advance(program, from: 'own-fly', to: 'own-fly-2', workoutId: done.id);
+    await world.settle();
+    expect(world.sent, isEmpty, reason: 'nothing names what the server lacks');
+
+    world.goOnline();
+    await world.exercises.sendOwedCreates();
+    await world.settle();
+
+    expect(world.sent, ['exercise Cable Fly', 'workout ${done.id}', 'step own-fly→own-fly-2']);
+  });
+
+  test('a workout sent again on its own, at a launch, sends the program step that waited for it', () async {
+    final program = await world.programs.create(
+      Program(name: 'Split'),
+      sessions: [Template.empty(id: 't1', order: 0)],
+    );
+    await world.programs.sending;
+    world
+      ..sent.clear()
+      ..goOffline();
+    final done = await world.workouts.logWorkout(workoutOf(_library()));
+    await world.programs.advance(program, from: 'bench', to: 'bench-2', workoutId: done.id);
+    await world.settle();
+
+    world.goOnline();
+    await world.workouts.syncPendingWorkouts();
+    await world.settle();
+
+    expect(world.sent, ['workout ${done.id}', 'step bench→bench-2']);
+  });
+
+  test('a folder, a template filed in it and a program of it, made offline, go up behind the folder', () async {
+    await world.templates.init();
+    world.goOffline();
+
+    final folder = await world.templates.createFolder('Push');
+    final day = Template.empty(id: 'day-1', order: 0).copyWith(folder: folder)..name = 'Day 1';
+    await world.templates.keep(day);
+    await world.programs.create(Program(name: 'Push block'), sessions: [day]);
+    await world.settle();
+    expect(world.sent, isEmpty);
+
+    world.goOnline();
+    await world.templates.refresh();
+    await world.settle();
+
+    expect(world.sent.first, 'folder Push');
+    expect(world.sent, containsAll(['template day-1', 'program Push block']));
+  });
+
+  test('a step caused by a workout the server refuses is not held for it, nor the rows behind it', () async {
+    final program = await world.programs.create(
+      Program(name: 'Split'),
+      sessions: [Template.empty(id: 't1', order: 0)],
+    );
+    await world.programs.sending;
+    world
+      ..sent.clear()
+      ..refuseWorkouts = true;
+    final done = await world.workouts.logWorkout(workoutOf(_library()));
+    await world.programs.advance(program, from: 'bench', to: 'bench-2', workoutId: done.id);
+    await world.settle();
+
+    expect(world.sent, contains('step bench→bench-2'));
+  });
+
   test('a name the account already has: the device numbers its own, sends it, and what names it follows', () async {
     world.takenNames.add('Cable Fly');
     final fly = exercise('own-fly', 'Cable Fly');
@@ -175,6 +254,8 @@ class _World {
   final remoteFolders = MockApiTemplateFolderService();
   final filing = MockRemoteTemplateFilingService();
   final pendingTemplates = _PendingTemplates();
+  final localPrograms = MockLocalProgramService();
+  final remotePrograms = MockRemoteProgramService();
   final notes = NoteStore();
   final localWorkouts = MockWorkoutService();
   final remoteWorkouts = MockRemoteWorkoutService();
@@ -182,6 +263,7 @@ class _World {
   late final Exercises exercises;
   late final Workouts workouts;
   late final Templates templates;
+  late final Programs programs;
 
   /// What reached the server, in order.
   final sent = <String>[];
@@ -253,6 +335,15 @@ class _World {
     when(filing.moveTemplate(any, folderId: anyNamed('folderId'))).thenAnswer(
       (i) async => i.positionalArguments.first as Template,
     );
+    when(localPrograms.getPrograms(any)).thenAnswer((_) async => <Program>[]);
+    when(remotePrograms.replayProgram(any, sessions: anyNamed('sessions'))).thenAnswer((i) {
+      final program = i.positionalArguments.first as Program;
+      return answer(() => (row: program, created: true), 'program ${program.name}');
+    });
+    when(remotePrograms.replayProgramAction(any)).thenAnswer((i) {
+      final action = i.positionalArguments.first as ProgramAction;
+      return answer(() => (row: action, created: true), 'step ${action.from}→${action.to}');
+    });
 
     exercises =
         Exercises(
@@ -282,15 +373,29 @@ class _World {
       remote: access,
     )..userId = uid;
 
+    programs = Programs(
+      service: localPrograms,
+      remoteService: remotePrograms,
+      templates: localTemplates,
+      remote: access,
+    )..userId = uid;
+
     // as the app wires them: what names an owed thing waits for it, and one
     // signal sends what waited once anything lands
     workouts
       ..namedFirst = exercises.sendOwedCreates
-      ..onLanded = () => landed++;
+      ..onLanded = () {
+        landed++;
+        unawaited(programs.sendOwed());
+      };
+    programs
+      ..namedFirst = exercises.sendOwedCreates
+      ..foldersFirst = templates.sendOwedFolders
+      ..workoutFirst = workouts.isOnServer;
     templates.namedFirst = exercises.sendOwedCreates;
     void somethingLanded() {
       unawaited(templates.refresh());
-      unawaited(workouts.syncPendingWorkouts());
+      unawaited(workouts.syncPendingWorkouts().then((_) => programs.sendOwed()));
     }
 
     exercises.onCreatesLanded = somethingLanded;
@@ -312,6 +417,7 @@ class _World {
       await exercises.creating;
       await workouts.sending;
       await templates.sendingFolders;
+      await programs.sending;
       await pumpEventQueue();
     }
   }

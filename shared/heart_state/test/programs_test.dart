@@ -299,11 +299,13 @@ void main() {
       await programs.init();
 
       final renamed = await programs.update(programs.lookup('sent')!.copyWith(name: 'Peaking'));
+      await programs.sending;
       expect(renamed.coachName, 'Muffin');
       expect(programs.lookup('sent')!.waits, isTrue, reason: 'still not started');
       expect(local.programs[uid]!.firstWhere((each) => each.id == 'sent').coachId, 'coach-muffin');
 
       await programs.archive(programs.lookup('sent')!);
+      await programs.sending;
       expect(programs.lookup('sent')!.coachId, 'coach-muffin');
     });
 
@@ -354,7 +356,9 @@ void main() {
         await programs.init();
 
         await programs.update(programs.lookup('mine')!.copyWith(name: 'Peaking'));
+        await programs.sending;
         await programs.update(programs.lookup('p1')!.copyWith(name: 'Mine'));
+        await programs.sending;
 
         final [(base, changeId), (ownBase, ownChangeId)] = remote.edits;
         expect(base, 2);
@@ -374,6 +378,7 @@ void main() {
       await programs.init();
       remote.failing = true;
       await programs.update(programs.lookup('mine')!.copyWith(name: 'Peaking'));
+      await programs.sending;
       remote.failing = false;
 
       await programs.init();
@@ -389,12 +394,14 @@ void main() {
       remote.programs = [coached(revision: 5)];
 
       await programs.update(programs.lookup('mine')!.copyWith(name: 'Peaking'));
+      await programs.sending;
 
       expect(programs.conflict('mine')?.fields?.name, 'Peaking');
       expect(programs.lookup('mine')!.name, 'Getting stronger', reason: "the coach's copy is the one held");
       expect(local.owed, isEmpty, reason: 'nothing left to send on its own');
 
       await programs.keepMine('mine');
+      await programs.sending;
 
       expect(programs.conflict('mine'), isNull);
       expect(remote.edits.last.$1, 5);
@@ -407,6 +414,7 @@ void main() {
       await programs.init();
       remote.programs = [coached(revision: 5)];
       await programs.update(programs.lookup('mine')!.copyWith(name: 'Peaking'));
+      await programs.sending;
 
       programs.dropMine('mine');
 
@@ -1170,6 +1178,7 @@ void main() {
       when(templates.getTemplates(uid)).thenAnswer((_) async => []);
       remote.failing = true;
       final created = await programs.create(Program(name: 'Upper / Lower'), sessions: [session('s1')]);
+      await programs.sending;
       expect(local.owed.map((each) => (each.row, each.change)), [
         (ProgramRow.program, ProgramOwedChange.created),
         (ProgramRow.session, ProgramOwedChange.edited),
@@ -1191,6 +1200,7 @@ void main() {
       await programs.init();
       remote.failing = true;
       await programs.delete(programs.lookup('p1')!, keepTemplates: false);
+      await programs.sending;
 
       remote.failing = false;
       final next = relaunch();
@@ -1239,12 +1249,33 @@ void main() {
     });
   });
 
+  group('a program row answered (r6 A)', () {
+    for (final (shape, error, settled) in [
+      ('with no answer', Exception('Connection failed'), false),
+      ('a 401 a reauth could not mend', refusedAs({'code': 'unauthorized'}, status: 401), false),
+      ('a timeout', TimeoutException('slow'), false),
+      ('a 400 this build has no word for', refusedAs({'code': 'something_new'}), true),
+      ('a 413', refusedAs({'code': 'too_large'}, status: 413), true),
+      ('a 404', refusedAs({'code': 'unknown_folder'}, status: 404), true),
+    ]) {
+      test('$shape is ${settled ? 'let go' : 'kept owed'}', () async {
+        remote.replayFailure = error;
+        final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+        await programs.sending;
+
+        final owed = local.owed.any((each) => each.id == created.id && each.row == ProgramRow.program);
+        expect(owed, !settled);
+      });
+    }
+  });
+
   group('create', () {
     test('files its sessions under it, keeps the order, and sends it whole', () async {
       final created = await programs.create(
         Program(name: 'Upper / Lower', perWeek: 4),
         sessions: [session('s1'), session('s2', order: 1)],
       );
+      await programs.sending;
 
       final [stored] = verify(templates.storeTemplates(captureAny, userId: uid)).captured;
       expect((stored as List<Template>).map((each) => each.programId), [created.id, created.id]);
@@ -1255,6 +1286,234 @@ void main() {
       expect(sessionsChanged, 1);
     });
 
+    test(
+      'it shows before the server answers, and an edit made meanwhile goes after it, owed until it lands (#917)',
+      () async {
+        remote.replaying = Completer();
+
+        final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+        expect(programs.lookup(created.id!)?.name, 'Split', reason: 'the device has it at once');
+        // the create is on its way
+        await pumpEventQueue();
+
+        await programs.update(created.copyWith(name: 'Upper / Lower'));
+        remote.replaying!.complete();
+        await programs.sending;
+
+        expect(remote.calls, ['replayProgram ${created.id} s1', 'editProgram ${created.id}']);
+        expect(
+          programs.lookup(created.id!)?.name,
+          'Upper / Lower',
+          reason: "the create's answer is older than the edit",
+        );
+        expect(local.owed, isEmpty);
+      },
+    );
+
+    test('deleted while its create is out, it stays deleted when the answer lands (#917)', () async {
+      remote.replaying = Completer();
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+
+      await programs.delete(created, keepTemplates: false);
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(programs.lookup(created.id!), isNull);
+      expect(local.programs[uid] ?? const <Program>[], isEmpty, reason: 'not written back by the late answer');
+      expect(remote.calls.last, 'deleteProgram ${created.id} false');
+    });
+
+    test("a session joined before the program's create lands goes with all of its sessions (#917)", () async {
+      var onServer = false;
+      programs.namedFirst = (_) async => onServer;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      Template filed(Template each) => Template.fromJson({...each.toMap(), 'programId': created.id});
+      when(templates.getTemplates(uid)).thenAnswer((_) async => [filed(session('s1')), filed(session('s2', order: 1))]);
+      onServer = true;
+
+      await programs.join(programs.lookup(created.id!)!, session('s2', order: 1));
+      await programs.sending;
+
+      expect(remote.calls, contains('replayProgram ${created.id} s1,s2'));
+      expect(programs.lookup(created.id!)!.sessions, ['s1', 's2']);
+    });
+
+    test('a step taken on a program the server has yet to have goes behind its create (#917)', () async {
+      remote.replaying = Completer();
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+
+      final paused = await programs.act(created, .pause);
+      await pumpEventQueue();
+      expect(remote.calls, ['replayProgram ${created.id} s1'], reason: 'nothing of it goes before the create lands');
+
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(remote.calls, ['replayProgram ${created.id} s1', 'replayProgramAction ${paused.id}']);
+      expect(local.owed, isEmpty);
+    });
+
+    test('rows naming an exercise still owed wait, owed, and go once it lands (#917)', () async {
+      var onServer = false;
+      programs.namedFirst = (_) async => onServer;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      expect(remote.calls, isEmpty);
+      expect(local.owed.map((each) => each.row), contains(ProgramRow.program));
+
+      onServer = true;
+      await programs.sendOwed();
+      expect(remote.calls.single, startsWith('replayProgram ${created.id}'));
+    });
+
+    test('a row waiting on an exercise holds only its own program back (r3 #2)', () async {
+      programs.namedFirst = (named) async => !(named?.contains('squat') ?? false);
+      remote.replayOffline = true;
+      final waits = await programs.create(
+        Program.fromJson({
+          'name': 'Waits',
+          'rules': {'squat': const AddWeight(step: 2.5).toMap()},
+        }),
+        sessions: [session('s1')],
+      );
+      final goes = await programs.create(Program(name: 'Goes'), sessions: [session('s2')]);
+      await programs.sending;
+      remote
+        ..replayOffline = false
+        ..calls.clear();
+
+      await programs.sendOwed();
+
+      expect(remote.calls.where((each) => each.startsWith('replayProgram')), ['replayProgram ${goes.id} ']);
+      expect(local.owed.map((each) => each.id), contains(waits.id));
+    });
+
+    test('a session joined while the program\'s create got no answer goes after the create (r6 B)', () async {
+      remote.replayOffline = true;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      remote
+        ..replayOffline = false
+        ..calls.clear();
+
+      await programs.join(programs.lookup(created.id!)!, session('s2', order: 1));
+      await programs.sending;
+
+      expect(remote.calls.first, startsWith('replayProgram ${created.id}'));
+    });
+
+    test('a session taken out while the program\'s create got no answer goes after the create (r6 B)', () async {
+      remote.replayOffline = true;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1'), session('s2', order: 1)]);
+      await programs.sending;
+      remote
+        ..replayOffline = false
+        ..calls.clear();
+
+      await programs.leave(programs.lookup(created.id!)!, session('s2', order: 1));
+      await programs.sending;
+
+      expect(remote.calls.first, startsWith('replayProgram ${created.id}'));
+    });
+
+    test('a step taken while the program\'s create got no answer goes after the create (r3 #3)', () async {
+      remote.replayOffline = true;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      remote
+        ..replayOffline = false
+        ..calls.clear();
+
+      final paused = await programs.act(created, .pause);
+      await programs.sending;
+
+      expect(remote.calls, ['replayProgram ${created.id} ', 'replayProgramAction ${paused.id}']);
+    });
+
+    test('a ladder step naming an exercise still owed waits for it (r3 #4)', () async {
+      remote.programs = [program()];
+      await programs.init();
+      var onServer = false;
+      programs.namedFirst = (named) async => onServer || !(named?.contains('incline') ?? false);
+      remote.calls.clear();
+
+      await programs.advance(programs.lookup('p1')!, from: 'wall', to: 'incline', workoutId: 'w1');
+      await programs.sending;
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), isEmpty);
+
+      onServer = true;
+      await programs.sendOwed();
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
+    });
+
+    test('a ladder step waits for the workout that caused it (r3 #4)', () async {
+      remote.programs = [program()];
+      await programs.init();
+      var landed = false;
+      programs.workoutFirst = (_) async => landed;
+      remote.calls.clear();
+
+      await programs.advance(programs.lookup('p1')!, from: 'wall', to: 'incline', workoutId: 'w1');
+      await programs.sending;
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), isEmpty);
+
+      landed = true;
+      await programs.sendOwed();
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
+    });
+
+    test('deleted while its create is out and the delete gets no answer, the delete stays owed (r3 #5)', () async {
+      remote.replaying = Completer();
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+
+      remote.deleteOffline = true;
+      await programs.delete(created, keepTemplates: false);
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(local.owed.map((each) => (each.row, each.id, each.change)), [
+        (ProgramRow.program, created.id, ProgramOwedChange.deleted),
+      ]);
+    });
+
+    test('a program waits for the folder its sessions are filed in, and only that one (r3 #8)', () async {
+      programs.foldersFirst = (folders) async => !folders.contains('f-owed');
+      final filedIn = Template.fromJson({
+        ...session('s1').toMap(),
+        'folder': {'id': 'f-owed', 'name': 'Push'},
+      });
+      final waits = await programs.create(Program(name: 'Waits'), sessions: [filedIn]);
+      final goes = await programs.create(Program(name: 'Goes'), sessions: [session('s2')]);
+      await programs.sending;
+
+      final replayed = remote.calls.where((each) => each.startsWith('replayProgram'));
+      expect(replayed, ['replayProgram ${goes.id} s2']);
+      expect(local.owed.map((each) => each.id), contains(waits.id));
+    });
+
+    test(
+      'a create sends its sessions as the device has them by the time it goes, filed where they are now (r2 #4)',
+      () async {
+        remote.replaying = Completer();
+        Template filedIn(String folder, String programId) => Template.fromJson({
+          ...session('s1').toMap(),
+          'programId': programId,
+          'folder': {'id': folder, 'name': 'Push'},
+        });
+        final created = await programs.create(Program(name: 'Split'), sessions: [filedIn('f-mine', 'x')]);
+        // its folder turned out to be the account's, and the mirror says so
+        when(templates.getTemplates(uid)).thenAnswer((_) async => [filedIn('f-theirs', created.id!)]);
+        remote.replaying!.complete();
+        await programs.sending;
+
+        expect(remote.replayed.single.single.folderId, 'f-theirs');
+      },
+    );
+
     test('a template the account already holds joins through its own filing', () async {
       // the server made the program and filed none of them: they were not new
       remote.programAnswer = (program) => Program.fromJson({...program.toMap(), 'sessions': <String>[]});
@@ -1263,6 +1522,7 @@ void main() {
         Program(name: 'Split'),
         sessions: [session('s1'), session('s2', order: 1)],
       );
+      await programs.sending;
 
       expect(remote.calls.skip(1), ['setTemplateProgram s1 ${created.id}', 'setTemplateProgram s2 ${created.id}']);
       expect(created.sessions, ['s1', 's2']);
@@ -1278,6 +1538,7 @@ void main() {
         Program(name: 'Split'),
         sessions: [session('s1'), session('s2', order: 1)],
       );
+      await programs.sending;
       expect(local.owed.map((each) => (each.row, each.id)), [(ProgramRow.session, 's2')]);
 
       remote
@@ -1293,6 +1554,7 @@ void main() {
     test('each session joins when this device filed it, not when the server hears of it', () async {
       final before = DateTime.timestamp();
       await programs.create(Program(name: 'Split'), sessions: [session('s1'), session('s2', order: 1)]);
+      await programs.sending;
 
       final [stored] = verify(templates.storeTemplates(captureAny, userId: uid)).captured;
       for (final Template(:joined) in stored as List<Template>) {
@@ -1305,6 +1567,7 @@ void main() {
       access.account = false;
 
       final created = await programs.create(Program(name: 'Walk and move'), sessions: [session('s1')]);
+      await programs.sending;
 
       expect(created.id, isNotNull);
       expect(programs.lookup(created.id!), isNotNull);
@@ -1373,6 +1636,7 @@ void main() {
       standsAt(before, 2, {'s1'}, ['s2']);
 
       final joined = await programs.join(followed, extra('s3'));
+      await programs.sending;
 
       expect(joined.sessions, ['s1', 's2', 's3']);
       expect(joined.joined['s3'], isNotNull);
@@ -1394,6 +1658,7 @@ void main() {
     test('the next cycle runs it, once its first mark comes after the join', () async {
       final followed = await follow(program());
       await programs.join(followed, extra('s3'));
+      await programs.sending;
       final soon = DateTime.timestamp().add(const Duration(days: 1));
       local.marks['p1'] = [
         ...marks,
@@ -1414,6 +1679,7 @@ void main() {
       final followed = await follow(program());
 
       await programs.join(followed, extra('s3'));
+      await programs.sending;
 
       final [stored, ..._] = verify(templates.storeTemplates(captureAny, userId: uid)).captured;
       final filed = (stored as List<Template>).single;
@@ -1430,6 +1696,7 @@ void main() {
       remote.failingFilings.add('s3');
 
       await programs.join(followed, extra('s3'));
+      await programs.sending;
       expect(local.owed.map((each) => (each.row, each.id, each.change)), [
         (ProgramRow.session, 's3', ProgramOwedChange.edited),
       ]);
@@ -1463,6 +1730,7 @@ void main() {
       );
 
       final joined = await programs.join(followed, extra('s3', exercises: [press, plank]));
+      await programs.sending;
 
       expect(joined.rules['press'], const AddWeight(step: 2.5));
       expect(joined.rules.containsKey('plank'), isFalse);
@@ -1474,6 +1742,7 @@ void main() {
       final followed = await follow(program());
 
       final joined = await programs.join(followed, extra('s3', exercises: [press]));
+      await programs.sending;
 
       expect(joined.rules, isEmpty);
       expect(remote.calls, ['setTemplateProgram s3 p1']);
@@ -1494,6 +1763,7 @@ void main() {
       );
 
       final joined = await programs.join(followed, extra('s3'));
+      await programs.sending;
 
       expect(joined.phases.map((phase) => phase.sessions), [
         ['s1', 's3'],
@@ -1505,6 +1775,7 @@ void main() {
       final followed = await follow(program());
 
       final left = await programs.leave(followed, session('s2'));
+      await programs.sending;
 
       expect(left.sessions, ['s1']);
       final [stored, ..._] = verify(templates.storeTemplates(captureAny, userId: uid)).captured;
@@ -1519,9 +1790,12 @@ void main() {
       final followed = await follow(program());
       final first = DateTime.utc(2025, 3, 4);
       final joined = await programs.join(followed, extra('s3'), at: first);
+      await programs.sending;
       final left = await programs.leave(joined, extra('s3'));
+      await programs.sending;
 
       final back = await programs.join(left, extra('s3'), at: joined.joined['s3']);
+      await programs.sending;
 
       expect(back.joined['s3'], first);
       expect(back.sessions, ['s1', 's2', 's3']);
@@ -1532,6 +1806,7 @@ void main() {
       remote.failing = true;
 
       await programs.leave(followed, session('s2'));
+      await programs.sending;
       expect(local.owed.map((each) => (each.row, each.id, each.change)), [
         (ProgramRow.session, 's2', ProgramOwedChange.deleted),
       ]);
@@ -1695,6 +1970,7 @@ void main() {
 
     test('deleting a program can keep its sessions', () async {
       await programs.delete(programs.lookup('p1')!, keepTemplates: true);
+      await programs.sending;
 
       expect(programs.all, isEmpty);
       expect(local.deleted, [('p1', true)]);
@@ -1704,6 +1980,7 @@ void main() {
 
     test('archiving keeps the program and its history', () async {
       final archived = await programs.archive(programs.lookup('p1')!);
+      await programs.sending;
 
       expect(archived.archived, isTrue);
       expect(programs.following, isEmpty);
@@ -1887,6 +2164,7 @@ void main() {
           rule: effort,
           everywhere: true,
         );
+        await programs.sending;
 
         expect(saved.rules, {'squat': effort});
         expect(programs.lookup('p1')?.rules, {'squat': effort});
@@ -2779,6 +3057,7 @@ void main() {
       final skip = await programs.skip(followed, session: 's1');
 
       await programs.delete(followed, keepTemplates: true);
+      await programs.sending;
 
       expect(local.owed.map((each) => (each.row, each.id)), contains((ProgramRow.skip, skip.id)));
     });
@@ -2788,6 +3067,7 @@ void main() {
       final skip = await programs.skip(followed, session: 's1');
 
       await programs.delete(followed, keepTemplates: true);
+      await programs.sending;
 
       expect(programs.skipsOf('p1'), isEmpty);
       final [kept] = programs.skips;
@@ -3077,6 +3357,19 @@ class _Remote implements RemoteProgramService {
   /// throttled one is the server's `429 rate_limited` (#660, #681).
   final failures = <String, List<Object>>{};
 
+  /// Holds a program's create open until it completes (#917).
+  Completer<void>? replaying;
+
+  /// A program's create, or its delete, gets no answer (#917).
+  bool replayOffline = false;
+
+  /// What a program's create throws, an answer of the server's (#917).
+  Object? replayFailure;
+
+  /// The sessions each create carried.
+  final replayed = <List<Template>>[];
+  bool deleteOffline = false;
+
   /// Holds program reads open until it completes, to count them: every one,
   /// or those [holds] names.
   Completer<void>? holding;
@@ -3111,6 +3404,10 @@ class _Remote implements RemoteProgramService {
   @override
   Future<Replayed<Program>> replayProgram(Program program, {required Iterable<Template> sessions}) async {
     _call('replayProgram ${program.id} ${sessions.map((each) => each.id).join(',')}');
+    await replaying?.future;
+    if (replayOffline) throw Exception('Connection failed');
+    if (replayFailure case final Object error) throw error;
+    replayed.add([...sessions]);
     final row = programAnswer?.call(program) ?? program;
     programs = [...programs.where((each) => each.id != program.id), row];
     return (row: row, created: true);
@@ -3152,6 +3449,7 @@ class _Remote implements RemoteProgramService {
   @override
   Future<void> deleteProgram(String programId, {required bool keepTemplates}) async {
     _call('deleteProgram $programId $keepTemplates');
+    if (deleteOffline) throw Exception('Connection failed');
     programs = [...programs.where((each) => each.id != programId)];
   }
 

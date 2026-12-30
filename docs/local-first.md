@@ -105,3 +105,8 @@ Look for these, and treat each as a finding:
   never the device's, until heart-api has a folder-only move (heart-api#576).
   Whatever lands (an exercise, a folder, a workout sent again) fires one
   signal in the app (`somethingLanded`), which sends what waited on it.
+- **Programs.** `Programs` returns on the local write and sends its owed rows
+  one after another on `_queue`, the program's create first. A row waits for
+  the exercises, folders and workout it names (`namedFirst`, `foldersFirst`,
+  `workoutFirst`); a workout the server refused is no workout to wait for, so
+  the row goes and is refused or settled in turn.

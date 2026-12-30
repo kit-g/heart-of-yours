@@ -302,15 +302,24 @@ class HeartApp extends StatelessWidget {
             // a folder before the sessions filed in it (#917)
             workouts.namedFirst = exercises.sendOwedCreates;
             templates.namedFirst = exercises.sendOwedCreates;
+            programs
+              ..namedFirst = exercises.sendOwedCreates
+              ..foldersFirst = templates.sendOwedFolders
+              // a step a workout caused waits for the workout (#917)
+              ..workoutFirst = workouts.isOnServer;
             // one signal (#917): whatever owed thing lands (an exercise's
-            // create, a folder's), what may have waited on it goes
+            // create, a folder's, a workout sent again), what may have waited
+            // on it goes. The workouts first: a program's step waits for the
+            // one it names
             void somethingLanded() {
               unawaited(templates.refresh());
-              unawaited(workouts.syncPendingWorkouts());
+              unawaited(workouts.syncPendingWorkouts().then((_) => programs.sendOwed()));
             }
 
             exercises.onCreatesLanded = somethingLanded;
             templates.onFoldersLanded = somethingLanded;
+            // a workout landing on its own sends no workout: only what waited
+            workouts.onLanded = () => unawaited(programs.sendOwed());
             return programs;
           },
         ),
