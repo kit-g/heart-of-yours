@@ -133,7 +133,7 @@ class CheckInCard extends StatelessWidget {
 DateTime? checkInAnswers(CheckInRequest request, DateTime today) {
   if (request.openDue(today) case final DateTime due) return due;
   return switch (request.nextDue(today)) {
-    final DateTime next when bodyDaysBetween(today, next) <= _early => next,
+    final DateTime next when _bodyDaysBetween(today, next) <= _early => next,
     _ => null,
   };
 }
@@ -141,7 +141,7 @@ DateTime? checkInAnswers(CheckInRequest request, DateTime today) {
 const _early = 2;
 
 /// The check-in form: each field the coach asks for, starting where
-/// [bodyStarts] says, a note, and Send. Sending also logs the numbers as the
+/// [_bodyStarts] says, a note, and Send. Sending also logs the numbers as the
 /// client's own, on today.
 Future<void> showCheckInForm(BuildContext context, {required CheckInRequest request, required List<BodyField> fields}) {
   final now = DateTime.now();
@@ -156,7 +156,7 @@ Future<void> showCheckInForm(BuildContext context, {required CheckInRequest requ
       request: request,
       fields: fields,
       today: today,
-      starts: bodyFormStarts(context, fields, today),
+      starts: _bodyFormStarts(context, fields, today),
     ),
   );
 }
@@ -165,7 +165,7 @@ class _CheckInForm extends StatefulWidget {
   final CheckInRequest request;
   final List<BodyField> fields;
   final DateTime today;
-  final Map<BodyField, ({BodyStart start, String text})> starts;
+  final Map<BodyField, ({_BodyStart start, String text})> starts;
 
   const new({required this.request, required this.fields, required this.today, required this.starts});
 
@@ -203,7 +203,7 @@ class _CheckInFormState extends State<_CheckInForm> {
   Map<BodyField, double> _values(Preferences preferences) {
     return {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (parseBodyNumber(controller.text) case final double shown)
+        if (_parseBodyNumber(controller.text) case final double shown)
           field: switch (widget.starts[field]) {
             (start: (value: final double value, source: _), :final text) when text == controller.text => value,
             _ => field.stored(shown, preferences),
@@ -270,7 +270,7 @@ class _CheckInFormState extends State<_CheckInForm> {
                 style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
               ),
             for (final field in widget.fields)
-              BodyFieldInput(
+              _BodyFieldInput(
                 field: field,
                 controller: _controllers[field]!,
                 before: body.before(field, widget.today)?.value ?? body.latest(field)?.value,
@@ -297,8 +297,8 @@ class _CheckInFormState extends State<_CheckInForm> {
                 final texts = [for (final each in _controllers.values) each.text];
                 // something to send, and nothing that isn't a number
                 final ready =
-                    (texts.any((text) => parseBodyNumber(text) != null) || _note.text.trim().isNotEmpty) &&
-                    !texts.any(bodyNumberInvalid);
+                    (texts.any((text) => _parseBodyNumber(text) != null) || _note.text.trim().isNotEmpty) &&
+                    !texts.any(_bodyNumberInvalid);
                 return PrimaryButton.wide(
                   key: AppKeys.checkInSend,
                   onPressed: switch (!_sending.value && ready) {
