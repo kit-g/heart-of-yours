@@ -64,6 +64,9 @@ void main() {
     await local.storeTemplates([template('t1', folder: folder)], userId: 'u1');
 
     expect(await local.getOwedTemplateFilings('u1'), {'t1': 'f1'});
+    // the server's copy, from before the move, stored over it
+    await local.storeTemplates([template('t1')], userId: 'u1');
+    expect((await local.getTemplates('u1')).single.folderId, 'f1', reason: 'the owed move stands');
     await local.settleTemplateFiling('t1');
     expect(await local.getOwedTemplateFilings('u1'), isEmpty);
   });

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:heart_state/heart_state.dart';
 
 class NoteStore implements ExerciseNoteService {
@@ -25,9 +27,16 @@ class NoteStore implements ExerciseNoteService {
     }
   }
 
+  /// Holds the next send open until it completes (#917).
+  Completer<void>? gate;
+
   @override
   Future<void> sync(String exerciseId, String? note) async {
     if (fails) throw StateError('offline');
+    if (gate case final held?) {
+      gate = null;
+      await held.future;
+    }
     sent.add((exerciseId, note));
   }
 

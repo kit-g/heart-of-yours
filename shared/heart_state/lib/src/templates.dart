@@ -1255,7 +1255,28 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         case (.created, final TemplateFolder mine):
           final theirs = await _remoteFolderService.createFolder(userId: uid, folder: mine);
           if (theirs.id != folderId) {
+            // what was done to it while the create was out is done to theirs
+            final now = _folders.where((each) => each.id == folderId).firstOrNull;
+            final deleted = _owedFolders[folderId] == .deleted;
             await _adopt(mine, theirs, uid);
+            if (userId != uid) return false;
+            switch ((deleted, now)) {
+              case (true, _):
+                _folders.removeWhere((each) => each.id == theirs.id);
+                _refileAll(theirs.id, null);
+                await _oweFolder(theirs, uid, .deleted);
+                notifyListeners();
+              case (false, final TemplateFolder renamed?) when renamed.name != mine.name:
+                final edited = theirs.copyWith(name: renamed.name);
+                _folders
+                  ..removeWhere((each) => each.id == theirs.id)
+                  ..add(edited);
+                _refileAll(theirs.id, edited);
+                await _oweFolder(edited, uid, .edited);
+                notifyListeners();
+              case _:
+                break;
+            }
             return true;
           }
         case (.edited, final TemplateFolder mine):
@@ -1292,8 +1313,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     if (userId != uid) return;
     _owedFolders.remove(id);
     _folders
-      ..remove(mine)
-      ..removeWhere((each) => each.id == theirs.id)
+      ..removeWhere((each) => each.id == id || each.id == theirs.id)
       ..add(theirs);
     for (final template in _templates.where((each) => each.folderId == id).toList()) {
       _swap(template, _filed(template, theirs));

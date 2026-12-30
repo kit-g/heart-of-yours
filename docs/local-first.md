@@ -69,10 +69,15 @@ Look for these, and treat each as a finding:
   (#917): `Exercises.makeExercise` marks `PendingExerciseEdit.created`,
   `Templates.createFolder` owes `OwedFolder.created`, and `Programs` sends its
   owed rows one after another on `_queue`. A resend carries the same id, so it
-  lands once. The server still answers a name the account already has with
-  that row: the device's copy is adopted onto it (`onOwnAdopted`,
-  `LocalTemplateFolderService.adopt`). What names an exercise made offline (a
-  workout, a template, a program) waits for it through `namedFirst`.
+  lands once. What names one (a workout, a template, a program's rows) waits
+  for it through `namedFirst`, which answers whether it may go; held back, a
+  row stays owed (`NamedNotYetSent`) and goes when the create lands.
+- **A name the account already has.** The server answers such a create with
+  its own row and creates nothing. A folder takes it over (adoption is a
+  refiling, and what was done to the device's meanwhile is done to it). An
+  exercise does not: nothing re-keys a user's history behind their back. It
+  stays on the device, marked `refused`, holding what names it, and the user
+  is told once (`onCreateRefused`); renaming it asks again.
 - **Pins and filings.** A pinned note and a template's folder are owed the same
   way (`ExerciseNoteService.owed`, `LocalTemplateFolderService.owedFilings`),
   and a read of the server keeps the device's copy of each until it is sent.

@@ -74,7 +74,7 @@ import 'package:heart_api/heart_api.dart';
 import 'package:heart_db/heart_db.dart';
 import 'package:heart_health/heart_health.dart';
 import 'package:heart_language/heart_language.dart';
-import 'package:heart_models/heart_models.dart' show Program;
+import 'package:heart_models/heart_models.dart' show Exercise, Program;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -309,14 +309,7 @@ class HeartApp extends StatelessWidget {
               unawaited(programs.sendOwed());
             }
 
-            exercises
-              ..onCreatesLanded = resend
-              // rows held by the workout under way or the template open in the
-              // editor stay where they are: adopted once they are let go
-              ..isHeld = (id) => {
-                ...?workouts.activeWorkout?.map((each) => each.exercise.id),
-                ...?templates.editable?.map((each) => each.exercise.id),
-              }.contains(id);
+            exercises.onCreatesLanded = resend;
             templates.onFoldersLanded = () {
               unawaited(templates.refresh());
               unawaited(programs.sendOwed());
@@ -399,36 +392,12 @@ class HeartApp extends StatelessWidget {
           ),
         ),
         ChangeNotifierProvider<Goals>(
-          create: (context) {
-            final goals = Goals(
-              service: LocalGoals(db),
-              remoteService: api,
-              remote: RemoteAccess.of(context),
-              onError: reportToSentry,
-            );
-            // an own exercise made offline that the account already had by
-            // its name (#917): the mirror was re-keyed onto that one, so
-            // everything that reads it reads it again, as after a move of
-            // history. Here because this is the first place that sees them all.
-            final (templates, workouts, timers, charts, previous, programs) = (
-              Templates.of(context),
-              Workouts.of(context),
-              Timers.of(context),
-              Charts.of(context),
-              PreviousExercises.of(context),
-              Programs.of(context),
-            );
-            Exercises.of(context).onOwnAdopted = (mine, _) {
-              unawaited(templates.reread());
-              unawaited(workouts.reread(mine, active: true));
-              unawaited(timers.init());
-              unawaited(goals.init());
-              unawaited(charts.reload());
-              unawaited(previous.init());
-              unawaited(programs.reread());
-            };
-            return goals;
-          },
+          create: (context) => Goals(
+            service: LocalGoals(db),
+            remoteService: api,
+            remote: RemoteAccess.of(context),
+            onError: reportToSentry,
+          ),
         ),
         // Workouts planned for a day to come (#871): on this device only, as
         // nothing on the server holds one yet. Read whatever the switch says;
@@ -1232,6 +1201,51 @@ class _WorkoutTimeoutSchedulerState extends State<_WorkoutTimeoutScheduler> {
       neverLabel: notificationsOffNever,
       onNever: () => preferences.dismissNotificationsReminder(userId),
     );
+  }
+
+  @override
+  Widget build(BuildContext context) => _RefusedCreates(child: widget.child);
+}
+
+/// Says once, where the user is, that an exercise made offline was not
+/// taken by the account (#917): its name was already used on another device,
+/// or the server refused it. It stays on the phone, and renaming it asks
+/// again. Below Localizations, so it reaches a [ScaffoldMessenger].
+class _RefusedCreates extends StatefulWidget {
+  final Widget child;
+
+  const new({required this.child});
+
+  @override
+  State<_RefusedCreates> createState() => _RefusedCreatesState();
+}
+
+class _RefusedCreatesState extends State<_RefusedCreates> {
+  Exercises? _exercises;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final exercises = Exercises.of(context);
+    if (identical(exercises, _exercises)) return;
+    _exercises?.onCreateRefused = null;
+    _exercises = exercises..onCreateRefused = _refused;
+  }
+
+  @override
+  void dispose() {
+    _exercises?.onCreateRefused = null;
+    super.dispose();
+  }
+
+  void _refused(Exercise exercise, {required bool nameTaken}) {
+    if (!mounted) return;
+    final copy = L.of(context);
+    final text = switch (nameTaken) {
+      true => copy.exerciseCreateNameTaken(exercise.name),
+      false => copy.exerciseCreateRefused(exercise.name),
+    };
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
   }
 
   @override

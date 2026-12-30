@@ -147,9 +147,11 @@ mixin _Templates on _LocalDatabase implements TemplateService {
           ))
             row['id']: row['pending_base'],
         };
-        // a filing owed the same way (heart-of-yours#917)
+        // a filing owed the same way (heart-of-yours#917), and the folder it
+        // is owed for: a server copy stored over it says where it was before
         final filings = {
-          for (final row in await txn.query(_templates, columns: ['id'], where: 'filing_owed = 1')) row['id'],
+          for (final row in await txn.query(_templates, columns: ['id', 'folder_id'], where: 'filing_owed = 1'))
+            row['id']: row['folder_id'],
         };
         // …and a folder made, renamed or deleted here: the nested copy is
         // the server's, older than the device's
@@ -164,7 +166,10 @@ mixin _Templates on _LocalDatabase implements TemplateService {
             {
               ...template.toRow(),
               'user_id': userId,
-              'folder_id': template.folderId,
+              'folder_id': switch (filings.containsKey(template.id)) {
+                true => filings[template.id],
+                false => template.folderId,
+              },
               // a session names its program (#346); `toRow` predates both
               'program_id': template.programId,
               'note': template.note,
@@ -188,7 +193,7 @@ mixin _Templates on _LocalDatabase implements TemplateService {
               // exercises this build could not read (#277)
               'unread': _Workouts._encodeUnread(template.unread),
               'pending_base': owed[template.id],
-              'filing_owed': filings.contains(template.id) ? 1 : 0,
+              'filing_owed': filings.containsKey(template.id) ? 1 : 0,
             },
             conflictAlgorithm: .replace,
           );

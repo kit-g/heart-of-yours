@@ -38,16 +38,6 @@ import 'package:provider/provider.dart';
 ///
 /// Allowed by default, so a class built without an [Auth] behind it (tests,
 /// tools) keeps its remote leg.
-/// A send held back because what it names, an exercise or a folder made
-/// offline, is not on the server yet (#917). Read as no answer: the row
-/// stays owed, and goes with a later send.
-class NamedNotYetSent implements Exception {
-  const new();
-
-  @override
-  String toString() => 'NamedNotYetSent';
-}
-
 class RemoteAccess {
   /// An account stands behind the session.
   bool account;
@@ -130,3 +120,13 @@ enum RemoteFailure {
 bool _always() => true;
 
 bool _never() => false;
+
+/// A send held back because what it names, an exercise or a folder made
+/// offline, is not on the server yet (#917). Read as no answer: the row
+/// stays owed, and goes with a later send.
+class NamedNotYetSent implements Exception {
+  const new();
+
+  @override
+  String toString() => 'NamedNotYetSent';
+}

@@ -1066,6 +1066,24 @@ void main() {
         verifyNever(remote.editTemplate(any));
       });
 
+      test('renamed while its create was out and adopted, theirs takes the device\'s name (#917)', () async {
+        await templates.init();
+        final gate = Completer<TemplateFolder>();
+        when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenAnswer((_) => gate.future);
+        when(remoteFolders.updateFolder(userId: 'u1', folderId: 'theirs', folder: anyNamed('folder'))).thenAnswer(
+          (inv) async => inv.namedArguments[#folder] as TemplateFolder,
+        );
+        final made = await templates.createFolder('Push');
+        await pumpEventQueue();
+
+        await templates.renameFolder(made, 'Pull');
+        gate.complete(fldr(id: 'theirs', name: 'Push'));
+        await templates.sendingFolders;
+
+        expect(templates.folders.map((each) => (each.id, each.name)), [('theirs', 'Pull')]);
+        verify(remoteFolders.updateFolder(userId: 'u1', folderId: 'theirs', folder: anyNamed('folder'))).called(1);
+      });
+
       test('renameFolder refreshes the copy every filed template nests, and is sent behind', () async {
         final folder = fldr(id: 'f1', name: 'Push');
         when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => [folder]);

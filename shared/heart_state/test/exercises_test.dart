@@ -128,6 +128,17 @@ void main() {
     },
   );
 
+  test('two quick changes to a pin reach the server in the order they were made (#917)', () async {
+    final held = notes.gate = Completer();
+    await sut.setNote('bench', 'First');
+    await sut.setNote('bench', 'Second');
+    held.complete();
+    await pumpEventQueue();
+
+    expect(notes.sent.last, ('bench', 'Second'));
+    expect(notes.owing, isEmpty);
+  });
+
   test("a mirror that can't settle a pin leaves it owed, reported, and the launch goes on (#917)", () async {
     notes.fails = true;
     await sut.setNote('bench', 'Mine');
@@ -1235,20 +1246,57 @@ void main() {
       expect(pending.marked['u1'], isEmpty);
     });
 
-    test('one the account already had by its name becomes that one, and the device follows', () async {
-      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
-      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
-      final adopted = <(String, String)>[];
-      sut.onOwnAdopted = (from, to) => adopted.add((from, to.id));
+    test(
+      'one whose name the account already has stays the device\'s, holds what names it, and is told once (#917)',
+      () async {
+        final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+        when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
+        final told = <(String, bool)>[];
+        sut.onCreateRefused = (exercise, {required nameTaken}) => told.add((exercise.id, nameTaken));
+
+        await sut.makeExercise(mine);
+        await sut.creating;
+
+        expect(sut.lookup(mine.id)?.name, 'Cable Fly', reason: 'nothing re-keyed behind the user');
+        expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.refused});
+        expect(told, [(mine.id, true)]);
+        expect(await sut.sendOwedCreates([mine.id]), isFalse, reason: 'what names it stays here');
+        verify(remote.makeExercise(any)).called(1);
+
+        // renamed, it is asked again, and goes
+        when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+        await sut.editExercise(mine.renamed('Cable Fly, low'));
+        await sut.creating;
+        expect(pending.marked['u1'], isEmpty);
+        expect(await sut.sendOwedCreates([mine.id]), isTrue);
+        expect(told, hasLength(1));
+      },
+    );
+
+    test('a refusal of another kind keeps it here the same way, reported (#917)', () async {
+      when(remote.makeExercise(any)).thenThrow(const FormatException('unreadable'));
+      final told = <bool>[];
+      sut.onCreateRefused = (_, {required nameTaken}) => told.add(nameTaken);
 
       await sut.makeExercise(mine);
       await sut.creating;
 
-      expect(sut.lookup(mine.id), isNull);
-      expect(sut.lookup(theirs.id)?.name, 'Cable Fly');
-      expect(moves.adopted, [(mine.id, theirs.id)]);
-      expect(adopted, [(mine.id, theirs.id)]);
-      expect(pending.marked['u1'], isEmpty);
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.refused});
+      expect(told, [false]);
+      expect(errors, [isA<FormatException>()]);
+    });
+
+    test('archived before its create went, the archive goes after it (#917)', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.archive(mine);
+      await sut.creating;
+
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      await sut.sendOwedCreates();
+
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.named}, reason: 'the create carries no archive');
     });
 
     test('a pass under way is joined, not queued again (#917)', () async {
@@ -1273,63 +1321,6 @@ void main() {
 
       expect(await sut.sendOwedCreates([mine.id]), isFalse);
       expect(await sut.sendOwedCreates(['bench']), isTrue);
-    });
-
-    test('adopted, it keeps what the lifter set that the account says nothing of, and its owed pin (#917)', () async {
-      final tagged = Exercise.fromJson({
-        ...mine.toMap(),
-        'movement': {
-          'groups': ['fly'],
-        },
-      });
-      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
-      sut =
-          Exercises(
-              onError: (e, {stacktrace}) => errors.add(e as Object),
-              remoteService: remote,
-              remote: access,
-              service: local,
-              libraryService: library,
-              catalogService: catalog,
-              preferenceService: preferences,
-              pendingService: pending,
-              moveService: moves,
-              noteService: notes,
-            )
-            ..userId = 'u1'
-            ..isInitialized = true;
-      when(remote.makeExercise(any)).thenThrow(offline);
-      await sut.makeExercise(tagged);
-      await sut.creating;
-      notes.fails = true;
-      await sut.setNote(tagged.id, 'Squeeze');
-      await pumpEventQueue();
-
-      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
-      notes.fails = false;
-      await sut.sendPendingEdits();
-
-      expect(sut.lookup(theirs.id)?.movement.groups, ['fly']);
-      expect(sut.noteFor(theirs.id), 'Squeeze');
-      expect(notes.sent.last, (theirs.id, 'Squeeze'), reason: 'the pin goes up under the exercise it is on now');
-      expect(errors, isEmpty);
-    });
-
-    test('one the workout under way holds waits to be adopted until it is let go (#917)', () async {
-      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
-      var held = true;
-      sut.isHeld = (id) => held && id == mine.id;
-      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
-
-      await sut.makeExercise(mine);
-      await sut.creating;
-      expect(sut.lookup(mine.id), isNotNull);
-      expect(moves.adopted, isEmpty);
-      expect(await sut.sendOwedCreates([mine.id]), isFalse, reason: 'still owed');
-
-      held = false;
-      expect(await sut.sendOwedCreates([mine.id]), isFalse, reason: 'adopted: what names it is to be read again');
-      expect(moves.adopted, [(mine.id, theirs.id)]);
     });
 
     test('what names it waits for it', () async {
@@ -2420,11 +2411,6 @@ class _MoveFake implements ExerciseMoveService {
     if (mirrorFails) throw StateError('locked');
     mirrored.add((report, userId));
   }
-
-  final adopted = <(String, String)>[];
-
-  @override
-  Future<void> adopt(String mine, String theirs, {required String userId}) async => adopted.add((mine, theirs));
 }
 
 class _Pending implements PendingExerciseEditService {

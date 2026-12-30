@@ -2070,7 +2070,10 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     }
 
     try {
-      await _namedSent();
+      await _namedSent(switch (row) {
+        ProgramBase(:final exerciseId) => [exerciseId],
+        _ => const <ExerciseId>[],
+      });
       final saved = await confirm(row);
       await _settle(kind, id);
       return saved;
@@ -2169,8 +2172,27 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   void _touch((ProgramRow, String) key) => _versions[key] = (_versions[key] ?? 0) + 1;
 
   /// Throws [NamedNotYetSent] while what a row names is not on the server.
-  Future<void> _namedSent() async {
-    if (namedFirst case final first? when !await first(null)) throw const NamedNotYetSent();
+  Future<void> _namedSent(Iterable<ExerciseId> named) async {
+    if (namedFirst case final first? when !await first(named)) throw const NamedNotYetSent();
+  }
+
+  /// The exercises [owed] names, as the device holds it now: a program its
+  /// rules' and its sessions' lifts, a base its own, a session its lifts.
+  Future<Iterable<ExerciseId>> _namedBy(ProgramOwed owed, String uid) async {
+    final (:row, :id, :programId, change: _) = owed;
+    Iterable<ExerciseId> lifts(Iterable<Template> templates) => [
+      for (final template in templates)
+        for (final exercise in template) exercise.exercise.id,
+    ];
+    return switch (row) {
+      .program => {
+        ...?_programs[id]?.rules.keys,
+        ...lifts((await _templates.getTemplates(uid)).where((each) => each.programId == id)),
+      },
+      .base => [?_held(_bases, programId, id, (base) => base.id)?.exerciseId],
+      .session => lifts((await _templates.getTemplates(uid)).where((each) => each.id == id)),
+      .action || .skip => const <ExerciseId>[],
+    };
   }
 
   /// Records a deletion: a row the server never had is owed nothing.
@@ -2279,19 +2301,22 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     final (:row, :id, :programId, :change) = owed;
     // a row names exercises, and a session its folder: one the server has
     // yet to have would be refused for good (#917). A deletion names none.
-    if (change case .created || .edited) await _namedSent();
+    if (change case .created || .edited) await _namedSent(await _namedBy(owed, uid));
     switch ((row, change)) {
       case (.program, .created):
         if (_programs[id] case final Program program) {
-          // the write's own sessions only when they are all of the program's:
-          // a join's one session is not the program a create sends
+          // as the mirror has them now: a folder they are filed in may have
+          // turned out to be another since the write. The write's own only
+          // where the mirror lacks some, and they are all of the program's: a
+          // join's one session is not the program a create sends
+          bool all(List<Template> held) => program.sessions.every((each) => held.any((t) => t.id == each));
+          final mirror = [
+            for (final template in await _templates.getTemplates(uid))
+              if (template.programId == id) template,
+          ];
           final filed = switch (sessions) {
-            final List<Template> written when program.sessions.every((each) => written.any((t) => t.id == each)) =>
-              written,
-            _ => [
-              for (final template in await _templates.getTemplates(uid))
-                if (template.programId == id) template,
-            ],
+            final List<Template> written when !all(mirror) && all(written) => written,
+            _ => mirror,
           };
           await _push(program, uid, sessions: filed);
         }
@@ -2330,11 +2355,17 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     }
   }
 
-  /// The template [id], as the write being sent left it in [written], or
-  /// else as the mirror holds it.
+  /// The template [id] as the write being sent left it in [written], or else
+  /// as the mirror holds it. Filed where the mirror has it now: its folder
+  /// may have turned out to be another since the write (#917).
   Future<Template?> _session(String id, String uid, List<Template>? written) async {
     bool named(Template template) => template.id == id;
-    return written?.where(named).firstOrNull ?? (await _templates.getTemplates(uid)).where(named).firstOrNull;
+    final held = (await _templates.getTemplates(uid)).where(named).firstOrNull;
+    return switch ((written?.where(named).firstOrNull, held)) {
+      (final Template mine, final Template now) when mine.folderId != now.folderId => mine.copyWith(folder: now.folder),
+      (final Template mine, _) => mine,
+      (null, final now) => now,
+    };
   }
 
   /// Sends an edit of [program]'s own fields, and keeps the server's copy.

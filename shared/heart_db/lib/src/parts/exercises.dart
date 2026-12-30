@@ -12,6 +12,7 @@ String? _encoded(Map<String, dynamic>? json) {
 const _editPending = 1;
 const _renamePending = 2;
 const _createPending = 3;
+const _createRefused = 4;
 
 /// What an own exercise owes the account (#616, #917).
 enum OwedExercise {
@@ -23,6 +24,9 @@ enum OwedExercise {
 
   /// The exercise itself: the server has never had it.
   created,
+
+  /// The exercise itself, which the server would not take as it is.
+  refused,
 }
 
 mixin _Exercises on _LocalDatabase
@@ -298,6 +302,7 @@ mixin _Exercises on _LocalDatabase
         row['id'] as String: switch (row['pending_edit']) {
           _renamePending => .renamed,
           _createPending => .created,
+          _createRefused => .refused,
           _ => .edited,
         },
     };
@@ -314,6 +319,7 @@ mixin _Exercises on _LocalDatabase
           .edited => _editPending,
           .renamed => _renamePending,
           .created => _createPending,
+          .refused => _createRefused,
         },
       },
       where: 'id = ? AND user_id = ?',

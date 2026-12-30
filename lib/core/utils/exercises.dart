@@ -67,6 +67,7 @@ class PendingExerciseEdits implements PendingExerciseEditService {
           .edited => .named,
           .renamed => .renamed,
           .created => .created,
+          .refused => .refused,
         },
     };
   }
@@ -78,6 +79,7 @@ class PendingExerciseEdits implements PendingExerciseEditService {
       .named => OwedExercise.edited,
       .renamed => OwedExercise.renamed,
       .created => OwedExercise.created,
+      .refused => OwedExercise.refused,
     };
     return _db.setExerciseEditPending(exerciseId, userId, owed);
   }
@@ -128,11 +130,6 @@ class ExerciseMoves implements ExerciseMoveService {
       userId: userId,
       deleteSource: report.sourceDeleted,
     );
-  }
-
-  @override
-  Future<void> adopt(String mine, String theirs, {required String userId}) {
-    return _db.moveExerciseHistory(sourceId: mine, targetId: theirs, userId: userId, deleteSource: true);
   }
 }
 
