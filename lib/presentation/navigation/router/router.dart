@@ -474,6 +474,14 @@ final class HeartRouter {
   /// The Coaching space's clients, from a push about one (#567).
   void goToCoachingClients() => config.goNamed(_coachingClientsName);
 
+  /// One client's page, from a push about their check-in (#910).
+  void goToCoachingClient(String connectionId) {
+    config.goNamed(_coachingClientName, pathParameters: {'connectionId': connectionId});
+  }
+
+  /// Body numbers and a coach's check-ins (#910), from a push that one is due.
+  void goToBody() => config.goNamed(_bodyName);
+
   /// The Coaching space's messages, from a push saying one arrived (#567).
   void goToCoachingMessages() => config.goNamed(_coachingMessagesName);
 

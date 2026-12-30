@@ -744,4 +744,21 @@ abstract final class AppKeys {
   static Key checkInCard(String connectionId) => Key('CheckIn.card.$connectionId');
 
   static Key checkInSent(String id) => Key('CheckIn.sent.$id');
+
+  static const coachingCheckInSchedule = Key('Coaching.checkIn.schedule');
+  static const coachingCheckInEdit = Key('Coaching.checkIn.edit');
+  static const coachingCheckInAsk = Key('Coaching.checkIn.ask');
+  static const coachingCheckInDetail = Key('Coaching.checkIn.detail');
+  static const coachingCheckInEditor = Key('Coaching.checkIn.editor');
+  static const coachingCheckInSave = Key('Coaching.checkIn.save');
+  static const coachingCheckInStop = Key('Coaching.checkIn.stop');
+  static const coachingCheckInStopConfirm = Key('Coaching.checkIn.stopConfirm');
+  static const coachingCheckInAddField = Key('Coaching.checkIn.addField');
+  static const coachingCheckInFieldName = Key('Coaching.checkIn.fieldName');
+  static const coachingCheckInFieldUnit = Key('Coaching.checkIn.fieldUnit');
+  static const coachingCheckInFieldSave = Key('Coaching.checkIn.fieldSave');
+
+  static Key coachingCheckIn(String id) => Key('Coaching.checkIn.$id');
+
+  static Key coachingCheckInField(String field) => Key('Coaching.checkIn.field.$field');
 }

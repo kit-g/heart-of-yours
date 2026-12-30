@@ -479,6 +479,13 @@ class _PushPresenterState extends State<PushPresenter> {
       case .reactionCreated:
         // who reacted is in the server's words alone
         return titled(cheerIcon);
+      case .checkInReceived:
+        return titled(Icons.assignment_turned_in_outlined);
+      // a reminder of something this device doesn't show is a nag
+      case .checkInDue when !Preferences.of(context).isOn(.body):
+        return null;
+      case .checkInDue:
+        return titled(Icons.assignment_outlined);
       case null:
         // one this build has never heard of: the server words it
         return titled(Icons.notifications_none_rounded);
@@ -546,6 +553,9 @@ class _PushPresenterState extends State<PushPresenter> {
         if ((push.targetType, push.targetId) case ('workout', final String workoutId)) {
           await WorkoutReactions.of(context).load(workoutId, again: true);
         }
+      // what arrived, read before the tap
+      case .checkInReceived || .checkInDue:
+        await CheckIns.of(context).load();
       // nothing to fetch: the tap opens where the news is read
       case .workoutDigest || .commentCreated || null:
         break;
@@ -593,10 +603,26 @@ class _PushPresenterState extends State<PushPresenter> {
             router.goToProgram(programId);
           }
         }
+      // a check-in is read on the client's page (#910)
+      case .checkInReceived when space:
+        if (push.connectionId case final String connectionId) {
+          unawaited(CheckIns.of(context).load());
+          router.goToCoachingClient(connectionId);
+        }
+      // and filled in on Body, which is the client's to have on
+      case .checkInDue when preferences.isOn(.body) && !Auth.of(context).isAnonymous:
+        unawaited(CheckIns.of(context).load());
+        router.goToBody();
       // a reaction is read on its workout, in History, with Your coach on
       case .reactionCreated when preferences.isOn(.yourCoach):
         router.goToHistory();
-      case .invitationAccepted || .workoutDigest || .programReceived || .programChanged || .reactionCreated:
+      case .invitationAccepted ||
+          .workoutDigest ||
+          .programReceived ||
+          .programChanged ||
+          .reactionCreated ||
+          .checkInReceived ||
+          .checkInDue:
       // nowhere to read these yet: comments have no screen in the app
       case .commentCreated || .threadCleared || .devicesChanged || .queueWaiting || null:
         break;

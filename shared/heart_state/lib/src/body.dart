@@ -312,6 +312,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   var _values = <BodyField, List<BodyValue>>{};
   var _goals = <BodyField, BodyGoal>{};
+  var _ownFields = <CustomField>[];
   var _locked = 0;
 
   /// Changes to [_stored] and the store, one after another.
@@ -361,6 +362,18 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   }
 
   Iterable<BodyGoal> get goals => _goals.values;
+
+  /// A coach's own fields, kept to ask for again (#910): entries of the
+  /// coach's, sealed, as their check-ins' values are.
+  List<CustomField> get ownFields => _ownFields;
+
+  /// Keeps a field of the coach's own, such as "steps a day", to ask clients
+  /// for: answers it.
+  Future<CustomField> keepField(String name, {String? unit}) async {
+    final field = CustomField(id: _newId(), name: name, unit: unit);
+    await _seal(field.id, {'k': 'field', ...field.toFields()});
+    return field;
+  }
 
   BodyGoal? goalOf(BodyField field) => _goals[field];
 
@@ -662,6 +675,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     }
     final values = <BodyField, Map<String, BodyValue>>{};
     final goals = <BodyField, BodyGoal>{};
+    final own = <CustomField>[];
     var locked = 0;
     for (final (:entry, :pending, deleted: _) in kept) {
       final opened = switch (_opened[entry.id]) {
@@ -694,6 +708,8 @@ class Body with ChangeNotifier implements SignOutStateSentry {
                 continue;
               }
               byDay[bodyDay(day)] = shown;
+            case {'k': 'field'} when field is CustomField:
+              own.add(field);
             case {'k': 'goal', 't': final num target}:
               if (goals[field] case final BodyGoal other when !other.updatedAt.isBefore(entry.updatedAt)) continue;
               goals[field] = BodyGoal(
@@ -718,6 +734,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       for (final field in fields) field: values[field]!.values.toList()..sort((a, b) => a.day.compareTo(b.day)),
     };
     _goals = goals;
+    _ownFields = own..sort((a, b) => a.name.compareTo(b.name));
     _locked = locked;
     notifyListeners();
     if (locked > 0 && !_asked && _remote.allowed) {
@@ -750,6 +767,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _touched = null;
     _values = {};
     _goals = {};
+    _ownFields = [];
     _locked = 0;
     _status = .idle;
   }

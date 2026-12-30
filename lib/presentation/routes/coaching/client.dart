@@ -203,6 +203,8 @@ class _ClientViewState extends State<_ClientView> {
     // notes can be sealed at all
     final notes = CoachNotes.of(context);
     if (DeviceKeys.of(context).supported && notes.status == .idle) unawaited(notes.load());
+    // check-ins are sealed for the two of them, under the same keys (#910)
+    if (DeviceKeys.of(context).supported) unawaited(CheckIns.of(context).load());
     final messages = Messages.of(context);
     var client = roster.client(connectionId);
     if (client == null) {
@@ -363,6 +365,8 @@ class _ClientViewState extends State<_ClientView> {
                 onTap: () => widget.onNotes(client.connectionId),
               ),
             ],
+            // what the coach asks the client to send, and what they sent (#910)
+            if (DeviceKeys.of(context).supported) _CheckInsSection(connectionId: client.connectionId),
             for (final entry in newer)
               if (entry case _Skipped(:final skip)) _SkipTile(skip: skip),
             if (latest case final Workout latest)
