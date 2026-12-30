@@ -417,6 +417,27 @@ void main() {
     expect(server.schedules[connection]!.reminders, isFalse);
   });
 
+  test('#940r2-6 how a number moved is read from the last check-in that had it', () async {
+    var minute = 0;
+    checkIns = CheckIns(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+      threadOf: (id) async => 't1',
+      connections: () => [connection],
+      newId: () => 'k${ids++}',
+      now: () => DateTime.utc(2027, 1, 4, 18, minute++),
+    )..userId = client;
+    final first = await checkIns.send(connection, values: {weight: 63, waist: 70});
+    await checkIns.send(connection, values: {weight: 62});
+    final last = await checkIns.send(connection, values: {weight: 61, waist: 69});
+    expect(checkIns.movedFrom(connection, last, waist), 70);
+    expect(checkIns.movedFrom(connection, last, weight), 62);
+    expect(checkIns.movedFrom(connection, first, waist), isNull);
+  });
+
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);

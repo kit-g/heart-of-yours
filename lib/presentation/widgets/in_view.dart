@@ -3,9 +3,10 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// What a page can be showing that news can be about (#724).
-enum ShownKind { thread, program }
+enum ShownKind { thread, program, client }
 
-/// One thing on screen: a conversation by its connection, a program by its id.
+/// One thing on screen: a conversation by its connection, a program by its
+/// id, a coach's client by their connection.
 typedef Shown = (ShownKind, String);
 
 /// Whether [subject] is in front of the person now: a push about it would say

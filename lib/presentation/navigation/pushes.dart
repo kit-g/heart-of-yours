@@ -6,6 +6,7 @@ import 'package:heart/core/env/sentry.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/presentation/routes/messages/messages.dart' show coachNameOf, threadName;
 import 'package:heart/presentation/widgets/cheer.dart';
+import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/push_note.dart';
 import 'package:heart_models/heart_models.dart' show Program, Thread, User;
@@ -397,7 +398,11 @@ class _PushPresenterState extends State<PushPresenter> {
               (final String title, final PushClient client, _?) => await client.show(push, title: title),
               _ => false,
             };
-            if (!shown && mounted && session == _session) _held = (order: order, push: push, title: title);
+            // held for the app's return only what it would say then: one it
+            // wouldn't leaves the one held before
+            if (!shown && mounted && session == _session && _said(push, title: title) != null) {
+              _held = (order: order, push: push, title: title);
+            }
         }
       }
     }
@@ -491,10 +496,13 @@ class _PushPresenterState extends State<PushPresenter> {
       // read in the Coaching space: without it, nowhere to go
       case .checkInReceived when !_space():
         return null;
+      // the coach is reading that client's check-ins already
+      case .checkInReceived when inView((.client, push.connectionId ?? '')):
+        return null;
       case .checkInReceived:
         return titled(Icons.assignment_turned_in_outlined);
       // a reminder of something this device doesn't show is a nag
-      case .checkInDue when !Preferences.of(context).isOn(.body):
+      case .checkInDue when !_reminds():
         return null;
       case .checkInDue:
         return titled(Icons.assignment_outlined);
@@ -623,7 +631,7 @@ class _PushPresenterState extends State<PushPresenter> {
           router.goToCoachingClient(connectionId);
         }
       // and filled in on Body, which is the client's to have on
-      case .checkInDue when preferences.isOn(.body) && !Auth.of(context).isAnonymous:
+      case .checkInDue when _reminds():
         unawaited(CheckIns.of(context).load());
         router.goToBody();
       // a reaction is read on its workout, in History, with Your coach on
@@ -644,6 +652,10 @@ class _PushPresenterState extends State<PushPresenter> {
 
   /// Whether this person has the Coaching space: Coach people on, and an
   /// account that may coach.
+  /// Whether a check-in due is this person's to hear of: Body and Your coach
+  /// both on, as the server's reminders are (#910).
+  bool _reminds() => bodyRuns(context) && Preferences.of(context).isOn(.yourCoach);
+
   bool _space() => Preferences.of(context).isOn(.coachPeople) && (Auth.of(context).user?.mayCoach ?? false);
 
   /// Whether [connectionId] is one where this person coaches: its thread

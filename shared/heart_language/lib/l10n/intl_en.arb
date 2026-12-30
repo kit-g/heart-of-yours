@@ -7015,14 +7015,12 @@
   "@bodyCheckInScheduleFailed": {"description": "Setting a schedule failed (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInStop": "Stop asking",
   "@bodyCheckInStop": {"description": "Stops a client's check-in schedule (#910)", "type": "text", "placeholders": {}},
-  "bodyCheckInStopTitle": "Stop asking for check-ins?",
-  "@bodyCheckInStopTitle": {"description": "Asks before stopping a client's check-in schedule (#910)", "type": "text", "placeholders": {}},
-  "bodyCheckInStopBody": "What they already sent stays.",
-  "@bodyCheckInStopBody": {"description": "Before stopping a schedule: what stays (#910)", "type": "text", "placeholders": {}},
   "bodyNotANumber": "Not a number",
   "@bodyNotANumber": {"description": "A body form field holds something that isn't a number (#910)", "type": "text", "placeholders": {}},
   "bodyGoalClearBy": "No date",
   "@bodyGoalClearBy": {"description": "Goal dialog: clears the date to reach it by, a tooltip (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInAnswersNone": "Nothing is due yet, so this one won't count for a date.",
-  "@bodyCheckInAnswersNone": {"description": "Check-in form: nothing is due now or in the next two days, so this one answers no date (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInAnswersNone": {"description": "Check-in form: nothing is due now or in the next two days, so this one answers no date (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInStopped": "Check-ins stopped",
+  "@bodyCheckInStopped": {"description": "Snack after a coach stops asking a client for check-ins, with Undo (#910)", "type": "text", "placeholders": {}}
 }

@@ -309,8 +309,6 @@ void main() {
     when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) => stopping.future);
     await editor(tester);
     await tapIn(tester, AppKeys.coachingCheckInStop);
-    await tester.tap(find.byKey(AppKeys.coachingCheckInStopConfirm));
-    await settle(tester);
     Navigator.of(tester.element(find.byKey(AppKeys.coachingCheckInEditor))).pop();
     await settle(tester);
     stopping.complete(null);
@@ -363,8 +361,6 @@ void main() {
     when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenThrow(Exception('offline'));
     await editor(tester);
     await tapIn(tester, AppKeys.coachingCheckInStop);
-    await tester.tap(find.byKey(AppKeys.coachingCheckInStopConfirm));
-    await settle(tester);
     expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
   });
 
@@ -405,5 +401,18 @@ void main() {
     await editor(tester);
     await tapIn(tester, AppKeys.coachingCheckInField(grip.key));
     expect(find.byKey(AppKeys.coachingCheckInField(grip.key)), findsOneWidget);
+  });
+
+  testWidgets('#940r2-4 reading the schedules again keeps the way to ask, not a spinner', (tester) async {
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsOneWidget);
+    final reading = Completer<CheckInSchedules>();
+    when(api.getCheckInSchedules()).thenAnswer((_) => reading.future);
+    unawaited(CheckIns.of(contextOf(tester)).load());
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsOneWidget);
+    reading.complete(const CheckInSchedules(schedules: []));
+    await settle(tester);
   });
 }

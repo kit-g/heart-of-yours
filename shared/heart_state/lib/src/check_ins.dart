@@ -263,6 +263,26 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   CoachingStatus get status => _status;
 
+  /// Whether a read of the server ever ended here this session: a read again
+  /// shows what the last one said meanwhile, not a spinner.
+  bool get hasRead => _hasRead;
+  var _hasRead = false;
+
+  /// What [field] was in the check-in sent on [connectionId] before
+  /// [checkInId] that has it: how it moved, field by field.
+  double? movedFrom(String connectionId, String checkInId, BodyField field) {
+    final sent = sentOn(connectionId);
+    final index = sent.indexWhere((each) => each.id == checkInId);
+    if (index < 0) return null;
+    return sent
+        .skip(index + 1)
+        .map((each) => each.opened)
+        .whereType<OpenedTo<CheckInValues>>()
+        .map((each) => each.value.values[field])
+        .nonNulls
+        .firstOrNull;
+  }
+
   var _schedules = <String, CheckInSchedule>{};
   final _stored = <String, StoredCheckInItem>{};
   final _openedSchedules = <String, (String, Sealed<List<BodyField>>)>{};
@@ -410,6 +430,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         if (userId != _userId) return;
       }
       _status = .loaded;
+      _hasRead = true;
     } catch (error, stacktrace) {
       if (userId != _userId) return;
       _status = .failed;
@@ -1167,6 +1188,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _drafts = {};
     _scheduleTouched = null;
     _allowed = null;
+    _hasRead = false;
     _requests = {};
     _sent = {};
     _refused.clear();

@@ -23,96 +23,104 @@ class _CheckInsSection extends StatelessWidget {
       });
     }
 
-    // what a client sent is theirs: never in a screenshot of the app
-    return RedactedInCapture(
-      child: Column(
-        crossAxisAlignment: .stretch,
-        children: [
-          _Heading(l.bodyCheckIns),
-          switch ((request, checkIns.status)) {
-            (final CheckInRequest request, _) => ListTile(
-              key: AppKeys.coachingCheckInSchedule,
-              leading: const Icon(Icons.assignment_outlined),
-              title: Text(_coachEvery(l, request.schedule.every)),
-              subtitle: switch (request.fields) {
-                OpenedTo(value: final fields) => Text(
-                  [for (final field in fields) field.label(l)].join(', '),
-                  maxLines: 2,
-                  overflow: .ellipsis,
-                ),
-                StillLocked() || NeverOpens() => null,
-              },
-              // fields this device can't read can't be changed into others
-              trailing: switch (request.fields) {
-                OpenedTo() => IconButton(
-                  key: AppKeys.coachingCheckInEdit,
-                  tooltip: l.bodyCheckInEdit,
-                  onPressed: () => _showScheduleEditor(context, connectionId: connectionId, request: request),
-                  icon: const Icon(Icons.edit_outlined),
-                ),
-                StillLocked() || NeverOpens() => null,
-              },
-            ),
-            // none, as far as a whole read says: ask
-            (null, .loaded) => Padding(
-              padding: const .symmetric(horizontal: 16),
-              child: Align(
-                alignment: .centerLeft,
-                child: QuietButton(
-                  key: AppKeys.coachingCheckInAsk,
-                  icon: Icons.assignment_outlined,
-                  onPressed: () => _showScheduleEditor(context, connectionId: connectionId),
-                  child: Text(l.bodyCheckInAsk),
+    // what a client sent is theirs: never in a screenshot of the app; and on
+    // screen, no push says one came
+    return InView(
+      subject: (.client, connectionId),
+      child: RedactedInCapture(
+        child: Column(
+          crossAxisAlignment: .stretch,
+          children: [
+            _Heading(l.bodyCheckIns),
+            switch ((request, checkIns.status, checkIns.hasRead)) {
+              (final CheckInRequest request, _, _) => ListTile(
+                key: AppKeys.coachingCheckInSchedule,
+                leading: const Icon(Icons.assignment_outlined),
+                title: Text(_coachEvery(l, request.schedule.every)),
+                subtitle: switch (request.fields) {
+                  OpenedTo(value: final fields) => Text(
+                    [for (final field in fields) field.label(l)].join(', '),
+                    maxLines: 2,
+                    overflow: .ellipsis,
+                  ),
+                  StillLocked() || NeverOpens() => null,
+                },
+                // fields this device can't read can't be changed into others
+                trailing: switch (request.fields) {
+                  OpenedTo() => IconButton(
+                    key: AppKeys.coachingCheckInEdit,
+                    tooltip: l.bodyCheckInEdit,
+                    onPressed: () => _showScheduleEditor(context, connectionId: connectionId, request: request),
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+                  StillLocked() || NeverOpens() => null,
+                },
+              ),
+              // none, as far as the last whole read says: ask, while another reads
+              (null, .loaded, _) || (null, .loading, true) => Padding(
+                padding: const .symmetric(horizontal: 16),
+                child: Align(
+                  alignment: .centerLeft,
+                  child: QuietButton(
+                    key: AppKeys.coachingCheckInAsk,
+                    icon: Icons.assignment_outlined,
+                    onPressed: () => _showScheduleEditor(context, connectionId: connectionId),
+                    child: Text(l.bodyCheckInAsk),
+                  ),
                 ),
               ),
-            ),
-            // a read that failed says nothing of whether there is one
-            (null, .failed) => Padding(
-              padding: const .symmetric(horizontal: 16),
-              child: Align(
-                alignment: .centerLeft,
-                child: QuietButton(
-                  key: AppKeys.coachingCheckInRetry,
-                  icon: Icons.refresh_rounded,
-                  onPressed: () => unawaited(CheckIns.of(context).load()),
-                  child: Text(l.retry),
+              // a read that failed says nothing of whether there is one
+              (null, .failed, _) => Padding(
+                padding: const .symmetric(horizontal: 16),
+                child: Align(
+                  alignment: .centerLeft,
+                  child: QuietButton(
+                    key: AppKeys.coachingCheckInRetry,
+                    icon: Icons.refresh_rounded,
+                    onPressed: () => unawaited(CheckIns.of(context).load()),
+                    child: Text(l.retry),
+                  ),
                 ),
               ),
-            ),
-            (null, .idle || .loading) => const Padding(
-              padding: .symmetric(horizontal: 16, vertical: 8),
-              child: Align(alignment: .centerLeft, child: CircularProgressIndicator.adaptive()),
-            ),
-          },
-          if (request != null && sent.isEmpty)
-            Padding(
-              padding: const .fromLTRB(56, 0, 16, 8),
-              child: Text(l.bodyCheckInNoneYet, style: quiet),
-            ),
-          for (final each in sent.take(6))
-            ListTile(
-              key: AppKeys.coachingCheckIn(each.id),
-              leading: const Icon(Icons.assignment_turned_in_outlined),
-              title: Text(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
-              subtitle: switch (each.opened) {
-                OpenedTo(:final value) => Text(
-                  [
-                    for (final MapEntry(key: field, value: number) in value.values.entries)
-                      '${field.label(l)} ${field.format(number, Preferences.of(context), l)}',
-                  ].join(' · '),
-                  maxLines: 2,
-                  overflow: .ellipsis,
-                ),
-                StillLocked() => Text(l.bodyCheckInWaitingKey),
-                NeverOpens() => null,
-              },
-              trailing: const Icon(Icons.chevron_right_rounded),
-              onTap: switch (each.opened) {
-                OpenedTo() => () => _showCheckIn(context, each, sent),
-                StillLocked() || NeverOpens() => null,
-              },
-            ),
-        ],
+              (null, .idle, _) || (null, .loading, false) => const Padding(
+                padding: .symmetric(horizontal: 16, vertical: 8),
+                child: Align(alignment: .centerLeft, child: CircularProgressIndicator.adaptive()),
+              ),
+            },
+            if (request != null && sent.isEmpty)
+              Padding(
+                padding: const .fromLTRB(56, 0, 16, 8),
+                child: Text(l.bodyCheckInNoneYet, style: quiet),
+              ),
+            for (final each in sent.take(6))
+              ListTile(
+                key: AppKeys.coachingCheckIn(each.id),
+                leading: const Icon(Icons.assignment_turned_in_outlined),
+                title: Text(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
+                subtitle: switch (each.opened) {
+                  OpenedTo(:final value) => Text(
+                    [
+                      for (final MapEntry(key: field, value: number) in value.values.entries)
+                        '${field.label(l)} ${field.format(number, Preferences.of(context), l)}',
+                    ].join(' · '),
+                    maxLines: 2,
+                    overflow: .ellipsis,
+                  ),
+                  StillLocked() => Text(l.bodyCheckInWaitingKey),
+                  NeverOpens() => null,
+                },
+                // the way into one this device can read, and only that
+                trailing: switch (each.opened) {
+                  OpenedTo() => const Icon(Icons.chevron_right_rounded),
+                  StillLocked() || NeverOpens() => null,
+                },
+                onTap: switch (each.opened) {
+                  OpenedTo() => () => _showCheckIn(context, each, sent),
+                  StillLocked() || NeverOpens() => null,
+                },
+              ),
+          ],
+        ),
       ),
     );
   }
@@ -144,16 +152,7 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn checkIn, List<SentCh
     for (final each in all.reversed)
       if (each.opened case OpenedTo(:final value)) (at: each.checkIn.sentAt.toLocal(), values: value.values),
   ];
-  final index = all.indexOf(checkIn);
-  final before = switch (all
-      .skip(index + 1)
-      .map((each) => each.opened)
-      .whereType<OpenedTo<CheckInValues>>()
-      .firstOrNull) {
-    final OpenedTo<CheckInValues> earlier => earlier.value.values,
-    null => const <BodyField, double>{},
-  };
-
+  final checkIns = CheckIns.of(context);
   return showBrandedDialog(
     context,
     title: Text(l.bodyCheckInFrom(bodyDayLabel(l, checkIn.checkIn.sentAt.toLocal()))),
@@ -170,7 +169,8 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn checkIn, List<SentCh
           children: [
             for (final MapEntry(key: field, value: number) in opened.values.entries) ...[
               Text(field.label(l), style: Theme.of(context).textTheme.titleSmall),
-              Text(switch (before[field]) {
+              // from the nearest earlier check-in that has it
+              Text(switch (checkIns.movedFrom(checkIn.checkIn.connectionId, checkIn.id, field)) {
                 final double earlier => l.bodyChange(
                   field.number(earlier, preferences, l),
                   field.format(number, preferences, l),
@@ -321,21 +321,31 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     });
   }
 
+  /// Stops at once: it is undone in a tap, as asking again with what it
+  /// asked for, so it asks no confirmation.
   Future<void> _stop() async {
     final l = L.of(context);
     final checkIns = CheckIns.of(context);
-    final sure = await confirmDestructive(
-      context,
-      title: l.bodyCheckInStopTitle,
-      body: l.bodyCheckInStopBody,
-      confirm: l.bodyCheckInStop,
-      cancel: l.cancel,
-      key: AppKeys.coachingCheckInStopConfirm,
-    );
-    if (!sure || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final (every, startsOn, fields) = (_every.value, _startsOn.value, _fields.value);
+    final connectionId = widget.connectionId;
     await _run(() async {
-      await checkIns.stopSchedule(widget.connectionId);
+      await checkIns.stopSchedule(connectionId);
       _close();
+      messenger.snack(
+        l.bodyCheckInStopped,
+        action: SnackBarAction(
+          key: AppKeys.coachingCheckInUndoStop,
+          label: l.undo,
+          onPressed: () => unawaited(
+            checkIns
+                .setSchedule(connectionId, every: every, startsOn: startsOn, fields: fields)
+                .catchError(
+                  (Object error, StackTrace stacktrace) => reportHealthFailure(error, stacktrace: stacktrace),
+                ),
+          ),
+        ),
+      );
     });
   }
 

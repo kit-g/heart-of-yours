@@ -667,6 +667,41 @@ void main() {
       expect(client.calls.where((each) => each.startsWith('show')), isEmpty);
     });
 
+    testWidgets('#940r2-1 with Your coach off, a reminder that one is due says nothing', (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true, 'feature-body': 'on'});
+      await arrive(tester, due, title: 'Your check-in is due');
+      expect(note(), findsNothing);
+    });
+
+    testWidgets('#940r2-3 a push the app would not say leaves the one held for its return', (tester) async {
+      student();
+      client.posts = false;
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'off'});
+      tester.binding.handleAppLifecycleStateChanged(.inactive);
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(.resumed));
+      await arrive(tester, {'topic': 'coaching.message', 'threadId': 't-dana'}, title: 'Dana messaged you');
+      await arrive(tester, due, title: 'Your check-in is due');
+      tester.binding.handleAppLifecycleStateChanged(.resumed);
+      await tester.pumpTimes();
+      expect(find.text('Dana messaged you'), findsOneWidget);
+    });
+
+    testWidgets("#940r2-5 a check-in that came says nothing over that client's own page", (tester) async {
+      coach();
+      final sam = ClientSummary(connectionId: 'c-sam', studentId: 'sam', name: 'Sam', status: 'active');
+      when(api.getClients(former: false, cursor: anyNamed('cursor')))
+          .thenAnswer((_) async => (items: [sam], cursor: null));
+      when(api.getClientWorkouts('sam', cursor: anyNamed('cursor')))
+          .thenAnswer((_) async => (items: <Workout>[], cursor: null));
+      when(api.getClientSkips('sam')).thenAnswer((_) async => []);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      go(tester, '/coaching/clients/c-sam');
+      await tester.pumpTimes();
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      expect(note(), findsNothing);
+    });
+
     testWidgets('#940-13 with no Coaching space, a check-in that came says nothing', (tester) async {
       student();
       await pump(tester, {'feature-yourCoach': 'on', 'feature-coachPeople': 'off'});
