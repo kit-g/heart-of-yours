@@ -81,7 +81,7 @@
         <key>NSCameraUsageDescription</key>
         <string>Allow camera access to take a new avatar photo.</string>
         <key>NSHealthShareUsageDescription</key>
-        <string>Heart shows your resting heart rate, sleep and body data alongside your training, so you can see how they move together. This data stays on your device — Heart never uploads it.</string>
+        <string>Heart shows your resting heart rate, sleep and body data alongside your training, so you can see how they move together. This data stays on your device. It leaves only if you send it yourself, encrypted, in a check-in to your coach.</string>
         <key>NSHealthUpdateUsageDescription</key>
         <string>Heart saves each workout you finish to the Health app, so your rings credit your lifting. It writes how long you trained and that it was strength training — nothing else, and nothing leaves your device.</string>
         <key>NSPhotoLibraryUsageDescription</key>

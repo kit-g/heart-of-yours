@@ -159,6 +159,110 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test('a stale cursor after a send keeps what was just sent, and every row until the read is whole', () async {
+    server.entries['x1'] = _Cipher.entry('x1', {'k': 'value', 'f': 'waist', 'd': '2026-12-28', 'v': 72});
+    store.cursors[me] = 'from-before-a-move';
+    store.entries[me] = {
+      'gone': (
+        entry: _Cipher.entry('gone', {'k': 'value', 'f': 'hips', 'd': '2026-12-01', 'v': 90}),
+        pending: false,
+        deleted: false,
+      ),
+    };
+    access.account = false;
+    await body.log(weight, monday, 64);
+    access.account = true;
+
+    await body.load();
+
+    expect(body.latest(weight)?.value, 64, reason: 'sent during the load, and kept through the start over');
+    expect(body.latest(waist)?.value, 72);
+    expect(
+      store.entries[me]!.keys,
+      isNot(contains('gone')),
+      reason: 'not on the server: forgotten once the read is whole',
+    );
+  });
+
+  test('a read cut short after a stale cursor forgets nothing', () async {
+    store.cursors[me] = 'from-before-a-move';
+    store.entries[me] = {
+      'held': (
+        entry: _Cipher.entry('held', {'k': 'value', 'f': 'hips', 'd': '2026-12-01', 'v': 90}),
+        pending: false,
+        deleted: false,
+      ),
+    };
+    server.failFrom = 2;
+
+    await body.load();
+
+    expect(body.latest(const KnownField(.hips))?.value, 90);
+  });
+
+  test('a page this build cannot read all of keeps the place before it', () async {
+    server.entries['x1'] = _Cipher.entry('x1', {'k': 'value', 'f': 'waist', 'd': '2026-12-28', 'v': 72});
+    server.unread.add({'id': 'x2'});
+
+    await body.load();
+
+    expect(body.latest(waist)?.value, 72);
+    expect(store.cursors[me], isNull);
+  });
+
+  test('a removal elsewhere does not take a change made here while the last one travelled', () async {
+    await body.log(weight, monday, 64);
+    final id = body.latest(weight)!.id;
+    server.refuse[id] = refusedAs({'code': 'entry_removed'}, status: 409);
+    server.hold = Completer();
+    final travelling = body.flush();
+    await pumpEventQueue();
+    await body.log(weight, monday, 65);
+    server.hold!.complete();
+    await travelling;
+
+    expect(body.latest(weight)?.value, 65);
+    expect(server.entries.keys, [id], reason: 'the later change went after the refusal');
+  });
+
+  test('two entries for one day: the later shows, a new value takes both, and removing it leaves none', () async {
+    server.entries['x1'] = SealedEntry(
+      id: 'x1',
+      content: _Cipher.sealed('x1', {'k': 'value', 'f': 'bodyWeight', 'd': '2026-12-28', 'v': 63}),
+      updatedAt: DateTime.utc(2026, 12, 28, 8),
+    );
+    server.entries['x2'] = SealedEntry(
+      id: 'x2',
+      content: _Cipher.sealed('x2', {'k': 'value', 'f': 'bodyWeight', 'd': '2026-12-28', 'v': 64}),
+      updatedAt: DateTime.utc(2026, 12, 28, 9),
+    );
+    await body.load();
+    expect(body.latest(weight)?.value, 64);
+
+    await body.log(weight, monday, 65);
+    await body.flush();
+    expect(server.entries.keys, ['x2'], reason: 'the older one was merged into the one written');
+
+    await body.remove('x2');
+    await body.flush();
+    expect(body.valuesOf(weight), isEmpty);
+    expect(server.entries, isEmpty);
+  });
+
+  test('an older show finishing last never puts back a stale copy', () async {
+    await body.log(weight, monday, 64);
+    server.entries['x1'] = _Cipher.entry('x1', {'k': 'value', 'f': 'waist', 'd': '2026-12-28', 'v': 72});
+    // the read's show waits on opening; a later one, from a log, doesn't
+    final opening = cipher.hold = Completer();
+    final reading = body.load();
+    await pumpEventQueue();
+    await body.log(weight, monday, 66);
+    opening.complete();
+    await reading;
+
+    expect(body.latest(weight)?.value, 66);
+  });
+
   test('a change the server says was removed elsewhere is dropped', () async {
     await body.log(weight, monday, 64);
     server.refuse[body.latest(weight)!.id] = refusedAs({'code': 'entry_removed'}, status: 409);
@@ -216,18 +320,29 @@ class _Server implements RemoteEntryService {
   final refuse = <String, Object>{};
   var pageSize = 100;
 
+  /// Entries this build can't read, sent with the first page.
+  final unread = <Map>[];
+
+  /// A put waits here.
+  Completer<void>? hold;
+
+  /// From this call on, reads fail.
+  int? failFrom;
+
   /// A removal answers that a later change stands.
   var stands = false;
 
   @override
   Future<SealedEntryChanges> getSealedEntries({String? since, int? limit}) async {
     calls.add('get ${since ?? ''}');
+    if (failFrom case final int from when calls.length >= from) throw const ServerFailed();
     if (since == 'from-before-a-move') throw refusedAs({'code': 'stale_cursor'}, status: 400);
     final start = int.tryParse(since ?? '') ?? 0;
     final all = entries.values.toList();
     final end = (start + pageSize).clamp(0, all.length);
     return SealedEntryChanges(
       entries: all.sublist(start.clamp(0, all.length), end),
+      unread: [...unread],
       deleted: [for (final MapEntry(key: id, value: at) in removed.entries) (id: id, deletedAt: at)],
       cursor: '$end',
       hasMore: end < all.length,
@@ -237,7 +352,9 @@ class _Server implements RemoteEntryService {
   @override
   Future<SealedEntry> putSealedEntry(SealedEntry entry) async {
     calls.add('put ${entry.id}');
-    if (refuse[entry.id] case final Object refusal) throw refusal;
+    await hold?.future;
+    // once: the next put of it is a new change
+    if (refuse.remove(entry.id) case final Object refusal) throw refusal;
     return entries[entry.id] = entry;
   }
 
@@ -269,17 +386,20 @@ class _Store implements LocalEntryService {
   Future<void> takeSealedEntries(
     String userId, {
     required Iterable<SealedEntry> entries,
-    required Iterable<String> removed,
+    required Iterable<({String id, DateTime deletedAt})> removed,
     required String? cursor,
-    Set<String> keep = const {},
   }) async {
     final mine = this.entries[userId] ??= {};
-    bool waits(String id) => keep.contains(id) || (mine[id]?.pending ?? false);
-    for (final id in removed.where((id) => !waits(id))) {
-      mine.remove(id);
+    bool stays(String id, DateTime at) => switch (mine[id]) {
+      (entry: final here, pending: false, deleted: _) => here.updatedAt.isAfter(at),
+      (entry: _, pending: true, deleted: _) => true,
+      null => false,
+    };
+    for (final (:id, :deletedAt) in removed) {
+      if (!stays(id, deletedAt)) mine.remove(id);
     }
-    for (final entry in entries.where((each) => !waits(each.id))) {
-      mine[entry.id] = (entry: entry, pending: false, deleted: false);
+    for (final entry in entries) {
+      if (!stays(entry.id, entry.updatedAt)) mine[entry.id] = (entry: entry, pending: false, deleted: false);
     }
     switch (cursor) {
       case final String cursor:
@@ -293,9 +413,11 @@ class _Store implements LocalEntryService {
   Future<String?> getSealedEntriesCursor(String userId) async => cursors[userId];
 
   @override
-  Future<void> restartSealedEntries(String userId) async {
-    entries[userId]?.removeWhere((_, each) => !each.pending);
-    cursors.remove(userId);
+  Future<void> forgetSealedEntriesCursor(String userId) async => cursors.remove(userId);
+
+  @override
+  Future<void> keepListedSealedEntries(String userId, Set<String> listed) async {
+    entries[userId]?.removeWhere((id, each) => !each.pending && !listed.contains(id));
   }
 
   @override
@@ -329,8 +451,15 @@ class _Cipher implements EntryCipher {
   @override
   Future<String> sealEntry(String entryId, Map<String, dynamic> fields) async => sealed(entryId, fields);
 
+  /// The next opening waits here; the ones after it don't.
+  Completer<void>? hold;
+
   @override
   Future<List<OpenedEntry>> openEntries(List<SealedEntry> entries) async {
+    if (hold case final Completer<void> waiting) {
+      hold = null;
+      await waiting.future;
+    }
     return [
       for (final entry in entries)
         switch (entry.content.split(':')) {
