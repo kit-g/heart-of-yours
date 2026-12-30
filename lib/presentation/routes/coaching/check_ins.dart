@@ -56,7 +56,7 @@ class _CheckInsSection extends StatelessWidget {
         },
         if (request != null && sent.isEmpty)
           Padding(
-            padding: const .fromLTRB(72, 0, 16, 8),
+            padding: const .fromLTRB(56, 0, 16, 8),
             child: Text(l.bodyCheckInNoneYet, style: quiet),
           ),
         for (final each in sent.take(6))
