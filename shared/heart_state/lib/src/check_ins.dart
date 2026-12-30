@@ -149,7 +149,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   final LocalCheckInService _local;
   final CheckInCipher _cipher;
   final RemoteAccess _remote;
-  final Future<CheckInPeers?> Function(String connectionId) _peersOf;
+
+  /// The two people of a connection, as seen by the account [me].
+  final Future<CheckInPeers?> Function(String connectionId, String me) _peersOf;
 
   /// The connections whose check-ins are read: every live one, whether or not
   /// a schedule stands, since one sent before a schedule stopped is still
@@ -339,8 +341,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   Future<CheckInPeers?> _peersFor(String connectionId) async {
     if (_peers[connectionId] case final CheckInPeers peers) return peers;
+    final me = _userId;
+    if (me == null) return null;
     try {
-      final peers = await _peersOf(connectionId);
+      final peers = await _peersOf(connectionId, me);
       if (peers != null) _peers[connectionId] = peers;
       return peers;
     } catch (error, stacktrace) {

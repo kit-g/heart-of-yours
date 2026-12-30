@@ -30,7 +30,7 @@ void main() {
       local: store,
       cipher: cipher,
       remote: access,
-      peersOf: (id) async => (threadId: 't1', coachId: coach, clientId: client, fingerprint: null),
+      peersOf: (id, me) async => (threadId: 't1', coachId: coach, clientId: client, fingerprint: null),
       connections: () => [connection],
       onError: (error, {stacktrace}) => errors.add(error),
       newId: () => 'k${ids++}',

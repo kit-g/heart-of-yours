@@ -522,12 +522,11 @@ class HeartApp extends StatelessWidget {
               for (final each in Coaching.of(context).all)
                 if ((each.status == .active || each.status == .paused) && each.role != .peer) ?each.connectionId,
             ],
-            peersOf: (connectionId) async {
-              final me = Auth.of(context).user?.id;
+            peersOf: (connectionId, me) async {
               final connection = Coaching.of(context).all
                   .where((each) => each.connectionId == connectionId)
                   .firstOrNull;
-              if (me == null || connection == null) return null;
+              if (connection == null) return null;
               final fingerprint = Preferences.of(context).coachFingerprint(connectionId);
               final thread = await Messages.of(context).threadFor(connectionId);
               // a connection to someone this account coaches is a coach's
