@@ -1156,6 +1156,25 @@ void main() {
         expect(templates.folders.map((each) => each.id), containsAll(['theirs', 'legs']));
       });
 
+      for (final (shape, error, refused) in [
+        ('with no answer', Exception('Connection failed'), false),
+        ('a 401 a reauth could not mend', refusedAs({'code': 'unauthorized'}, status: 401), false),
+        ('a timeout', TimeoutException('slow'), false),
+        ('a 400', refusedAs({'code': 'bad_request'}), true),
+        ('a 404', refusedAs({'code': 'not_found'}), true),
+        ('a 413', refusedAs({'code': 'too_large'}, status: 413), true),
+      ]) {
+        test('a folder made offline and answered $shape is ${refused ? 'taken off' : 'kept owed'} (r6 A)', () async {
+          await templates.init();
+          when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(error);
+
+          final made = await templates.createFolder('Push');
+          await templates.sendingFolders;
+
+          expect(templates.folders.map((each) => each.id), refused ? isEmpty : [made.id]);
+        });
+      }
+
       test('what waits on folders waits only on its own (r3 #8)', () async {
         await templates.init();
         when(remoteFolders.createFolder(userId: 'u1', folder: anyNamed('folder'))).thenThrow(Exception('offline'));

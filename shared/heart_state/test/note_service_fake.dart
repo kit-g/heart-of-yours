@@ -7,6 +7,12 @@ class NoteStore implements ExerciseNoteService {
   final sent = <(String, String?)>[];
   bool fails = false;
 
+  /// What the next sends throw, an answer of the server's (#917).
+  Object? failure;
+
+  /// Sends that never answer (#917).
+  bool hangs = false;
+
   /// The mirror's own write failing (#917).
   bool settleFails = false;
 
@@ -40,6 +46,8 @@ class NoteStore implements ExerciseNoteService {
   @override
   Future<void> sync(String exerciseId, String? note) async {
     if (fails) throw StateError('offline');
+    if (failure case final Object error) throw error;
+    if (hangs) await Completer<void>().future;
     if (gate case final held?) {
       gate = null;
       await held.future;

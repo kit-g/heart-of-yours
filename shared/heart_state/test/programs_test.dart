@@ -1249,6 +1249,26 @@ void main() {
     });
   });
 
+  group('a program row answered (r6 A)', () {
+    for (final (shape, error, settled) in [
+      ('with no answer', Exception('Connection failed'), false),
+      ('a 401 a reauth could not mend', refusedAs({'code': 'unauthorized'}, status: 401), false),
+      ('a timeout', TimeoutException('slow'), false),
+      ('a 400 this build has no word for', refusedAs({'code': 'something_new'}), true),
+      ('a 413', refusedAs({'code': 'too_large'}, status: 413), true),
+      ('a 404', refusedAs({'code': 'unknown_folder'}, status: 404), true),
+    ]) {
+      test('$shape is ${settled ? 'let go' : 'kept owed'}', () async {
+        remote.replayFailure = error;
+        final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+        await programs.sending;
+
+        final owed = local.owed.any((each) => each.id == created.id && each.row == ProgramRow.program);
+        expect(owed, !settled);
+      });
+    }
+  });
+
   group('create', () {
     test('files its sessions under it, keeps the order, and sends it whole', () async {
       final created = await programs.create(
@@ -1369,6 +1389,34 @@ void main() {
 
       expect(remote.calls.where((each) => each.startsWith('replayProgram')), ['replayProgram ${goes.id} ']);
       expect(local.owed.map((each) => each.id), contains(waits.id));
+    });
+
+    test('a session joined while the program\'s create got no answer goes after the create (r6 B)', () async {
+      remote.replayOffline = true;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      remote
+        ..replayOffline = false
+        ..calls.clear();
+
+      await programs.join(programs.lookup(created.id!)!, session('s2', order: 1));
+      await programs.sending;
+
+      expect(remote.calls.first, startsWith('replayProgram ${created.id}'));
+    });
+
+    test('a session taken out while the program\'s create got no answer goes after the create (r6 B)', () async {
+      remote.replayOffline = true;
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1'), session('s2', order: 1)]);
+      await programs.sending;
+      remote
+        ..replayOffline = false
+        ..calls.clear();
+
+      await programs.leave(programs.lookup(created.id!)!, session('s2', order: 1));
+      await programs.sending;
+
+      expect(remote.calls.first, startsWith('replayProgram ${created.id}'));
     });
 
     test('a step taken while the program\'s create got no answer goes after the create (r3 #3)', () async {
@@ -3315,6 +3363,9 @@ class _Remote implements RemoteProgramService {
   /// A program's create, or its delete, gets no answer (#917).
   bool replayOffline = false;
 
+  /// What a program's create throws, an answer of the server's (#917).
+  Object? replayFailure;
+
   /// The sessions each create carried.
   final replayed = <List<Template>>[];
   bool deleteOffline = false;
@@ -3355,6 +3406,7 @@ class _Remote implements RemoteProgramService {
     _call('replayProgram ${program.id} ${sessions.map((each) => each.id).join(',')}');
     await replaying?.future;
     if (replayOffline) throw Exception('Connection failed');
+    if (replayFailure case final Object error) throw error;
     replayed.add([...sessions]);
     final row = programAnswer?.call(program) ?? program;
     programs = [...programs.where((each) => each.id != program.id), row];

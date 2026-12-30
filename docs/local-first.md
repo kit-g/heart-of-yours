@@ -89,3 +89,14 @@ Look for these, and treat each as a finding:
 - **Pins and filings.** A pinned note and a template's folder are owed the same
   way (`ExerciseNoteService.owed`, `LocalTemplateFolderService.owedFilings`),
   and a read of the server keeps the device's copy of each until it is sent.
+- **One reading of an answer, one landed signal.** Every owed write (an
+  exercise's create, a folder's, a pin, a program's row) reads a failed
+  answer through `RemoteAccess.owedAnswerOf`: *retry* (no answer, 5xx, 429, a
+  timeout, a 401 a reauth couldn't mend, an unreadable reply) stays owed and
+  stops the pass; *refused* (any other answered 4xx, with a code or without)
+  is the server's word on the row. Whatever owed thing lands (an exercise, a
+  folder, a workout sent again) fires one signal in the app
+  (`somethingLanded`), which sends what waited on it: templates, workouts,
+  then programs. `test/owed_scenarios_test.dart` in heart_state drives the
+  whole flow offline and back.
+

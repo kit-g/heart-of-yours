@@ -174,6 +174,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// never throws.
   Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
 
+  /// Told that a workout the server was owed has landed there (#917): what
+  /// waited on it, a program's step, may go. Set by the app.
+  VoidCallback? onLanded;
+
   WorkoutId? _activeWorkoutId;
 
   /// Whether History has what the device holds: set once the mirror is read,
@@ -774,6 +778,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _historyWritten();
       await _localService.storeWorkoutHistory([saved], uid);
     }
+    onLanded?.call();
     // the workout is there now, so its plan can follow
     await sendWorkoutPlans();
   }
@@ -857,6 +862,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       final pending = _workouts.values
           .where((workout) => workout.isCompleted && !workout.synced && !_sendingOf.containsKey(workout.id))
           .toList();
+      var landed = false;
       for (final workout in pending) {
         final written = _writes[workout.id] ?? 0;
         // out like any write of it (#917): what waits for it ([landed]) waits
@@ -866,6 +872,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         try {
           final saved = await _sendPending(workout);
           if (userId != id) return;
+          landed = true;
           // written again while this was out: the newer write is owed still
           if ((_writes[workout.id] ?? 0) != written) continue;
           _absorb([saved]);
@@ -879,6 +886,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         }
       }
       if (pending.isNotEmpty) _historyWritten();
+      if (landed) onLanded?.call();
       await _sendOwedDeletes(id);
       // the workouts just sent, and any earlier one whose plan never made it
       await sendWorkoutPlans();

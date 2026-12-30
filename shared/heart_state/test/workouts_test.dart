@@ -315,6 +315,20 @@ void main() {
       expect(await sut.isOnServer(away.id), isFalse);
     });
 
+    test('a workout sent again on its own tells what waited on it (r6 B)', () async {
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      var told = 0;
+      sut.onLanded = () => told++;
+      when(remote.saveWorkout(any)).thenAnswer((_) async => done);
+
+      await sut.syncPendingWorkouts();
+
+      expect(told, 1);
+    });
+
     test('what waits for a workout waits for its resend too (r4 #1)', () async {
       final gate = Completer<Workout>();
       await sut.startWorkout(source: .blank, name: 'Legs');

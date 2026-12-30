@@ -792,7 +792,15 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     _editedInSync.add(edited);
     try {
       // made offline (#917): sent first, so the list has them
-      if (owner case final String id when _owedCreates.isNotEmpty) await _queueCreates(id);
+      // a resend's sync waits for them, for its list to have them; a launch's
+      // does not, or it would wait out a timeout for each (#917)
+      if (owner case final String id when _owedCreates.isNotEmpty) {
+        if (patient) {
+          await _queueCreates(id);
+        } else {
+          unawaited(_queueCreates(id));
+        }
+      }
       final List<Exercise> list;
       try {
         list = [...await _remoteService.getOwnExercises()];
@@ -877,8 +885,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// rest timer.
   Future<void> _syncPreferences(String id) async {
     try {
-      // pins changed offline go first (#917): the read below would take them back
-      await _sendOwedNotes(id);
+      // pins changed offline go (#917), behind the read: it keeps them over
+      // the account's copy, and a launch must not wait out their timeouts
+      unawaited(_sendOwedNotes(id));
       // Only for exercises this device holds: both stores key their rows by a
       // foreign key onto `exercises.id`, so a preference on an exercise the
       // CDN no longer publishes would fail its write — and there would be
@@ -1112,25 +1121,32 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// the exercise ([_resend] sends that first). Out of reach still, it stays
   /// owed; refused, it is let go and reported, and the server's copy comes
   /// back with the next read.
-  Future<void> _sendNote(String exerciseId, String owner, int written) async {
-    if (_pending[exerciseId] == .created) return;
+  ///
+  /// Answers whether the next pin may go: false when this one got nothing
+  /// said of it ([OwedAnswer.retry]), as the rest would fare the same.
+  Future<bool> _sendNote(String exerciseId, String owner, int written) async {
+    if (_pending[exerciseId] == .created) return true;
     try {
       await _noteService!.sync(exerciseId, _notes[exerciseId]);
     } catch (error, stacktrace) {
-      if (_waits(error)) return;
+      if (_remote.owedAnswerOf(error) == .retry) {
+        if (_reportable(error)) onError?.call(error, stacktrace: stacktrace);
+        return false;
+      }
       onError?.call(error, stacktrace: stacktrace);
     }
     bool last() => userId == owner && (_noteWrites[exerciseId] ?? 0) == written;
-    if (!last()) return;
+    if (!last()) return true;
     // the mirror's own failure is reported, and the pin stays owed: nothing
     // awaits a send to hear of it
     try {
       await _noteService!.settle(exerciseId, owner);
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
-      return;
+      return true;
     }
     if (last()) _owedNotes.remove(exerciseId);
+    return true;
   }
 
   /// Each exercise's pin sends, one after another: two quick changes must
@@ -1139,7 +1155,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   final _noteLines = <String, Future<void>>{};
 
   /// [_sendNote] behind the pin's sends before it.
-  Future<void> _noteInTurn(String exerciseId, String owner, int written) {
+  Future<bool> _noteInTurn(String exerciseId, String owner, int written) {
     final turn = (_noteLines[exerciseId] ?? Future<void>.value()).then((_) => _sendNote(exerciseId, owner, written));
     _noteLines[exerciseId] = turn;
     return turn.whenComplete(() {
@@ -1152,7 +1168,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     if (_noteService == null || !_remote.allowed) return;
     for (final exerciseId in _owedNotes.toList()) {
       if (userId != owner) return;
-      await _noteInTurn(exerciseId, owner, _noteWrites[exerciseId] ?? 0);
+      // nothing said of it: the rest would wait out the same
+      if (!await _noteInTurn(exerciseId, owner, _noteWrites[exerciseId] ?? 0)) return;
     }
   }
 
@@ -1381,14 +1398,16 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
           null => (row: await _remoteService.makeExercise(sending), created: true),
         };
       } catch (error, stacktrace) {
-        if (_waits(error)) return false;
-        onError?.call(error, stacktrace: stacktrace);
-        // a refusal of the create itself: what it says, a category or a
-        // target the server doesn't take. Anything else answered (a sign-in
-        // that failed, a reply this build can't read, a size refused) is no
-        // word on the exercise: it stays owed, asked again with the next pass
-        if (_refusesCreate(error)) await _refuse(sending, owner);
-        return true;
+        // read as every owed write's answer is ([RemoteAccess.owedAnswerOf])
+        switch (_remote.owedAnswerOf(error)) {
+          case .retry:
+            if (_reportable(error)) onError?.call(error, stacktrace: stacktrace);
+            return false;
+          case .refused:
+            onError?.call(error, stacktrace: stacktrace);
+            await _refuse(sending, owner);
+            return true;
+        }
       }
       if (userId != owner) return true;
       // a name the account already has, made on another device meanwhile:
@@ -1396,17 +1415,26 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       // what names it reach the server, the two for the user to merge with a
       // move of history if they are one. A namer is the app's, and copy
       if (theirs.id != sending.id) {
-        final name = switch (numbered) {
-          final namer? when number < 100 => [
-            for (var n = number; n < 100; n++) namer(mine.name, n),
-          ].where((each) => !known.contains(each.toLowerCase()) && each != sending.name).firstOrNull,
-          _ => null,
-        };
+        // taken on the server: never offered again
+        known.add(sending.name.toLowerCase());
+        // as the device has it now: an edit made while this was out stands
+        final now = _exercises[mine.id] ?? sending;
+        // the user renamed it meanwhile: that name is the one to try
+        if (now.name != sending.name && !known.contains(now.name.toLowerCase())) {
+          sending = now;
+          continue;
+        }
+        // no namer, the app's copy, yet: owed still, asked again later
+        final namer = numbered;
+        if (namer == null) return true;
+        final name = [
+          for (var n = number; n < 100; n++) namer(mine.name, n),
+        ].where((each) => !known.contains(each.toLowerCase())).firstOrNull;
         if (name == null) {
           await _refuse(sending, owner);
           return true;
         }
-        sending = sending.renamed(name);
+        sending = now.renamed(name);
         await _service.storeExercises([sending.copyWith(isMine: true)], userId: owner);
         if (userId != owner) return true;
         _exercises[mine.id] = sending;
@@ -1441,8 +1469,6 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       return true;
     }
   }
-
-  static bool _refusesCreate(Object error) => error is ServerRefusal && const {400, 409, 422}.contains(error.status);
 
   /// Whether [exerciseId], made here, was not taken by the server.
   bool _isRefused(ExerciseId exerciseId) => _pending[exerciseId] == .refused;
@@ -1545,11 +1571,14 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// that may differ next time. A refusal is final.
   bool _waits(Object error) {
     if (_renameService?.isNameTaken(error) ?? false) return false;
-    return switch (_remote.failureOf(error)) {
-      .unanswered || .transient => true,
-      .gone || .answered => false,
-    };
+    return _remote.owedAnswerOf(error) == .retry;
   }
+
+  /// Whether [error] is worth a report: an answer, not the network gone.
+  bool _reportable(Object error) => switch (_remote.failureOf(error)) {
+    .unanswered || .transient => false,
+    .gone || .answered => true,
+  };
 
   /// The mirror first, and whatever this session holds: a session that ended
   /// while an edit was sent must still leave the row marked as it is.

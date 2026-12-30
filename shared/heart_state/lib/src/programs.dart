@@ -2298,7 +2298,14 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   ///
   /// [sessions] are the templates as the write filed them: the mirror's are
   /// read for any other.
-  Future<void> _sendOwed(String uid, List<(ProgramRow, String)> keys, {List<Template>? sessions}) async {
+  Future<void> _sendOwed(String uid, List<(ProgramRow, String)> given, {List<Template>? sessions}) async {
+    // a program's rows go behind its create, whenever that is still owed: a
+    // join or a leave of one the server has yet to have would be refused
+    final creates = {
+      for (final programId in {for (final key in given) ?_owed[key]?.programId})
+        if (_owed[(ProgramRow.program, programId)]?.change == .created) (ProgramRow.program, programId),
+    };
+    final keys = [...creates, ...given.where((each) => !creates.contains(each))];
     for (final key in keys) {
       if (userId != uid) return;
       final owed = _owed[key];
@@ -2469,7 +2476,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     ];
   }
 
-  static bool _isRefusal(Object error) => programFailure(error) == .refused;
+  /// Read as every owed write's answer is ([RemoteAccess.owedAnswerOf]).
+  bool _isRefusal(Object error) => _remote.owedAnswerOf(error) == .refused;
 
   void _replace(Iterable<Program> programs) {
     _programs

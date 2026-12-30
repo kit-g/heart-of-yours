@@ -971,9 +971,13 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       // again; refused, it is asked once more and then kept beside the
       // server's copy, where taking that copy over it would lose it unseen.
       // Gone is the server having no such template to change.
+      // waiting on what it names is no failure: owed, from itself when the
+      // server has never had it, it goes with the next read's sends (#917)
+      if (error is NamedNotYetSent) {
+        await _owe(template, base ?? template);
+        return template;
+      }
       if (_remote.failureOf(error) case .unanswered || .transient || .answered) await _owe(template, base);
-      // waiting on what it names is no failure: it goes with the next send
-      if (error is NamedNotYetSent) return template;
       onFailure?.call(error);
       onError?.call(error, stacktrace: stacktrace);
       return template;
@@ -1296,11 +1300,15 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
           return true;
       }
     } catch (error, stacktrace) {
-      if (_remote.failureOf(error) case .unanswered || .transient) return false;
+      // read as every owed write's answer is ([RemoteAccess.owedAnswerOf])
+      if (_remote.owedAnswerOf(error) == .retry) {
+        if (_remote.failureOf(error) case .gone || .answered) onError?.call(error, stacktrace: stacktrace);
+        return false;
+      }
       onError?.call(error, stacktrace: stacktrace);
       // one made here that the server refuses is let go of here too: what is
       // filed in it would be refused with it every send
-      if ((owed, folder, _remote.failureOf(error)) case (.created, final TemplateFolder mine, .answered)) {
+      if ((owed, folder) case (.created, final TemplateFolder mine)) {
         await _refuseFolder(mine, uid);
         return true;
       }
@@ -1378,7 +1386,10 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       try {
         saved = await _filingService.moveTemplate(template, folderId: _owedFilings[templateId]);
       } catch (error, stacktrace) {
-        if (_remote.failureOf(error) case .unanswered || .transient) return false;
+        if (_remote.owedAnswerOf(error) == .retry) {
+          if (_remote.failureOf(error) case .gone || .answered) onError?.call(error, stacktrace: stacktrace);
+          return false;
+        }
         // not there yet: its create is owed, and this waits behind it
         final owed = await _pending?.getPending(uid) ?? const <String, Template?>{};
         if (_remote.isGone(error) && owed.containsKey(templateId)) return true;

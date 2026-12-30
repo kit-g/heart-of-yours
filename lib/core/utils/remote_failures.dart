@@ -1,4 +1,5 @@
 import 'package:heart_api/heart_api.dart' show ExerciseNameTaken, NetworkException, originOf;
+import 'package:heart_models/heart_models.dart' show ServerRefusal;
 import 'package:heart_state/heart_state.dart' show RemoteAccess, RemoteFailure;
 
 /// What a failure [Api] threw says about asking again (#681), the one reading
@@ -17,5 +18,18 @@ RemoteFailure remoteFailure(Object error) {
     NetworkException() => .answered,
     // nothing answered, or not a request at all: read by its type
     null => RemoteAccess.byType(error),
+  };
+}
+
+/// The HTTP status [error], thrown by [Api], came back with (#917), for the
+/// one reading of an owed write's answer ([RemoteAccess.owedAnswerOf]): a
+/// refusal's, or the response's a refusal was not read from. Null for no
+/// answer at all.
+int? remoteStatus(Object error) {
+  if (error is ServerRefusal) return error.status;
+  if (error is ExerciseNameTaken) return 409;
+  return switch (originOf(error)) {
+    NetworkException(:final statusCode) => statusCode,
+    null => null,
   };
 }

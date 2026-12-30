@@ -157,6 +157,26 @@ void main() {
     expect(notes.owing, {'bench': 'Second'});
   });
 
+  group('a pin answered (r6 A)', () {
+    for (final (shape, error, settled) in [
+      ('with no answer', Exception('Connection failed'), false),
+      ('a 401 a reauth could not mend', refusedAs({'code': 'unauthorized'}, status: 401), false),
+      ('a timeout', TimeoutException('slow'), false),
+      ('a 400', refusedAs({'code': 'note_too_long'}), true),
+      ('a 404', refusedAs({'code': 'unknown_exercise'}, status: 404), true),
+      ('a 413', refusedAs({'code': 'too_large'}, status: 413), true),
+    ]) {
+      test('$shape is ${settled ? 'let go' : 'kept owed'}', () async {
+        notes.failure = error;
+        await sut.setNote('bench', 'Pause');
+        await pumpEventQueue();
+        notes.failure = null;
+
+        expect(notes.owing.containsKey('bench'), !settled);
+      });
+    }
+  });
+
   test("a mirror that can't settle a pin leaves it owed, reported, and the launch goes on (#917)", () async {
     notes.fails = true;
     await sut.setNote('bench', 'Mine');
@@ -169,6 +189,8 @@ void main() {
 
     await reopened.init();
     await reopened.refreshing;
+    // the pins go behind the launch's read
+    await pumpEventQueue();
 
     expect(errors, [isA<StateError>()]);
     expect(notes.owing, {'bench': 'Mine'});
@@ -1308,19 +1330,24 @@ void main() {
       },
     );
 
-    test('a pass goes on past a create answered with anything but no answer (r5)', () async {
+    test('a pass goes on past a create refused, and stops at one with nothing said of it (r6 A)', () async {
       final other = Exercise.fromJson({...mine.toMap(), 'id': 'own-10', 'name': 'Sled Push'});
+      final third = Exercise.fromJson({...mine.toMap(), 'id': 'own-11', 'name': 'Dip'});
       when(remote.makeExercise(any)).thenThrow(offline);
-      await sut.makeExercise(mine);
-      await sut.creating;
-      await sut.makeExercise(other);
-      await sut.creating;
+      for (final each in [mine, other, third]) {
+        await sut.makeExercise(each);
+        await sut.creating;
+      }
       clearInteractions(remote);
-      when(remote.makeExercise(any)).thenThrow(const FormatException('unreadable'));
+      var calls = 0;
+      when(remote.makeExercise(any)).thenAnswer((_) async {
+        calls++;
+        throw calls == 1 ? refusedAs({'code': 'invalid_category'}) : const FormatException('unreadable');
+      });
 
       await sut.sendOwedCreates();
 
-      verify(remote.makeExercise(any)).called(2);
+      expect(calls, 2, reason: 'past the refusal, stopped at the unreadable reply');
     });
 
     test('a pin on one the server refused is let go, not held for good (r5 #6)', () async {
@@ -1520,6 +1547,128 @@ void main() {
       await pumpEventQueue();
 
       expect(notes.sent, [(mine.id, 'Squeeze')]);
+    });
+
+    for (final (shape, error, refused) in [
+      ('with no answer', Exception('Connection failed'), false),
+      ('a 401 a reauth could not mend', refusedAs({'code': 'unauthorized'}, status: 401), false),
+      ('a timeout', TimeoutException('slow'), false),
+      ('a 2xx this build could not read', const FormatException('unreadable'), false),
+      ('a 400', refusedAs({'code': 'invalid_category'}), true),
+      ('a 404', refusedAs({'code': 'unknown_target'}, status: 404), true),
+      ('a 413', refusedAs({'code': 'too_large'}, status: 413), true),
+    ]) {
+      test('a create answered $shape is ${refused ? 'refused' : 'kept owed'} (r6 A)', () async {
+        when(remote.makeExercise(any)).thenThrow(error);
+
+        await sut.makeExercise(mine);
+        await sut.creating;
+
+        expect(pending.marked['u1'], {mine.id: refused ? PendingExerciseEdit.refused : PendingExerciseEdit.created});
+      });
+    }
+
+    test('renamed for a name taken, it keeps an edit made while the create was out (r6 C3)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      final gate = Completer<Exercise>();
+      final sent = <Exercise>[];
+      when(remote.makeExercise(any)).thenAnswer((i) {
+        sent.add(i.positionalArguments.first as Exercise);
+        return sent.length == 1 ? gate.future : Future.value(sent.last);
+      });
+      sut.numbered = (name, number) => '$name ($number)';
+
+      await sut.makeExercise(mine);
+      await pumpEventQueue();
+      await sut.editExercise(mine.withInstructions('Slow on the way back'));
+      gate.complete(theirs);
+      await sut.creating;
+
+      expect(sent.last.name, 'Cable Fly (2)');
+      expect(sent.last.instructions, 'Slow on the way back');
+      expect(sut.lookup(mine.id)?.instructions, 'Slow on the way back');
+    });
+
+    test('a rename the user made while the create was out is the name it goes under (r6 C3)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      final gate = Completer<Exercise>();
+      final sent = <Exercise>[];
+      when(remote.makeExercise(any)).thenAnswer((i) {
+        sent.add(i.positionalArguments.first as Exercise);
+        return sent.length == 1 ? gate.future : Future.value(sent.last);
+      });
+      sut.numbered = (name, number) => '$name ($number)';
+
+      await sut.makeExercise(mine);
+      await pumpEventQueue();
+      await sut.editExercise(mine.renamed('Low Cable Fly'));
+      gate.complete(theirs);
+      await sut.creating;
+
+      expect(sent.last.name, 'Low Cable Fly');
+    });
+
+    test('a number the server also has taken is remembered, not tried again (r6 C7)', () async {
+      final sent = <String>[];
+      when(remote.makeExercise(any)).thenAnswer((i) async {
+        final exercise = i.positionalArguments.first as Exercise;
+        sent.add(exercise.name);
+        return switch (exercise.name) {
+          'Cable Fly' || 'Cable Fly (2)' || 'Cable Fly (3)' => Exercise.fromJson({
+            ...exercise.toMap(),
+            'id': 'elsewhere-${sent.length}',
+          }),
+          _ => exercise,
+        };
+      });
+      // a namer that offers one the server took once already
+      sut.numbered = (name, number) => number == 4 ? '$name (2)' : '$name ($number)';
+
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(sent, ['Cable Fly', 'Cable Fly (2)', 'Cable Fly (3)', 'Cable Fly (5)']);
+    });
+
+    test('with no namer, one whose name is taken stays owed, never refused (r6 C8)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
+      final told = <String>[];
+      sut.onCreateRefused = (exercise) => told.add(exercise.id);
+
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created});
+      expect(told, isEmpty);
+    });
+
+    test("an offline launch's own leg reads the account without waiting on what it owes (r6 C4)", () async {
+      sut = Exercises(
+        remoteService: remote,
+        remote: access,
+        service: local,
+        libraryService: library,
+        catalogService: catalog,
+        preferenceService: preferences,
+        pendingService: pending,
+        noteService: notes,
+      )..userId = 'u1';
+      final owed = [
+        for (var i = 0; i < 3; i++) Exercise.fromJson({...mine.toMap(), 'id': 'owed-$i', 'name': 'Owed $i'}),
+      ];
+      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [...owed, ex('Bench Press')]));
+      pending.marked['u1'] = {for (final each in owed) each.id: PendingExerciseEdit.created};
+      for (var i = 0; i < 5; i++) {
+        notes.owing['pin-$i'] = 'note $i';
+      }
+      when(remote.makeExercise(any)).thenAnswer((_) => Completer<Exercise>().future);
+      notes.hangs = true;
+
+      await sut.init();
+      await sut.refreshing!.timeout(const Duration(seconds: 2));
+
+      expect(sut.isInitialized, isTrue);
     });
 
     test('what names it waits for it', () async {
@@ -1747,13 +1896,14 @@ void main() {
       sut.isInitialized = true;
       renames.failure = offline;
       await sut.editExercise(own.renamed('Sled Push'));
-      renames.failure = const FormatException('unreadable');
+      // a refusal of the row: an unreadable reply is no word on it (#917)
+      renames.failure = refusedAs({'code': 'invalid_name'});
       clearInteractions(remote);
 
       await sut.sendPendingEdits();
 
       verifyNever(remote.editExercise(any));
-      expect(reported.single, isFormatException);
+      expect(reported.single, isA<ServerRefusal>());
       expect(sut.lookup(own.id)?.name, 'Landmine Press');
       expect(pending.marked['u1'], isEmpty);
     });

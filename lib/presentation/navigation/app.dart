@@ -141,6 +141,7 @@ class HeartApp extends StatelessWidget {
             hasToken: () => api.isAuthenticated,
             outdated: () => AppVersionSentry.instance.upgradeRequired,
             failures: remoteFailure,
+            statuses: remoteStatus,
           ),
         ),
         // What waits for a launch's first reads (#676): above every notifier
@@ -174,7 +175,7 @@ class HeartApp extends StatelessWidget {
               remote: RemoteAccess.of(context),
               onRestTimer: Timers.of(context).setRestTimer,
               analytics: analytics,
-            );
+            )..numbered = _numbered;
             // sample templates arrive as content slugs plus per-locale
             // names; the CDN client resolves the slugs through the catalog
             // (loaded before any sample fetch — templates init is chained
@@ -306,18 +307,19 @@ class HeartApp extends StatelessWidget {
               ..foldersFirst = templates.sendOwedFolders
               // a step a workout caused waits for the workout (#917)
               ..workoutFirst = workouts.isOnServer;
-            // …and what waited for them goes once they land
-            void resend() {
+            // one signal (#917): whatever owed thing lands (an exercise's
+            // create, a folder's, a workout sent again), what may have waited
+            // on it goes. The workouts first: a program's step waits for the
+            // one it names
+            void somethingLanded() {
               unawaited(templates.refresh());
-              // the workouts first: a program's step waits for the one it names
               unawaited(workouts.syncPendingWorkouts().then((_) => programs.sendOwed()));
             }
 
-            exercises.onCreatesLanded = resend;
-            templates.onFoldersLanded = () {
-              unawaited(templates.refresh());
-              unawaited(programs.sendOwed());
-            };
+            exercises.onCreatesLanded = somethingLanded;
+            templates.onFoldersLanded = somethingLanded;
+            // a workout landing on its own sends no workout: only what waited
+            workouts.onLanded = () => unawaited(programs.sendOwed());
             return programs;
           },
         ),
@@ -1215,8 +1217,7 @@ class _WorkoutTimeoutSchedulerState extends State<_WorkoutTimeoutScheduler> {
 /// the account would not take as it was (#917): an exercise whose name it
 /// already had, renamed with a number and saved, or one it refused, kept on
 /// the device; a folder it refused, its templates unfiled. Below
-/// Localizations, so it reaches a [ScaffoldMessenger] and the copy that
-/// numbers a name.
+/// Localizations, so it reaches a [ScaffoldMessenger].
 class _RefusedCreates extends StatefulWidget {
   final Widget child;
 
@@ -1233,11 +1234,9 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final copy = L.of(context);
     _exercises = Exercises.of(context)
       ..onCreateRefused = _refused
-      ..onCreateRenamed = _renamed
-      ..numbered = copy.exerciseNumberedName;
+      ..onCreateRenamed = _renamed;
     _templates = Templates.of(context)..onFolderRefused = _folderRefused;
   }
 
@@ -1245,8 +1244,7 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
   void dispose() {
     _exercises
       ?..onCreateRefused = null
-      ..onCreateRenamed = null
-      ..numbered = null;
+      ..onCreateRenamed = null;
     _templates?.onFolderRefused = null;
     super.dispose();
   }
@@ -1266,6 +1264,18 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
 
   @override
   Widget build(BuildContext context) => widget.child;
+}
+
+/// The name an exercise made offline takes as the [number]th of [name], the
+/// account having one by it already (#917): copy, in the device's language,
+/// read where no widget is.
+String _numbered(String name, int number) {
+  final locale = WidgetsBinding.instance.platformDispatcher.locale;
+  final copy = switch (L.delegate.isSupported(locale)) {
+    true => lookupL(locale),
+    false => lookupL(const Locale('en')),
+  };
+  return copy.exerciseNumberedName(name, number);
 }
 
 Future<void> _initApp(
