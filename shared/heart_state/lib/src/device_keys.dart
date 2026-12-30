@@ -280,6 +280,9 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   Stream<void> get noteKeys => _noteKeys.stream;
 
   @override
+  bool get keysRunning => status != .off;
+
+  @override
   Future<String> sealNote(String noteId, {required String connectionId, required String text}) {
     return _sealNote(noteId, connectionId, text);
   }

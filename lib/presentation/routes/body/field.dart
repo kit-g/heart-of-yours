@@ -2,15 +2,14 @@ part of 'body.dart';
 
 /// One body number over time (#910): the latest, a chart once there are two,
 /// the goal, and every day logged, each to change or delete.
-class BodyFieldPage extends StatelessWidget {
+class BodyFieldPage extends StatefulWidget {
   /// The field, by [BodyField.key].
   final String fieldKey;
 
   const new({super.key, required this.fieldKey});
 
-  static const _chartHeight = 240.0;
-
-  /// [key]'s field: one Heart knows, or a coach's own among what is logged.
+  /// [key]'s field: one Heart knows, or a coach's own among what is logged
+  /// or has a goal.
   static BodyField? fieldOf(Body body, String key) {
     return switch (BodyMetric.tryParse(key)) {
       final BodyMetric metric => KnownField(metric),
@@ -19,18 +18,32 @@ class BodyFieldPage extends StatelessWidget {
   }
 
   @override
+  State<BodyFieldPage> createState() => _BodyFieldPageState();
+}
+
+class _BodyFieldPageState extends State<BodyFieldPage> {
+  static const _chartHeight = 240.0;
+
+  /// Whether the page asked to close: once, however often Body changes while
+  /// it goes.
+  var _closing = false;
+
+  @override
   Widget build(BuildContext context) {
     final l = L.of(context);
     final body = Body.watch(context);
     final preferences = Preferences.watch(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    final field = fieldOf(body, fieldKey);
-    // a coach's own field is known by its values: once the last goes, so
-    // does the page
+    final field = BodyFieldPage.fieldOf(body, widget.fieldKey);
+    // a coach's own field is known by its values and its goal: once both go,
+    // so does the page
     if (field == null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (context.mounted) Navigator.of(context).maybePop();
-      });
+      if (!_closing) {
+        _closing = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) Navigator.of(context).maybePop();
+        });
+      }
       return Scaffold(appBar: AppBar());
     }
 
@@ -47,7 +60,7 @@ class BodyFieldPage extends StatelessWidget {
             IconButton(
               key: AppKeys.bodyFieldLog,
               tooltip: l.bodyLogField(field.label(l)),
-              onPressed: () => showBodyLog(context, title: field.label(l), fields: [field]),
+              onPressed: () => _showBodyLog(context, title: field.label(l), fields: [field]),
               icon: const Icon(Icons.add_rounded),
             ),
         ],
@@ -92,7 +105,7 @@ class BodyFieldPage extends StatelessWidget {
                   // where the way to it started: the last value from before the
                   // day it was set, so a value that day or after never moves it
                   start: switch (goal) {
-                    final BodyGoal goal => bodyGoalStart(values, goal),
+                    final BodyGoal goal => _bodyGoalStart(values, goal),
                     null => null,
                   },
                 ),
@@ -104,7 +117,7 @@ class BodyFieldPage extends StatelessWidget {
                     title: Text(field.format(value.value, preferences, l)),
                     subtitle: Text(bodyDayLabel(l, value.day)),
                     onTap: switch (field) {
-                      KnownField() => () => showBodyLog(
+                      KnownField() => () => _showBodyLog(
                         context,
                         title: field.label(l),
                         fields: [field],
@@ -130,7 +143,7 @@ class BodyFieldPage extends StatelessWidget {
 /// Where the way to [goal] started: the last value from before the day it was
 /// set, so a value logged that day or after never moves it; the first one when
 /// none is older.
-double? bodyGoalStart(List<BodyValue> values, BodyGoal goal) {
+double? _bodyGoalStart(List<BodyValue> values, BodyGoal goal) {
   final set = goal.updatedAt.toLocal();
   final day = DateTime(set.year, set.month, set.day);
   return (values.where((each) => each.day.isBefore(day)).lastOrNull ?? values.firstOrNull)?.value;
@@ -184,7 +197,7 @@ class _GoalRow extends StatelessWidget {
                 ),
                 if (latest case final BodyValue latest)
                   Text(
-                    switch (bodyGoalLeft(goal, latest.value, start: start)) {
+                    switch (_bodyGoalLeft(goal, latest.value, start: start)) {
                       null => l.bodyGoalReached,
                       final left => l.bodyGoalLeft(field.format(left, preferences, l)),
                     },
@@ -213,20 +226,24 @@ class _GoalRow extends StatelessWidget {
     final l = L.of(context);
     final preferences = Preferences.of(context);
     final body = Body.of(context);
-    final chosen = await showBrandedDialog<({double target, DateTime? by})>(
+    final start = goal?.target ?? latest?.value;
+    final text = switch (start) {
+      final double value => field.input(value, preferences, l),
+      null => '',
+    };
+    final chosen = await showBrandedDialog<({double target, String text, DateTime? by})>(
       context,
       title: Text(l.bodySetGoal),
-      content: _GoalForm(
-        field: field,
-        text: switch (goal?.target ?? latest?.value) {
-          final double value => field.input(value, preferences, l),
-          null => '',
-        },
-        by: goal?.by,
-      ),
+      content: _GoalForm(field: field, text: text, by: goal?.by),
     );
     if (chosen == null || !context.mounted) return;
-    await _guarded(context, () => body.setGoal(field, field.stored(chosen.target, preferences), by: chosen.by));
+    // a target left as it started stays as it was, not as a unit's rounding
+    // makes it
+    final target = switch ((start, chosen.text == text)) {
+      (final double start, true) => start,
+      _ => field.stored(chosen.target, preferences),
+    };
+    await _guarded(context, () => body.setGoal(field, target, by: chosen.by));
   }
 }
 
@@ -262,7 +279,7 @@ class _GoalFormState extends State<_GoalForm> {
       crossAxisAlignment: .stretch,
       spacing: 12,
       children: [
-        BodyFieldInput(field: widget.field, controller: _target, autofocus: true),
+        _BodyFieldInput(field: widget.field, controller: _target, autofocus: true),
         ValueListenableBuilder<DateTime?>(
           valueListenable: _by,
           builder: (context, day, _) => ListTile(
@@ -300,11 +317,11 @@ class _GoalFormState extends State<_GoalForm> {
               valueListenable: _target,
               builder: (context, value, _) => QuietButton(
                 key: AppKeys.bodyGoalSave,
-                onPressed: switch (parseBodyNumber(value.text)) {
+                onPressed: switch (_parseBodyNumber(value.text)) {
                   final double target => () => Navigator.of(
                     context,
                     rootNavigator: true,
-                  ).pop((target: target, by: _by.value)),
+                  ).pop((target: target, text: value.text, by: _by.value)),
                   null => null,
                 },
                 child: Text(l.save),

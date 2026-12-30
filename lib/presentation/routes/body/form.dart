@@ -2,11 +2,11 @@ part of 'body.dart';
 
 /// Where a field's number starts in a form: the value, and, when it came from
 /// the health store rather than the person, where and how old.
-typedef BodyStart = ({double? value, String? source});
+typedef _BodyStart = ({double? value, String? source});
 
 /// Whether [metric] is a total for one day, not a state that holds from one
 /// reading to the next.
-bool bodyDaily(BodyMetric metric) => BodyMetric.nutrition.contains(metric) || metric == .activeEnergy;
+bool _bodyDaily(BodyMetric metric) => BodyMetric.nutrition.contains(metric) || metric == .activeEnergy;
 
 /// Where each of [fields] starts on [day]: what that day already says; else,
 /// for the two numbers Apple Health and Health Connect hold, a reading there
@@ -16,23 +16,27 @@ bool bodyDaily(BodyMetric metric) => BodyMetric.nutrition.contains(metric) || me
 /// A health reading is only ever a starting value in a form the person sees,
 /// and nothing is kept or sent until they save it
 /// (`docs/2026-09-05.health-data.md`, rule 1).
-Map<BodyField, BodyStart> bodyStarts(BuildContext context, List<BodyField> fields, DateTime day) {
+Map<BodyField, _BodyStart> _bodyStarts(BuildContext context, List<BodyField> fields, DateTime day) {
   final body = Body.of(context);
   final health = Health.of(context);
   final l = L.of(context);
   final platform = Theme.of(context).platform;
 
-  BodyStart start(BodyField field) {
+  _BodyStart start(BodyField field) {
     if (body.on(field, day) case final BodyValue logged) return (value: logged.value, source: null);
     // a day's total says nothing of another day's: food and calories spent
     // start from that day alone, or the health store's own total for it
+    // a state holds from one reading to the next: on a past day, what held
+    // then, never anything since
     final latest = switch (field) {
-      KnownField(:final metric) when bodyDaily(metric) => null,
-      _ => body.latest(field),
+      KnownField(:final metric) when _bodyDaily(metric) => null,
+      _ => body.before(field, day),
     };
+    final dayEnd = DateTime(day.year, day.month, day.day + 1);
     final reading = switch (field) {
-      // the latest weighing, however old: a weight holds from one to the next
-      KnownField(metric: .bodyWeight) => health[.bodyMass].lastOrNull,
+      // the latest weighing by that day, however old: a weight holds from one
+      // to the next
+      KnownField(metric: .bodyWeight) => health[.bodyMass].where((each) => each.day.isBefore(dayEnd)).lastOrNull,
       // the day's own total: yesterday's says nothing of today
       KnownField(metric: .activeEnergy) =>
         health[.activeEnergy].where((each) => bodyDay(each.day) == bodyDay(day)).lastOrNull,
@@ -41,7 +45,7 @@ Map<BodyField, BodyStart> bodyStarts(BuildContext context, List<BodyField> field
     return switch ((reading, latest)) {
       ((:final day, :final value), final latest) when latest == null || day.isAfter(latest.day) => (
         value: value,
-        source: bodyFromHealth(l, platform, day),
+        source: _bodyFromHealth(l, platform, day),
       ),
       (_, final BodyValue latest) => (value: latest.value, source: null),
       (_, null) => (value: null, source: null),
@@ -55,7 +59,7 @@ Map<BodyField, BodyStart> bodyStarts(BuildContext context, List<BodyField> field
 /// point, as the field takes them. Forms start from [BodyFieldCopy.input],
 /// which never groups thousands, so a mark is always the decimals. Null for
 /// nothing, or nothing that reads as a number.
-double? parseBodyNumber(String text) {
+double? _parseBodyNumber(String text) {
   final trimmed = text.trim();
   if (trimmed.isEmpty || RegExp('[.,]').allMatches(trimmed).length > 1) return null;
   return switch (double.tryParse(trimmed.replaceAll(',', '.'))) {
@@ -66,11 +70,11 @@ double? parseBodyNumber(String text) {
 
 /// Whether [text] is something a body field can't take: not empty, and not a
 /// number.
-bool bodyNumberInvalid(String text) => text.trim().isNotEmpty && parseBodyNumber(text) == null;
+bool _bodyNumberInvalid(String text) => text.trim().isNotEmpty && _parseBodyNumber(text) == null;
 
 /// One field of a body form: its name, the number with its unit, and under it
 /// how it moved since last time and where a starting value came from.
-class BodyFieldInput extends StatelessWidget {
+class _BodyFieldInput extends StatelessWidget {
   final BodyField field;
   final TextEditingController controller;
 
@@ -83,7 +87,6 @@ class BodyFieldInput extends StatelessWidget {
   final bool autofocus;
 
   const new({
-    super.key,
     required this.field,
     required this.controller,
     this.before,
@@ -103,12 +106,13 @@ class BodyFieldInput extends StatelessWidget {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: controller,
       builder: (context, value, _) {
-        final now = parseBodyNumber(value.text);
+        final now = _parseBodyNumber(value.text);
         final lines = [
           if ((before, now) case (final double before, final double now))
-            switch (field.stored(now, preferences)) {
-              final stored when (stored - before).abs() < .005 => l.bodySameAsLast,
-              final stored => l.bodyChange(field.number(before, preferences, l), field.format(stored, preferences, l)),
+            // the same as it reads, in the unit and to the places shown
+            switch ((field.number(before, preferences, l), field.stored(now, preferences))) {
+              (final was, final stored) when was == field.number(stored, preferences, l) => l.bodySameAsLast,
+              (final was, final stored) => l.bodyChange(was, field.format(stored, preferences, l)),
             },
           ?source,
         ];
@@ -125,7 +129,7 @@ class BodyFieldInput extends StatelessWidget {
               textInputAction: .next,
               decoration: InputDecoration(
                 labelText: field.label(l),
-                errorText: switch (bodyNumberInvalid(value.text)) {
+                errorText: switch (_bodyNumberInvalid(value.text)) {
                   true => l.bodyNotANumber,
                   false => null,
                 },
@@ -150,12 +154,12 @@ class BodyFieldInput extends StatelessWidget {
 }
 
 /// What a form's fields start as on [day], written as the person reads them.
-Map<BodyField, ({BodyStart start, String text})> bodyFormStarts(
+Map<BodyField, ({_BodyStart start, String text})> _bodyFormStarts(
   BuildContext context,
   List<BodyField> fields,
   DateTime day,
 ) {
-  final starts = bodyStarts(context, fields, day);
+  final starts = _bodyStarts(context, fields, day);
   final preferences = Preferences.of(context);
   final l = L.of(context);
   return {
@@ -171,11 +175,11 @@ Map<BodyField, ({BodyStart start, String text})> bodyFormStarts(
 }
 
 /// Logs [fields] for a day, today unless [day] says otherwise. Each starts
-/// where [bodyStarts] says; Save keeps only what the person wrote or changed,
+/// where [_bodyStarts] says; Save keeps only what the person wrote or changed,
 /// and a starting value from the health store they kept, so an untouched
 /// field is never logged again. Picking another day starts every field over
 /// from that day. No wider than a dialog on a tablet.
-Future<void> showBodyLog(
+Future<void> _showBodyLog(
   BuildContext context, {
   required String title,
   required List<BodyField> fields,
@@ -189,7 +193,7 @@ Future<void> showBodyLog(
     isScrollControlled: true,
     useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: dialogWidth),
-    builder: (_) => _BodyLog(title: title, fields: fields, day: start, starts: bodyFormStarts(context, fields, start)),
+    builder: (_) => _BodyLog(title: title, fields: fields, day: start, starts: _bodyFormStarts(context, fields, start)),
   );
 }
 
@@ -197,7 +201,7 @@ class _BodyLog extends StatefulWidget {
   final String title;
   final List<BodyField> fields;
   final DateTime day;
-  final Map<BodyField, ({BodyStart start, String text})> starts;
+  final Map<BodyField, ({_BodyStart start, String text})> starts;
 
   const new({required this.title, required this.fields, required this.day, required this.starts});
 
@@ -207,7 +211,7 @@ class _BodyLog extends StatefulWidget {
 
 class _BodyLogState extends State<_BodyLog> {
   late final ValueNotifier<DateTime> _day;
-  late final ValueNotifier<Map<BodyField, ({BodyStart start, String text})>> _starts;
+  late final ValueNotifier<Map<BodyField, ({_BodyStart start, String text})>> _starts;
   late final Map<BodyField, TextEditingController> _controllers;
   final _saving = ValueNotifier(false);
   final _failed = ValueNotifier(false);
@@ -245,7 +249,7 @@ class _BodyLogState extends State<_BodyLog> {
     );
     if (picked == null || !mounted) return;
     // what that day says, not what the first day did
-    final starts = bodyFormStarts(context, widget.fields, picked);
+    final starts = _bodyFormStarts(context, widget.fields, picked);
     for (final MapEntry(key: field, value: controller) in _controllers.entries) {
       controller.text = starts[field]?.text ?? '';
     }
@@ -258,7 +262,7 @@ class _BodyLogState extends State<_BodyLog> {
     final starts = _starts.value;
     final values = {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (parseBodyNumber(controller.text) case final double shown)
+        if (_parseBodyNumber(controller.text) case final double shown)
           // written or changed here, or a health reading kept as it started
           if (controller.text != starts[field]?.text || starts[field]?.start.source != null)
             field: field.stored(shown, preferences),
@@ -309,7 +313,7 @@ class _BodyLogState extends State<_BodyLog> {
                     onTap: _pickDay,
                   ),
                   for (final (index, field) in widget.fields.indexed)
-                    BodyFieldInput(
+                    _BodyFieldInput(
                       field: field,
                       controller: _controllers[field]!,
                       before: body.before(field, day)?.value,
@@ -335,7 +339,7 @@ class _BodyLogState extends State<_BodyLog> {
               listenable: Listenable.merge([_saving, ..._controllers.values]),
               builder: (context, _) => PrimaryButton.wide(
                 key: AppKeys.bodySave,
-                onPressed: switch (_saving.value || _controllers.values.any((each) => bodyNumberInvalid(each.text))) {
+                onPressed: switch (_saving.value || _controllers.values.any((each) => _bodyNumberInvalid(each.text))) {
                   true => null,
                   false => _save,
                 },

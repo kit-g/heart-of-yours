@@ -75,7 +75,7 @@ extension BodyFieldCopy on BodyField {
   }
 
   /// [stored] as a form starts it, to be typed over: never grouped, so
-  /// [parseBodyNumber] reads it back, with the locale's own decimal mark.
+  /// [_parseBodyNumber] reads it back, with the locale's own decimal mark.
   String input(double stored, Preferences preferences, L l) {
     final digits = switch (measure) {
       .energy => 0,
@@ -159,13 +159,13 @@ enum BodyGroup {
 
 /// Calendar days from [from] to [to], by their dates alone: in UTC, where
 /// every day is 24 hours, so a clock change never moves the count.
-int bodyDaysBetween(DateTime from, DateTime to) {
+int _bodyDaysBetween(DateTime from, DateTime to) {
   return DateTime.utc(to.year, to.month, to.day).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
 }
 
 /// How old a reading is, from the person's today.
-String bodyAge(L l, DateTime day, {DateTime? today}) {
-  final days = bodyDaysBetween(day, today ?? DateTime.now());
+String _bodyAge(L l, DateTime day, {DateTime? today}) {
+  final days = _bodyDaysBetween(day, today ?? DateTime.now());
   return switch (days) {
     <= 0 => l.bodyAgeToday,
     1 => l.bodyAgeYesterday,
@@ -174,8 +174,8 @@ String bodyAge(L l, DateTime day, {DateTime? today}) {
 }
 
 /// Where a starting value came from, by the platform's own store.
-String bodyFromHealth(L l, TargetPlatform platform, DateTime day) {
-  final age = bodyAge(l, day);
+String _bodyFromHealth(L l, TargetPlatform platform, DateTime day) {
+  final age = _bodyAge(l, day);
   return switch (platform) {
     .android => l.bodyFromHealthConnect(age),
     _ => l.bodyFromAppleHealth(age),
@@ -185,7 +185,7 @@ String bodyFromHealth(L l, TargetPlatform platform, DateTime day) {
 /// A day as the Body pages say it.
 String bodyDayLabel(L l, DateTime day) {
   final now = DateTime.now();
-  return switch (bodyDaysBetween(day, now)) {
+  return switch (_bodyDaysBetween(day, now)) {
     0 => l.bodyToday,
     1 => l.bodyYesterday,
     _ when day.year == now.year => DateFormat.MMMd(l.localeName).format(day),
@@ -200,7 +200,7 @@ bool bodyWeighed(BuildContext context) => context.select<Health, bool>((health) 
 /// How far [current] still is from [goal], the way it lies from [start]
 /// (down for a weight to lose, up for one to gain): null once reached or
 /// passed.
-double? bodyGoalLeft(BodyGoal goal, double current, {double? start}) {
+double? _bodyGoalLeft(BodyGoal goal, double current, {double? start}) {
   final down = (start ?? current) > goal.target;
   final left = switch (down) {
     true => current - goal.target,
@@ -217,5 +217,6 @@ double? bodyGoalLeft(BodyGoal goal, double current, {double? start}) {
 bool bodyRuns(BuildContext context, {bool listen = false}) {
   final preferences = Provider.of<Preferences>(context, listen: listen);
   final auth = Provider.of<Auth>(context, listen: listen);
-  return preferences.isOn(.body) && !auth.isAnonymous && DeviceKeys.of(context).supported;
+  // an account's keys: a user, not an anonymous one
+  return preferences.isOn(.body) && auth.user != null && !auth.isAnonymous && DeviceKeys.of(context).supported;
 }

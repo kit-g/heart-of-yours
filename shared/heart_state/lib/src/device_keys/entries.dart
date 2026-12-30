@@ -37,6 +37,9 @@ abstract interface class EntryCipher {
   /// Opens each of [entries].
   Future<List<OpenedEntry>> openEntries(List<SealedEntry> entries);
 
+  /// Whether the device's keys run: what opens can open.
+  bool get keysRunning;
+
   /// Hands the account's keys to each of its devices this one trusts that
   /// doesn't hold them yet.
   Future<void> shareNoteKeys();

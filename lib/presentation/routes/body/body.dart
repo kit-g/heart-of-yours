@@ -11,6 +11,7 @@ import 'package:heart/core/env/sentry.dart' show reportHealthFailure;
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/date_picker.dart';
+import 'package:heart/presentation/widgets/info_plaque.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart/presentation/widgets/responsive/metrics.dart';
