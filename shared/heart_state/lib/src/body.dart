@@ -300,7 +300,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     final runs = _cipher.keysRunning;
     final started = runs && !_ran;
     _ran = runs;
-    if (started && _locked > 0 && _userId != null) unawaited(_show());
+    // whatever showed, or is showing still, opened without them: shown again
+    // once that ends, as a show on its way may yet come back locked
+    if (started && _userId != null) unawaited(_showing.then((_) => _show()));
   }
 
   static Body of(BuildContext context) => Provider.of<Body>(context, listen: false);
@@ -724,7 +726,16 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// goal but the removed. Calls overlap (a key arriving, a send, a read):
   /// only the latest to start shows what it found, from what is stored once
   /// its opening is done, so an older one never puts back a stale copy.
-  Future<void> _show() async {
+  /// The show on its way, if one is: what the keys' start waits for.
+  Future<void> _showing = Future.value();
+
+  Future<void> _show() {
+    final showing = _showOnce();
+    _showing = showing.then((_) {}, onError: (_) {});
+    return showing;
+  }
+
+  Future<void> _showOnce() async {
     final userId = _userId;
     final generation = ++_shows;
     final unopened = [
