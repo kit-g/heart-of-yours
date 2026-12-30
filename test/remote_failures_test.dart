@@ -58,15 +58,15 @@ void main() {
     String coded(String code) => jsonEncode({'error': 'x', 'code': code});
 
     final table = <(String, int, String, OwedAnswer)>[
-      ("an anonymous session's 403", 403, coded('anonymous_account'), .wait),
-      ('a forced upgrade', 426, coded('upgrade_required'), .wait),
-      ('a 425, too early', 425, coded('too_early'), .wait),
-      ('the gateway throttling', 429, coded('throttled'), .wait),
-      ('the gateway timing out', 504, coded('timeout'), .wait),
-      ('a path the gateway has no route for', 404, coded('route_not_found'), .wait),
-      ('any other refusal of the gateway', 403, coded('gateway_rejected'), .wait),
-      ('a path outside the API', 403, jsonEncode({'message': 'Forbidden'}), .wait),
-      ('a gateway 404 with no code', 404, jsonEncode({'message': 'Not Found'}), .wait),
+      ("an anonymous session's 403", 403, coded('anonymous_account'), .offline),
+      ('a forced upgrade', 426, coded('upgrade_required'), .offline),
+      ('a 425, too early', 425, coded('too_early'), .later),
+      ('the gateway throttling', 429, coded('throttled'), .later),
+      ('the gateway timing out', 504, coded('timeout'), .later),
+      ('a path the gateway has no route for', 404, coded('route_not_found'), .later),
+      ('any other refusal of the gateway', 403, coded('gateway_rejected'), .later),
+      ('a path outside the API', 403, jsonEncode({'message': 'Forbidden'}), .later),
+      ('a gateway 404 with no code', 404, jsonEncode({'message': 'Not Found'}), .later),
       ('a 2xx this build could not read', 200, 'not json', .skip),
       ('a body over the limit, as plain text', 413, 'Request Entity Too Large', .refused),
       ('a 404 naming the row', 404, coded('template_not_found'), .refused),
@@ -91,7 +91,7 @@ void main() {
       for (final status in [408, 425, 429, 500, 502, 503, 504]) {
         final error = await thrownFor(status, coded('x'));
         expect(remoteFailure(error), RemoteFailure.transient, reason: '$status');
-        expect(remoteOwedAnswer(error), OwedAnswer.wait, reason: '$status');
+        expect(remoteOwedAnswer(error), OwedAnswer.later, reason: '$status');
       }
     });
   });

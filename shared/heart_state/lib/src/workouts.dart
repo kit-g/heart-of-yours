@@ -141,7 +141,6 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     _refreshedAt = null;
     _deletedByFeed.clear();
     _refusals.clear();
-    _refused.clear();
     _followed = null;
     // a pass still running is the old user's; it checks for that at every
     // step, and the next sign-in must not wait on it
@@ -184,10 +183,6 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// row owed, for the next send ([NamedNotYetSent]). Set by the app; it
   /// never throws.
   Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
-
-  /// Told that a workout the server was owed has landed there (#917): what
-  /// waited on it, a program's step, may go. Set by the app.
-  VoidCallback? onLanded;
 
   WorkoutId? _activeWorkoutId;
 
@@ -775,7 +770,6 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _push(Workout active, String uid, int written) async {
     final Workout saved;
     // sent again: what the server says of it now is what counts
-    _refused.remove(active.id);
     try {
       if (_namedSent(active) case final wait?) await wait;
       saved = await _remoteService.saveWorkout(active);
@@ -783,7 +777,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       // what it names is still owed: the workout is too, and goes with the
       // next send (#917). Refused: what waited on it goes, to be refused in
       // turn
-      if (await _noteAnswer(active, error, stacktrace, uid) == .refused) onLanded?.call();
+      await _noteAnswer(active, error, stacktrace, uid);
       return;
     }
     if (userId != uid) return;
@@ -792,8 +786,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _historyWritten();
       await _localService.storeWorkoutHistory([saved], uid);
     }
-    await _remote.answered(kind: _owedKind, rowId: active.id, userId: uid);
-    onLanded?.call();
+    await _forgetCounts(active.id, uid);
     // the workout is there now, so its plan can follow
     await sendWorkoutPlans();
   }
@@ -877,7 +870,6 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       final pending = _workouts.values
           .where((workout) => workout.isCompleted && !workout.synced && !_sendingOf.containsKey(workout.id))
           .toList();
-      var landed = false;
       var stopped = false;
       for (final workout in pending) {
         if (stopped) break;
@@ -886,24 +878,25 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         // for this send too
         final out = Completer<void>();
         final sends = _sendingOf.putIfAbsent(workout.id, () => {})..add(out.future);
-        _refused.remove(workout.id);
         try {
           final saved = await _sendPending(workout);
           if (userId != id) return;
-          landed = true;
-          // written again while this was out: the newer write is owed still
-          if ((_writes[workout.id] ?? 0) != written) continue;
+          // written again while this was out: the newer write is owed still,
+          // and this one's answer is had
+          if ((_writes[workout.id] ?? 0) != written) {
+            await _forgetCounts(workout.id, id);
+            continue;
+          }
           _absorb([saved]);
           await _localService.storeWorkoutHistory([saved], id);
-          await _remote.answered(kind: _owedKind, rowId: workout.id, userId: id);
+          await _forgetCounts(workout.id, id);
         } catch (error, stacktrace) {
           switch (await _noteAnswer(workout, error, stacktrace, id)) {
-            case .refused:
-              landed = true;
-            // nothing said of it: the rest would fare the same
-            case .wait:
+            // nothing reaches the server: the rest would fare the same
+            case .offline:
               stopped = true;
-            case .skip || null:
+            // this one's to wait on alone: the next goes
+            case .later || .skip || .refused || null:
               break;
           }
         } finally {
@@ -913,8 +906,6 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         }
       }
       if (pending.isNotEmpty) _historyWritten();
-      // landed or refused: what waited on one of them may go
-      if (landed) onLanded?.call();
       await _sendOwedDeletes(id);
       // the workouts just sent, and any earlier one whose plan never made it
       await sendWorkoutPlans();
@@ -968,17 +959,21 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _pushEdit(Workout workout, String uid, int written) async {
     final Workout edited;
     // was it on the server before? A PUT makes nothing: it answers 404 for a
-    // workout the server lacks, so one that lands was there all along
+    // workout the server lacks
     final wasUnsynced = !workout.synced;
-    _refused.remove(workout.id);
+    // a write of it already out goes first: an edit that beat its create
+    // would find nothing. This one is not among them yet
+    final earlier = [...?_sendingOf[workout.id]];
     try {
+      await Future.wait(earlier);
       if (_namedSent(workout) case final wait?) await wait;
       edited = await _remoteService.editWorkout(workout);
     } catch (error, stacktrace) {
       // A refused or unreachable edit still happened on the device, and is
-      // owed: the mirror's row stays unsynced. Refused, it is no workout to
-      // wait for, as a create refused is
-      if (await _noteAnswer(workout, error, stacktrace, uid) == .refused) onLanded?.call();
+      // owed: the mirror's row stays unsynced. A 404 of one the server has
+      // yet to have is its create's to answer, not a refusal
+      if (wasUnsynced && _remote.isGone(error)) return;
+      await _noteAnswer(workout, error, stacktrace, uid);
       return;
     }
 
@@ -991,9 +986,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     }
     _historyWritten();
     await _localService.storeWorkoutHistory([edited], uid);
-    await _remote.answered(kind: _owedKind, rowId: workout.id, userId: uid);
-    // the server has it: what waited on it may go (#917)
-    if (wasUnsynced) onLanded?.call();
+    await _forgetCounts(workout.id, uid);
   }
 
   /// Throws [NamedNotYetSent] while an exercise [workout] names is not on
@@ -1169,13 +1162,19 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     try {
       await _remoteService.deleteWorkout(workoutId);
     } catch (error, stacktrace) {
-      // the server's answer of the row, a 404 of it among them: done, as
-      // asking again changes nothing. Anything else is owed (#917)
-      final answer = _remote.owedAnswerOf(error);
-      if (!_remote.isGone(error) || answer != .refused) onError?.call(error, stacktrace: stacktrace);
-      if (answer == .refused) return;
-      if (uid != null) await _owed?.oweWorkoutDelete(workoutId, uid);
+      // a 404 of any shape is what a delete asks for: done, and nothing to
+      // say. A refusal of the row: done too, as asking again changes nothing.
+      // Anything else is owed (#917)
+      if (!_remote.isGone(error)) {
+        onError?.call(error, stacktrace: stacktrace);
+        if (_remote.owedAnswerOf(error) != .refused) {
+          if (uid != null) await _owed?.oweWorkoutDelete(workoutId, uid);
+          return;
+        }
+      }
     }
+    // gone from the server: what was counted of it goes too
+    if (uid != null) await _forgetCounts(workoutId, uid);
   }
 
   /// Sends the deletes the server is still owed. One it no longer has the
@@ -1188,20 +1187,22 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       try {
         await _remoteService.deleteWorkout(workoutId);
       } catch (error, stacktrace) {
-        // read as every owed write's answer is (#917)
-        switch (await _remote.owedAnswerFor(error, kind: _owedDeleteKind, rowId: workoutId, userId: id)) {
-          case .refused:
-            // gone already is what a delete asks for: nothing to report
-            if (!_remote.isGone(error)) onError?.call(error, stacktrace: stacktrace);
-          case .skip:
-            onError?.call(error, stacktrace: stacktrace);
-            continue;
-          case .wait:
-            if (_remote.failureOf(error) case .gone || .answered) onError?.call(error, stacktrace: stacktrace);
-            return;
+        // a 404 of any shape is what a delete asks for: done, and nothing to
+        // say. Anything else is read as every owed write's answer is (#917)
+        if (!_remote.isGone(error)) {
+          switch (await _remote.owedAnswerFor(error, kind: _owedDeleteKind, rowId: workoutId, userId: id)) {
+            case .refused:
+              onError?.call(error, stacktrace: stacktrace);
+            case .skip || .later:
+              onError?.call(error, stacktrace: stacktrace);
+              continue;
+            case .offline:
+              return;
+          }
         }
       }
       await _remote.answered(kind: _owedDeleteKind, rowId: workoutId, userId: id);
+      await _forgetCounts(workoutId, id);
       await owed.settleWorkoutDelete(workoutId, id);
     }
   }
@@ -2398,16 +2399,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   Workout? lookup(String id) => _workouts[id];
 
-  /// The workouts the server refused as they are (#917), since each was
-  /// last sent: a later send takes it off, and so does a sign-out.
-  final _refused = <String>{};
-
-  /// What a failed send of [workout] says of it (#917): refused, it is no
-  /// workout to wait for ([isOnServer]). An exercise it names that the
-  /// device still owes is that exercise's to answer for: held, the workout
-  /// goes after it, and is not refused for it.
+  /// What a failed send of [workout] says of it (#917). An exercise it
+  /// names that the device still owes is that exercise's to answer for:
+  /// held, the workout goes after it, and its refusal is not the workout's.
   ///
-  /// Answers whether it was refused.
   /// Reported here: a refusal once, across launches, and anything else as
   /// it comes. Answers what was said, null for a send held back.
   Future<OwedAnswer?> _noteAnswer(Workout workout, Object error, StackTrace stacktrace, String uid) async {
@@ -2421,13 +2416,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       final first = namedFirst;
       if (first != null && !await first([for (final exercise in workout) exercise.exercise.id])) return null;
     }
-    // its skips are spent: a refusal is the last word
-    await _remote.answered(kind: _owedKind, rowId: workout.id, userId: uid);
+    // its skip count is kept: refused for its skips, it stays refused until
+    // it lands or is deleted ([_forgetCounts])
     if (await _remote.firstTime(kind: _refusedKind, rowId: workout.id, userId: uid)) {
       onError?.call(error, stacktrace: stacktrace);
     }
-    if (userId != uid) return null;
-    _refused.add(workout.id);
     return .refused;
   }
 
@@ -2436,19 +2429,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   static const _owedDeleteKind = 'workout delete';
   static const _refusedKind = 'workout refused';
 
-  /// Whether the server has [workoutId] (#917), once what of it is on its way
-  /// has landed ([landed]): what a step it caused waits for. Read from the
-  /// mirror when it is not in memory; one the device no longer holds is the
-  /// server's to say of.
-  Future<bool> isOnServer(String workoutId) async {
-    await landed(workoutId);
-    // refused: no workout to wait for, and what waited goes to be refused in
-    // turn rather than held for good
-    if (_refused.contains(workoutId)) return true;
-    if (_workouts[workoutId] case final Workout held) return held.synced;
-    final uid = userId;
-    if (uid == null) return false;
-    return (await _localService.getWorkout(uid, workoutId))?.synced ?? true;
+  /// [workoutId] landed, or is gone: its skips and its refusal are forgotten,
+  /// so a refusal after a later write is a new one, and reported.
+  Future<void> _forgetCounts(String workoutId, String uid) async {
+    await _remote.answered(kind: _owedKind, rowId: workoutId, userId: uid);
+    await _remote.answered(kind: _refusedKind, rowId: workoutId, userId: uid);
   }
 
   /// Photos live in the server's bucket, so there is nowhere to put one without

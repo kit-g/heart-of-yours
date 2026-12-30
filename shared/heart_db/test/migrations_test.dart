@@ -1100,21 +1100,20 @@ void main() {
     await db.close();
   });
 
-  test('v42 marks what folders, filings and pins still owe the account, nothing owed to start (#917)', () async {
+  test('v42 marks the pins and units still owed and counts skipped sends, nothing owed to start (#917)', () async {
     await LocalDatabase.init(version: 41);
     var db = await raw();
-    await db.insert('template_folders', {'id': 'f1', 'user_id': 'muffin', 'name': 'Push'});
     await db.close();
 
     await LocalDatabase.init(version: 42);
     db = await raw();
     expect(await userVersion(db), 42);
-    expect((await db.query('template_folders')).single['owed'], 0);
     Future<Set<String>> columns(String table) async => {
       for (final row in await db.rawQuery('PRAGMA table_info($table)')) row['name'] as String,
     };
-    expect(await columns('templates'), contains('filing_owed'));
-    expect(await columns('exercise_details'), contains('note_owed'));
+    expect(await columns('exercise_details'), containsAll(['note_owed', 'unit_owed']));
+    expect(await columns('template_folders'), isNot(contains('owed')), reason: 'folders stay server first');
+    expect(await columns('templates'), isNot(contains('filing_owed')));
     final tries = await db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'owed_tries'");
     expect(tries, hasLength(1), reason: 'the launches a skipped row went unsent on');
     await db.close();

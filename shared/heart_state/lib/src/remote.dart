@@ -86,12 +86,13 @@ class RemoteAccess {
   RemoteFailure failureOf(Object error) => _failures(error);
 
   /// What [error], the answer to a write the device owes (#917), says of it:
-  /// the one reading every owed create and edit takes, an exercise's, a
-  /// folder's, a pin, a program's row, a workout's. See [OwedAnswer].
+  /// the one reading every owed create and edit takes: an exercise's, a pin,
+  /// a workout's. See [OwedAnswer].
   ///
-  /// Anything said to a build the server no longer serves is [OwedAnswer.wait].
+  /// Anything said to a build the server no longer serves is
+  /// [OwedAnswer.offline]: nothing it sends can be answered.
   OwedAnswer owedAnswerOf(Object error) {
-    if (outdated()) return .wait;
+    if (outdated()) return .offline;
     return _owedAnswers(error);
   }
 
@@ -154,7 +155,7 @@ class RemoteAccess {
 
   /// [error] read by what this package can see of it: a [ServerRefusal] by
   /// its status and code ([owedAnswerOfStatus]), a deadline or no answer as
-  /// [OwedAnswer.wait], a body this build could not build or read as
+  /// [OwedAnswer.offline], a body this build could not build or read as
   /// [OwedAnswer.skip].
   static OwedAnswer owedAnswerByType(Object error) {
     return switch (error) {
@@ -163,11 +164,11 @@ class RemoteAccess {
         code: code,
         transient: status == 408 || status == 425 || status == 429 || status >= 500,
       ),
-      UpgradeRequired() || AccountDeleted() => .wait,
+      UpgradeRequired() || AccountDeleted() => .offline,
       // this build's own failure, building the body or reading the answer:
       // every Error is a bug, and the same next time
       FormatException() || Error() => .skip,
-      _ => .wait,
+      _ => .offline,
     };
   }
 
@@ -176,17 +177,18 @@ class RemoteAccess {
   /// (its retry policy's), so the two never disagree.
   ///
   /// The gateway's own answers ([_gatewayCodes], or a 403 or 404 with no code:
-  /// a path outside the API) say nothing of the row, and wait.
+  /// a path outside the API) say nothing of the row: later.
   static OwedAnswer owedAnswerOfStatus(int status, {String? code, required bool transient}) {
     return switch ((status, code)) {
-      _ when transient => .wait,
+      _ when transient => .later,
       // a 2xx this build could not read: it will not read it next time either
       (>= 200 && < 300, _) => .skip,
-      (401 || 426, _) => .wait,
-      (_, final String code) when _gatewayCodes.contains(code) => .wait,
+      // the session's answer, or the build's: nothing more will be answered
+      (401 || 426, _) => .offline,
+      (_, final String code) when _gatewayCodes.contains(code) => .later,
       (>= 400 && < 500, String()) => .refused,
       (400 || 409 || 413 || 422, null) => .refused,
-      _ => .wait,
+      _ => .later,
     };
   }
 
@@ -255,12 +257,17 @@ class NamedNotYetSent implements Exception {
 /// What the answer to an owed write says of it (#917): see
 /// [RemoteAccess.owedAnswerOf]. Success is the write taken, and needs no name.
 enum OwedAnswer {
-  /// Nothing was said of the row: no answer, a timeout, the server failing
-  /// or throttling (5xx, 408, 425, 429), a build it no longer serves (426), a
-  /// sign-in a reauth could not mend (401), a session it would not take, the
-  /// gateway's own answer. It stays owed, and the pass stops: the rest would
-  /// fare the same.
-  wait,
+  /// Nothing reaches the server: no answer, a timeout, a dropped socket, a
+  /// sign-in a reauth could not mend (401), a session it would not take, a
+  /// build it no longer serves (426). The row stays owed, and the pass stops:
+  /// the rest would fare the same.
+  offline,
+
+  /// The server answered, but nothing of the row: failing or throttling
+  /// (5xx, 408, 425, 429), or the gateway's own answer. The row stays owed,
+  /// uncounted, and the pass goes on to the next: one row the server keeps
+  /// failing must not hold every other.
+  later,
 
   /// This build could not build the row's body, or read its answer: what
   /// fails is the row, and would fail the same way next time. It stays owed,

@@ -30,7 +30,7 @@ RemoteFailure remoteFailure(Object error) {
 OwedAnswer remoteOwedAnswer(Object error) {
   return switch (error) {
     // the session's answer, or the build's, not the row's
-    AnonymousSessionRejected() || UpgradeRequired() || AccountDeleted() => .wait,
+    AnonymousSessionRejected() || UpgradeRequired() || AccountDeleted() => .offline,
     // the client's own names for a refusal of the row
     ExerciseNameTaken() || ExerciseMoveRefused() || ImportRejected() => .refused,
     _ => switch (originOf(error)) {

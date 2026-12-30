@@ -13,21 +13,23 @@ void main() {
   final access = testAccess();
 
   final table = <(String, Object, OwedAnswer)>[
-    // nothing said of the row
-    ('no answer at all', Exception('Connection failed'), .wait),
-    ('a timeout', TimeoutException('slow'), .wait),
-    ('the server throttling', refusedAs({'code': 'rate_limited'}, status: 429), .wait),
-    ('a 408', const ServerFailed(408), .wait),
-    ('a 425, too early', const ServerFailed(425), .wait),
-    ('a 426, this build refused', const ServerFailed(426), .wait),
-    ('a 500', const ServerFailed(), .wait),
-    ('a 503', const ServerFailed(503), .wait),
-    ('a 401 a reauth could not mend', const ServerFailed(401), .wait),
-    ('a 504, the gateway timed out', const ServerFailed(504), .wait),
-    ('a path the gateway has no route for', refusedAs({'code': 'route_not_found'}, status: 404), .wait),
-    ('any other refusal of the gateway', refusedAs({'code': 'gateway_rejected'}, status: 403), .wait),
-    ('a 403 with no code: a path outside the API', const ServerFailed(403), .wait),
-    ('a 404 with no code: {message: Not Found}', const ServerFailed(404), .wait),
+    // nothing reaches the server: the pass stops
+    ('no answer at all', Exception('Connection failed'), .offline),
+    ('a timeout', TimeoutException('slow'), .offline),
+    ('a socket that closed', const SocketException('closed'), .offline),
+    ('a 401 a reauth could not mend', const ServerFailed(401), .offline),
+    ('a 426, this build refused', const ServerFailed(426), .offline),
+    // the server answered, but nothing of the row: this row waits, the pass goes on
+    ('the server throttling', refusedAs({'code': 'rate_limited'}, status: 429), .later),
+    ('a 408', const ServerFailed(408), .later),
+    ('a 425, too early', const ServerFailed(425), .later),
+    ('a 500', const ServerFailed(), .later),
+    ('a 503', const ServerFailed(503), .later),
+    ('a 504, the gateway timed out', const ServerFailed(504), .later),
+    ('a path the gateway has no route for', refusedAs({'code': 'route_not_found'}, status: 404), .later),
+    ('any other refusal of the gateway', refusedAs({'code': 'gateway_rejected'}, status: 403), .later),
+    ('a 403 with no code: a path outside the API', const ServerFailed(403), .later),
+    ('a 404 with no code: {message: Not Found}', const ServerFailed(404), .later),
     // what fails is this build's, and would fail the same next time
     ('a 2xx this build could not read', const ServerFailed(200), .skip),
     ('a reply that would not parse', const FormatException('unreadable'), .skip),
@@ -36,7 +38,6 @@ void main() {
     ('a field the answer lacked', NoSuchMethodError.withInvocation(Object(), Invocation.getter(#weight)), .skip),
     ('a state this build did not expect', StateError('no element'), .skip),
     ('a case this build does not handle', UnsupportedError('kind'), .skip),
-    ('a socket that closed', const SocketException('closed'), .wait),
     // the server's word on the row
     ('a 400 with a code', refusedAs({'code': 'invalid_category'}), .refused),
     ('a 400 without one', const ServerFailed(400), .refused),
@@ -56,7 +57,7 @@ void main() {
 
   test('anything said to a build the server no longer serves is no word on the row', () {
     final outdated = testAccess(outdated: () => true);
-    expect(outdated.owedAnswerOf(refusedAs({'code': 'invalid_category'})), OwedAnswer.wait);
+    expect(outdated.owedAnswerOf(refusedAs({'code': 'invalid_category'})), OwedAnswer.offline);
   });
 
   group('a row skipped', () {
@@ -104,7 +105,7 @@ void main() {
       final launch = testAccess(tries: kept);
       expect(
         await launch.owedAnswerFor(const ServerFailed(), kind: kind, rowId: 'f1', userId: 'u1'),
-        OwedAnswer.wait,
+        OwedAnswer.later,
       );
       expect(kept.counts, isEmpty);
     });

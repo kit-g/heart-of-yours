@@ -4,7 +4,6 @@ import 'package:heart_state/heart_state.dart';
 import 'package:mockito/mockito.dart';
 
 import 'mocks.mocks.dart';
-import 'test_utils.dart';
 
 /// What the device owes the server, end to end (#917): the real notifiers,
 /// wired as the app wires them, against a server that goes away and comes
@@ -14,7 +13,7 @@ void main() {
 
   setUp(() => world = _World('u1'));
 
-  test('a workout finished offline goes up when the server is back, and tells what waited on it', () async {
+  test('a workout finished offline goes up when the server is back', () async {
     world.goOffline();
     final done = await world.workouts.logWorkout(_workout());
     await world.settle();
@@ -25,16 +24,7 @@ void main() {
     await world.settle();
 
     expect(world.sent, ['workout ${done.id}']);
-    expect(world.landed, 1);
-    expect(await world.workouts.isOnServer(done.id), isTrue);
-  });
-
-  test('a workout the server refuses is no workout to wait for', () async {
-    world.refuseWorkouts = true;
-    final done = await world.workouts.logWorkout(_workout());
-    await world.settle();
-
-    expect(await world.workouts.isOnServer(done.id), isTrue, reason: 'refused: what waited on it may go');
+    expect(world.workouts.lookup(done.id)?.synced, isTrue);
   });
 }
 
@@ -61,24 +51,19 @@ class _World {
 
   /// What reached the server, in order.
   final sent = <String>[];
-  var landed = 0;
-  bool refuseWorkouts = false;
   bool _offline = false;
 
   new(this.uid) {
     when(remoteWorkouts.saveWorkout(any)).thenAnswer((i) async {
       final workout = i.positionalArguments.first as Workout;
       if (_offline) throw Exception('Connection failed');
-      if (refuseWorkouts) throw refusedAs({'code': 'unknown_exercise'}, status: 404);
       sent.add('workout ${workout.id}');
       return Workout.fromJson({...workout.toMap(), 'synced': true});
     });
     when(localWorkouts.getWorkoutHistory(any)).thenAnswer((_) async => <Workout>[]);
     when(localWorkouts.getWorkout(any, any)).thenAnswer((_) async => null);
 
-    workouts = Workouts(service: localWorkouts, remoteService: remoteWorkouts, remote: access)
-      ..userId = uid
-      ..onLanded = () => landed++;
+    workouts = Workouts(service: localWorkouts, remoteService: remoteWorkouts, remote: access)..userId = uid;
   }
 
   void goOffline() => _offline = true;
