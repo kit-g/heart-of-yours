@@ -213,6 +213,13 @@ ticket doesn't say:
   the same device; it never removes the device from the server. The keys live
   in the Keychain or the Keystore, this device only and out of every backup.
 
+- Body (`Feature.body`, #910) is offered on Profile **once Apple Health or
+  Health Connect holds a weighing**: the moment that marks someone who tracks
+  their body. Nobody else is asked; the switch is in Settings › Features for
+  them, and only where the device can keep an account's keys. Whether a
+  wider moment should ask (the first reach for the card, a coach's schedule
+  arriving) is open for the Body redesign.
+
 ### Default on
 
 Programs (`Feature.programs`, #340) was the first feature **on until the

@@ -361,6 +361,90 @@ void main() {
     await settle(tester);
     expect(body(tester).goalOf(weight)?.by, isNull);
   });
+
+  testWidgets("#937r2-1 a coach's own field's page closes once, not the page under it too", (tester) async {
+    const own = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    await pump(tester);
+    await logged(tester, own, today(), 40);
+    await open(tester, '/profile/body');
+    GoRouter.of(contextOf(tester)).push('/profile/body/${own.key}');
+    await settle(tester);
+    final id = body(tester).latest(own)!.id;
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyValue(id)), matching: find.byType(IconButton)));
+    // Body changes again while the page goes
+    await tester.pump(const Duration(milliseconds: 50));
+    await logged(tester, weight, today(), 63);
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
+  });
+
+  testWidgets('#937r2-2 a past day starts from what held then, not from since', (tester) async {
+    final day = today();
+    if (day.day <= 3) return markTestSkipped('needs a day three back in the month the picker opens on');
+    final past = day.subtract(const Duration(days: 3));
+    await pump(tester);
+    await logged(tester, weight, day.subtract(const Duration(days: 10)), 63);
+    await logged(tester, weight, day, 64);
+    await logGroup(tester, 'weight');
+    await tester.tap(find.text('Today'));
+    await settle(tester);
+    await tester.tap(find.text('${past.day}'));
+    await tester.pump();
+    await tester.tap(find.text('OK'));
+    await settle(tester);
+    expect(textOf(tester, weight), '63');
+  });
+
+  testWidgets('#937r2-3 in pounds, the weight as it was reads as the same as last time', (tester) async {
+    await pump(tester, prefs: {'weightUnit': 'imperial', 'distanceUnit': 'imperial'});
+    await logged(tester, weight, today().subtract(const Duration(days: 1)), 63.2);
+    await logGroup(tester, 'weight');
+    expect(find.text('Same as last time'), findsOneWidget);
+  });
+
+  testWidgets("#937r2-4 a goal on a coach's own field outlives its last value", (tester) async {
+    const own = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    await pump(tester);
+    await logged(tester, own, today(), 40);
+    unawaited(body(tester).setGoal(own, 45));
+    await settle(tester);
+    await open(tester, '/profile/body');
+    GoRouter.of(contextOf(tester)).push('/profile/body/${own.key}');
+    await settle(tester);
+    final id = body(tester).latest(own)!.id;
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyValue(id)), matching: find.byType(IconButton)));
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.bodyEditGoal), findsOneWidget, reason: 'the goal is still there to change or remove');
+  });
+
+  testWidgets('#937r2-5 in pounds, a goal saved unchanged stays as it was', (tester) async {
+    await pump(tester, prefs: {'weightUnit': 'imperial', 'distanceUnit': 'imperial'});
+    await logged(tester, weight, today(), 63);
+    unawaited(body(tester).setGoal(weight, 60));
+    await settle(tester);
+    await open(tester, '/profile/body/bodyWeight');
+    await tester.tap(find.byKey(AppKeys.bodyEditGoal));
+    await settle(tester);
+    await tester.tap(find.byKey(AppKeys.bodyGoalSave));
+    await settle(tester);
+    expect(body(tester).goalOf(weight)?.target, 60);
+  });
+
+  testWidgets('#937r2-7 signed out, there is no Body to open', (tester) async {
+    SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-body': 'on'});
+    await const TestAppHarness().pumpHeartApp(
+      tester,
+      db: db,
+      api: api,
+      cdn: cdn,
+      firebaseAuth: MockFirebaseAuth(),
+      keyVault: MemoryKeyVault(),
+      settle: false,
+    );
+    await tester.pumpTimes();
+    await open(tester, '/profile/body');
+    expect(find.byKey(AppKeys.bodyPage), findsNothing);
+  });
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys
