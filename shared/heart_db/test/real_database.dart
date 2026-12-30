@@ -196,6 +196,7 @@ const _schema = [
   addTemplateFolderOwed,
   addTemplateFilingOwed,
   addExerciseNoteOwed,
+  createOwedTries,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

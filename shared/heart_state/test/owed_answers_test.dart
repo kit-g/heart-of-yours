@@ -5,56 +5,107 @@ import 'package:heart_state/heart_state.dart';
 
 import 'test_utils.dart';
 
-/// What an answer to an owed write says (#917): one table, for every owner
-/// of one — an exercise's create, a folder's, a pin, a program's row.
+/// What an answer to an owed write says of its row (#917): one table, for
+/// every owner of one: an exercise's create, a folder's, a pin, a program's
+/// row, a workout.
 void main() {
-  /// A failure with an HTTP status and nothing else to read: what a gateway
-  /// answers, or the app's client for a reply it could not parse.
-  final statuses = <Object, int>{};
-  Object answered(int status) {
-    final error = _Answered(status);
-    statuses[error] = status;
-    return error;
-  }
-
-  final access = RemoteAccess(statuses: (error) => statuses[error] ?? RemoteAccess.statusByType(error));
+  final access = testAccess();
 
   final table = <(String, Object, OwedAnswer)>[
-    ('no answer at all', Exception('Connection failed'), .retry),
-    ('a timeout', TimeoutException('slow'), .retry),
-    ('the server throttling', refusedAs({'code': 'rate_limited'}), .retry),
-    ('a 500', answered(500), .retry),
-    ('a 503', answered(503), .retry),
-    ('a 401 a reauth could not mend', answered(401), .retry),
-    ('a 2xx this build could not read', const FormatException('unreadable'), .retry),
+    // nothing said of the row
+    ('no answer at all', Exception('Connection failed'), .wait),
+    ('a timeout', TimeoutException('slow'), .wait),
+    ('the server throttling', refusedAs({'code': 'rate_limited'}, status: 429), .wait),
+    ('a 408', const ServerFailed(408), .wait),
+    ('a 425, too early', const ServerFailed(425), .wait),
+    ('a 426, this build refused', const ServerFailed(426), .wait),
+    ('a 500', const ServerFailed(), .wait),
+    ('a 503', const ServerFailed(503), .wait),
+    ('a 401 a reauth could not mend', const ServerFailed(401), .wait),
+    ('a 504, the gateway timed out', const ServerFailed(504), .wait),
+    ('a path the gateway has no route for', refusedAs({'code': 'route_not_found'}, status: 404), .wait),
+    ('any other refusal of the gateway', refusedAs({'code': 'gateway_rejected'}, status: 403), .wait),
+    ('a 403 with no code: a path outside the API', const ServerFailed(403), .wait),
+    ('a 404 with no code: {message: Not Found}', const ServerFailed(404), .wait),
+    // what fails is this build's, and would fail the same next time
+    ('a 2xx this build could not read', const ServerFailed(200), .skip),
+    ('a reply that would not parse', const FormatException('unreadable'), .skip),
+    ('a body that could not be built', TypeError(), .skip),
+    ('a value the body would not take', ArgumentError('weight'), .skip),
+    // the server's word on the row
     ('a 400 with a code', refusedAs({'code': 'invalid_category'}), .refused),
-    ('a 400 without one', answered(400), .refused),
-    ('a 403', refusedAs({'code': 'id_taken'}, status: 403), .refused),
+    ('a 400 without one', const ServerFailed(400), .refused),
+    ('a 403 naming the row', refusedAs({'code': 'id_taken'}, status: 403), .refused),
     ('a 404 naming what is unknown', refusedAs({'code': 'unknown_exercise'}, status: 404), .refused),
-    ('a 404 without a code', answered(404), .refused),
     ('a 409', refusedAs({'code': 'name_taken'}, status: 409), .refused),
-    ('a 413', answered(413), .refused),
+    ('a 409 without a code', const ServerFailed(409), .refused),
+    ('a 413, a body over the limit', const ServerFailed(413), .refused),
     ('a 422', refusedAs({'code': 'invalid'}, status: 422), .refused),
-    ('a 426, this build refused (r7 #1)', answered(426), .retry),
   ];
 
-  test('anything said to a build the server no longer serves is no word on the row (r7 #1)', () {
-    final outdated = RemoteAccess(outdated: () => true);
-    expect(outdated.owedAnswerOf(refusedAs({'code': 'invalid_category'})), OwedAnswer.retry);
-  });
-
   for (final (shape, error, outcome) in table) {
-    test('$shape is ${outcome.name} (r6 A)', () {
+    test('$shape is ${outcome.name}', () {
       expect(access.owedAnswerOf(error), outcome);
     });
   }
+
+  test('anything said to a build the server no longer serves is no word on the row', () {
+    final outdated = testAccess(outdated: () => true);
+    expect(outdated.owedAnswerOf(refusedAs({'code': 'invalid_category'})), OwedAnswer.wait);
+  });
+
+  group('a row skipped', () {
+    final unreadable = TypeError();
+    const kind = 'folder';
+
+    Future<OwedAnswer> answer(RemoteAccess launch) {
+      return launch.owedAnswerFor(unreadable, kind: kind, rowId: 'f1', userId: 'u1');
+    }
+
+    test('counts once a launch, and on the third is refused', () async {
+      final kept = _Tries();
+      final first = testAccess(tries: kept);
+      expect(await answer(first), OwedAnswer.skip);
+      expect(await answer(first), OwedAnswer.skip, reason: 'a launch is one try, however many passes');
+      expect(kept.counts.values.single, 1);
+
+      expect(await answer(testAccess(tries: kept)), OwedAnswer.skip);
+      expect(await answer(testAccess(tries: kept)), OwedAnswer.refused);
+    });
+
+    test('answered, it starts again from nothing', () async {
+      final kept = _Tries();
+      await answer(testAccess(tries: kept));
+      final second = testAccess(tries: kept);
+      await answer(second);
+
+      await second.answered(kind: kind, rowId: 'f1', userId: 'u1');
+
+      expect(kept.counts, isEmpty);
+      expect(await answer(testAccess(tries: kept)), OwedAnswer.skip);
+    });
+
+    test('anything else is what it is, uncounted', () async {
+      final kept = _Tries();
+      final launch = testAccess(tries: kept);
+      expect(
+        await launch.owedAnswerFor(const ServerFailed(), kind: kind, rowId: 'f1', userId: 'u1'),
+        OwedAnswer.wait,
+      );
+      expect(kept.counts, isEmpty);
+    });
+  });
 }
 
-class _Answered implements Exception {
-  final int status;
-
-  const new(this.status);
+/// The device's store of counts, outliving a launch ([RemoteAccess]).
+class _Tries implements OwedTryService {
+  final counts = <(String, String, String), int>{};
 
   @override
-  String toString() => 'Answered($status)';
+  Future<int> countTry(String kind, String rowId, String userId) async {
+    return counts[(kind, rowId, userId)] = (counts[(kind, rowId, userId)] ?? 0) + 1;
+  }
+
+  @override
+  Future<void> forgetTries(String kind, String rowId, String userId) async => counts.remove((kind, rowId, userId));
 }

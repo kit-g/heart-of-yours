@@ -71,6 +71,7 @@ part 'src/parts/go_easy.dart';
 part 'src/parts/goals.dart';
 part 'src/parts/health.dart';
 part 'src/parts/mirror.dart';
+part 'src/parts/owed_tries.dart';
 part 'src/parts/moves.dart';
 part 'src/parts/programs.dart';
 part 'src/parts/skip_snapshots.dart';

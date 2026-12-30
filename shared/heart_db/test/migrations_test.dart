@@ -170,6 +170,7 @@ void main() {
               'threads',
               'thread_items',
               'coach_notes',
+              'owed_tries',
             },
           );
 
@@ -1114,6 +1115,8 @@ void main() {
     };
     expect(await columns('templates'), contains('filing_owed'));
     expect(await columns('exercise_details'), contains('note_owed'));
+    final tries = await db.rawQuery("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'owed_tries'");
+    expect(tries, hasLength(1), reason: 'the launches a skipped row went unsent on');
     await db.close();
   });
 }
