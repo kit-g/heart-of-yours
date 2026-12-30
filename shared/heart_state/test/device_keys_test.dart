@@ -128,6 +128,16 @@ void main() {
       expect(noVault.status, DeviceKeysStatus.off);
     });
 
+    test('#937r3-2 keys started offline run: what they hold opens, and the start is heard', () async {
+      final phone = device('dana', remote: RemoteAccess(allowed: false));
+      var heard = 0;
+      phone.addListener(() => heard++);
+      expect(phone.keysRunning, isFalse);
+      await phone.start('dana');
+      expect(phone.keysRunning, isTrue);
+      expect(heard, greaterThan(0));
+    });
+
     test('nothing goes over the wire without an account behind the session', () async {
       final phone = device('dana', remote: RemoteAccess(allowed: false));
 

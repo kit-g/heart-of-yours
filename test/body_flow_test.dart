@@ -1,17 +1,21 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:heart/presentation/navigation/router/router.dart';
+import 'package:heart_health/heart_health.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
-import 'package:heart_models/heart_models.dart';
+import 'package:heart_models/heart_models.dart' hide Health;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
 
 import 'mocks.mocks.dart';
 import 'support/harness.dart';
+import 'support/health_fakes.dart';
 
 /// Body's forms and pages (#910), on the whole app: sealed under real keys,
 /// kept in a device store and a server that are maps.
@@ -102,6 +106,7 @@ void main() {
     Map<String, Object> prefs = const {},
     bool keys = true,
     MemoryKeyVault? vault,
+    HealthService? health,
   }) async {
     SharedPreferences.setMockInitialValues({
       ...pastOnboarding(),
@@ -123,6 +128,7 @@ void main() {
         true => vault ?? MemoryKeyVault(),
         false => null,
       },
+      healthDevice: health,
       settle: false,
     );
     await tester.pumpTimes();
@@ -445,6 +451,100 @@ void main() {
     await open(tester, '/profile/body');
     expect(find.byKey(AppKeys.bodyPage), findsNothing);
   });
+
+  testWidgets('#937r3-1 typed with its thousands, 2,150 kcal is 2150', (tester) async {
+    await pump(tester);
+    await logGroup(tester, 'food');
+    await tester.enterText(field(calories), '2,150');
+    await save(tester);
+    expect(body(tester).latest(calories)?.value, 2150);
+  });
+
+  testWidgets("#937r3-3 a day's value emptied and saved is removed", (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today(), 63);
+    await logGroup(tester, 'weight');
+    await tester.enterText(field(weight), '');
+    await save(tester);
+    expect(body(tester).valuesOf(weight), isEmpty);
+  });
+
+  testWidgets("#937r3-4 a coach's own field's page opened before Body has read stays for it", (tester) async {
+    const own = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    final vault = _SlowVault();
+    await pump(tester, vault: vault);
+    await logged(tester, own, today(), 40);
+    await tester.pumpWidget(const SizedBox());
+
+    vault.slow = Completer();
+    await pump(tester, vault: vault);
+    await open(tester, '/profile/body');
+    GoRouter.of(contextOf(tester)).push('/profile/body/${own.key}');
+    await settle(tester);
+    vault.slow!.complete();
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.bodyValue(body(tester).latest(own)!.id)), findsOneWidget);
+  });
+
+  testWidgets('#937r3-5 a link to Body at launch waits for the session to say', (tester) async {
+    final router = HeartRouter();
+    router.config.go('/profile/body');
+    SharedPreferences.setMockInitialValues({...pastOnboarding(), 'weightUnit': 'metric', 'feature-body': 'on'});
+    await const TestAppHarness().pumpHeartApp(
+      tester,
+      db: db,
+      api: api,
+      cdn: cdn,
+      router: router,
+      firebaseAuth: MockFirebaseAuth(
+        mockUser: MockUser(uid: 'muffin', email: 'muffin@test'),
+        signedIn: true,
+      ),
+      keyVault: MemoryKeyVault(),
+      settle: false,
+    );
+    await tester.pumpTimes();
+    expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
+  });
+
+  testWidgets("#937r3-6 an older health weighing starts the field, but a bare Save doesn't log it", (tester) async {
+    when(
+      db.getDailyHealth(
+        userId: anyNamed('userId'),
+        metric: anyNamed('metric'),
+        from: anyNamed('from'),
+        to: anyNamed('to'),
+      ),
+    ).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#metric]) {
+        HealthMetric.bodyMass => [(day: today().subtract(const Duration(days: 9)), value: 64.0)],
+        _ => const <HealthDailyValue>[],
+      },
+    );
+    await pump(tester, health: FakeHealthDevice());
+    var done = false;
+    unawaited(Health.of(contextOf(tester)).init().whenComplete(() => done = true));
+    for (var i = 0; i < 20 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await logGroup(tester, 'weight');
+    expect(textOf(tester, weight), '64', reason: 'the weighing starts the field');
+    await save(tester);
+    expect(body(tester).valuesOf(weight), isEmpty);
+  });
+
+  testWidgets(
+    '#937r3-dst a value two days back across a clock change reads as its date, not yesterday',
+    tags: 'zone',
+    (tester) => withClock(Clock.fixed(DateTime(2027, 3, 15, 12)), () async {
+      await pump(tester);
+      await logged(tester, weight, DateTime(2027, 3, 13), 63);
+      await logged(tester, weight, DateTime(2027, 3, 15), 62);
+      await open(tester, '/profile/body/bodyWeight');
+      expect(find.text('Yesterday'), findsNothing);
+      expect(find.text('Mar 13'), findsOneWidget);
+    }),
+  );
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys

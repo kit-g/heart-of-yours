@@ -103,6 +103,10 @@ class HeartApp extends StatelessWidget {
   /// Without one, keys never run.
   final KeyVault? keyVault;
 
+  /// Apple Health or Health Connect: the platform's own, unless a test brings
+  /// a stand-in.
+  final HealthService? healthDevice;
+
   const new({
     super.key,
     required this.appConfig,
@@ -116,6 +120,7 @@ class HeartApp extends StatelessWidget {
     this.calendar,
     this.pushClient,
     this.keyVault,
+    this.healthDevice,
   });
 
   @override
@@ -562,7 +567,7 @@ class HeartApp extends StatelessWidget {
           // No remote service, deliberately: health data never leaves the
           // device. `healthStore()` degrades to a no-op reader off mobile.
           create: (_) => Health(
-            device: healthStore(),
+            device: healthDevice ?? healthStore(),
             local: db,
             onError: reportHealthFailure,
           ),

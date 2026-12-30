@@ -165,7 +165,7 @@ int _bodyDaysBetween(DateTime from, DateTime to) {
 
 /// How old a reading is, from the person's today.
 String _bodyAge(L l, DateTime day, {DateTime? today}) {
-  final days = _bodyDaysBetween(day, today ?? DateTime.now());
+  final days = _bodyDaysBetween(day, today ?? clock.now());
   return switch (days) {
     <= 0 => l.bodyAgeToday,
     1 => l.bodyAgeYesterday,
@@ -184,7 +184,7 @@ String _bodyFromHealth(L l, TargetPlatform platform, DateTime day) {
 
 /// A day as the Body pages say it.
 String bodyDayLabel(L l, DateTime day) {
-  final now = DateTime.now();
+  final now = clock.now();
   return switch (_bodyDaysBetween(day, now)) {
     0 => l.bodyToday,
     1 => l.bodyYesterday,
@@ -202,10 +202,7 @@ bool bodyWeighed(BuildContext context) => context.select<Health, bool>((health) 
 /// passed.
 double? _bodyGoalLeft(BodyGoal goal, double current, {double? start}) {
   final down = (start ?? current) > goal.target;
-  final left = switch (down) {
-    true => current - goal.target,
-    false => goal.target - current,
-  };
+  final left = down ? current - goal.target : goal.target - current;
   return switch (left) {
     < .05 => null,
     final left => left,

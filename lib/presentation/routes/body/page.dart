@@ -168,9 +168,9 @@ class _FieldRow extends StatelessWidget {
   const new({
     required this.field,
     required this.titled,
-    required this.latest,
-    required this.previous,
-    required this.goal,
+    this.latest,
+    this.previous,
+    this.goal,
     required this.preferences,
     required this.onTap,
   });
@@ -194,6 +194,8 @@ class _FieldRow extends StatelessWidget {
     return ListTile(
       key: AppKeys.bodyFieldRow(field.key),
       contentPadding: const .only(left: 52, right: 16),
+      // short of the page's edges on a wide one: rounded
+      shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
       title: switch (titled) {
         true => Text(field.label(l)),
         false => switch (latest) {

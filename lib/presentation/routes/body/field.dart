@@ -38,7 +38,8 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
     // a coach's own field is known by its values and its goal: once both go,
     // so does the page
     if (field == null) {
-      if (!_closing) {
+      // known only once Body has read what it holds
+      if (!_closing && body.status == .loaded) {
         _closing = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) Navigator.of(context).maybePop();
@@ -113,7 +114,9 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
                 for (final value in values.reversed)
                   ListTile(
                     key: AppKeys.bodyValue(value.id),
-                    contentPadding: .zero,
+                    contentPadding: const .symmetric(horizontal: 8),
+                    // inside the page's margins: rounded, not cut square
+                    shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
                     title: Text(field.format(value.value, preferences, l)),
                     subtitle: Text(bodyDayLabel(l, value.day)),
                     onTap: switch (field) {
@@ -159,7 +162,7 @@ class _GoalRow extends StatelessWidget {
   /// The value when the goal was set: whether it is down or up from there.
   final double? start;
 
-  const new({required this.field, required this.goal, required this.latest, required this.start});
+  const new({required this.field, this.goal, this.latest, this.start});
 
   @override
   Widget build(BuildContext context) {
@@ -317,7 +320,7 @@ class _GoalFormState extends State<_GoalForm> {
               valueListenable: _target,
               builder: (context, value, _) => QuietButton(
                 key: AppKeys.bodyGoalSave,
-                onPressed: switch (_parseBodyNumber(value.text)) {
+                onPressed: switch (_parseBodyNumber(value.text, l.localeName)) {
                   final double target => () => Navigator.of(
                     context,
                     rootNavigator: true,
