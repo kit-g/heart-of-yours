@@ -116,6 +116,13 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
 
   String? userId;
 
+  /// What the sends to the server wait behind (#917): the user's own
+  /// exercises made offline, which the server refuses a template to name
+  /// before it has them. Answers whether what names the exercises given may
+  /// go now; false leaves the template owed ([NamedNotYetSent]). Set by the
+  /// app; it never throws.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
+
   /// Set once the programs exist, which come after the templates.
   SharedSessions? shared;
 
@@ -506,15 +513,21 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     try {
       await _sendNew(kept, userId);
     } catch (e, s) {
-      onError?.call(e, stacktrace: s);
-      // no answer: owed, from itself, there being no copy before it
-      if (_remote.failureOf(e) case .unanswered || .transient) await _owe(kept, kept);
+      if (e is! NamedNotYetSent) onError?.call(e, stacktrace: s);
+      // no answer, or waiting on what it names: owed, from itself, there
+      // being no copy before it
+      if (e is NamedNotYetSent) {
+        await _owe(kept, kept);
+      } else if (_remote.failureOf(e) case .unanswered || .transient) {
+        await _owe(kept, kept);
+      }
     }
   }
 
   /// Sends [template], which the server has never had, and takes its row
   /// over the one held and in the mirror. Throws what the server answers.
   Future<void> _sendNew(Template template, String id) async {
+    await _namedSent(template);
     final saved = await _remoteService.saveTemplate(template);
     // the session ended while it was on its way: the list is the next one's
     if (userId != id) return;
@@ -542,11 +555,20 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         await _sendNew(held, id);
         notifyListeners();
       } catch (e, s) {
+        if (e is NamedNotYetSent) continue;
         onError?.call(e, stacktrace: s);
         if (_remote.failureOf(e) case .unanswered || .transient) continue;
       }
       await _pending?.clearPending(templateId);
     }
+  }
+
+  /// Throws [NamedNotYetSent] while an exercise [template] names is not on
+  /// the server yet (#917): the server refuses a template naming one, and
+  /// lets it go for good.
+  Future<void> _namedSent(Template template) async {
+    final named = [for (final exercise in template) exercise.exercise.id];
+    if (namedFirst case final first? when !await first(named)) throw const NamedNotYetSent();
   }
 
   /// The user's own template by [id], never a sample.
@@ -805,6 +827,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     }
 
     try {
+      await _namedSent(template);
       final saved = await switch ((template.local, shared?.baseRevisionOf(template))) {
         (true, _) => _remoteService.saveTemplate(template),
         (false, final int base) => _filingService.editSharedTemplate(template, baseRevision: base, changeId: uuidV7()),
@@ -842,6 +865,12 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       // again; refused, it is asked once more and then kept beside the
       // server's copy, where taking that copy over it would lose it unseen.
       // Gone is the server having no such template to change.
+      // waiting on what it names is no failure: owed, from itself when the
+      // server has never had it, it goes with the next read's sends (#917)
+      if (error is NamedNotYetSent) {
+        await _owe(template, base ?? template);
+        return template;
+      }
       if (_remote.failureOf(error) case .unanswered || .transient || .answered) await _owe(template, base);
       onFailure?.call(error);
       onError?.call(error, stacktrace: stacktrace);

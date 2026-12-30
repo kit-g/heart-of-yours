@@ -525,6 +525,48 @@ void main() {
         expect(probe.notifications, 1);
       });
 
+      test('a template naming an exercise the server has yet to have waits for it, owed from itself (#917)', () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        final asked = <List<String>>[];
+        templates.namedFirst = (ids) async {
+          asked.add([...?ids]);
+          return false;
+        };
+        when(
+          local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+        ).thenAnswer((_) async => Template.empty(id: 'e1', order: 1));
+        when(local.getTemplates('u1')).thenAnswer((_) async => <Template>[]);
+        when(remote.getTemplates()).thenAnswer((_) async => <Template>[]);
+        await templates.init();
+        clearInteractions(remote);
+        asked.clear();
+        await templates.add(ex('Push Up'));
+
+        await templates.saveEditable();
+
+        verifyNever(remote.saveTemplate(any));
+        expect(asked.single, [ex('Push Up').id]);
+        expect(owed.owed.keys, ['e1'], reason: 'sent with the next read, once the exercise is there');
+
+        // the exercise landed: the signal's read sends it
+        templates.namedFirst = (_) async => true;
+        when(remote.getTemplates()).thenAnswer((_) async => <Template>[]);
+        when(remote.saveTemplate(any)).thenAnswer((inv) async => inv.positionalArguments.first as Template);
+        await templates.refresh();
+
+        verify(remote.saveTemplate(any)).called(1);
+        expect(owed.owed, isEmpty);
+      });
+
       test('discardEditable deletes the draft row a discarded editor left behind', () async {
         // the row exists from the first dropped exercise, so walking away
         // without saving used to leave a nameless card in the list forever
@@ -1172,4 +1214,18 @@ class _Shared implements SharedSessions {
 
   @override
   Future<void> beaten(Template mine) async => lost.add(mine);
+}
+
+/// The templates whose change the server has yet to have (#917).
+class _Owed implements PendingTemplateService {
+  final owed = <String, Template?>{};
+
+  @override
+  Future<Map<String, Template?>> getPending(String userId) async => Map.of(owed);
+
+  @override
+  Future<void> markPending(String templateId, Template base) async => owed.putIfAbsent(templateId, () => base);
+
+  @override
+  Future<void> clearPending(String templateId) async => owed.remove(templateId);
 }

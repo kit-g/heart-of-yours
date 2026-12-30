@@ -16,8 +16,14 @@ class NoteStore implements ExerciseNoteService {
   /// The mirror's own write failing (#917).
   bool settleFails = false;
 
+  /// The pins' read failing (#917).
+  bool readFails = false;
+
   @override
-  Future<Map<String, String>> read(String userId) async => Map.of(values);
+  Future<Map<String, String>> read(String userId) async {
+    if (readFails) throw StateError('unreadable');
+    return Map.of(values);
+  }
 
   /// The pins owed to the account, by exercise (#917).
   final owing = <String, String?>{};

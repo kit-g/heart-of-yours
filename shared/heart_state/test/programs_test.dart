@@ -1240,6 +1240,27 @@ void main() {
   });
 
   group('create', () {
+    test('naming an exercise the server has yet to have, it waits for it, and goes once it lands (#917)', () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      final day = tmpl(id: 's1', name: 'Day 1', exercises: [wEx(fly)]);
+      var landed = false;
+      programs.namedFirst = (ids) async => landed || !(ids?.contains('own-fly') ?? false);
+      final created = await programs.create(Program(name: 'Split'), sessions: [day]);
+
+      expect(remote.calls, isEmpty, reason: 'held for the exercise');
+      expect(local.owed.map((each) => each.id), contains(created.id));
+
+      landed = true;
+      when(templates.getTemplates(uid)).thenAnswer(
+        (_) async => [
+          Template.fromJson({...day.toMap(), 'programId': created.id}),
+        ],
+      );
+      await programs.sendOwed();
+
+      expect(remote.calls.first, startsWith('replayProgram ${created.id}'));
+    });
+
     test('files its sessions under it, keeps the order, and sends it whole', () async {
       final created = await programs.create(
         Program(name: 'Upper / Lower', perWeek: 4),

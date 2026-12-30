@@ -176,7 +176,7 @@ class HeartApp extends StatelessWidget {
               remote: RemoteAccess.of(context),
               onRestTimer: Timers.of(context).setRestTimer,
               analytics: analytics,
-            )..numbered = _numbered;
+            );
             // sample templates arrive as content slugs plus per-locale
             // names; the CDN client resolves the slugs through the catalog
             // (loaded before any sample fetch — templates init is chained
@@ -299,12 +299,16 @@ class HeartApp extends StatelessWidget {
                   workouts.reread(id, active: true);
                 }
               };
-            // an own exercise made offline goes up before what names it (#917)
+            // an own exercise made offline goes up before what names it (#917):
+            // a workout, a template, a program's row
             workouts.namedFirst = exercises.sendOwedCreates;
+            templates.namedFirst = exercises.sendOwedCreates;
+            programs.namedFirst = exercises.sendOwedCreates;
             // one signal (#917): whatever owed thing lands, what may have
             // waited on it goes
             void somethingLanded() {
-              unawaited(workouts.syncPendingWorkouts());
+              unawaited(templates.refresh());
+              unawaited(workouts.syncPendingWorkouts().whenComplete(programs.sendOwed));
             }
 
             exercises.onCreatesLanded = somethingLanded;
@@ -1220,7 +1224,11 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    // the app's language, as Localizations resolved it, and again whenever
+    // it changes
+    final copy = L.of(context);
     _exercises = Exercises.of(context)
+      ..numbered = copy.exerciseNumberedName
       ..onCreateRefused = _refused
       ..onCreateRenamed = _renamed
       ..onNoteRefused = _noteRefused;
@@ -1229,7 +1237,8 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
   @override
   void dispose() {
     _exercises
-      ?..onCreateRefused = null
+      ?..numbered = null
+      ..onCreateRefused = null
       ..onCreateRenamed = null
       ..onNoteRefused = null;
     super.dispose();
@@ -1253,15 +1262,6 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
 
   @override
   Widget build(BuildContext context) => widget.child;
-}
-
-/// The name an exercise made offline takes as the [number]th of [name], the
-/// account having one by it already (#917): copy, in the device's language,
-/// read where no widget is.
-String _numbered(String name, int number) {
-  final locale = WidgetsBinding.instance.platformDispatcher.locale;
-  final copy = lookupL(L.delegate.isSupported(locale) ? locale : const Locale('en'));
-  return copy.exerciseNumberedName(name, number);
 }
 
 Future<void> _initApp(
