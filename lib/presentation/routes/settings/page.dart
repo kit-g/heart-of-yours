@@ -245,7 +245,7 @@ class SettingsPage extends StatelessWidget with HasHaptic {
                             ),
                             // where coaching's encryption keys run (#555): a device
                             // is let in by one the account already has
-                            if (pushesOn(context, listen: true) && DeviceKeys.of(context).supported)
+                            if (keysOn(context, listen: true) && DeviceKeys.of(context).supported)
                               ListTile(
                                 key: AppKeys.yourDevices,
                                 leading: const Icon(Icons.devices_rounded),

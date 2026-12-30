@@ -75,7 +75,7 @@ RouteBase _profileRoute() {
         path: _bodyPath,
         // off, or with no account to seal for, a link here is one the app has
         // no screen for (`docs/opt-in.md`)
-        redirect: (context, _) => switch (Preferences.of(context).isOn(.body) && !Auth.of(context).isAnonymous) {
+        redirect: (context, _) => switch (bodyRuns(context)) {
           true => null,
           false => _profilePath,
         },
@@ -84,6 +84,12 @@ RouteBase _profileRoute() {
         routes: [
           GoRoute(
             path: ':$_fieldParam',
+            // a number Heart knows, or a coach's own field: anything else is
+            // a link the app has no page for
+            redirect: (_, state) => switch (state.pathParameters[_fieldParam]) {
+              final String key when BodyMetric.tryParse(key) != null || key.startsWith('custom:') => null,
+              _ => '$_profilePath/$_bodyPath',
+            },
             builder: (_, state) => BodyFieldPage(fieldKey: state.pathParameters[_fieldParam]!),
             name: _bodyFieldName,
           ),
@@ -2046,7 +2052,7 @@ FutureOr<String?> _yourDevicesOr(BuildContext context, String instead) async {
   await pushesSettled(context);
   // a tree torn down mid-wait (a test's) has nowhere left to go
   if (!context.mounted) return null;
-  return switch (pushesOn(context)) {
+  return switch (keysOn(context)) {
     true => null,
     false => instead,
   };

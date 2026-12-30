@@ -74,6 +74,18 @@ extension BodyFieldCopy on BodyField {
     ).format(value).replaceAll(RegExp(r'[.,]0$'), '');
   }
 
+  /// [stored] as a form starts it, to be typed over: never grouped, so
+  /// [parseBodyNumber] reads it back, with the locale's own decimal mark.
+  String input(double stored, Preferences preferences, L l) {
+    final digits = switch (measure) {
+      .energy => 0,
+      .mass || .length || .grams || .count => 1,
+    };
+    final written = shown(stored, preferences).toStringAsFixed(digits).replaceAll(RegExp(r'\.0$'), '');
+    final mark = NumberFormat.decimalPattern(l.localeName).symbols.DECIMAL_SEP;
+    return written.replaceAll('.', mark);
+  }
+
   /// [stored] with its unit.
   String format(double stored, Preferences preferences, L l) {
     return switch (unit(l, preferences)) {
@@ -145,10 +157,15 @@ enum BodyGroup {
   }
 }
 
+/// Calendar days from [from] to [to], by their dates alone: in UTC, where
+/// every day is 24 hours, so a clock change never moves the count.
+int bodyDaysBetween(DateTime from, DateTime to) {
+  return DateTime.utc(to.year, to.month, to.day).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
+}
+
 /// How old a reading is, from the person's today.
 String bodyAge(L l, DateTime day, {DateTime? today}) {
-  final now = today ?? DateTime.now();
-  final days = DateTime(now.year, now.month, now.day).difference(DateTime(day.year, day.month, day.day)).inDays;
+  final days = bodyDaysBetween(day, today ?? DateTime.now());
   return switch (days) {
     <= 0 => l.bodyAgeToday,
     1 => l.bodyAgeYesterday,
@@ -168,8 +185,7 @@ String bodyFromHealth(L l, TargetPlatform platform, DateTime day) {
 /// A day as the Body pages say it.
 String bodyDayLabel(L l, DateTime day) {
   final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  return switch (today.difference(DateTime(day.year, day.month, day.day)).inDays) {
+  return switch (bodyDaysBetween(day, now)) {
     0 => l.bodyToday,
     1 => l.bodyYesterday,
     _ when day.year == now.year => DateFormat.MMMd(l.localeName).format(day),
@@ -180,3 +196,26 @@ String bodyDayLabel(L l, DateTime day) {
 /// Whether the health store holds a weighing: the moment that marks someone
 /// who tracks their body, where Body is offered. Listens.
 bool bodyWeighed(BuildContext context) => context.select<Health, bool>((health) => health[.bodyMass].isNotEmpty);
+
+/// How far [current] still is from [goal], the way it lies from [start]
+/// (down for a weight to lose, up for one to gain): null once reached or
+/// passed.
+double? bodyGoalLeft(BodyGoal goal, double current, {double? start}) {
+  final down = (start ?? current) > goal.target;
+  final left = switch (down) {
+    true => current - goal.target,
+    false => goal.target - current,
+  };
+  return switch (left) {
+    < .05 => null,
+    final left => left,
+  };
+}
+
+/// Whether Body is there at all: on, for an account, on a device that can keep
+/// the keys its numbers are sealed under. The one rule its ways in read.
+bool bodyRuns(BuildContext context, {bool listen = false}) {
+  final preferences = Provider.of<Preferences>(context, listen: listen);
+  final auth = Provider.of<Auth>(context, listen: listen);
+  return preferences.isOn(.body) && !auth.isAnonymous && DeviceKeys.of(context).supported;
+}

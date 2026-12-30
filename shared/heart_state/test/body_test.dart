@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -303,6 +304,31 @@ void main() {
     await pumpEventQueue();
     expect(body.locked, 0);
     expect(body.latest(weight)?.value, 60);
+  });
+
+  test('what showed locked before the keys started opens once they run', () async {
+    final keys = ChangeNotifier();
+    addTearDown(keys.dispose);
+    body.dispose();
+    body = Body(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      keys: keys,
+      newId: () => 'e${ids++}',
+      now: () => DateTime.utc(2026, 12, 29, 9, minute++),
+    )..userId = me;
+    server.entries['x1'] = SealedEntry(id: 'x1', content: 'locked', updatedAt: DateTime.utc(2026, 12, 29));
+    await body.load();
+    expect(body.locked, 1);
+
+    // no key arrives: the keys only start
+    cipher.unlocked = true;
+    keys.notifyListeners();
+    await pumpEventQueue();
+
+    expect(body.locked, 0);
   });
 
   test('signing out forgets what was shown', () async {
