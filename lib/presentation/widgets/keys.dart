@@ -725,6 +725,8 @@ abstract final class AppKeys {
   static const bodySetGoal = Key('Body.setGoal');
   static const bodyEditGoal = Key('Body.editGoal');
   static const bodyGoalSave = Key('Body.goalSave');
+  static const bodyGoalClearBy = Key('Body.goalClearBy');
+  static const bodySaveFailed = Key('Body.saveFailed');
 
   static Key bodyField(String field) => Key('Body.field.$field');
 

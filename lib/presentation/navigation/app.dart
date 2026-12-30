@@ -505,6 +505,8 @@ class HeartApp extends StatelessWidget {
             service: RemoteEntries(api),
             local: LocalEntries(db),
             cipher: DeviceKeys.of(context),
+            // locked until the keys start after a cold launch: shown again then
+            keys: DeviceKeys.of(context),
             remote: RemoteAccess.of(context),
             onError: reportHealthFailure,
           ),

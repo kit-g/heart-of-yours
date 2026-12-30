@@ -278,10 +278,21 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     this.onError,
     String Function()? newId,
     DateTime Function()? now,
+    Listenable? keys,
   }) : _remote = remote ?? RemoteAccess(),
        _newId = newId ?? uuidV7,
-       _now = now ?? DateTime.now {
+       _now = now ?? DateTime.now,
+       _keysRunning = keys {
     _keys = _cipher.noteKeys.listen((_) => unawaited(_show()));
+    _keysRunning?.addListener(_keysChanged);
+  }
+
+  /// The device's keys, which start after a cold launch has read what is
+  /// held here: once they run, what showed locked is opened again.
+  final Listenable? _keysRunning;
+
+  void _keysChanged() {
+    if (_locked > 0 && _userId != null) unawaited(_show());
   }
 
   static Body of(BuildContext context) => Provider.of<Body>(context, listen: false);
@@ -835,6 +846,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   @override
   void dispose() {
+    _keysRunning?.removeListener(_keysChanged);
     _keys.cancel();
     _forget();
     super.dispose();

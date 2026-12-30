@@ -20,7 +20,8 @@ class _BodySection extends StatelessWidget {
     final weighed = bodyWeighed(context);
 
     final Widget? child = switch (preferences) {
-      _ when auth.isAnonymous => null,
+      // sealing needs an account's keys, kept on this device
+      _ when auth.isAnonymous || !DeviceKeys.of(context).supported => null,
       _ when preferences.owesDeclineNotice(_feature) => FeatureDeclinedNotice(
         onDismiss: () => preferences.acknowledgeDeclineNotice(_feature),
       ),

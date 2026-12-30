@@ -25,7 +25,14 @@ class BodyFieldPage extends StatelessWidget {
     final preferences = Preferences.watch(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final field = fieldOf(body, fieldKey);
-    if (field == null) return Scaffold(appBar: AppBar());
+    // a coach's own field is known by its values: once the last goes, so
+    // does the page
+    if (field == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) Navigator.of(context).maybePop();
+      });
+      return Scaffold(appBar: AppBar());
+    }
 
     final values = body.valuesOf(field);
     final goal = body.goalOf(field);
@@ -78,7 +85,18 @@ class BodyFieldPage extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 16),
-                _GoalRow(field: field, goal: goal, latest: latest),
+                _GoalRow(
+                  field: field,
+                  goal: goal,
+                  latest: latest,
+                  // where the way to it started: the value when it was set
+                  start: switch (goal) {
+                    final BodyGoal goal =>
+                      values.where((each) => !each.day.isAfter(goal.updatedAt.toLocal())).lastOrNull?.value ??
+                          values.firstOrNull?.value,
+                    null => null,
+                  },
+                ),
                 const Divider(height: 32),
                 for (final value in values.reversed)
                   ListTile(
@@ -97,7 +115,7 @@ class BodyFieldPage extends StatelessWidget {
                     },
                     trailing: IconButton(
                       tooltip: l.delete,
-                      onPressed: () => Body.of(context).remove(value.id),
+                      onPressed: () => _guarded(context, () => Body.of(context).remove(value.id)),
                       icon: const Icon(Icons.delete_outline_rounded),
                     ),
                   ),
@@ -117,7 +135,10 @@ class _GoalRow extends StatelessWidget {
   final BodyGoal? goal;
   final BodyValue? latest;
 
-  const new({required this.field, required this.goal, required this.latest});
+  /// The value when the goal was set: whether it is down or up from there.
+  final double? start;
+
+  const new({required this.field, required this.goal, required this.latest, required this.start});
 
   @override
   Widget build(BuildContext context) {
@@ -155,8 +176,8 @@ class _GoalRow extends StatelessWidget {
                 ),
                 if (latest case final BodyValue latest)
                   Text(
-                    switch ((goal.target - latest.value).abs()) {
-                      < .05 => l.bodyGoalReached,
+                    switch (bodyGoalLeft(goal, latest.value, start: start)) {
+                      null => l.bodyGoalReached,
                       final left => l.bodyGoalLeft(field.format(left, preferences, l)),
                     },
                     style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
@@ -172,7 +193,7 @@ class _GoalRow extends StatelessWidget {
           ),
           IconButton(
             tooltip: l.bodyRemoveGoal,
-            onPressed: () => Body.of(context).removeGoal(field),
+            onPressed: () => _guarded(context, () => Body.of(context).removeGoal(field)),
             icon: const Icon(Icons.close_rounded),
           ),
         ],
@@ -184,66 +205,119 @@ class _GoalRow extends StatelessWidget {
     final l = L.of(context);
     final preferences = Preferences.of(context);
     final body = Body.of(context);
-    final controller = TextEditingController(
-      text: switch (goal?.target ?? latest?.value) {
-        final double value => field.number(value, preferences, l),
-        null => '',
-      },
+    final chosen = await showBrandedDialog<({double target, DateTime? by})>(
+      context,
+      title: Text(l.bodySetGoal),
+      content: _GoalForm(
+        field: field,
+        text: switch (goal?.target ?? latest?.value) {
+          final double value => field.input(value, preferences, l),
+          null => '',
+        },
+        by: goal?.by,
+      ),
     );
-    final by = ValueNotifier<DateTime?>(goal?.by);
-    try {
-      final saved = await showBrandedDialog<bool>(
-        context,
-        title: Text(l.bodySetGoal),
-        content: Column(
-          mainAxisSize: .min,
-          crossAxisAlignment: .stretch,
-          spacing: 12,
+    if (chosen == null || !context.mounted) return;
+    await _guarded(context, () => body.setGoal(field, field.stored(chosen.target, preferences), by: chosen.by));
+  }
+}
+
+/// The goal dialog's target and date: owned here, so they outlive the
+/// dialog's closing animation.
+class _GoalForm extends StatefulWidget {
+  final BodyField field;
+  final String text;
+  final DateTime? by;
+
+  const new({required this.field, required this.text, this.by});
+
+  @override
+  State<_GoalForm> createState() => _GoalFormState();
+}
+
+class _GoalFormState extends State<_GoalForm> {
+  late final TextEditingController _target = TextEditingController(text: widget.text);
+  late final ValueNotifier<DateTime?> _by = ValueNotifier(widget.by);
+
+  @override
+  void dispose() {
+    _target.dispose();
+    _by.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    return Column(
+      mainAxisSize: .min,
+      crossAxisAlignment: .stretch,
+      spacing: 12,
+      children: [
+        BodyFieldInput(field: widget.field, controller: _target, autofocus: true),
+        ValueListenableBuilder<DateTime?>(
+          valueListenable: _by,
+          builder: (context, day, _) => ListTile(
+            contentPadding: .zero,
+            leading: const Icon(Icons.event_rounded),
+            title: Text(l.bodyGoalByLabel),
+            subtitle: Text(switch (day) {
+              final DateTime day => DateFormat.yMMMd(l.localeName).format(day),
+              null => l.bodyGoalNoDate,
+            }),
+            trailing: switch (day) {
+              DateTime() => IconButton(
+                key: AppKeys.bodyGoalClearBy,
+                tooltip: l.bodyGoalClearBy,
+                onPressed: () => _by.value = null,
+                icon: const Icon(Icons.close_rounded),
+              ),
+              null => null,
+            },
+            onTap: () async {
+              final picked = await showAdaptiveDatePicker(context, initialDate: day, title: l.bodyGoalByLabel);
+              if (picked != null) _by.value = picked;
+            },
+          ),
+        ),
+        OverflowBar(
+          alignment: .end,
+          spacing: 8,
           children: [
-            BodyFieldInput(field: field, controller: controller, autofocus: true),
-            ValueListenableBuilder<DateTime?>(
-              valueListenable: by,
-              builder: (context, day, _) => ListTile(
-                contentPadding: .zero,
-                leading: const Icon(Icons.event_rounded),
-                title: Text(l.bodyGoalByLabel),
-                trailing: Text(
-                  switch (day) {
-                    final DateTime day => DateFormat.yMMMd(l.localeName).format(day),
-                    null => l.bodyGoalNoDate,
-                  },
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-                onTap: () async {
-                  final picked = await showAdaptiveDatePicker(context, initialDate: day, title: l.bodyGoalByLabel);
-                  if (picked != null) by.value = picked;
+            QuietButton(
+              onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
+              child: Text(l.cancel),
+            ),
+            ValueListenableBuilder<TextEditingValue>(
+              valueListenable: _target,
+              builder: (context, value, _) => QuietButton(
+                key: AppKeys.bodyGoalSave,
+                onPressed: switch (parseBodyNumber(value.text)) {
+                  final double target => () => Navigator.of(
+                    context,
+                    rootNavigator: true,
+                  ).pop((target: target, by: _by.value)),
+                  null => null,
                 },
+                child: Text(l.save),
               ),
             ),
           ],
         ),
-        actionsPadding: const .fromLTRB(16, 0, 16, 8),
-        actions: [
-          QuietButton(
-            onPressed: () => Navigator.of(context, rootNavigator: true).pop(false),
-            child: Text(l.cancel),
-          ),
-          QuietButton(
-            key: AppKeys.bodyGoalSave,
-            onPressed: () => Navigator.of(context, rootNavigator: true).pop(true),
-            child: Text(l.save),
-          ),
-        ],
-      );
-      final target = parseBodyNumber(controller.text);
-      if (saved == true && target != null) {
-        await body.setGoal(field, field.stored(target, preferences), by: by.value);
-      }
-    } catch (error, stacktrace) {
-      reportHealthFailure(error, stacktrace: stacktrace);
-    } finally {
-      controller.dispose();
-      by.dispose();
-    }
+      ],
+    );
+  }
+}
+
+/// Runs a change to body numbers: a failure is reported by its type alone
+/// and said in a line.
+Future<void> _guarded(BuildContext context, Future<void> Function() change) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final failed = L.of(context).bodySaveFailed;
+  try {
+    await change();
+  } catch (error, stacktrace) {
+    reportHealthFailure(error, stacktrace: stacktrace);
+    messenger.snack(failed);
   }
 }

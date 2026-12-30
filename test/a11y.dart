@@ -2610,7 +2610,9 @@ void a11y({required int shard}) {
         _Screen.yourDevicesPhone ||
         _Screen.recoveryKeyNew ||
         _Screen.recoveryKeyEntry ||
-        _Screen.recoveryKeyOffer => MemoryKeyVault(),
+        _Screen.recoveryKeyOffer ||
+        // body numbers are sealed under the keys too (#910)
+        _Screen.body => MemoryKeyVault(),
         _ => null,
       },
       // the dashboard animates indefinitely — settle would hang on it
