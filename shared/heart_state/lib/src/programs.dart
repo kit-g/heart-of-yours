@@ -30,7 +30,16 @@ enum ProgramRow { program, action, base, session, skip }
 const _noProgram = '';
 
 /// What was done to a row on this device.
-enum ProgramOwedChange { created, edited, deleted, deletedKeepingTemplates }
+enum ProgramOwedChange {
+  created,
+  edited,
+  deleted,
+  deletedKeepingTemplates,
+
+  /// A create the server refused (#917): the device's alone, kept as it is
+  /// and never sent again, so no read of the server takes it away.
+  refused,
+}
 
 /// A write the server has not confirmed: its remote leg failed, or was never
 /// reached (a dead network, a killed app, a token still on its way). Kept in
@@ -307,7 +316,25 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   Future<void> sendOwed() {
     final uid = userId;
     if (uid == null || !_remote.allowed) return Future.value();
-    return _queue(() => _flush(uid));
+    // one queued and not yet begun sends all of it: asked twice for one
+    // landing (a workout's, and the signal after it), it goes once
+    if (_flushWaiting case final waiting?) return waiting;
+    late final Future<void> flush;
+    flush = _queue(() {
+      if (identical(_flushWaiting, flush)) _flushWaiting = null;
+      return _flush(uid);
+    });
+    return _flushWaiting = flush;
+  }
+
+  /// A flush queued and not yet begun ([sendOwed]).
+  Future<void>? _flushWaiting;
+
+  /// Queues [keys]' send, the sessions as this write left them in
+  /// [sessions]: used only for a row nothing wrote again before it goes.
+  void _queueOwed(String uid, List<(ProgramRow, String)> keys, {List<Template>? sessions}) {
+    final writtenAt = {for (final key in keys) key: _versions[key]};
+    _queue(() => _sendOwed(uid, keys, sessions: sessions, writtenAt: writtenAt));
   }
 
   /// Every send queued so far, done. For tests, and for whoever must know the
@@ -587,7 +614,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     _skips.clear();
     _orphanSkips.clear();
     _owed.clear();
-    _sentAt = null;
+    // a send still out keeps its own: [_keep] asks whose it is
     _grown.clear();
     _holds.clear();
     _heldAnswers.clear();
@@ -948,7 +975,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   bool _deletedHere(String programId) {
     return switch (_owed[(ProgramRow.program, programId)]?.change) {
       .deleted || .deletedKeepingTemplates => true,
-      .created || .edited || null => false,
+      .created || .edited || .refused || null => false,
     };
   }
 
@@ -1003,7 +1030,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     notifyListeners();
     await onSessionsChanged?.call();
 
-    if (_remote.allowed) _queue(() => _sendOwed(uid, [(.program, id)], sessions: filed));
+    if (_remote.allowed) _queueOwed(uid, [(.program, id)], sessions: filed);
     return local;
   }
 
@@ -1117,13 +1144,15 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     await _service.storeProgram(local, uid);
     if (edited) await _owe(.program, id, .edited, programId: id);
     await _owe(.session, session.id, .edited, programId: id);
+    // the program's sessions changed: an answer out for it is older
+    _touch((ProgramRow.program, id));
     _programs[id] = local;
     notifyListeners();
     await onSessionsChanged?.call();
 
     // the edit after the filing: the server's copy names its sessions, the
     // new one among them only once it is filed
-    if (_remote.allowed) _queue(() => _sendOwed(uid, [(.session, session.id), (.program, id)], sessions: [filed]));
+    if (_remote.allowed) _queueOwed(uid, [(.session, session.id), (.program, id)], sessions: [filed]);
     return local;
   }
 
@@ -1154,11 +1183,12 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     // a session row owed as deleted is one taken out of its program, the
     // template kept
     await _owe(.session, session.id, .deleted, programId: id);
+    _touch((ProgramRow.program, id));
     _programs[id] = local;
     notifyListeners();
     await onSessionsChanged?.call();
 
-    if (_remote.allowed) _queue(() => _sendOwed(uid, [(.session, session.id)], sessions: [left]));
+    if (_remote.allowed) _queueOwed(uid, [(.session, session.id)], sessions: [left]);
     return local;
   }
 
@@ -1181,7 +1211,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     _programs[id] = program;
     notifyListeners();
 
-    if (_remote.allowed) _queue(() => _sendOwed(uid, [(.program, id)]));
+    if (_remote.allowed) _queueOwed(uid, [(.program, id)]);
     return program;
   }
 
@@ -2039,9 +2069,19 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   /// device's copy is the newer one then, and still owed. Or deleted here
   /// meanwhile: then there is nothing to keep it in.
   Future<Program> _keep(Program row, String uid) async {
+    // the answer of a session that has ended: not the next one's
+    if (userId != uid) return row;
     if (row.id case final String id) {
       final key = (ProgramRow.program, id);
       if (_sentAt case final sent? when sent[key] != _versions[key] || !_programs.containsKey(id)) {
+        // the device's fields are the newer, but the server's revision is
+        // the one the next edit of a coach's copy goes from (#558)
+        if (_programs[id] case final Program held when row.coachId != null && held.revision != row.revision) {
+          final revised = Program.fromJson({...held.toMap(), 'revision': row.revision});
+          _programs[id] = revised;
+          await _service.storeProgram(revised, uid);
+          return revised;
+        }
         return _programs[id] ?? row;
       }
     }
@@ -2074,23 +2114,32 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     // behind its create, or it would be refused for a program it lacks
     if (_owed[(ProgramRow.program, programId)]?.change == .created) {
       // the create first: one that got no answer is still owed, and goes now
-      if (userId case final String uid) _queue(() => _sendOwed(uid, [(.program, programId), (kind, id)]));
+      if (userId case final String uid) _queueOwed(uid, [(.program, programId), (kind, id)]);
       return row;
     }
-
-    try {
-      if (userId case final String uid) {
+    // behind every send before it, as any owed row goes: a flush under way
+    // may be sending this one already, and the two would make it twice
+    final answer = Completer<T>();
+    _queue(() async {
+      try {
+        final uid = userId;
+        // sent by the flush before it, or the session gone: nothing to do
+        if (uid == null || !_owed.containsKey((kind, id))) {
+          answer.complete(_held<T>(into, programId, id, idOf) ?? row);
+          return;
+        }
         await _waitFor((row: kind, id: id, programId: programId, change: ProgramOwedChange.created), uid, null);
+        final saved = await confirm(row);
+        await _settle(kind, id);
+        answer.complete(saved);
+      } on NamedNotYetSent {
+        answer.complete(row);
+      } catch (e, s) {
+        onError?.call(e, stacktrace: s);
+        answer.complete(row);
       }
-      final saved = await confirm(row);
-      await _settle(kind, id);
-      return saved;
-    } on NamedNotYetSent {
-      return row;
-    } catch (e, s) {
-      onError?.call(e, stacktrace: s);
-      return row;
-    }
+    });
+    return answer.future;
   }
 
   Future<ProgramAction> _confirmAction(ProgramAction action) {
@@ -2168,6 +2217,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       // an edit to a row the server has never had is still its create
       change: switch ((_owed[key]?.change, change)) {
         (.created, .edited) => ProgramOwedChange.created,
+        // refused as made: an edit of it is the device's alone too
+        (.refused, .created || .edited) => ProgramOwedChange.refused,
         _ => change,
       },
     );
@@ -2182,7 +2233,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   /// program lets such a row go for good. Read as the device holds it now,
   /// or as the write being sent left its sessions in [written].
   Future<void> _waitFor(ProgramOwed owed, String uid, List<Template>? written) async {
-    final (:row, :id, :programId, change: _) = owed;
+    final (:row, :id, :programId, :change) = owed;
     final held = await _templates.getTemplates(uid);
     List<Template> sessions(bool Function(Template) which) {
       final mine = held.where(which).toList();
@@ -2193,6 +2244,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     }
 
     final filed = switch (row) {
+      // an edit of the program's own fields names no session: its create did
+      .program when change != .created => const <Template>[],
       .program => sessions((each) => each.programId == id),
       .session => sessions((each) => each.id == id),
       .action || .base || .skip => const <Template>[],
@@ -2223,7 +2276,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   /// Records a deletion: a row the server never had is owed nothing.
   Future<void> _unowe(ProgramRow row, String id, {required String programId}) async {
     switch (_owed[(row, id)]?.change) {
-      case .created:
+      // the server never had it, or refused it
+      case .created || .refused:
         await _settle(row, id);
       case _:
         await _owe(row, id, .deleted, programId: programId);
@@ -2235,6 +2289,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   /// owed again since holds a later write, still to be sent.
   Future<void> _settle(ProgramRow row, String id, {bool answered = false}) async {
     final key = (row, id);
+    // answered: the name it went under is spent, whatever is owed after it
+    _changeIds.remove(key);
     if (answered && _sentAt?[key] != _versions[key]) {
       // a create the server has now, written again meanwhile: what is still
       // owed is that write, which the server takes as an edit
@@ -2245,7 +2301,6 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       }
       return;
     }
-    _changeIds.remove((row, id));
     if (_owed.remove((row, id)) == null) return;
     await _service.settleProgram(row, id);
   }
@@ -2265,7 +2320,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       if (userId != uid) return;
       // settled on the way: a program's create files its sessions
       if (!_owed.containsKey((each.row, each.id))) continue;
-      if (waiting.contains(each.programId)) continue;
+      if (waiting.contains(each.programId) || _isRefusedHere(each.programId)) continue;
       try {
         await _send(each, uid);
         await _settle(each.row, each.id, answered: true);
@@ -2279,6 +2334,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
         // asking again gets the same answer: the row stays as it is here,
         // and the server's copy decides what the next read keeps
         if (!_isRefusal(e)) break;
+        if (await _refuseCreate(each, uid)) continue;
         await _settle(each.row, each.id, answered: true);
         // a step or base, that is: the launch's read brings only histories
         // that changed on the server (#707), and a refused row changed none
@@ -2298,7 +2354,12 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   ///
   /// [sessions] are the templates as the write filed them: the mirror's are
   /// read for any other.
-  Future<void> _sendOwed(String uid, List<(ProgramRow, String)> given, {List<Template>? sessions}) async {
+  Future<void> _sendOwed(
+    String uid,
+    List<(ProgramRow, String)> given, {
+    List<Template>? sessions,
+    Map<(ProgramRow, String), int?> writtenAt = const {},
+  }) async {
     // a program's rows go behind its create, whenever that is still owed: a
     // join or a leave of one the server has yet to have would be refused
     final creates = {
@@ -2309,9 +2370,11 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     for (final key in keys) {
       if (userId != uid) return;
       final owed = _owed[key];
-      if (owed == null) continue;
+      if (owed == null || _isRefusedHere(owed.programId)) continue;
+      // the write's own sessions only for a row nothing wrote again since
+      final mine = writtenAt.containsKey(key) && writtenAt[key] == _versions[key] ? sessions : null;
       try {
-        await _send(owed, uid, sessions: sessions);
+        await _send(owed, uid, sessions: mine);
         await _settle(owed.row, owed.id, answered: true);
       } on ReadDropped {
         return;
@@ -2320,16 +2383,44 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       } catch (e, s) {
         onError?.call(e, stacktrace: s);
         if (!_isRefusal(e)) return;
+        if (await _refuseCreate(owed, uid)) return;
         await _settle(owed.row, owed.id, answered: true);
       }
     }
   }
 
+  /// Whether [programId] was made here and refused by the server (#917).
+  bool _isRefusedHere(String programId) => _owed[(ProgramRow.program, programId)]?.change == .refused;
+
+  /// [owed], refused: when it is a program's create, the program stays on
+  /// the device as it is, marked refused with every row of it, never sent
+  /// again and never taken away by a read of the server. Told once. Answers
+  /// whether it was one.
+  Future<bool> _refuseCreate(ProgramOwed owed, String uid) async {
+    if ((owed.row, owed.change) != (ProgramRow.program, ProgramOwedChange.created)) return false;
+    final programId = owed.id;
+    for (final each in [..._owed.values.where((each) => each.programId == programId)]) {
+      final refused = (row: each.row, id: each.id, programId: programId, change: ProgramOwedChange.refused);
+      _owed[(each.row, each.id)] = refused;
+      await _service.owePrograms(uid, refused);
+    }
+    if (userId == uid && !_disposed) {
+      if (_programs[programId] case final Program program) onProgramRefused?.call(program);
+    }
+    return true;
+  }
+
+  /// Told that the server refused a program made on the device (#917): it
+  /// stays here, the device's alone. Once. Set by the app.
+  void Function(Program program)? onProgramRefused;
+
   static int _turn(ProgramOwed owed) {
     return switch (owed) {
       (row: .program, change: .created || .edited, id: _, programId: _) => 0,
       (row: .action || .base || .session || .skip, change: .created || .edited, id: _, programId: _) => 1,
+      (row: .action || .base || .session || .skip, change: .refused, id: _, programId: _) => 4,
       (row: .action || .base || .session || .skip, change: _, id: _, programId: _) => 2,
+      (row: .program, change: .refused, id: _, programId: _) => 4,
       (row: .program, change: _, id: _, programId: _) => 3,
     };
   }
@@ -2340,6 +2431,9 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     // yet to have would be refused for good (#917). A deletion names none.
     if (change case .created || .edited) await _waitFor(owed, uid, sessions);
     switch ((row, change)) {
+      case (_, .refused):
+        // the device's alone: never sent
+        return;
       case (.program, .created):
         if (_programs[id] case final Program program) {
           // as the mirror has them now: a folder they are filed in may have
@@ -2451,7 +2545,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       for (final program in programs)
         if (!owed.containsKey(program.id)) program,
       for (final MapEntry(key: id, value: change) in owed.entries)
-        if ((change == .created || change == .edited) && _programs[id] != null) _programs[id]!,
+        if ((change == .created || change == .edited || change == .refused) && _programs[id] != null) _programs[id]!,
     ]..sort(_byCreation);
   }
 
@@ -2472,12 +2566,19 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       for (final each in theirs)
         if (!owed.containsKey(idOf(each))) each,
       for (final each in held)
-        if (owed[idOf(each)] == .created) each,
+        if (owed[idOf(each)] case .created || .refused) each,
     ];
   }
 
   /// Read as every owed write's answer is ([RemoteAccess.owedAnswerOf]).
-  bool _isRefusal(Object error) => _remote.owedAnswerOf(error) == .refused;
+  bool _isRefusal(Object error) => _remote.owedAnswerOf(_unwrapped(error)) == .refused;
+
+  /// What a read wrapped ([ProgramReadFailed]) failed with: the answer is the
+  /// server's to that call.
+  static Object _unwrapped(Object error) => switch (error) {
+    ProgramReadFailed(:final error) => error,
+    _ => error,
+  };
 
   void _replace(Iterable<Program> programs) {
     _programs

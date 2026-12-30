@@ -308,13 +308,14 @@ class HeartApp extends StatelessWidget {
               ..foldersFirst = templates.sendOwedFolders
               // a step a workout caused waits for the workout (#917)
               ..workoutFirst = workouts.isOnServer;
-            // one signal (#917): whatever owed thing lands (an exercise's
-            // create, a folder's, a workout sent again), what may have waited
-            // on it goes. The workouts first: a program's step waits for the
-            // one it names
+            // one signal (#917): whatever owed thing lands that something
+            // waited on (an exercise's create, a folder's, a workout sent
+            // again), what waited goes. The workouts first: a program's step
+            // waits for the one it names. A flush asked for twice before it
+            // begins goes once
             void somethingLanded() {
               unawaited(templates.refresh());
-              unawaited(workouts.syncPendingWorkouts().then((_) => programs.sendOwed()));
+              unawaited(workouts.syncPendingWorkouts().whenComplete(programs.sendOwed));
             }
 
             exercises.onCreatesLanded = somethingLanded;
@@ -1231,6 +1232,7 @@ class _RefusedCreates extends StatefulWidget {
 class _RefusedCreatesState extends State<_RefusedCreates> {
   Exercises? _exercises;
   Templates? _templates;
+  Programs? _programs;
 
   @override
   void didChangeDependencies() {
@@ -1242,6 +1244,7 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     _templates = Templates.of(context)
       ..onFolderRefused = _folderRefused
       ..onFolderRenameRefused = _renameRefused;
+    _programs = Programs.of(context)..onProgramRefused = _programRefused;
   }
 
   @override
@@ -1253,6 +1256,7 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     _templates
       ?..onFolderRefused = null
       ..onFolderRenameRefused = null;
+    _programs?.onProgramRefused = null;
     super.dispose();
   }
 
@@ -1275,6 +1279,8 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
   void _folderRefused(TemplateFolder folder) => _say((copy) => copy.folderCreateRefused(folder.name));
 
   void _renameRefused(TemplateFolder _) => _say((copy) => copy.folderNameTaken);
+
+  void _programRefused(Program program) => _say((copy) => copy.programCreateRefused(program.name));
 
   @override
   Widget build(BuildContext context) => widget.child;

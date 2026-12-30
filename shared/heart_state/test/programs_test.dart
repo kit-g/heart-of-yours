@@ -372,6 +372,44 @@ void main() {
       },
     );
 
+    test('two quick edits: the second goes under its own name, from the revision the first got (#917)', () async {
+      remote.programs = [coached()];
+      remote.revisions['mine'] = 2;
+      await programs.init();
+      // the first edit's answer comes after the second edit is made
+      final gate = remote.editing = Completer<void>();
+      await programs.update(programs.lookup('mine')!.copyWith(name: 'Peaking'));
+      await pumpEventQueue();
+      await programs.update(programs.lookup('mine')!.copyWith(name: 'Peaking 2'));
+      gate.complete();
+      await programs.sending;
+
+      final [(base1, name1), (base2, name2)] = remote.edits;
+      expect(base1, 2);
+      expect(base2, 3, reason: "the first's answer moved the revision");
+      expect(name2, isNot(name1));
+      expect(programs.lookup('mine')!.name, 'Peaking 2');
+      expect(errors.whereType<ServerRefusal>(), isEmpty, reason: 'no false conflict');
+    });
+
+    test(
+      "a conflict whose read of the coach's copy is refused lets the edit go, and the queue goes on (#917)",
+      () async {
+        remote.programs = [coached()];
+        remote.revisions['mine'] = 5; // the coach changed the fields meanwhile
+        await programs.init();
+        // the read after the conflict: the copy is gone from the account
+        remote.failures['getProgram mine'] = [
+          refusedAs({'code': 'not_found'}),
+        ];
+
+        await programs.update(programs.lookup('mine')!.copyWith(name: 'Peaking'));
+        await programs.sending;
+
+        expect(local.owed.where((each) => each.id == 'mine'), isEmpty, reason: 'refused, not owed every launch');
+      },
+    );
+
     test('an edit that never arrived goes again under the same name', () async {
       remote.programs = [coached()];
       remote.revisions['mine'] = 2;
@@ -1249,8 +1287,8 @@ void main() {
     });
   });
 
-  group('a program row answered (r6 A)', () {
-    for (final (shape, error, settled) in [
+  group('a program create answered (#917)', () {
+    for (final (shape, error, refused) in [
       ('with no answer', Exception('Connection failed'), false),
       ('a 401 a reauth could not mend', refusedAs({'code': 'unauthorized'}, status: 401), false),
       ('a timeout', TimeoutException('slow'), false),
@@ -1258,15 +1296,39 @@ void main() {
       ('a 413', refusedAs({'code': 'too_large'}, status: 413), true),
       ('a 404', refusedAs({'code': 'unknown_folder'}, status: 404), true),
     ]) {
-      test('$shape is ${settled ? 'let go' : 'kept owed'}', () async {
+      test('$shape is ${refused ? 'refused, kept on the device' : 'kept owed'}', () async {
         remote.replayFailure = error;
         final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
         await programs.sending;
 
-        final owed = local.owed.any((each) => each.id == created.id && each.row == ProgramRow.program);
-        expect(owed, !settled);
+        final owed = local.owed.where((each) => each.id == created.id && each.row == ProgramRow.program).single;
+        expect(owed.change, refused ? ProgramOwedChange.refused : ProgramOwedChange.created);
+        expect(programs.lookup(created.id!), isNotNull);
       });
     }
+
+    test('refused, it is told once, never sent again, and no read of the server takes it away', () async {
+      remote.replayFailure = refusedAs({'code': 'something_new'});
+      final told = <String?>[];
+      programs.onProgramRefused = (program) => told.add(program.id);
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      remote.calls.clear();
+
+      await programs.sendOwed();
+      await programs.update(created.copyWith(name: 'Split 2'));
+      await programs.sending;
+      final reopened = relaunch();
+      await reopened.init();
+
+      expect(told, [created.id]);
+      expect(remote.calls.where((each) => each.contains(created.id!)), isEmpty);
+      expect(reopened.lookup(created.id!)?.name, 'Split 2');
+      expect(
+        local.owed.where((each) => each.programId == created.id).map((each) => each.change).toSet(),
+        {ProgramOwedChange.refused},
+      );
+    });
   });
 
   group('create', () {
@@ -1369,7 +1431,7 @@ void main() {
       expect(remote.calls.single, startsWith('replayProgram ${created.id}'));
     });
 
-    test('a row waiting on an exercise holds only its own program back (r3 #2)', () async {
+    test('a row waiting on an exercise holds only its own program back (#917)', () async {
       programs.namedFirst = (named) async => !(named?.contains('squat') ?? false);
       remote.replayOffline = true;
       final waits = await programs.create(
@@ -1391,7 +1453,7 @@ void main() {
       expect(local.owed.map((each) => each.id), contains(waits.id));
     });
 
-    test('a session joined while the program\'s create got no answer goes after the create (r6 B)', () async {
+    test('a session joined while the program\'s create got no answer goes after the create (#917)', () async {
       remote.replayOffline = true;
       final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
       await programs.sending;
@@ -1405,7 +1467,7 @@ void main() {
       expect(remote.calls.first, startsWith('replayProgram ${created.id}'));
     });
 
-    test('a session taken out while the program\'s create got no answer goes after the create (r6 B)', () async {
+    test('a session taken out while the program\'s create got no answer goes after the create (#917)', () async {
       remote.replayOffline = true;
       final created = await programs.create(Program(name: 'Split'), sessions: [session('s1'), session('s2', order: 1)]);
       await programs.sending;
@@ -1419,7 +1481,107 @@ void main() {
       expect(remote.calls.first, startsWith('replayProgram ${created.id}'));
     });
 
-    test('a step taken while the program\'s create got no answer goes after the create (r3 #3)', () async {
+    test("a session joined while the create is out is not taken back by the create's answer (#917)", () async {
+      remote.replaying = Completer();
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+
+      await programs.join(programs.lookup(created.id!)!, session('s2', order: 1));
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(programs.lookup(created.id!)!.sessions, ['s1', 's2']);
+    });
+
+    test('taken out and put back before either went, the session goes as it was put back (#917)', () async {
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1'), session('s2', order: 1)]);
+      await programs.sending;
+      // the queue held behind another program's create
+      remote.replaying = Completer();
+      await programs.create(Program(name: 'Other'), sessions: [session('s9')]);
+      await pumpEventQueue();
+      remote.filed.clear();
+      final back = Template.fromJson({...session('s2', order: 1).toMap(), 'name': 'Day s2, as put back'});
+      when(templates.getTemplates(uid)).thenAnswer(
+        (_) async => [
+          Template.fromJson({...back.toMap(), 'programId': created.id}),
+        ],
+      );
+
+      await programs.leave(programs.lookup(created.id!)!, session('s2', order: 1));
+      await programs.join(programs.lookup(created.id!)!, back);
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(remote.filed.map((each) => (each.id, each.name)), everyElement(('s2', 'Day s2, as put back')));
+    });
+
+    test('an answer landing after a sign-out writes nothing back (#917)', () async {
+      remote.replaying = Completer();
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+
+      programs
+        ..onSignOut()
+        ..userId = 'u2';
+      remote.replaying!.complete();
+      await programs.sending;
+
+      expect(programs.lookup(created.id!), isNull);
+    });
+
+    test('an edit of a program waits on nothing its sessions name: its create did (#917)', () async {
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      final asked = <Iterable<String>>[];
+      programs.foldersFirst = (folders) async {
+        asked.add([...folders]);
+        return true;
+      };
+      when(templates.getTemplates(uid)).thenAnswer(
+        (_) async => [
+          Template.fromJson({
+            ...session('s1').toMap(),
+            'programId': created.id,
+            'folder': {'id': 'f1', 'name': 'Push', 'order': 0},
+          }),
+        ],
+      );
+
+      await programs.update(created.copyWith(name: 'Split 2'));
+      await programs.sending;
+
+      expect(asked, isEmpty);
+    });
+
+    test('a step goes once, even with a flush of what is owed queued beside it (#917)', () async {
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await programs.sending;
+      remote.calls.clear();
+
+      final paused = programs.act(created, .pause);
+      unawaited(programs.sendOwed());
+      await paused;
+      await programs.sending;
+
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
+    });
+
+    test('a flush asked for twice before it begins goes once (#917)', () async {
+      remote.replaying = Completer();
+      await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      await pumpEventQueue();
+      remote.calls.clear();
+
+      final first = programs.sendOwed();
+      final second = programs.sendOwed();
+      remote.replaying!.complete();
+      await Future.wait([first, second]);
+
+      expect(identical(first, second), isTrue);
+    });
+
+    test('a step taken while the program\'s create got no answer goes after the create (#917)', () async {
       remote.replayOffline = true;
       final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
       await programs.sending;
@@ -1433,7 +1595,7 @@ void main() {
       expect(remote.calls, ['replayProgram ${created.id} ', 'replayProgramAction ${paused.id}']);
     });
 
-    test('a ladder step naming an exercise still owed waits for it (r3 #4)', () async {
+    test('a ladder step naming an exercise still owed waits for it (#917)', () async {
       remote.programs = [program()];
       await programs.init();
       var onServer = false;
@@ -1449,7 +1611,7 @@ void main() {
       expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
     });
 
-    test('a ladder step waits for the workout that caused it (r3 #4)', () async {
+    test('a ladder step waits for the workout that caused it (#917)', () async {
       remote.programs = [program()];
       await programs.init();
       var landed = false;
@@ -1465,7 +1627,7 @@ void main() {
       expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
     });
 
-    test('deleted while its create is out and the delete gets no answer, the delete stays owed (r3 #5)', () async {
+    test('deleted while its create is out and the delete gets no answer, the delete stays owed (#917)', () async {
       remote.replaying = Completer();
       final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
       await pumpEventQueue();
@@ -1480,7 +1642,7 @@ void main() {
       ]);
     });
 
-    test('a program waits for the folder its sessions are filed in, and only that one (r3 #8)', () async {
+    test('a program waits for the folder its sessions are filed in, and only that one (#917)', () async {
       programs.foldersFirst = (folders) async => !folders.contains('f-owed');
       final filedIn = Template.fromJson({
         ...session('s1').toMap(),
@@ -1496,7 +1658,7 @@ void main() {
     });
 
     test(
-      'a create sends its sessions as the device has them by the time it goes, filed where they are now (r2 #4)',
+      'a create sends its sessions as the device has them by the time it goes, filed where they are now (#917)',
       () async {
         remote.replaying = Completer();
         Template filedIn(String folder, String programId) => Template.fromJson({
@@ -3368,6 +3530,9 @@ class _Remote implements RemoteProgramService {
 
   /// The sessions each create carried.
   final replayed = <List<Template>>[];
+
+  /// Each template filed or unfiled, as sent (#917).
+  final filed = <Template>[];
   bool deleteOffline = false;
 
   /// Holds program reads open until it completes, to count them: every one,
@@ -3420,6 +3585,10 @@ class _Remote implements RemoteProgramService {
   /// Each coach's copy edit as sent: the revision it started from, its name.
   final edits = <(int?, String?)>[];
 
+  /// Holds the next edit's answer, the server having taken it, until it
+  /// completes (#917).
+  Completer<void>? editing;
+
   @override
   Future<Program> editProgram(Program program, {int? baseRevision, String? changeId}) async {
     edits.add((baseRevision, changeId));
@@ -3427,6 +3596,10 @@ class _Remote implements RemoteProgramService {
     if (revisions[program.id] case final int current when baseRevision != null) {
       if (baseRevision != current) throw refusedAs({'code': 'program_changed', 'revision': current});
       revisions[program.id!] = current + 1;
+      if (editing case final held?) {
+        editing = null;
+        await held.future;
+      }
       return Program.fromJson({...program.toMap(), 'revision': current + 1});
     }
     return program;
@@ -3544,6 +3717,7 @@ class _Remote implements RemoteProgramService {
   @override
   Future<Template> setTemplateProgram(Template template, {required String? programId}) async {
     _call('setTemplateProgram ${template.id} $programId');
+    filed.add(template);
     if (failingFilings.contains(template.id)) throw {'error': 'unavailable'};
     return Template.fromJson({...template.toMap(), 'programId': programId});
   }
