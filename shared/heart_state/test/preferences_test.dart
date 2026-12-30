@@ -640,6 +640,7 @@ void main() {
         'yourCoach',
         'setSides',
         'dayPlans',
+        'body',
       ]);
       expect(FeatureAnswer.values.map((each) => each.name), ['unasked', 'pending', 'on', 'off']);
     });
