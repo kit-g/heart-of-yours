@@ -108,10 +108,21 @@ class CheckInRequest {
         .firstOrNull;
   }
 
-  /// The next date one is due, today or after.
+  /// The next date one is due, today or after, that nothing answers yet.
   DateTime? nextDue(DateTime today) {
     final day = DateTime(today.year, today.month, today.day);
-    return schedule.dueDates(from: day, to: day.add(const Duration(days: 62))).firstOrNull;
+    // one already answered, early or today, is not next
+    bool answered(DateTime due) => schedule.due.any(
+      (each) =>
+          each.checkInId != null &&
+          each.dueOn.year == due.year &&
+          each.dueOn.month == due.month &&
+          each.dueOn.day == due.day,
+    );
+    return schedule
+        .dueDates(from: day, to: day.add(const Duration(days: 62)))
+        .where((due) => !answered(due))
+        .firstOrNull;
   }
 }
 

@@ -74,6 +74,13 @@ void main() {
     expect(request.asCoach, isFalse);
     expect(request.openDue(DateTime(2027, 1, 4)), DateTime(2027, 1, 4));
     expect(request.nextDue(DateTime(2027, 1, 5)), DateTime(2027, 1, 11));
+
+    // sent: what is due today is answered, and the next is a week on
+    await checkIns.send(connection, dueOn: DateTime(2027, 1, 4), values: {weight: 63});
+    await checkIns.flush();
+    final answered = checkIns.given.single;
+    expect(answered.openDue(DateTime(2027, 1, 4)), isNull);
+    expect(answered.nextDue(DateTime(2027, 1, 4)), DateTime(2027, 1, 11));
   });
 
   test('a check-in filled in offline waits here, and goes with the key when it can', () async {

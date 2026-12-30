@@ -192,9 +192,9 @@ const _schema = [
   // v40 (#871)
   createDayPlans,
   indexDayPlans,
-  // v42 (#910)
-  createSealedEntries,
   // v43 (#910)
+  createSealedEntries,
+  // v44 (#910)
   createCheckInSchedules,
   createCheckIns,
 ];
