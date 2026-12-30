@@ -12,7 +12,7 @@ String checkInEvery(L l, CheckInCadence every) {
 
 /// Where a schedule stands for its client today: due, late, or next.
 String checkInStanding(L l, CheckInRequest request, {DateTime? today}) {
-  final now = today ?? DateTime.now();
+  final now = today ?? clock.now();
   final day = DateTime(now.year, now.month, now.day);
   return switch ((request.openDue(day), request.nextDue(day))) {
     (final DateTime due, _) when due == day => l.bodyCheckInDueToday,
@@ -81,7 +81,8 @@ class CheckInCard extends StatelessWidget {
               if (request.fields case StillLocked())
                 Padding(
                   padding: const .only(left: 36),
-                  child: Text(l.bodyCheckInLocked, style: quiet),
+                  // out of reach is not a key that is missing
+                  child: Text(request.unreached ? l.bodyCheckInOffline : l.bodyCheckInLocked, style: quiet),
                 ),
               SwitchListTile.adaptive(
                 key: AppKeys.checkInReminders,
@@ -159,7 +160,7 @@ const _early = 2;
 /// [_bodyStarts] says, a note, and Send. Sending also logs the numbers as the
 /// client's own, on today.
 Future<void> showCheckInForm(BuildContext context, {required CheckInRequest request, required List<BodyField> fields}) {
-  final now = DateTime.now();
+  final now = clock.now();
   final today = DateTime(now.year, now.month, now.day);
   return showModalBottomSheet<void>(
     context: context,
@@ -215,12 +216,13 @@ class _CheckInFormState extends State<_CheckInForm> {
 
   /// What the form says, in stored units: an untouched field its start as it
   /// was, so a unit's rounding never moves it.
-  Map<BodyField, double> _values(Preferences preferences) {
+  Map<BodyField, double> _values(Preferences preferences, String locale) {
     return {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (_parseBodyNumber(controller.text) case final double shown)
+        if (_parseBodyNumber(controller.text, locale) case final double shown)
           field: switch (widget.starts[field]) {
-            (start: (value: final double value, source: _), :final text) when text == controller.text => value,
+            (start: (value: final double value, source: _, onDay: _), :final text) when text == controller.text =>
+              value,
             _ => field.stored(shown, preferences),
           },
     };
@@ -228,12 +230,13 @@ class _CheckInFormState extends State<_CheckInForm> {
 
   Future<void> _send() async {
     final preferences = Preferences.of(context);
-    final values = _values(preferences);
+    final values = _values(preferences, L.of(context).localeName);
     // the client's own, kept as Body keeps them: only what they wrote or
     // changed, and a health reading they kept as it started
     final own = {
       for (final MapEntry(key: field, value: value) in values.entries)
-        if (_controllers[field]!.text != widget.starts[field]?.text || widget.starts[field]?.start.source != null)
+        if (_controllers[field]!.text != widget.starts[field]?.text ||
+            (widget.starts[field]?.start.source != null && (widget.starts[field]?.start.onDay ?? false)))
           field: value,
     };
     final body = Body.of(context);
@@ -319,14 +322,12 @@ class _CheckInFormState extends State<_CheckInForm> {
                 final texts = [for (final each in _controllers.values) each.text];
                 // something to send, and nothing that isn't a number
                 final ready =
-                    (texts.any((text) => _parseBodyNumber(text) != null) || _note.text.trim().isNotEmpty) &&
-                    !texts.any(_bodyNumberInvalid);
+                    (texts.any((text) => _parseBodyNumber(text, l.localeName) != null) ||
+                        _note.text.trim().isNotEmpty) &&
+                    !texts.any((text) => _bodyNumberInvalid(text, l.localeName));
                 return PrimaryButton.wide(
                   key: AppKeys.checkInSend,
-                  onPressed: switch (!_sending.value && ready) {
-                    true => _send,
-                    false => null,
-                  },
+                  onPressed: !_sending.value && ready ? _send : null,
                   child: Center(child: Text(l.bodyCheckInSend)),
                 );
               },

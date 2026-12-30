@@ -5683,7 +5683,7 @@
   "@invitationCanMessage": {"description": "Under invitationCan (#553)", "type": "text", "placeholders": {}},
   "invitationNever": "What they never see",
   "@invitationNever": {"description": "Heading on the invitation page, over what the coach never sees (#553)", "type": "text", "placeholders": {}},
-  "invitationNeverList": "Your health data, except what you send them in a check-in, progress photos, why you skipped, or your email address",
+  "invitationNeverList": "Your health data, progress photos, why you skipped, or your email address",
   "@invitationNeverList": {"description": "Under invitationNever (#553): health data never reaches a coach", "type": "text", "placeholders": {}},
   "invitationAlsoShare": "You can also share",
   "@invitationAlsoShare": {"description": "Heading over the two optional shares on the invitation page (#553)", "type": "text", "placeholders": {}},
@@ -7024,5 +7024,9 @@
   "bodyCheckInStopped": "Check-ins stopped",
   "@bodyCheckInStopped": {"description": "Snack after a coach stops asking a client for check-ins, with Undo (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInStopUnread": "This device can't read what it asks for, so it can't be put back as it was.",
-  "@bodyCheckInStopUnread": {"description": "Confirm before stopping a client's check-ins this device can't read, so can't be put back (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInStopUnread": {"description": "Confirm before stopping a client's check-ins this device can't read, so can't be put back (#910)", "type": "text", "placeholders": {}},
+  "invitationNeverListCheckIns": "Your health data, except what you send them in a check-in, progress photos, why you skipped, or your email address",
+  "@invitationNeverListCheckIns": {"description": "Under invitationNever with Body on (#910): health data never reaches a coach but for what the client sends in a check-in", "type": "text", "placeholders": {}},
+  "bodyCheckInOffline": "Opens once you're online",
+  "@bodyCheckInOffline": {"description": "A coach's check-in not yet read on this device, which is offline (#910)", "type": "text", "placeholders": {}}
 }

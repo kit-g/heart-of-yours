@@ -141,6 +141,24 @@ mixin _CheckIns on _LocalDatabase {
 
   static String _draftsKey(String userId) => 'check_in_drafts:$userId';
 
+  static String _openedKey(String userId) => 'check_in_opened:$userId';
+
+  /// What each schedule asked for, as last opened on this device: field names
+  /// and the content they came from, by connection. No values.
+  Future<Map<String, Map<String, dynamic>>> getOpenedSchedules(String userId) async {
+    return switch (await _blob(_openedKey(userId))) {
+      final Map map => {
+        for (final MapEntry(:key, :value) in map.entries)
+          if (value is Map) '$key': value.cast<String, dynamic>(),
+      },
+      _ => {},
+    };
+  }
+
+  Future<void> storeOpenedSchedules(String userId, Map<String, Map<String, dynamic>> opened) {
+    return _keepBlob(_openedKey(userId), opened, empty: opened.isEmpty);
+  }
+
   Future<Object?> _blob(String key) async {
     final rows = await _db.query(_syncs, columns: ['version'], where: 'table_name = ?', whereArgs: [key]);
     return switch (rows) {

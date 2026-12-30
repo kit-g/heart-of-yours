@@ -14,6 +14,7 @@ import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart_api/heart_api.dart';
 import 'package:heart_db/heart_db.dart';
 import 'package:heart_models/heart_models.dart';
+import 'package:heart_health/heart_health.dart' show HealthService;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
@@ -158,6 +159,9 @@ class TestAppHarness {
     // where encryption keys live (#555): none, so keys never run, unless a
     // test brings its own
     KeyVault? keyVault,
+    // Apple Health or Health Connect: none that answers, unless a test brings
+    // its own
+    HealthService? healthDevice,
     // whether the test lets start-up itself run, in real time: it then
     // registers the account and lets the rest of the session's reads go, and
     // nothing here stands in for either
@@ -188,6 +192,7 @@ class TestAppHarness {
         calendar: calendar,
         pushClient: pushClient,
         keyVault: keyVault,
+        healthDevice: healthDevice,
       ),
     );
 

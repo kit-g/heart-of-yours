@@ -417,6 +417,92 @@ void main() {
     expect(server.schedules[connection]!.reminders, isFalse);
   });
 
+  test('#939r3-1 reminders go off on a launch that never read the schedules again', () async {
+    await given(due: const ['2027-01-04']);
+    await checkIns.setReminders(connection, on: true);
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isTrue);
+    checkIns.dispose();
+
+    // the next launch, with Your coach off: nothing calls load
+    checkIns = CheckIns(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+      threadOf: (id) async => 't1',
+      connections: () => [connection],
+      now: () => DateTime.utc(2027, 1, 4, 19),
+    )..userId = client;
+    checkIns.remindersAllowed = false;
+    await pumpEventQueue();
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isFalse);
+  });
+
+  test('#939r3-2 a check-in that can never be sealed is reported, and the rest still goes', () async {
+    await given(due: const ['2027-01-04']);
+    await checkIns.setReminders(connection, on: true);
+    checkIns.dispose();
+    threadReachable = false;
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    await checkIns.send(connection, values: {weight: 63});
+    threadReachable = true;
+    access.account = true;
+    cipher.sealFails = const KeyFailure('check_in_too_long');
+    await checkIns.flush();
+    expect(errors, contains(isA<KeyFailure>()));
+    expect(server.schedules[connection]!.reminders, isTrue, reason: 'the reminders still went');
+  });
+
+  test('#939r3-3 a choice of reminders made before the account is known still counts', () async {
+    await given(due: const ['2027-01-04']);
+    await checkIns.setReminders(connection, on: true);
+    await checkIns.flush();
+    checkIns.dispose();
+
+    checkIns = CheckIns(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+      threadOf: (id) async => 't1',
+      connections: () => [connection],
+      now: () => DateTime.utc(2027, 1, 4, 19),
+    );
+    checkIns.remindersAllowed = false;
+    checkIns.userId = client;
+    await checkIns.load();
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isFalse);
+  });
+
+  test("#939r3-4 a take-back the server's later copy outlives keeps its date answered", () async {
+    await given(due: const ['2027-01-04']);
+    final id = await checkIns.send(connection, dueOn: DateTime(2027, 1, 4), values: {weight: 63});
+    await checkIns.flush();
+    server.takeBackLoses = true;
+    await checkIns.takeBack(id);
+    await checkIns.flush();
+    expect(checkIns.sentOn(connection).map((each) => each.id), [id]);
+    expect(checkIns.given.single.openDue(DateTime(2027, 1, 4)), isNull);
+  });
+
+  test('#939r3-10 a schedule opened once opens again offline, with its thread out of reach', () async {
+    await given(due: const ['2027-01-04']);
+    expect(checkIns.given.single.fields, isA<OpenedTo<List<BodyField>>>());
+    checkIns.dispose();
+    threadReachable = false;
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    expect(checkIns.given.single.fields, isA<OpenedTo<List<BodyField>>>());
+  });
+
   test('#940r2-6 how a number moved is read from the last check-in that had it', () async {
     var minute = 0;
     checkIns = CheckIns(
@@ -490,8 +576,12 @@ class _Server implements RemoteCheckInService {
     return checkIns[checkIn.id] = checkIn;
   }
 
+  /// A later change elsewhere that a take-back can't undo, when a test says.
+  bool takeBackLoses = false;
+
   @override
   Future<CheckIn?> deleteCheckIn(String id, {required DateTime at}) async {
+    if (takeBackLoses) return checkIns[id];
     if (checkIns.remove(id) == null) throw refusedAs({'code': 'not_found'}, status: 404);
     return null;
   }
@@ -583,6 +673,16 @@ class _Store implements LocalCheckInService {
 
   @override
   Future<void> storeCheckInDrafts(String userId, List<Map<String, dynamic>> kept) async => drafts[userId] = [...kept];
+
+  final opened = <String, Map<String, Map<String, dynamic>>>{};
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> getOpenedSchedules(String userId) async => {...?opened[userId]};
+
+  @override
+  Future<void> storeOpenedSchedules(String userId, Map<String, Map<String, dynamic>> kept) async {
+    opened[userId] = {...kept};
+  }
 }
 
 /// Seals in the clear, reversed, so no value shows: the real sealing is
@@ -615,11 +715,15 @@ class _Cipher implements CheckInCipher {
     required Map<String, dynamic> fields,
     required List<int> lengths,
   }) async {
+    if (sealFails case final Object failure) throw failure;
     return 'sealed:$session:$kind:$itemId:${base64.encode(utf8.encode(jsonEncode(fields)).reversed.toList())}';
   }
 
   /// Holds every opening until a test lets it go.
   Completer<void>? opening;
+
+  /// What sealing throws, when a test says.
+  Object? sealFails;
 
   @override
   Future<List<OpenedEntry>> openForTwo(String threadId, String kind, List<SealedForTwo> items) async {

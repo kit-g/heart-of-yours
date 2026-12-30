@@ -28,10 +28,9 @@ class _BodyPageState extends State<BodyPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final body = Body.watch(context);
-    final requests = switch (Preferences.watch(context).isOn(.yourCoach)) {
-      true => CheckIns.watch(context).given.toList(),
-      false => const <CheckInRequest>[],
-    };
+    final requests = Preferences.watch(context).isOn(.yourCoach)
+        ? CheckIns.watch(context).given.toList()
+        : const <CheckInRequest>[];
     final custom = [
       for (final field in body.fields)
         if (field is CustomField) field,
@@ -177,9 +176,9 @@ class _FieldRow extends StatelessWidget {
   const new({
     required this.field,
     required this.titled,
-    required this.latest,
-    required this.previous,
-    required this.goal,
+    this.latest,
+    this.previous,
+    this.goal,
     required this.preferences,
     required this.onTap,
   });
@@ -203,6 +202,8 @@ class _FieldRow extends StatelessWidget {
     return ListTile(
       key: AppKeys.bodyFieldRow(field.key),
       contentPadding: const .only(left: 52, right: 16),
+      // short of the page's edges on a wide one: rounded
+      shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
       title: switch (titled) {
         true => Text(field.label(l)),
         false => switch (latest) {
