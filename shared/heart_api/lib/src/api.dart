@@ -23,6 +23,7 @@ part 'routes/push.dart';
 part 'routes/keys.dart';
 part 'routes/threads.dart';
 part 'routes/notes.dart';
+part 'routes/body.dart';
 part 'routes/reactions.dart';
 part 'routes/naming.dart';
 part 'router.dart';
@@ -46,6 +47,7 @@ class Api
         _KeyRoutes,
         _ThreadRoutes,
         _NoteRoutes,
+        _BodyRoutes,
         _ReactionRoutes
     implements
         AccountService,

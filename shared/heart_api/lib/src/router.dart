@@ -46,6 +46,24 @@ abstract final class Router {
 
   static String note(String noteId) => '$notes/$noteId';
 
+  /// Body entries, sealed for the account's own devices (heart-of-yours#910).
+  static const sealedEntries = 'v1/sealed-entries';
+
+  static String sealedEntry(String entryId) => '$sealedEntries/$entryId';
+
+  /// Check-in schedules, the coach's and the client's (heart-of-yours#910).
+  static const checkInSchedules = 'v1/check-in-schedules';
+
+  static String checkInSchedule(String connectionId) => '${connection(connectionId)}/check-in-schedule';
+
+  static String checkInReminders(String connectionId) => '${checkInSchedule(connectionId)}/reminders';
+
+  static const checkIns = 'v1/check-ins';
+
+  static String checkIn(String checkInId) => '$checkIns/$checkInId';
+
+  static String connectionCheckIns(String connectionId) => '${connection(connectionId)}/check-ins';
+
   /// One thing's reactions (#580): [targetType] is the server's word for a
   /// workout, an exercise in it, a set or a photo.
   static String reactions(String targetType, String targetId) => 'v1/reactions/$targetType/$targetId';
