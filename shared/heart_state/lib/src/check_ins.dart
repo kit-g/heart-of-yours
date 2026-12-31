@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
@@ -198,7 +199,17 @@ class SentCheckIn {
   /// back, and the coach hasn't got it.
   final bool refused;
 
-  const new({required this.checkIn, required this.opened, required this.pending, this.refused = false});
+  /// Taken back here, and not yet on the server: shown only once refused,
+  /// since the coach still has it.
+  final bool removing;
+
+  const new({
+    required this.checkIn,
+    required this.opened,
+    required this.pending,
+    this.refused = false,
+    this.removing = false,
+  });
 
   String get id => checkIn.id;
 }
@@ -298,7 +309,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (value == _userId) return;
     _forget();
     _userId = value;
+    _session++;
   }
+
+  /// Which session this is: a new one with every sign-in and sign-out, the
+  /// same account's again among them.
+  int get session => _session;
+  var _session = 0;
 
   CoachingStatus _status = .idle;
 
@@ -1091,6 +1108,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// The most a check-in's note takes, as the bytes it is sealed as: with
+  /// every number a schedule can ask for, it still lands on the longest
+  /// length the server takes.
+  static const noteMostBytes = 6000;
+
+  /// Whether [note] fits [noteMostBytes].
+  static bool noteFits(String note) => utf8.encode(jsonEncode(note.trim())).length <= noteMostBytes;
+
   static Map<String, dynamic> _checkInFields(Map<BodyField, double> values, String? note) {
     return {
       'v': [
@@ -1543,11 +1568,17 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         ),
     };
     final sent = <String, List<SentCheckIn>>{};
-    for (final (:checkIn, :pending, deleted: _) in kept) {
+    // and a take-back the server refused: the coach still has it, so it
+    // stays, said, until a try again lands
+    final unremoved = _stored.values.where(
+      (each) => each.deleted && each.pending && _refused.contains(each.checkIn.id),
+    );
+    for (final (:checkIn, :pending, :deleted) in [...kept, ...unremoved]) {
       (sent[checkIn.connectionId] ??= []).add(
         SentCheckIn(
           checkIn: checkIn,
           pending: pending,
+          removing: deleted,
           refused: pending && _refused.contains(checkIn.id),
           opened: switch (_openedCheckIns[checkIn.id]) {
             (final String content, final opened) when content == checkIn.content => opened,
@@ -1570,6 +1601,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             updatedAt: draft.at,
           ),
           pending: true,
+          // one that won't seal says so, rather than waiting for ever
+          refused: _refused.contains(draft.id),
           opened: OpenedTo((values: draft.values, note: draft.note)),
         ),
       );
@@ -1660,6 +1693,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   void onSignOut() {
     _forget();
     _userId = null;
+    _session++;
     notifyListeners();
   }
 

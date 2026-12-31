@@ -735,6 +735,39 @@ void main() {
     expect(store.opened[client]?.keys.toSet(), {connection, 'c2'});
   });
 
+  test("#939r9-5 a draft that can never be sealed says it wasn't sent, not that it waits", () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    threadReachable = false;
+    threadHeld = false;
+    checkIns = build(client);
+    await checkIns.load();
+    await checkIns.send(connection, values: {weight: 63}, note: 'long');
+    expect(checkIns.sentOn(connection).single.refused, isFalse, reason: 'waits, as far as it knows');
+    threadReachable = true;
+    cipher.sealFails = const KeyFailure('check_in_too_long');
+    await checkIns.flush();
+    expect(checkIns.sentOn(connection).single.refused, isTrue);
+  });
+
+  test('#939r9-3 a take-back the server refuses stays, said, and goes on a try again', () async {
+    await given(due: const ['2027-01-04']);
+    final id = await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    expect(server.checkIns, contains(id));
+    server.deleteFails = refusedAs({'code': 'conflict'}, status: 409);
+    await checkIns.takeBack(id);
+    await checkIns.flush();
+    final shown = checkIns.sentOn(connection).where((each) => each.id == id).singleOrNull;
+    expect(shown, isNotNull, reason: 'the coach still has it: never gone from here');
+    expect(shown!.removing, isTrue);
+    expect(shown.refused, isTrue);
+    server.deleteFails = null;
+    await checkIns.retry(id);
+    expect(server.checkIns, isNot(contains(id)));
+    expect(checkIns.sentOn(connection).where((each) => each.id == id), isEmpty);
+  });
+
   test('#939r6-1 a draft taken back while it is being sealed never goes', () async {
     await given(due: const ['2027-01-04']);
     checkIns.dispose();
@@ -1188,8 +1221,12 @@ class _Server implements RemoteCheckInService {
   /// A later change elsewhere that a take-back can't undo, when a test says.
   bool takeBackLoses = false;
 
+  /// What a take-back throws, when a test says.
+  Object? deleteFails;
+
   @override
   Future<CheckIn?> deleteCheckIn(String id, {required DateTime at}) async {
+    if (deleteFails case final Object failure) throw failure;
     if (takeBackLoses) return checkIns[id];
     if (checkIns.remove(id) == null) throw refusedAs({'code': 'not_found'}, status: 404);
     return null;
