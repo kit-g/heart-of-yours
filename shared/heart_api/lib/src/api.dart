@@ -193,10 +193,11 @@ class Api
 T _readAnswer<T>(T Function() read, {required int status, required String method, required String from}) {
   try {
     return read();
-  } on Error {
-    throw UnreadableAnswer(statusCode: status, method: method, path: '/$from');
-  } on FormatException {
-    throw UnreadableAnswer(statusCode: status, method: method, path: '/$from');
+  } on Error catch (_, stacktrace) {
+    // where it failed to read, kept for the report
+    Error.throwWithStackTrace(UnreadableAnswer(statusCode: status, method: method, path: '/$from'), stacktrace);
+  } on FormatException catch (_, stacktrace) {
+    Error.throwWithStackTrace(UnreadableAnswer(statusCode: status, method: method, path: '/$from'), stacktrace);
   }
 }
 

@@ -121,6 +121,10 @@ class RemoteAccess {
     return tries >= _skipLaunches ? .refused : .skip;
   }
 
+  /// Whether [error] is a 2xx this build couldn't read (#917): the server
+  /// took the write, and has the row as sent.
+  bool landedUnread(Object error) => error is FormatException && owedAnswerOf(error) == .later;
+
   /// The rows of [kind] counted for [userId] (#917): for a kind that marks a
   /// state (a workout refused), the rows in it. Empty when the store can't
   /// say.
@@ -195,8 +199,8 @@ class RemoteAccess {
   /// (its retry policy's), so the two never disagree.
   ///
   /// The gateway's own answers ([_gatewayCodes], or a 4xx with no code: a
-  /// path outside the API) say nothing of the row, and the same next time:
-  /// skip, counted.
+  /// path outside the API) say nothing of the row: offline, the pass stops,
+  /// and nothing is counted.
   static OwedAnswer owedAnswerOfStatus(int status, {String? code, required bool transient}) {
     return switch ((status, code)) {
       _ when transient => .later,
@@ -205,12 +209,12 @@ class RemoteAccess {
       (>= 200 && < 300, _) => .later,
       // the session's answer, or the build's: nothing more will be answered
       (401 || 426, _) => .offline,
-      // the same next time, and nothing of the row: counted, as this build's
-      // own failure is
-      (_, final String code) when _gatewayCodes.contains(code) => .skip,
+      // the gateway's own answer, nothing of the row: as nothing reaching the
+      // server, never counted. An outage of it must not refuse every row
+      (_, final String code) when _gatewayCodes.contains(code) => .offline,
       (>= 400 && < 500, String()) => .refused,
       (400 || 409 || 413 || 422, null) => .refused,
-      (>= 400 && < 500, null) => .skip,
+      (>= 400 && < 500, null) => .offline,
       _ => .later,
     };
   }
@@ -282,8 +286,10 @@ class NamedNotYetSent implements Exception {
 enum OwedAnswer {
   /// Nothing reaches the server: no answer, a timeout, a dropped socket, a
   /// sign-in a reauth could not mend (401), a session it would not take, a
-  /// build it no longer serves (426). The row stays owed, and the pass stops:
-  /// the rest would fare the same.
+  /// build it no longer serves (426), the gateway's own answer (a 4xx with no
+  /// code but those [refused] names, `route_not_found`, `gateway_rejected`).
+  /// The row stays owed, uncounted, and the pass stops: the rest would fare
+  /// the same.
   offline,
 
   /// An answer that may differ next time: the server failing or throttling
@@ -292,10 +298,9 @@ enum OwedAnswer {
   /// to the next: one row the server keeps failing must not hold every other.
   later,
 
-  /// An answer that will be the same next time and says nothing of the row:
-  /// a body this build couldn't build, the gateway's own answer, a 4xx with
-  /// no code but those [refused] names. It stays owed, the pass goes on, and
-  /// it is counted, once a launch: on the third it is refused.
+  /// This build's own failure, the same next time: a body it couldn't build,
+  /// or an answer it couldn't parse. It stays owed, the pass goes on, and it
+  /// is counted, once a launch: on the third it is refused.
   skip,
 
   /// The server answered of the row and rejects it: a 4xx naming the row's
@@ -323,6 +328,28 @@ abstract interface class OwedTryService {
 /// docs/owed-writes.md.
 class RowTurns {
   final _lines = <String, Future<void>>{};
+
+  /// Runs [body] in the turn of every row of [rowIds] at once, after every
+  /// turn of each before: for what reads and writes many rows in one go (a
+  /// page of history), stored in one write.
+  Future<T> runAll<T>(Iterable<String> rowIds, FutureOr<T> Function() body) {
+    final ids = rowIds.toSet();
+    final before = [for (final id in ids) ?_lines[id]];
+    final turn = () async {
+      await Future.wait(before);
+      return body();
+    }();
+    final done = turn.then<void>((_) {}, onError: (Object _) {});
+    for (final id in ids) {
+      _lines[id] = done;
+    }
+    done.whenComplete(() {
+      for (final id in ids) {
+        if (identical(_lines[id], done)) _lines.remove(id);
+      }
+    });
+    return turn;
+  }
 
   /// Runs [body] in [rowId]'s turn, once every turn of it before is done.
   Future<T> run<T>(String rowId, FutureOr<T> Function() body) {

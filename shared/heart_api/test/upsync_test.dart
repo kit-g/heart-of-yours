@@ -259,6 +259,19 @@ void main() {
       expect(() => api.replayWorkout(Workout(name: 'x')), throwsA(isA<UnreadableAnswer>()));
     });
 
+    test('an UnreadableAnswer keeps where the reading failed, for the report (#917)', () async {
+      _post(client, Router.workouts, 201, {'id': 'w1', 'start': 42});
+
+      StackTrace? where;
+      try {
+        await api.replayWorkout(Workout(name: 'x'));
+      } on UnreadableAnswer catch (_, stacktrace) {
+        where = stacktrace;
+      }
+
+      expect(where.toString(), contains('fromJson'));
+    });
+
     test('saveWorkout reads the row off the same call', () async {
       final workout = Workout(name: 'Morning')..finish(DateTime.timestamp());
       workout.add(Exercise(name: 'Bench', category: .barbell, target: .chest)).note = 'Pause';
