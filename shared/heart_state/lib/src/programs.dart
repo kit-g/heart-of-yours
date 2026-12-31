@@ -2188,21 +2188,19 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     final owed = [..._owed.values]..sort((a, b) => _turn(a).compareTo(_turn(b)));
     // programs with a row the server refused, each read whole again after
     final refused = <String>{};
-    // programs with a row that waits on what it names (#917): their later
-    // rows wait with it, and every other program's still go
-    final waiting = <String>{};
+    // a row that waits on what it names (#917) waits alone: each decides
+    // for itself ([_waitFor]), and one of a program whose create waits
+    // waits behind that create
     for (final each in owed) {
       if (userId != uid) return;
       // settled on the way: a program's create files its sessions
       if (!_owed.containsKey((each.row, each.id))) continue;
-      if (waiting.contains(each.programId)) continue;
       try {
         await _send(each, uid);
         await _settle(each.row, each.id);
       } on ReadDropped {
         return;
       } on NamedNotYetSent {
-        waiting.add(each.programId);
         continue;
       } catch (e, s) {
         onError?.call(e, stacktrace: s);

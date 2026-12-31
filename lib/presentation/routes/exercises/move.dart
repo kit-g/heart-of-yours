@@ -80,6 +80,9 @@ Future<void> _onMoveHistory(
   } on ExerciseMoveRefused catch (refused) {
     messenger.snack(_refusal(copy, refused.reason, source: source, target: target));
     return;
+  } on MoveNotAsked {
+    // the session ended before it went: nothing was asked, nothing to say
+    return;
   } catch (e, s) {
     reportToSentry(e, stacktrace: s);
     messenger.snack(copy.moveHistoryFailed);

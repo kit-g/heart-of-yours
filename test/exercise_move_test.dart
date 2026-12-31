@@ -236,6 +236,24 @@ void main() {
     expect(find.text(l.moveHistoryDone(bench.name)), findsOneWidget);
   });
 
+  testWidgets('a move the session ended before says nothing of a failure (#917)', (tester) async {
+    await pump(tester, custom);
+    final l = copy(tester);
+    moves.notAsked = true;
+
+    await tester.tap(find.byTooltip(l.exerciseOptions));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.moveHistory));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(bench.name).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.moveHistoryAction));
+    await tester.pumpAndSettle();
+
+    expect(find.text(l.moveHistoryFailed), findsNothing);
+    expect(find.text(l.moveHistoryDone(bench.name)), findsNothing);
+  });
+
   testWidgets('the picker offers only exercises whose sets hold the same columns', (tester) async {
     final moved = await pump(tester, custom);
     final l = copy(tester);
@@ -364,10 +382,14 @@ class _Moves implements ExerciseMoveService {
   final mirrored = <String>[];
   ExerciseMoveRefusal? refuse;
 
+  /// The move itself never asked: the session ended while it waited.
+  bool notAsked = false;
+
   @override
   Future<ExerciseMoveReport> move(String sourceId, String targetId, {bool dryRun = false}) async {
     calls.add((sourceId, targetId, dryRun));
     if (refuse case final reason?) throw ExerciseMoveRefused(reason);
+    if (notAsked && !dryRun) throw const MoveNotAsked();
     return ExerciseMoveReport(
       sourceId: sourceId,
       targetId: targetId,

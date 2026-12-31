@@ -313,7 +313,9 @@ ended before says so (`MoveNotAsked`).
 Each row's local writes, a user's or a job's, take that row's turn
 (`_inRow`): the row checked, changed in memory and written to the mirror
 with no other write of it between (rules 1 and 2). A turn holds local I/O
-only, never a call of the server. What a job tells the app (a listener, a
+only, never a call of the server. Inside a turn the mirror may be written
+before memory: nothing else of the row runs until the turn ends, and a
+mirror write that fails leaves memory as it was, which agrees with it. What a job tells the app (a listener, a
 notice, `onOwnRenamed`) runs outside the job, so what the app asks then is
 queued as anything it asks, never taken for a step of that job; and
 `onCreatesLanded` is told once for the creates that land before the worker

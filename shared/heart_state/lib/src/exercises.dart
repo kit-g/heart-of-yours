@@ -446,22 +446,43 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     if (fresh) _worker.wake();
     T? result;
     (Object, StackTrace)? failed;
+    var ran = false;
+    // a body joined to the one out, or replaced by a later one's while
+    // queued, never runs: its caller hears the run that did
+    final asked = _serialRuns;
     await _worker.enqueue(
       key,
       (session) => _asJob(() async {
+        ran = true;
         try {
           result = await body();
+          _serialAnswers[key] = (run: ++_serialRuns, result: result, failed: null);
         } catch (error, stacktrace) {
           failed = (error, stacktrace);
+          _serialAnswers[key] = (run: ++_serialRuns, result: null, failed: failed);
         }
         return JobOutcome.done;
       }),
       fresh: fresh,
       read: read,
     );
+    if (!ran) {
+      if (_serialAnswers[key] case (:final run, result: final shared, failed: final sharedFailure) when run > asked) {
+        if (shared is T?) result = shared;
+        failed = sharedFailure;
+      }
+    }
     if (failed case (final Object error, final StackTrace stacktrace)) Error.throwWithStackTrace(error, stacktrace);
     return result;
   }
+
+  /// How many [_serial] bodies have answered: a caller whose own never ran
+  /// hears only a run that answered after it asked.
+  int _serialRuns = 0;
+
+  /// The last run's answer under each [_serial] key, for the callers whose
+  /// body it stood for.
+  final _serialAnswers = <String, ({int run, Object? result, (Object, StackTrace)? failed})>{};
 
   /// [body], a send whose answer moves the queue (offline stops it, later
   /// backs its row off: docs/owed-writes.md), as a job of the worker under
@@ -496,6 +517,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     unawaited(
       _worker.enqueue(
         key,
+        // its own row: a pass that keeps failing backs off further each time
+        row: key,
         (session) => _asJob(() async {
           try {
             return switch (await body()) {
@@ -616,6 +639,13 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     _owedNotesUnread = false;
     _owedUnitsUnread = false;
     _launching = false;
+    // and its write counters: a count of the last session's would read as a
+    // write of this one's, and stand over what this one reads
+    _unitWrites.clear();
+    _markWrites.clear();
+    _noteWrites.clear();
+    _landedUntold = false;
+    _resent = const {};
     notifyListeners();
   }
 
@@ -1062,6 +1092,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
   @override
   void dispose() {
+    // once: what a test or a screen let go of twice goes once
+    if (_disposed) return;
     _disposed = true;
     _worker.dispose();
     super.dispose();
@@ -1743,7 +1775,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // the user told once
     if (refused && last() && !_disposed) {
       _say(exerciseId, () => _onNoteRefused?.call(exerciseId) ?? false);
-      _queue('prefs', () => _syncPreferences(owner, refused: exerciseId));
+      // a key of its own: a body unlike the launch's read, never merged into it
+      _queue('prefs:$exerciseId', () => _syncPreferences(owner, refused: exerciseId));
     }
     return .done;
   }
@@ -2510,7 +2543,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
           if (_editsTried.add(id)) return _sendEdit(id, owner);
           // tried, it is the resend's; queued already (a resume), it goes
           // there, and settled since, there is nothing to send
-          if (_pending[id] == null || _worker.has('resend')) return JobOutcome.done;
+          if (_pending[id] == null || _worker.has('resend')) return .done;
           return _resendJob();
         }, fresh: true),
       );
@@ -2561,6 +2594,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       return _resendJob();
     }
     await _remote.answered(kind: _editKind, rowId: exerciseId, userId: owner);
+    // landed: a stuck edit's notice is said anew should it stick again
+    await _remote.answered(kind: _editStuckKind, rowId: exerciseId, userId: owner);
     if (_unitsOwed.contains(exerciseId)) await _sendUnit(exerciseId, owner);
     await _settlePending(mine, owner);
     return .done;
@@ -2794,17 +2829,17 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// The resend left something owed for [error]: out of reach outranks a
   /// failure that may pass.
   void _owing(Object error) => _owes(switch (_remote.owedAnswerOf(error)) {
-    .offline => JobOutcome.offline,
-    _ => JobOutcome.later,
+    .offline => .offline,
+    _ => .later,
   });
 
   /// The resend's answer, with a step's [outcome] in it: offline outranks
   /// later, which outranks done.
   void _owes(JobOutcome outcome) {
     _resendOutcome = switch ((_resendOutcome, outcome)) {
-      (.offline, _) || (_, .offline) => JobOutcome.offline,
-      (.later, _) || (_, .later) => JobOutcome.later,
-      _ => JobOutcome.done,
+      (.offline, _) || (_, .offline) => .offline,
+      (.later, _) || (_, .later) => .later,
+      _ => .done,
     };
   }
 

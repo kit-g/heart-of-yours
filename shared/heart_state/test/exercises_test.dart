@@ -95,6 +95,8 @@ void main() {
     when(local.getWeightHistory(any, any, limit: anyNamed('limit'))).thenAnswer((_) async => <(num, DateTime)>[]);
 
     sut = build()..userId = 'u1';
+    // the last one a test built: its worker's timers end with it
+    addTearDown(() => sut.dispose());
   });
 
   test('anonymous pin persists, restores, and clears without a remote call', () async {
@@ -1872,6 +1874,138 @@ void main() {
           userId: anyNamed('userId'),
         ),
       );
+    });
+
+    test("the last session's unit writes never stand for this one's units, unread (#917)", () async {
+      final units = _Units();
+      final sut =
+          Exercises(
+              onError: (_, {stacktrace}) {},
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              unitService: units,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+      addTearDown(sut.dispose);
+      when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
+      await sut.setUnit(mine, .imperial);
+      await sut.sending;
+      sut
+        ..onSignOut()
+        ..userId = 'u2';
+      // the next account owes a unit of it, and its units can't be read
+      units.owing.add(mine.id);
+      when(local.getExercises(userId: 'u2')).thenAnswer((_) async => (null, [mine]));
+      when(local.getExerciseUnits('u2')).thenThrow(StateError('unreadable'));
+      when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
+      clearInteractions(remote);
+
+      await sut.init();
+      await sut.refreshing;
+      await sut.sending;
+
+      verifyNever(remote.deleteUnitPreference(any));
+    });
+
+    test('a pass that keeps failing backs off further each time (#917)', () async {
+      final units = _Units()..owing.add(mine.id);
+      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine, ex('Bench Press')]));
+      when(local.getExerciseUnits('u1')).thenAnswer((_) async => {mine.id: MeasurementUnit.imperial});
+      when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
+      final busy = refusedAs({'code': 'rate_limited'});
+      when(remote.saveUnitPreference(any, any)).thenThrow(busy);
+      clearInteractions(remote);
+      final sut = Exercises(
+        onError: (_, {stacktrace}) {},
+        remoteService: remote,
+        remote: access,
+        service: local,
+        libraryService: library,
+        catalogService: catalog,
+        preferenceService: preferences,
+        pendingService: pending,
+        unitService: units,
+      )..userId = 'u1';
+      addTearDown(sut.dispose);
+
+      await sut.init();
+      await sut.refreshing;
+      // at once, then after a second; the next wait is five
+      await Future<void>.delayed(const Duration(milliseconds: 3200));
+
+      verify(remote.saveUnitPreference(mine.id, .imperial)).called(2);
+    });
+
+    test("a catch-up joined to a read that failed is no catch-up: the next goes (#917)", () async {
+      final list = Completer<List<Exercise>>();
+      var reads = 0;
+      when(remote.getOwnExercises()).thenAnswer((_) {
+        reads++;
+        return switch (reads) {
+          1 => list.future,
+          _ => Future.value([mine]),
+        };
+      });
+      final sut = Exercises(
+        onError: (_, {stacktrace}) {},
+        remoteService: remote,
+        remote: access,
+        service: local,
+        libraryService: library,
+        catalogService: catalog,
+        preferenceService: preferences,
+        pendingService: pending,
+      )..userId = 'u1';
+      addTearDown(sut.dispose);
+      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine, ex('Bench Press')]));
+      final launching = sut.init();
+      while (reads == 0) {
+        await pumpEventQueue();
+      }
+      sut.isInitialized = true;
+      final now = DateTime.now();
+      // asked while the launch's read is out: joined to it
+      final joined = sut.catchUpOwn(now: now);
+      list.completeError(refusedAs({'code': 'boom'}, status: 400));
+      await joined;
+      await launching;
+      sut.isInitialized = true;
+
+      await sut.catchUpOwn(now: now);
+
+      expect(reads, 2, reason: 'the failed read caught nothing up');
+    });
+
+    test("an edit that lands as it is saved forgets that it was ever stuck (#917)", () async {
+      final tries = _Tries();
+      final sut =
+          Exercises(
+              remoteService: remote,
+              remote: RemoteAccess(tries: tries),
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
+      addTearDown(sut.dispose);
+      when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      await sut.makeExercise(mine);
+      await sut.sending;
+      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+
+      await sut.editExercise(mine.copyWith(target: .back));
+      await sut.sending;
+
+      expect(tries.forgotten, contains(('exercise edit stuck', mine.id, 'u1')));
     });
 
     test('a unit this build cannot send stays owed (#917)', () async {

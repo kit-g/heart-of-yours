@@ -1275,6 +1275,30 @@ void main() {
       expect(remote.calls.where((each) => each.startsWith('setTemplateProgram')), isEmpty);
     });
 
+    test("a row waiting on what it names holds none of its program's other rows (#917)", () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);
+      final day = tmpl(id: 's2', name: 'Day 2', exercises: [wEx(fly)]);
+      when(templates.getTemplates(uid)).thenAnswer(
+        (_) async => [
+          Template.fromJson({...day.toMap(), 'programId': created.id}),
+        ],
+      );
+      // a session naming an exercise the server has yet to have: it waits
+      await programs.join(programs.lookup(created.id!)!, day);
+      // and a step, owed, the server out of reach as it was taken
+      remote.failing = true;
+      await programs.act(programs.lookup(created.id!)!, .pause);
+      remote
+        ..failing = false
+        ..calls.clear();
+
+      await programs.sendOwed();
+
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
+    });
+
     test('asked for twice while it runs, what is owed goes once (#917)', () async {
       remote.failing = true;
       await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
