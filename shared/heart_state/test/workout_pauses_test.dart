@@ -238,6 +238,7 @@ void main() {
     await sut.pause(at: minute(10));
     await sut.resume(at: minute(20));
     await sut.finishActiveWorkout(at: minute(60));
+    await sut.sending;
 
     final sent = verify(remote.saveWorkout(captureAny)).captured.last as Workout;
     expect(sent.toMap()['pauses'], [

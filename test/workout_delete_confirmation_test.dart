@@ -22,7 +22,7 @@ void main() {
     remote = MockRemoteWorkoutService();
     when(local.deleteWorkout(any)).thenAnswer((_) async {});
     when(remote.deleteWorkout(any)).thenAnswer((_) async => true);
-    workouts = Workouts(service: local, remoteService: remote);
+    workouts = Workouts(service: local, remoteService: remote)..userId = 'u1';
 
     SharedPreferences.setMockInitialValues({});
     preferences = Preferences();

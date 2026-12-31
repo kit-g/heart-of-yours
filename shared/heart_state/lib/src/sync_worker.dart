@@ -81,27 +81,35 @@ class SyncWorker {
   bool has(String key) => _queue.containsKey(key) || _out == key;
 
   String? _out;
+  _Job? _outJob;
 
   /// Queues [body] under [key], for [row]'s backoff. Answers once the job
   /// has had its attempt, whatever it came to, or was let go ([drain],
   /// [remove]). [fresh]: the row was written again, and its backoff starts
-  /// over.
+  /// over. [read]: a read, which is let go rather than kept while the worker
+  /// is stopped: nothing would answer it, and its caller goes on without.
   Future<void> enqueue(
     String key,
     Future<JobOutcome> Function(SyncSession session) body, {
     String? row,
     bool fresh = false,
+    bool read = false,
   }) {
-    if (_disposed) return Future.value();
+    if (_disposed || (read && _stopped)) return Future.value();
     if (fresh && row != null) _tries.remove(row);
     final queued = _queue[key];
     final attempt = Completer<void>();
+    // asked again while it is out, with nothing new: the one out answers
+    if (_outJob case final out? when !fresh && queued == null && out.key == key) {
+      out.attempts.add(attempt);
+      return attempt.future;
+    }
     if (queued != null) {
       queued.attempts.add(attempt);
       queued.body = body;
       if (fresh) queued.due = null;
     } else {
-      _queue[key] = _Job(key, row, body)..attempts.add(attempt);
+      _queue[key] = _Job(key, row, body, read: read)..attempts.add(attempt);
     }
     _pump();
     return attempt.future;
@@ -182,6 +190,7 @@ class SyncWorker {
     _queue.remove(next.key);
     _running = true;
     _out = next.key;
+    _outJob = next;
     unawaited(_run(next));
   }
 
@@ -209,6 +218,7 @@ class SyncWorker {
     }
     _running = false;
     _out = null;
+    _outJob = null;
     if (!session.current) {
       for (final each in job.attempts) {
         each.complete();
@@ -223,7 +233,16 @@ class SyncWorker {
         _requeue(job, front: false, due: null);
       case .offline:
         _stopped = true;
-        _requeue(job, front: true, due: null);
+        if (!job.read) _requeue(job, front: true, due: null);
+        // what is queued behind it would fare the same: its attempt is had
+        // (whoever waits on it goes on), and a read is let go
+        for (final each in [..._queue.values]) {
+          if (each.read) _queue.remove(each.key);
+          for (final attempt in each.attempts) {
+            attempt.complete();
+          }
+          each.attempts.clear();
+        }
       case .later:
         final tries = row == null ? 0 : (_tries[row] = (_tries[row] ?? 0) + 1);
         final wait = backoff.isEmpty ? Duration.zero : backoff[(tries - 1).clamp(0, backoff.length - 1)];
@@ -240,7 +259,7 @@ class SyncWorker {
   /// which is the newer and goes as it is.
   void _requeue(_Job job, {required bool front, required DateTime? due}) {
     if (_queue.containsKey(job.key)) return;
-    final again = _Job(job.key, job.row, job.body)..due = due;
+    final again = _Job(job.key, job.row, job.body, read: job.read)..due = due;
     if (!front) {
       _queue[job.key] = again;
       return;
@@ -256,9 +275,10 @@ class SyncWorker {
 }
 
 final class _Job {
-  new(this.key, this.row, this.body);
+  new(this.key, this.row, this.body, {this.read = false});
 
   final String key;
+  final bool read;
   final String? row;
   Future<JobOutcome> Function(SyncSession session) body;
   final attempts = <Completer<void>>[];

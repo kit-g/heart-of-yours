@@ -47,7 +47,7 @@ void main() {
     expect(most, 1);
   });
 
-  test('a job asked for while its key is out goes after it', () async {
+  test('a job asked for while its key is out goes after it when written since, and joins it when not', () async {
     final out = Completer<void>();
     unawaited(
       worker.enqueue('send:a', (_) async {
@@ -57,11 +57,33 @@ void main() {
       }, row: 'a'),
     );
     await pumpEventQueue();
-    unawaited(worker.enqueue('send:a', does('second'), row: 'a'));
+    // a write since: the one out is older than it
+    unawaited(worker.enqueue('send:a', does('second'), row: 'a', fresh: true));
+    // and asked again with it queued: the one job, which runs once
+    final joined = worker.enqueue('send:a', does('second'), row: 'a');
     out.complete();
+    await joined;
     await worker.settled;
 
     expect(ran, ['first', 'second']);
+  });
+
+  test('a job asked for again while it is out, with nothing new, is answered by the one out', () async {
+    final out = Completer<void>();
+    unawaited(
+      worker.enqueue('send:a', (_) async {
+        ran.add('first');
+        await out.future;
+        return .done;
+      }, row: 'a'),
+    );
+    await pumpEventQueue();
+    final joined = worker.enqueue('send:a', does('again'), row: 'a');
+    out.complete();
+    await joined;
+    await worker.settled;
+
+    expect(ran, ['first']);
   });
 
   test('offline stops the worker, the job first in line, until woken', () async {
