@@ -379,7 +379,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   /// Every server call of Body's entries, one at a time (#917): see
   /// docs/2026-12-29.body.md, "Entries on the wire".
-  final _worker = SyncWorker();
+  late final _worker = SyncWorker(onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace));
 
   Future<void>? _loading;
 
@@ -577,7 +577,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   /// Queues the walk's next page behind what is queued now.
   JobOutcome _nextPage(SyncSession session) {
-    if (session.current) unawaited(_worker.enqueue('feed', _readFeedJob, fresh: true, read: true));
+    if (session.current) unawaited(_worker.enqueue('feed', _readFeedJob, fresh: true, read: true, background: true));
     return .done;
   }
 
@@ -595,7 +595,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     if (_walk case final Completer<bool> walk) return walk.future;
     final walk = _walk = Completer<bool>();
     unawaited(
-      _worker.enqueue('feed', _readFeedJob, read: true).then((_) {
+      _worker.enqueue('feed', _readFeedJob, read: true, background: true).then((_) {
         // never run, as a drain lets it go: the walk is over
         if (identical(_walk, walk) && !_worker.has('feed')) _walked();
       }),
