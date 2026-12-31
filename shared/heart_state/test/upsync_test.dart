@@ -782,6 +782,37 @@ void main() {
       expect(access.allowed, isTrue, reason: 'the remote leg opens');
     });
 
+    test('a 2xx that names no row is left to the passes behind the run, which goes on (#917)', () async {
+      // heart_api's UnplacedAnswer: an empty body, `{}`, a proxy's page.
+      // The row stays owed, for the passes once the remote leg opens
+      final unplaced = _Unplaced();
+      final access = RemoteAccess(
+        failures: testFailures,
+        owedAnswers: testOwedAnswers,
+        unplaced: (error) => error is _Unplaced,
+      );
+      final sut = Upsync(
+        local: ledger,
+        notes: notes,
+        remote: server,
+        exercises: exercises,
+        folders: folders,
+        templates: templates,
+        workouts: workouts,
+        goals: goals,
+        access: access,
+        onError: (error, {stacktrace}) => errors.add(error),
+      );
+      seedStore();
+      server.refused['g1'] = unplaced;
+      await sut.claim(from: uid, to: uid);
+
+      await sut.run(uid);
+
+      expect(sut.status, UpsyncStatus.done);
+      expect(access.allowed, isTrue, reason: 'the remote leg opens');
+    });
+
     test('a 2xx this build cannot read at all is skipped too, not met again every run', () async {
       // heart_api's UnreadableAnswer is a FormatException: the server took
       // the row, and the next pull brings it to a build that can read it
@@ -1058,4 +1089,9 @@ class _RemintingServer extends _Server {
     final row = Template.fromJson({...template.toMap(), 'id': 'server-t1'});
     return (row: row, created: true);
   }
+}
+
+/// A 2xx to a write naming no row, as heart_api's UnplacedAnswer is.
+class _Unplaced extends ServerFailed {
+  new() : super(200);
 }

@@ -59,7 +59,7 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 | sending → local-only | *refused*, or *skip* on a third launch | kept and shown, out of every pass until written again; reported once, and the user told once (`onWorkoutRefused`) | "refused for its skips, a workout stays refused…", "a refused workout is told once, when the app can hear it" |
 | local-only → owed | user | any new write: its counts and its refusal are forgotten | "a refused workout is the device's: no pass sends it until it is written again", "a workout written here again forgets what was counted of it" |
 | any → deleted | user | in the row's turn: removed here, then a queued send cancelled, never waited on; one the pass has read is in flight, and the delete goes after it | "deleted while the pass ran, it is not brought back", "a workout deleted while queued for the pass is never sent…" |
-| deleted → gone | server answer | done, or the API's 404 (one naming the row); the gateway's (`route_not_found`, or a 404 with no code) is *later*: owed still, as is *skip*. A delete never gives up: let go, the workout would come back with the next read. Skipped three launches, it is reported once and stays owed | "a delete the API answers 404 is done, silently…", "an owed delete never gives up…" |
+| deleted → gone | server answer | done, or the API's 404 (one naming the row); any other refusal, and the gateway's 404 (`route_not_found`, or one with no code), is owed still, as is *skip*. A refusal is said once. A delete never gives up: let go, the workout would come back with the next read. Skipped three launches, it is reported once and stays owed | "a delete the API answers 404 is done, silently…", "an owed delete never gives up…" |
 
 Whether the server has a workout, or is owed it, is read from the mirror's
 flag and kept in memory as `_onServer` and `_owedHere`, from the mirror's rows
@@ -92,6 +92,14 @@ build starts again on what an older one couldn't send. The server's own
 refusal (`workout refused`) is kept whatever the build
 (`RemoteAccess.lastingKinds`): an update never sends it again to be refused
 and announced again.
+
+Every send checks the session after each await before it goes: one that
+changed sends nothing under the next session's token, the pass drops the row,
+and a delete waiting on an earlier send is owed to its own session. A copy
+the server answered with counts as held here (`_heldHere`) as a write does: a
+page asked for before it never puts an older copy over it. A turn takes its
+place in its row's line before its body starts. A replay (upsync) answered
+with a 2xx naming no row leaves the row owed and goes on.
 
 A delete made while the server is closed to the account for now (a token on
 its way, a replay running) is owed, as one the server couldn't be reached

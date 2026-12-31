@@ -65,6 +65,10 @@ class RemoteAccess {
   /// How many launches each skipped row has gone unsent on (#917).
   final OwedTryService _tries;
 
+  /// Whether a failed write's answer was a 2xx that names no row (#917):
+  /// asked of the client, which alone sees the body. Without one, none is.
+  final bool Function(Object error) _unplaced;
+
   new({
     bool allowed = true,
     bool Function()? hasToken,
@@ -72,15 +76,22 @@ class RemoteAccess {
     RemoteFailure Function(Object error)? failures,
     OwedAnswer Function(Object error)? owedAnswers,
     OwedTryService? tries,
+    bool Function(Object error)? unplaced,
   }) : account = allowed,
        replaying = false,
        hasToken = hasToken ?? _always,
        outdated = outdated ?? _never,
        _failures = failures ?? byType,
        _owedAnswers = owedAnswers ?? owedAnswerByType,
-       _tries = tries ?? _LaunchTries();
+       _tries = tries ?? _LaunchTries(),
+       _unplaced = unplaced ?? _never1;
 
   bool get allowed => account && !replaying && hasToken() && !outdated();
+
+  /// Whether [error] is a 2xx to a write whose body names no row (#917): an
+  /// empty one, `{}`, a proxy's page. The server may or may not have taken
+  /// it; the row stays owed, and a run of many goes on past it.
+  bool isUnplaced(Object error) => _unplaced(error);
 
   /// What [error], thrown by a remote call, says about asking again.
   RemoteFailure failureOf(Object error) => _failures(error);
@@ -285,6 +296,8 @@ bool _always() => true;
 
 bool _never() => false;
 
+bool _never1(Object _) => false;
+
 /// A send held back because what it names, an exercise or a folder made
 /// offline, is not on the server yet (#917). Read as no answer: the row
 /// stays owed, and goes with a later send.
@@ -370,18 +383,24 @@ class RowTurns {
   }
 
   /// Runs [body] in [rowId]'s turn, once every turn of it before is done.
+  ///
+  /// Its place in the line is taken before [body] starts: a turn of the same
+  /// row asked for from inside it, synchronously, goes after it, never
+  /// beside it.
   Future<T> run<T>(String rowId, FutureOr<T> Function() body) {
     final before = _lines[rowId];
+    final ended = Completer<void>();
+    final done = ended.future;
+    _lines[rowId] = done;
+    done.whenComplete(() {
+      if (identical(_lines[rowId], done)) _lines.remove(rowId);
+    });
     final turn = () async {
       if (before != null) await before;
       return body();
     }();
     // what the turn throws is its caller's; the line goes on regardless
-    final done = turn.then<void>((_) {}, onError: (Object _) {});
-    _lines[rowId] = done;
-    done.whenComplete(() {
-      if (identical(_lines[rowId], done)) _lines.remove(rowId);
-    });
+    turn.then<void>((_) {}, onError: (Object _) {}).whenComplete(ended.complete);
     return turn;
   }
 }

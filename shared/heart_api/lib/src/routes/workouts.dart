@@ -3,10 +3,12 @@ part of '../api.dart';
 /// Workouts: saving, replaying, editing and reading them, their images and the
 /// gallery, imports from other apps, and a program workout's plan (#566).
 mixin _WorkoutRoutes on Requests, _ExerciseNaming implements RemoteWorkoutService {
-  /// True once deleted; a failure is thrown.
+  /// True once deleted; a failure is thrown. A delete names no row in its
+  /// answer: any 2xx is the server done with it, read or not
+  /// ([UnreadableAnswer], heart-of-yours#917).
   @override
   Future<bool> deleteWorkout(String workoutId) async {
-    await _placed(delete(Router.workout(workoutId)));
+    await delete(Router.workout(workoutId));
     return true;
   }
 

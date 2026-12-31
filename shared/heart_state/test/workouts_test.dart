@@ -845,6 +845,95 @@ void main() {
       expect(told, ['Legs']);
     });
 
+    test('a finish waiting on what it names is never sent under the next session (#917)', () async {
+      final gate = Completer<bool>();
+      sut.namedFirst = (_) => gate.future;
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      sut.activeWorkout!.add(ex('Bench Press'));
+      clearInteractions(remote);
+      await sut.finishActiveWorkout();
+      await pumpEventQueue();
+
+      sut.userId = 'u2';
+      gate.complete(true);
+      await pumpEventQueue();
+
+      verifyNever(remote.saveWorkout(any));
+    });
+
+    test('an edit waiting on what it names is never sent under the next session (#917)', () async {
+      final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      await sut.syncPendingWorkouts();
+      final gate = Completer<bool>();
+      sut.namedFirst = (_) => gate.future;
+      clearInteractions(remote);
+      await sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'edited'}));
+      await pumpEventQueue();
+
+      sut.userId = 'u2';
+      gate.complete(true);
+      await pumpEventQueue();
+
+      verifyNever(remote.editWorkout(any));
+    });
+
+    test('a resend waiting on what it names is never sent under the next session (#917)', () async {
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      final gate = Completer<bool>();
+      sut.namedFirst = (_) => gate.future;
+      clearInteractions(remote);
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+
+      sut.userId = 'u2';
+      gate.complete(true);
+      await syncing;
+
+      verifyNever(remote.saveWorkout(any));
+    });
+
+    test('a page asked for before a resend landed never puts the older copy over it (#917)', () async {
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      final page = Completer<List<Workout>>();
+      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) => page.future);
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final sent = i.positionalArguments.first as Workout;
+        return Workout.fromJson({...sent.toMap(), 'synced': true});
+      });
+      final opening = sut.initHistory();
+      await pumpEventQueue();
+      await sut.syncPendingWorkouts();
+
+      page.complete([
+        Workout.fromJson({...a.toMap(), 'name': 'as it was', 'synced': true}),
+      ]);
+      await opening;
+
+      verifyNever(
+        local.storeWorkoutHistory(
+          argThat(contains(predicate<Workout>((each) => each.name == 'as it was'))),
+          any,
+        ),
+      );
+    });
+
+    test('a sign-out lets go of what the pass queued: nothing waits on the old session for good (#917)', () async {
+      final a = two('A', 1);
+      final b = two('B', 2);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      final out = Completer<Workout>();
+      when(remote.saveWorkout(any)).thenAnswer((_) => out.future);
+      unawaited(sut.syncPendingWorkouts());
+      await pumpEventQueue();
+
+      sut.onSignOut();
+
+      await expectLater(sut.landed(b.id).timeout(const Duration(seconds: 1)), completes);
+    });
+
     test('a page read while the workout was edited here leaves the edit standing (#917)', () async {
       final held = Workout.fromJson({...two('A', 1).toMap(), 'synced': true});
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
@@ -2752,18 +2841,25 @@ void main() {
         expect(owed.deletes, isEmpty);
       });
 
-      test('a delete the server refuses for good is not owed, now or at a later launch', () async {
+      test('a delete the server refuses is never let go: owed, and said once (#917)', () async {
+        final tries = _LaunchCounts();
+        final errors = <Object?>[];
+        final sut = Workouts(
+          service: local,
+          remoteService: remote,
+          owed: owed,
+          remote: testAccess(tries: tries),
+          onError: (e, {stacktrace}) => errors.add(e),
+        )..userId = 'u1';
         when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_yours'}, status: 403));
 
         await sut.deleteWorkout('02');
+        expect(owed.deletes, {'02'}, reason: 'let go, the workout would come back');
 
-        expect(owed.deletes, isEmpty);
-        expect(errors, hasLength(1), reason: 'said once');
-
-        // owed from a build before this one: one more refusal settles it
-        owed.deletes.add('02');
         await sut.syncPendingWorkouts();
-        expect(owed.deletes, isEmpty);
+        await sut.syncPendingWorkouts();
+        expect(owed.deletes, {'02'});
+        expect(errors, hasLength(2), reason: "said as it was refused, and once of the owed one's refusals");
       });
 
       test('a delete of a workout the server no longer has owes nothing', () async {
@@ -2773,6 +2869,24 @@ void main() {
 
         expect(owed.deletes, isEmpty);
         expect(errors, isEmpty);
+      });
+
+      test('a delete waiting on a send of it, the session changing meanwhile, is owed to its own (#917)', () async {
+        final held = on('02', synced: false);
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        final out = Completer<Workout>();
+        when(remote.saveWorkout(any)).thenAnswer((_) => out.future);
+        unawaited(sut.syncPendingWorkouts());
+        await pumpEventQueue();
+        final deleting = sut.deleteWorkout('02');
+        await pumpEventQueue();
+
+        sut.userId = 'u2';
+        out.complete(held);
+        await deleting;
+
+        expect(owed.deletes, {'02'});
+        verifyNever(remote.deleteWorkout('02'));
       });
 
       test('a delete made while the server is closed to the account for now is owed (#917)', () async {
