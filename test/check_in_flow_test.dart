@@ -362,6 +362,28 @@ void main() {
     expect(find.text('Your coach asks every week'), findsOneWidget);
   });
 
+  testWidgets('#939w6-11 a schedule with no date to come says how often once', (tester) async {
+    // started in the past, its dates all answered
+    asks(
+      CheckInRequest(
+        schedule: CheckInSchedule.fromJson({
+          'connectionId': 'c1',
+          'every': 'week',
+          'startsOn': day(today().add(const Duration(days: 400))),
+          'content': 'sealed',
+          'updatedAt': '2026-12-01T00:00:00Z',
+          'due': [],
+        }),
+        fields: const OpenedTo([weight]),
+        asCoach: false,
+      ),
+    );
+    await pump(tester);
+    await open(tester, '/profile/body');
+    await settle(tester);
+    expect(find.text('Your coach asks every week'), findsOneWidget);
+  });
+
   testWidgets('#939-14 Send waits until something is filled in', (tester) async {
     asks(request(due: [today()]));
     await pump(tester);
@@ -809,7 +831,19 @@ void main() {
     expect(find.descendant(of: row, matching: find.text('Sent today')), findsOneWidget);
   });
 
-  testWidgets('#939w1-15 a note at its limit takes nothing more, and keeps its end', (tester) async {
+  testWidgets('#939w6-10 a long paste into a note already begun is cut to fit, not dropped', (tester) async {
+    asks(request(due: [today()]));
+    await pump(tester);
+    await form(tester);
+    final note = find.byKey(AppKeys.checkInNote);
+    await tester.enterText(note, 'Felt strong. ');
+    await tester.enterText(note, 'Felt strong. ${List.filled(CheckIns.noteMostBytes, 'a').join()}');
+    final kept = tester.widget<TextField>(note).controller!.text;
+    expect(kept, startsWith('Felt strong. a'));
+    expect(CheckIns.noteFits(kept), isTrue);
+  });
+
+  testWidgets('#939w1-15 a note near its limit takes only what fits, and keeps its end', (tester) async {
     asks(request(due: [today()]));
     await pump(tester);
     await form(tester);
@@ -824,7 +858,12 @@ void main() {
       note,
       '${kept.characters.take(middle)}${List.filled(80, 'Ж').join()}${kept.characters.skip(middle)}',
     );
-    expect(tester.widget<TextField>(note).controller!.text, kept, reason: 'the end of what was written stays');
+    // #939w6-10: what fits of the insert goes in; what was written stays,
+    // its end too
+    final now = tester.widget<TextField>(note).controller!.text;
+    expect(now, startsWith(kept.characters.take(middle).join()));
+    expect(now, endsWith(kept.characters.skip(middle).join()), reason: 'the end of what was written stays');
+    expect(CheckIns.noteFits(now), isTrue);
   });
 }
 

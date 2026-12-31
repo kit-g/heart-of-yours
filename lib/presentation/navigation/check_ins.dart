@@ -18,7 +18,9 @@ class CheckInsPresenter extends StatelessWidget {
     CheckIns.of(context)
       ..remindersAllowed = allowed
       // a client's own numbers open, and go, only with Body on
-      ..valuesAllowed = body;
+      ..valuesAllowed = body
+      // a coach's side reads only with Coach people on
+      ..coachesAllowed = Preferences.watch(context).isOn(.coachPeople);
     return child;
   }
 }

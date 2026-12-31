@@ -586,7 +586,7 @@ void main() {
         't1',
         itemId: connection,
         connectionId: connection,
-        kind: CheckIns.scheduleKind,
+        kind: 'check_in_schedule',
         fields: {
           'f': [waist.toFields()],
         },
@@ -819,8 +819,9 @@ void main() {
     expect(checkIns.requestOf(connection)?.openDue(DateTime(2027, 1, 4)), isNull);
   });
 
-  /// A write that runs out of time and lands late, then the rest of the
-  /// work it starts, on fake time: [write] starts it with [hold] set.
+  /// A write that runs past its deadline and lands late, then the rest of
+  /// the work it starts, on fake time: [write] starts it with the server
+  /// holding it.
   void landsLate(Future<void> Function(FakeAsync async) setUp, Future<void> Function() write) {
     fakeAsync((async) {
       unawaited(setUp(async));
@@ -841,13 +842,13 @@ void main() {
     await checkIns.load();
   }
 
-  test('#939w5-0 a check-in sent that ran out of time and landed late is sent again by its id: one', () {
+  test('#939w5-0 a check-in send past its deadline holds its row until it lands, and that answer applies: one', () {
     landsLate(asClient, () => checkIns.send(connection, values: {weight: 63}));
     expect(server.checkIns, hasLength(1));
     expect(checkIns.sentOn(connection).single.pending, isFalse);
   });
 
-  test('#939w5-0 a take-back that ran out of time and landed late, sent again, finds it gone: done', () {
+  test('#939w5-0 a take-back past its deadline that lands late is done', () {
     late String id;
     landsLate((async) async {
       await asClient(async);
@@ -859,7 +860,7 @@ void main() {
     expect(errors, isEmpty);
   });
 
-  test('#939w5-0 a reminder choice that ran out of time and landed late is the one choice', () {
+  test('#939w5-0 a reminder choice past its deadline that lands late is the one choice', () {
     landsLate(asClient, () => checkIns.setReminders(connection, on: true));
     expect(server.schedules[connection]!.reminders, isTrue);
     expect(errors, isEmpty);
@@ -869,7 +870,7 @@ void main() {
     checkIns = build(coach, deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
   }
 
-  test('#939w5-0 a schedule that ran out of time and landed late is set again by its connection: one', () {
+  test('#939w5-0 a schedule past its deadline that lands late is the one schedule', () {
     landsLate(
       asCoach,
       () => checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]),
@@ -878,7 +879,7 @@ void main() {
     expect(checkIns.scheduleOwed(connection), isFalse);
   });
 
-  test('#939w5-0 a stop that ran out of time and landed late, sent again, finds it gone: stopped', () {
+  test('#939w5-0 a stop past its deadline that lands late is stopped', () {
     landsLate((async) async {
       await asCoach(async);
       await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
@@ -963,6 +964,28 @@ void main() {
     cipher.keysRunning = true;
     await checkIns.flush();
     expect(server.schedules[connection]?.content, isNotEmpty);
+  });
+
+  test("#939w6-9 with Coach people off, a coach's load reads no client's feed and seals nothing again", () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    final first = server.schedules[connection]!.content;
+    checkIns.coachesAllowed = false;
+    cipher.session++;
+    final feeds = server.feedCalls.length;
+    await checkIns.load(again: true);
+    expect(server.feedCalls.length, feeds);
+    expect(server.schedules[connection]!.content, first);
+  });
+
+  test('#939w6-12 a load that gets no answer at all says nothing of it', () async {
+    await given(due: const ['2027-01-04']);
+    errors.clear();
+    server.readFails = Exception('no route to host');
+    server.feedFails[connection] = Exception('no route to host');
+    await checkIns.load(again: true);
+    expect(errors, isEmpty);
   });
 
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
@@ -1174,17 +1197,20 @@ void main() {
     checkIns.dispose();
 
     // the next launch, with Your coach off: nothing calls load
-    checkIns = CheckIns(
-      service: server,
-      local: store,
-      cipher: cipher,
-      remote: access,
-      sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
-      threadOf: (id) async => 't1',
-      connections: () => [connection],
-      now: () => DateTime.utc(2027, 1, 4, 19),
-    )..userId = client;
-    checkIns.remindersAllowed = false;
+    checkIns =
+        CheckIns(
+            service: server,
+            local: store,
+            cipher: cipher,
+            remote: access,
+            sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+            threadOf: (id) async => 't1',
+            connections: () => [connection],
+            now: () => DateTime.utc(2027, 1, 4, 19),
+          )
+          // as the app says them: whether it may remind first, then the account
+          ..remindersAllowed = false
+          ..userId = client;
     await pumpEventQueue();
     await checkIns.flush();
     expect(server.schedules[connection]!.reminders, isFalse);
@@ -1763,8 +1789,15 @@ class _Server implements RemoteCheckInService {
       holdRead = null;
       await hold.future;
     }
+    if (readFails case final Object failure) {
+      readFails = null;
+      throw failure;
+    }
     return read;
   }
+
+  /// What the next read of the schedules throws, once it is let go.
+  Object? readFails;
 
   /// What putting a schedule throws, when a test says.
   Object? scheduleFails;

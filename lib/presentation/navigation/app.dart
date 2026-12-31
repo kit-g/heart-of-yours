@@ -1722,6 +1722,13 @@ void _resync(BuildContext context, Upsync upsync, {VoidCallback? onOpened}) {
   // the session's own, on a device that keeps keys
   final body = Body.of(context);
   if (body.userId != null && preferences.isOn(.body) && DeviceKeys.of(context).supported) unawaited(body.load());
+  // and check-ins, which nothing woke either: a coached client's with Body
+  // on, or a coach's (docs/local-first.md, rule 3)
+  final checkIns = CheckIns.of(context);
+  final coached = preferences.isOn(.yourCoach) && preferences.isOn(.body);
+  if (checkIns.userId != null && DeviceKeys.of(context).supported && (coached || preferences.isOn(.coachPeople))) {
+    unawaited(checkIns.load(again: true));
+  }
   final owner = exercises.userId;
   exercises
       .init(locale: languageTag())
