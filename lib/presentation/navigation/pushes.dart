@@ -604,15 +604,20 @@ class _PushPresenterState extends State<PushPresenter> {
   /// of them when it names none, or [all]. Once a push: its arrival, its tap
   /// and its drain come together, and the first one reads for them all.
   void _readCheckIns(Push push, {bool all = false}) {
-    final key = '${push.topic} ${push.connectionId}';
+    // a push of its own for each check-in; the same one heard again within
+    // the minute (its arrival, tap and drain) is the same news
+    final key = '${push.topic} ${push.connectionId} ${push.data['checkInId']}';
     final now = clock.now();
-    // the same push heard again within the minute is the same news; a push
-    // like it later is news of its own
     if (_checkInReads[key] case final DateTime at when now.difference(at) < const Duration(minutes: 1)) return;
-    _checkInReads[key] = now;
     final checkIns = CheckIns.of(context);
+    // marked only for a read that goes: out of reach, the next one reads
+    if (RemoteAccess.of(context).allowed) _checkInReads[key] = now;
     unawaited(switch ((push.connectionId, all)) {
-      (final String connectionId, false) => checkIns.readFeed(connectionId),
+      // the client's check-ins alone, where their schedule is held here; with
+      // none held, the schedules too, or Ask would show over one set elsewhere
+      (final String connectionId, false) when checkIns.requestOf(connectionId) != null => checkIns.readFeed(
+        connectionId,
+      ),
       _ => checkIns.load(again: true),
     });
   }

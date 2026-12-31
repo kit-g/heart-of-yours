@@ -992,8 +992,22 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       // what the read brought that this device didn't make: changed, set or
       // stopped elsewhere
       for (final connectionId in {..._schedules.keys, ...now.keys}) {
-        if (_schedules[connectionId]?.content != now[connectionId]?.content) {
-          _elsewhere[connectionId] = (_elsewhere[connectionId] ?? 0) + 1;
+        final (held, read) = (_schedules[connectionId], now[connectionId]);
+        switch ((held, read)) {
+          // set or stopped elsewhere
+          case (null, _?) || (_?, null):
+            _changedElsewhere(connectionId);
+          // how often, or from when
+          case (final held?, final read?) when held.every != read.every || held.startsOn != read.startsOn:
+            _changedElsewhere(connectionId);
+          // sealed anew: a change only once it opens to other fields, never a
+          // reseal of the same ones
+          case (final held?, final read?) when held.content != read.content:
+            if (_openedSchedules[connectionId] case (_, OpenedTo<List<BodyField>>(value: final fields))) {
+              _fieldsBefore[connectionId] = fields;
+            }
+          case _:
+            break;
         }
       }
       _schedules = now;
@@ -1322,6 +1336,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// of reach it reads nothing, and says so as a load would.
   Future<void> readFeed(String connectionId) async {
     if (_userId == null) return;
+    final session = _session;
     if (!_remote.allowed) {
       _offline = true;
       notifyListeners();
@@ -1330,8 +1345,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     try {
       _worker.wake();
       await _readFeedOf(connectionId, fresh: true);
-      // through to the server: no longer out of reach
-      if (_feedsRead.contains(connectionId) && !_feedsFailed.contains(connectionId)) _offline = false;
+      // through to the server: no longer out of reach, once the schedules
+      // were read too; never read, they are read now
+      final through = _feedsRead.contains(connectionId) && !_feedsFailed.contains(connectionId);
+      if (through && _offline && session == _session) {
+        if (_hasRead) {
+          _offline = false;
+        } else {
+          unawaited(load(again: true));
+        }
+      }
       await _show();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
@@ -1364,6 +1387,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// of this device's own landing.
   int changesElsewhere(String connectionId) => _elsewhere[connectionId] ?? 0;
   final _elsewhere = <String, int>{};
+
+  void _changedElsewhere(String connectionId) {
+    _fieldsBefore.remove(connectionId);
+    _elsewhere[connectionId] = (_elsewhere[connectionId] ?? 0) + 1;
+  }
+
+  /// What a schedule sealed anew elsewhere asked for before: counted as a
+  /// change once it opens to other fields.
+  final _fieldsBefore = <String, List<BodyField>>{};
 
   /// Whether this device holds the thread [connectionId]'s check-ins are
   /// sealed in: one that can't open yet without it waits for it.
@@ -2198,6 +2230,22 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// What is shown, from what is held and opened so far.
   void _publish(String userId) {
     final kept = _stored.values.where((each) => !each.deleted).toList();
+    // a schedule sealed anew elsewhere, now opened: changed only if it asks
+    // for other fields
+    for (final connectionId in [..._fieldsBefore.keys]) {
+      final before = _fieldsBefore[connectionId]!;
+      final schedule = _schedules[connectionId];
+      if (_openedSchedules[connectionId]
+          case (
+            final String content,
+            OpenedTo<List<BodyField>>(value: final List<BodyField> fields),
+          )
+          when content == schedule?.content) {
+        _fieldsBefore.remove(connectionId);
+        final same = fields.length == before.length && fields.indexed.every((each) => each.$2 == before[each.$1]);
+        if (!same) _elsewhere[connectionId] = (_elsewhere[connectionId] ?? 0) + 1;
+      }
+    }
     _requests = {
       for (final schedule in _schedules.values)
         schedule.connectionId: CheckInRequest(
@@ -2363,6 +2411,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _pagesBegun.clear();
     _readOn = null;
     _elsewhere.clear();
+    _fieldsBefore.clear();
     _askedFor.clear();
     _loading = null;
     _status = .idle;

@@ -2,7 +2,8 @@ import 'dart:async';
 
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
-import 'package:heart/presentation/routes/coaching/coaching.dart' show closeStoppedSnack;
+import 'package:heart/presentation/navigation/pushes.dart' show coachingSpaceRuns;
+import 'package:heart/presentation/routes/coaching/coaching.dart' show closeStoppedSnack, scheduleEditorOpen;
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
@@ -47,9 +48,12 @@ class _ScheduleRefusalsState extends State<_ScheduleRefusals> {
   void initState() {
     super.initState();
     _refusals = CheckIns.of(context).scheduleRefusals.listen((connectionId) {
-      if (!mounted) return;
+      // a coach's, said only while the coaching space runs
+      if (!mounted || !coachingSpaceRuns(Preferences.of(context), Auth.of(context))) return;
       // its Stopped closes, if up; whatever else is up stays, this behind it
       closeStoppedSnack(connectionId);
+      // an editor open on it says so itself, over what a snack would be under
+      if (scheduleEditorOpen(connectionId)) return;
       ScaffoldMessenger.maybeOf(context)?.snack(L.of(context).bodyCheckInScheduleFailed);
     });
   }

@@ -95,7 +95,7 @@ class _CheckInsSection extends StatelessWidget {
               // know of one set elsewhere
               (null, _, _) when paused => Padding(
                 padding: const .symmetric(horizontal: 16),
-                child: Text(l.bodyCheckInPaused, style: quiet),
+                child: InfoPlaque(words: l.bodyCheckInPaused, icon: Icons.pause_circle_outline_rounded),
               ),
               (null, .loaded || .loading || .failed, true) => Padding(
                 padding: const .symmetric(horizontal: 16),
@@ -217,6 +217,12 @@ void _sayStopped(ScaffoldMessengerState messenger, String connectionId, String s
     }),
   );
 }
+
+/// The schedules an editor is open on: a refusal is said there, not again.
+final _editorsOpen = <String, int>{};
+
+/// Whether a schedule editor is open on [connectionId].
+bool scheduleEditorOpen(String connectionId) => (_editorsOpen[connectionId] ?? 0) > 0;
 
 /// Takes back [connectionId]'s Stopped snack: closed if it is the one up,
 /// and if it still waits its turn, closed as that comes. Never another
@@ -403,7 +409,7 @@ class _Cadence extends StatelessWidget {
   final CheckInCadence every;
   final ValueChanged<CheckInCadence>? onChanged;
 
-  const new({required this.every, required this.onChanged});
+  const new({required this.every, this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -594,6 +600,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   void initState() {
     super.initState();
     _elsewhereAtOpen = CheckIns.of(context).changesElsewhere(widget.connectionId);
+    _editorsOpen.update(widget.connectionId, (open) => open + 1, ifAbsent: () => 1);
+    _open = true;
     // a refusal of this device's own change, while open: said as one
     _refusals = CheckIns.of(context).scheduleRefusals.listen((connectionId) {
       if (connectionId == widget.connectionId && mounted) _failed.value = true;
@@ -609,8 +617,18 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
 
   StreamSubscription<String>? _refusals;
 
+  /// Whether this editor still counts as open on its schedule.
+  var _open = false;
+
+  void _closed() {
+    if (!_open) return;
+    _open = false;
+    _editorsOpen.update(widget.connectionId, (open) => open - 1);
+  }
+
   @override
   void dispose() {
+    _closed();
     unawaited(_refusals?.cancel());
     _every.dispose();
     _startsOn.dispose();
@@ -700,6 +718,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   /// already, when there is nothing of it left to close.
   void _close() {
     if (!mounted) return;
+    // gone from the screen from here on, whatever its route's animation
+    _closed();
     // this sheet's own route, whatever is over it
     if (ModalRoute.of(context) case final ModalRoute<Object?> route) Navigator.of(context).removeRoute(route);
   }
@@ -793,7 +813,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
               final date = Text(DateFormat.yMMMd(l.localeName).format(_startsOn.value), style: textTheme.bodyLarge);
               // at the end of the row; under its name once large text would
               // leave the row no room for both
-              final (Widget? under, Widget? end) = switch (MediaQuery.textScalerOf(context).scale(1) > 1.5) {
+              final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.5;
+              final (Widget? under, Widget? end) = switch (largeText) {
                 true => (date, null),
                 false => (null, date),
               };
@@ -894,10 +915,14 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     ),
                   PrimaryButton.wide(
                     key: AppKeys.coachingCheckInSave,
-                    onPressed: busy || !asOpened || _fields.value.isEmpty ? null : _save,
+                    onPressed: switch (busy || !asOpened || _fields.value.isEmpty) {
+                      true => null,
+                      false => _save,
+                    },
                     child: Center(child: Text(l.save)),
                   ),
-                  if (widget.request != null)
+                  // changed elsewhere since it opened: nothing here to stop from
+                  if (widget.request != null && asOpened)
                     Padding(
                       padding: const .only(top: 8),
                       child: Center(
@@ -905,7 +930,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                           key: AppKeys.coachingCheckInStop,
                           danger: true,
                           plain: true,
-                          onPressed: busy || !asOpened ? null : _stop,
+                          onPressed: switch (busy) {
+                            true => null,
+                            false => _stop,
+                          },
                           child: Text(l.bodyCheckInStop),
                         ),
                       ),

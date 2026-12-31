@@ -766,10 +766,28 @@ void main() {
       verify(api.getCheckInSchedules()).called(greaterThan(0));
     });
 
+    /// Sam's schedule, as the server lists it: held here once read.
+    void samAsked() {
+      when(api.getCheckInSchedules()).thenAnswer(
+        (_) async => CheckInSchedules(
+          schedules: [
+            CheckInSchedule.fromJson({
+              'connectionId': 'c-sam',
+              'every': 'week',
+              'startsOn': '2026-12-28',
+              'content': 'sealed',
+              'updatedAt': '2026-12-01T00:00:00Z',
+            }),
+          ],
+        ),
+      );
+    }
+
     testWidgets("#940w1-21 a check-in's push reads its client's check-ins alone, once for the note and its tap", (
       tester,
     ) async {
       coach();
+      samAsked();
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
       await CheckIns.of(app(tester)).load();
       await tester.pumpTimes();
@@ -791,6 +809,33 @@ void main() {
       clearInteractions(api);
       await arrive(tester, due, title: 'A check-in is due');
       await arrive(tester, due, title: 'A check-in is due');
+      await tester.pumpTimes();
+      verify(api.getCheckInSchedules()).called(1);
+    });
+
+    testWidgets("#940w5-14 two check-ins' pushes within the minute each read", (tester) async {
+      coach();
+      samAsked();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      await arrive(tester, {...received, 'checkInId': 'k1'}, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      await arrive(tester, {...received, 'checkInId': 'k2'}, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(2);
+    });
+
+    testWidgets("#940w5-16 a check-in's push for a client with no schedule held reads the schedules too", (
+      tester,
+    ) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      await arrive(tester, received, title: 'Sam sent a check-in');
       await tester.pumpTimes();
       verify(api.getCheckInSchedules()).called(1);
     });

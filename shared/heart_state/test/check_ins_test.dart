@@ -983,6 +983,21 @@ void main() {
     expect(server.schedules[connection]?.content, isNotEmpty);
   });
 
+  test("#940w5-15 a check-in's news read while the schedules were never read reads them too", () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    expect(checkIns.offline, isTrue);
+    access.account = true;
+    final reads = server.reads;
+    await checkIns.readFeed(connection);
+    await pumpEventQueue(times: 50);
+    expect(server.reads, greaterThan(reads), reason: 'the schedules, read now: other pages wait on them');
+    expect(checkIns.hasRead, isTrue);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();

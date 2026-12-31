@@ -438,6 +438,55 @@ void main() {
     expect(find.byKey(AppKeys.coachingCheckInSchedule), findsOneWidget, reason: "the server's copy, back");
   });
 
+  testWidgets("#940w5-19 a refusal while the schedule's editor is open is said there, not again under it", (
+    tester,
+  ) async {
+    publishesOwn();
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await openedCheckIns(tester, const []);
+    final landing = Completer<CheckInSchedule>();
+    when(api.putCheckInSchedule(any)).thenAnswer((_) => landing.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInField(const KnownField(.waist).key));
+    await tapIn(tester, AppKeys.coachingCheckInSave);
+    await settle(tester);
+    // open again while it is on its way, and it is refused
+    await editor(tester);
+    await settle(tester);
+    landing.completeError(
+      const ServerRefusal(status: 400, code: 'bad_request', method: 'PUT', route: '/v1/check-in-schedules/{id}'),
+    );
+    await settle(tester, 20);
+    expect(
+      find.descendant(
+        of: find.byKey(AppKeys.coachingCheckInEditor),
+        matching: find.text("Couldn't save the check-ins. Try again."),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget, reason: 'no snack under the sheet');
+  });
+
+  testWidgets('#940w5-18 a refusal landing with Coach people off says nothing', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    final stopping = Completer<CheckInSchedule?>();
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) => stopping.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await settle(tester, 60);
+    Preferences.of(contextOf(tester)).setFeature(.coachPeople, on: false);
+    await settle(tester);
+    stopping.completeError(
+      const ServerRefusal(status: 400, code: 'bad_request', method: 'DELETE', route: '/v1/check-in-schedules/{id}'),
+    );
+    await settle(tester, 20);
+    expect(find.text("Couldn't save the check-ins. Try again."), findsNothing);
+  });
+
   testWidgets('#910 a schedule saved offline shows on its row as waiting to send', (tester) async {
     await pump(tester);
     await client(tester);
@@ -953,14 +1002,24 @@ void main() {
     expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingCheckInSave)).onPressed, isNotNull);
   });
 
-  testWidgets('#940w4-3 a schedule changed elsewhere while its editor is open: Stop is off too', (tester) async {
+  testWidgets('#940w5-17 a schedule sealed again with the same fields, its editor open, is no change', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await editor(tester);
+    // another device of the coach's sealed it again, for the same fields
+    await scheduled(tester, const [weight], updatedAt: '2026-12-02T00:00:00Z', again: true);
+    expect(find.text('Changed on another device. Open it again to change it.'), findsNothing);
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingCheckInSave)).onPressed, isNotNull);
+  });
+
+  testWidgets('#940w4-3 a schedule changed elsewhere while its editor is open: no Stop either', (tester) async {
     await pump(tester);
     await client(tester);
     await scheduled(tester, const [weight]);
     await editor(tester);
     await scheduled(tester, const [weight], every: 'month', updatedAt: '2026-12-02T00:00:00Z', again: true);
-    final stop = tester.widget<QuietButton>(find.byKey(AppKeys.coachingCheckInStop));
-    expect(stop.onPressed, isNull);
+    expect(find.byKey(AppKeys.coachingCheckInStop), findsNothing);
   });
 
   testWidgets('#940r9-9 all of a client\'s check-ins follow what arrives while they are open', (tester) async {
