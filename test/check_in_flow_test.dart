@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:heart/core/utils/body.dart';
 import 'package:heart/presentation/routes/body/body.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
@@ -146,6 +147,7 @@ void main() {
     bool keys = true,
     MemoryKeyVault? vault,
     bool bodyAsked = true,
+    CheckIns Function(BuildContext context)? checkIns,
   }) async {
     SharedPreferences.setMockInitialValues({
       ...pastOnboarding(),
@@ -168,6 +170,7 @@ void main() {
         true => vault ?? MemoryKeyVault(),
         false => null,
       },
+      checkIns: checkIns,
       settle: false,
     );
     await tester.pumpTimes();
@@ -447,4 +450,100 @@ void main() {
     expect(find.descendant(of: row, matching: find.textContaining('Sent')), findsNothing);
     expect(find.descendant(of: row, matching: find.text('Waiting to send')), findsOneWidget);
   });
+
+  Future<void> away(WidgetTester tester) async {
+    for (final state in const <AppLifecycleState>[.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      await tester.pump();
+    }
+    await settle(tester);
+  }
+
+  testWidgets('#939r8-4 with Body off, coming back reads no check-ins for a client', (tester) async {
+    serves([
+      request(due: [today()]).schedule,
+    ]);
+    await pump(tester, prefs: {'feature-body': 'off'});
+    // read once, whatever for: coming back reads again what was read
+    await CheckIns.of(contextOf(tester)).load();
+    await settle(tester);
+    clearInteractions(api);
+    await away(tester);
+    verifyNever(api.getCheckInSchedules());
+    verifyNever(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit')));
+    verifyNever(api.putCheckIn(any));
+  });
+
+  testWidgets("#939r8-4 with Body off and Coach people on, coming back neither sends nor opens a client's check-in", (
+    tester,
+  ) async {
+    serves([
+      request(due: [today()]).schedule,
+    ]);
+    when(api.putCheckIn(any)).thenThrow(Exception('offline'));
+    await pump(tester, prefs: {'feature-coachPeople': 'on'});
+    await form(tester, request(due: [today()]));
+    await tester.enterText(field(weight), '63');
+    await send(tester);
+    await settle(tester);
+    expect(sent, hasLength(1), reason: 'one owed');
+
+    Preferences.of(contextOf(tester)).setFeature(.body, on: false);
+    await settle(tester);
+    when(api.putCheckIn(any)).thenAnswer((invocation) async => invocation.positionalArguments.single as CheckIn);
+    clearInteractions(api);
+    await away(tester);
+    verifyNever(api.putCheckIn(any));
+    verifyNever(api.openThread(any));
+    verifyNever(api.getCheckIns('c1', since: anyNamed('since'), limit: anyNamed('limit')));
+  });
+
+  testWidgets('#939r8-6 Profile asks for the check-ins read once, however often it builds while that is idle', (
+    tester,
+  ) async {
+    // check-ins that count what is asked of them, and stay idle: a read
+    // asked for and not yet begun
+    late _CountedCheckIns checkIns;
+    await pump(
+      tester,
+      checkIns: (context) => checkIns = _CountedCheckIns(
+        service: RemoteCheckIns(api),
+        local: LocalCheckIns(db),
+        cipher: DeviceKeys.of(context),
+        sideOf: (_, _) => null,
+        threadOf: (_) async => throw StateError('no thread here'),
+        connections: () => const [],
+      ),
+    );
+    await open(tester, '/profile');
+    await settle(tester);
+    expect(checkIns.status, CoachingStatus.idle);
+    final asked = checkIns.loads;
+    expect(asked, greaterThan(0), reason: 'Profile asks for it');
+    final section = find.byWidgetPredicate((widget) => widget.runtimeType.toString() == '_BodySection');
+    expect(section, findsOneWidget);
+    for (var i = 0; i < 5; i++) {
+      tester.element(section).markNeedsBuild();
+      await tester.pump();
+    }
+    expect(checkIns.loads, asked, reason: 'the read already asked for is the one');
+  });
+}
+
+/// Check-ins that count every load asked of them, and begin none: what was
+/// asked for stays idle.
+class _CountedCheckIns extends CheckIns {
+  new({
+    required super.service,
+    required super.local,
+    required super.cipher,
+    required super.sideOf,
+    required super.threadOf,
+    required super.connections,
+  });
+
+  var loads = 0;
+
+  @override
+  Future<void> load() async => loads++;
 }

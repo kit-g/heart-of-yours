@@ -109,6 +109,9 @@ class HeartApp extends StatelessWidget {
   /// a stand-in.
   final HealthService? healthDevice;
 
+  /// Check-ins (#910): the app's own, unless a test brings a stand-in.
+  final CheckIns Function(BuildContext context)? checkIns;
+
   const new({
     super.key,
     required this.appConfig,
@@ -123,6 +126,7 @@ class HeartApp extends StatelessWidget {
     this.pushClient,
     this.keyVault,
     this.healthDevice,
+    this.checkIns,
   });
 
   @override
@@ -522,38 +526,40 @@ class HeartApp extends StatelessWidget {
         // Check-ins (#910): a coach's schedule and a client's check-ins,
         // sealed for the two of them under their conversation's thread keys.
         ChangeNotifierProvider<CheckIns>(
-          create: (context) => CheckIns(
-            service: RemoteCheckIns(api),
-            local: LocalCheckIns(db),
-            cipher: DeviceKeys.of(context),
-            remote: RemoteAccess.of(context),
-            onError: reportHealthFailure,
-            connections: () => [
-              for (final each in Coaching.of(context).all)
-                if ((each.status == .active || each.status == .paused) && each.role != .peer) ?each.connectionId,
-            ],
-            // from the connections the device holds: no thread, no network
-            sides: Coaching.of(context),
-            sideOf: (connectionId, me) {
-              final connection = Coaching.of(context).all
-                  .where((each) => each.connectionId == connectionId)
-                  .firstOrNull;
-              // a connection to someone this account coaches is a coach's
-              return switch (connection?.role) {
-                .coach => (coachId: me, clientId: connection!.targetId, fingerprint: null),
-                .student => (
-                  coachId: connection!.targetId,
-                  clientId: me,
-                  fingerprint: Preferences.of(context).coachFingerprint(connectionId),
-                ),
-                .peer || null => null,
-              };
-            },
-            // the device's own copy of the thread first
-            threadOf: (connectionId) async => (await Messages.of(context).threadFor(connectionId)).id,
-            // and what showing opens with: the device's copy alone
-            heldThreadOf: (connectionId) => Messages.of(context).threadOf(connectionId)?.id,
-          ),
+          create: (context) =>
+              checkIns?.call(context) ??
+              CheckIns(
+                service: RemoteCheckIns(api),
+                local: LocalCheckIns(db),
+                cipher: DeviceKeys.of(context),
+                remote: RemoteAccess.of(context),
+                onError: reportHealthFailure,
+                connections: () => [
+                  for (final each in Coaching.of(context).all)
+                    if ((each.status == .active || each.status == .paused) && each.role != .peer) ?each.connectionId,
+                ],
+                // from the connections the device holds: no thread, no network
+                sides: Coaching.of(context),
+                sideOf: (connectionId, me) {
+                  final connection = Coaching.of(context).all
+                      .where((each) => each.connectionId == connectionId)
+                      .firstOrNull;
+                  // a connection to someone this account coaches is a coach's
+                  return switch (connection?.role) {
+                    .coach => (coachId: me, clientId: connection!.targetId, fingerprint: null),
+                    .student => (
+                      coachId: connection!.targetId,
+                      clientId: me,
+                      fingerprint: Preferences.of(context).coachFingerprint(connectionId),
+                    ),
+                    .peer || null => null,
+                  };
+                },
+                // the device's own copy of the thread first
+                threadOf: (connectionId) async => (await Messages.of(context).threadFor(connectionId)).id,
+                // and what showing opens with: the device's copy alone
+                heldThreadOf: (connectionId) => Messages.of(context).threadOf(connectionId)?.id,
+              ),
         ),
         // A coach's work on a client's copy (#558): server-only, read when
         // the coach opens it.
