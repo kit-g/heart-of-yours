@@ -5314,6 +5314,41 @@ void main() {
       expect(withMoves().canMoveHistory, isFalse);
     });
 
+    test('a preview that never answers is let go at the deadline: the dialog says so (#917)', () {
+      fakeAsync((async) {
+        final custom = Exercise(name: 'My Bench', category: .barbell, target: .chest).copyWith(isMine: true);
+        final bench = ex('Bench Press');
+        when(local.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, <Exercise>[custom, bench]));
+        when(local.getExerciseUnits('u1')).thenAnswer((_) async => {});
+        final sut = _built(
+          Exercises(
+            worker: _worker(deadline: const Duration(seconds: 30)),
+            remoteService: remote,
+            noteService: notes,
+            moveService: moves,
+            remote: access,
+            service: local,
+            libraryService: library,
+            catalogService: catalog,
+            preferenceService: preferences,
+          ),
+        )..userId = 'u1';
+        unawaited(sut.init());
+        async.elapse(const Duration(seconds: 1));
+        // a trickle: the dry run never answers
+        moves.held = Completer<void>();
+        Object? told;
+        unawaited(sut.previewMove(custom, bench).then<void>((_) {}, onError: (Object error) => told = error));
+
+        async.elapse(const Duration(seconds: 31));
+
+        expect(told, isA<MoveNotAsked>(), reason: 'answered, not left spinning');
+        expect(moves.calls, hasLength(1), reason: 'asked once');
+        moves.held!.complete();
+        async.elapse(const Duration(seconds: 1));
+      });
+    });
+
     test('a move out past the deadline is said to be still going, lands once, and is never asked again (#917)', () {
       fakeAsync((async) {
         final custom = Exercise(name: 'My Bench', category: .barbell, target: .chest).copyWith(isMine: true);

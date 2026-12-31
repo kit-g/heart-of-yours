@@ -3178,17 +3178,14 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
   /// What moving [source]'s history onto [target] would do; nothing is written.
   Future<ExerciseMoveReport> previewMove(Exercise source, Exercise target) async {
-    final ExerciseMoveReport? report;
-    try {
-      report = await _serial(
-        'preview:${_previews++}',
-        () => _moveService!.move(source.id, target.id, dryRun: true),
-        read: true,
-      );
-    } on _StillGoing<ExerciseMoveReport> catch (going) {
-      // the dialog waits on it: the one dry run, as it lands
-      return await going.landing ?? (throw const MoveNotAsked());
-    }
+    // a read: at the deadline the dialog hears it was not answered, and
+    // says so, never spinning on a request that never ends
+    final report = await _serial(
+      'preview:${_previews++}',
+      () => _moveService!.move(source.id, target.id, dryRun: true),
+      read: true,
+      onDeadline: .gives,
+    );
     return report ?? (throw const MoveNotAsked());
   }
 
@@ -3317,7 +3314,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 const _exerciseHistoryLimit = 30;
 
 /// A move of history, or its preview, that the server was never asked for:
-/// the session ended, or the app went, while it waited its turn (#917).
+/// the session ended, or the app went, while it waited its turn (#917). A
+/// preview not answered by the worker's deadline reads so too.
 final class MoveNotAsked implements Exception {
   const new();
 
