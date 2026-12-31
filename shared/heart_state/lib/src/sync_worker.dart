@@ -95,7 +95,7 @@ class SyncWorker {
   }
 
   /// Told what a job's body threw: a job never fails silently.
-  final void Function(dynamic error, {dynamic stacktrace})? onError;
+  void Function(dynamic error, {dynamic stacktrace})? onError;
 
   /// Now, for the backoffs.
   final Duration Function() _now;
@@ -294,6 +294,10 @@ class SyncWorker {
     _queue.remove(next.key);
     _running = true;
     next.wakesAt = _wakes;
+    // a try of its own: what an earlier try held is let go by then
+    next
+      ..ranOut = false
+      ..held.clear();
     _outGeneration = _generation;
     _outJob = next;
     unawaited(_run(next));
@@ -301,18 +305,54 @@ class SyncWorker {
 
   /// Whether a job is queued, out, or still settling past its deadline,
   /// under [key].
-  bool has(String key) => _queue.containsKey(key) || _outJob?.key == key || _busy.contains(key);
+  bool has(String key) => _queue.containsKey(key) || _outJob?.key == key || _busy.containsKey(key);
 
   /// Whether [job] can go now: due, the worker going (or a read), and no
   /// request of its row or key still out past its deadline.
   bool _runnable(_Job job) => _due(job) && _goes(job) && !_isBusy(job);
 
+  /// Whether another job than the one asking has a request of [row] out:
+  /// the job running now, or one still settling past its deadline. What
+  /// sends the row from a job of many rows (a resend) leaves it for later
+  /// rather than overtake that request on the wire.
+  bool busy(String row) {
+    final self = Zone.current[_jobOf];
+    final mine = switch (self) {
+      final _Job job when job.ranOut && job.busy.contains(row) => 1,
+      _ => 0,
+    };
+    if ((_busy[row] ?? 0) > mine) return true;
+    return switch (_outJob) {
+      final _Job out when !identical(out, self) => out.busy.contains(row),
+      _ => false,
+    };
+  }
+
   /// Whether a request of [job]'s row or key is still out past its deadline.
-  bool _isBusy(_Job job) => _busy.contains(job.row) || _busy.contains(job.key);
+  bool _isBusy(_Job job) => _busy.containsKey(job.row) || _busy.containsKey(job.key);
 
   /// The rows and keys whose job ran out its deadline with its request still
   /// out: none of theirs runs until it settles.
-  final _busy = <String>{};
+  final _busy = <String, int>{};
+
+  /// [rows] busy for one more job out past its deadline.
+  void _hold(Iterable<String> rows) {
+    for (final row in rows) {
+      _busy[row] = (_busy[row] ?? 0) + 1;
+    }
+  }
+
+  /// [rows] let go by one job: busy still while another holds them.
+  void _release(Iterable<String> rows) {
+    for (final row in rows) {
+      switch (_busy[row]) {
+        case final int count when count > 1:
+          _busy[row] = count - 1;
+        case _:
+          _busy.remove(row);
+      }
+    }
+  }
 
   /// Whether [job] goes once it is due: the worker going, or a read.
   bool _goes(_Job job) => !_stopped || job.read;
@@ -361,7 +401,8 @@ class SyncWorker {
   /// [job]'s body, its answer, or done when it throws, reported.
   Future<JobOutcome> _settled_(_Job job, SyncSession session) async {
     try {
-      return await job.body(session);
+      // run in a zone that knows its job: a row it sends is held ([hold])
+      return await runZoned(() => job.body(session), zoneValues: {_jobOf: job});
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       return .done;
@@ -371,14 +412,14 @@ class SyncWorker {
   /// [job] out past its deadline, its request still out: the worker goes on
   /// with what else it can run, and the job's [OnDeadline] says the rest.
   void _ranOut(_Job job, SyncSession session, Future<JobOutcome> settling) {
-    final busy = {job.row, job.key};
-    _busy.addAll(busy);
+    job.ranOut = true;
+    _hold(job.busy);
     switch (job.onDeadline) {
       case .waits:
         // its row waits: the answer decides as it settles
         unawaited(
           settling.then((outcome) {
-            _busy.removeAll(busy);
+            _release(job.busy);
             if (_disposed) return;
             _apply(job, session, outcome);
           }),
@@ -387,24 +428,41 @@ class SyncWorker {
         // a read: answered "not answered", and done
         session._expired = true;
         _answer(job);
-        unawaited(_free(busy, settling));
+        unawaited(_free(job, settling));
       case .carriesOn:
         // its caller told it is still going; the answer applies as it lands
         for (final each in job.attempts) {
           each.completeError(const JobStillGoing());
         }
         job.attempts.clear();
-        unawaited(_free(busy, settling));
+        unawaited(_free(job, settling));
     }
     _pump();
   }
 
-  /// [busy] let go once [settling] has.
-  Future<void> _free(Set<String> busy, Future<JobOutcome> settling) async {
+  /// [job]'s rows let go once [settling] has.
+  Future<void> _free(_Job job, Future<JobOutcome> settling) async {
     await settling;
-    _busy.removeAll(busy);
+    _release(job.busy);
     if (!_disposed) _pump();
   }
+
+  /// [row], sent by the job running this: held with the job's own as busy
+  /// should the job outrun its deadline. A job that sends several rows
+  /// (a resend, a pass over what is owed) holds each it sends, so no job
+  /// of one of them goes while its request is still out. Outside a job,
+  /// nothing.
+  void hold(String row) {
+    if (Zone.current[_jobOf] case final _Job job) {
+      // busy once per job: its row or key, or one it held before, is already
+      final already = job.busy.contains(row);
+      job.held.add(row);
+      if (job.ranOut && !already) _hold([row]);
+    }
+  }
+
+  /// The zone value naming the job a body runs for.
+  static final _jobOf = Object();
 
   /// Whoever waits on [job] has had its attempt.
   void _answer(_Job job) {
@@ -518,4 +576,13 @@ final class _Job {
 
   /// The worker's wakes as it went out ([SyncWorker._wakes]).
   int wakesAt = 0;
+
+  /// The rows its body sent ([SyncWorker.hold]).
+  final held = <String>{};
+
+  /// Out past its deadline, its body still out.
+  bool ranOut = false;
+
+  /// What it holds busy past its deadline.
+  Set<String> get busy => {row, key, ...held};
 }
