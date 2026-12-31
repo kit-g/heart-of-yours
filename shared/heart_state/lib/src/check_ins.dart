@@ -1470,5 +1470,5 @@ class _Draft {
 
 /// Some feeds failed to read; each was reported as it failed.
 class _FeedsFailed implements Exception {
-  const _FeedsFailed();
+  const new();
 }
