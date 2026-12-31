@@ -1061,3 +1061,11 @@ INSERT INTO owed_tries (user_id, kind, row_id, tries)
 VALUES (?, ?, ?, 1)
 ON CONFLICT (user_id, kind, row_id) DO UPDATE SET tries = tries + 1
 ''';
+
+/// An exercise row, written over the one with its id: every column given
+/// but the id is updated.
+String upsertExercise(Iterable<String> columns) {
+  final names = columns.toList();
+  return 'INSERT INTO exercises (${names.join(', ')}) VALUES (${List.filled(names.length, '?').join(', ')}) '
+      'ON CONFLICT(id) DO UPDATE SET ${names.where((each) => each != 'id').map((each) => '$each = EXCLUDED.$each').join(', ')}';
+}

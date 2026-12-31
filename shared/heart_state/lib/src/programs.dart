@@ -254,32 +254,32 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
   /// Sends whatever the server is still owed: for when what held rows back
   /// has landed (#917).
+  ///
+  /// One at a time: asked while one runs, the answer is the flush after it,
+  /// which covers what is owed now. Each is the session's that asked.
   Future<void> sendOwed() {
     final uid = userId;
     if (uid == null || !_remote.allowed) return Future.value();
-    // one at a time: asked while one runs, one more goes after it, for
-    // what was owed since it began
-    if (_flushing case final running?) {
-      _flushAgain = true;
-      return running;
+    if (_flushing case (final String owner, _) when owner == uid) {
+      return (_flushAfter ??= Completer<void>()).future;
     }
     late final Future<void> flush;
     flush = _step(() => _flush(uid)).whenComplete(() {
-      if (!identical(_flushing, flush)) return;
+      if (!identical(_flushing?.$2, flush)) return;
       _flushing = null;
-      if (_flushAgain) {
-        _flushAgain = false;
-        unawaited(sendOwed());
-      }
+      final after = _flushAfter;
+      _flushAfter = null;
+      if (after != null) after.complete(sendOwed());
     });
-    return _flushing = flush;
+    _flushing = (uid, flush);
+    return flush;
   }
 
-  /// The flush [sendOwed] started, while it runs.
-  Future<void>? _flushing;
+  /// The flush [sendOwed] started, with the session it is for, while it runs.
+  (String, Future<void>)? _flushing;
 
-  /// Asked for again while [_flushing] ran.
-  bool _flushAgain = false;
+  /// Whoever asked while [_flushing] ran, answered by the flush after it.
+  Completer<void>? _flushAfter;
 
   final _programs = <String, Program>{};
   final _actions = <String, List<ProgramAction>>{};
@@ -555,6 +555,10 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   @override
   void onSignOut() {
     userId = null;
+    // a flush of the account that left is not the next one's
+    _flushing = null;
+    _flushAfter?.complete();
+    _flushAfter = null;
     _loaded = false;
     _skipsSettled = false;
     _programs.clear();
@@ -1094,6 +1098,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return local;
 
     try {
+      // behind a held create, and the exercises it names (#917)
+      await _waitFor((row: .session, id: session.id, programId: id, change: ProgramOwedChange.edited), uid, null);
       await _file(filed, id, uid);
       await onSessionsChanged?.call();
       if (edited) {
@@ -1102,6 +1108,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
         await _sendEdit(local, uid);
         await _settle(.program, id);
       }
+    } on NamedNotYetSent {
+      // owed, and sent once what it waits on lands ([sendOwed])
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
     }
@@ -1142,8 +1150,12 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return local;
 
     try {
+      // behind a held create (#917): the server lacks the program yet
+      if (_owed[(ProgramRow.program, id)]?.change == .created) throw const NamedNotYetSent();
       await _unfile(left, uid);
       await onSessionsChanged?.call();
+    } on NamedNotYetSent {
+      // owed, and sent behind the create ([sendOwed])
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
     }

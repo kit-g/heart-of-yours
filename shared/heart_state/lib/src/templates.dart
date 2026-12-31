@@ -802,6 +802,9 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     void Function(Object error)? onFailure,
     bool settling = false,
   }) async {
+    // the copy held before this change: what it is owed from when the
+    // mirror's copy of the server's can't be read (#917)
+    final held = _own(template.id);
     // over the copy held, whichever object that is: a read of the server may
     // have swapped it since the editor opened this one
     _templates
@@ -871,10 +874,14 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         // from itself only when the server has never had it: one it has,
         // whose copy could not be read, owed from itself would come back as
         // a copy kept beside the server's
-        await _owe(template, template.local ? template : base);
+        await _owe(template, template.local ? template : base ?? held);
         return template;
       }
-      if (_remote.failureOf(error) case .unanswered || .transient || .answered) await _owe(template, base);
+      // owed from the copy held when the server's could not be read: never
+      // neither sent nor owed, and reverted unseen
+      if (_remote.failureOf(error) case .unanswered || .transient || .answered) {
+        await _owe(template, base ?? (template.local ? null : held));
+      }
       onFailure?.call(error);
       onError?.call(error, stacktrace: stacktrace);
       return template;

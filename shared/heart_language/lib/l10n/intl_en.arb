@@ -4681,6 +4681,8 @@
   "@exerciseNumberedName": {"description": "Name a custom exercise made offline takes when the account already has one by its name: the number, 2 and up", "type": "text", "placeholders": {"name": {}, "number": {"type": "int"}}},
   "pinnedNoteRefused": "Your pinned note on {exerciseName} couldn't be saved, so your account's is back.",
   "@pinnedNoteRefused": {"description": "Snack when the server refused a pinned note changed on the device: the account's note replaces it", "type": "text", "placeholders": {"exerciseName": {}}},
+  "exerciseEditRefused": "Your change to {exerciseName} couldn't be saved to your account, so the account's is back.",
+  "@exerciseEditRefused": {"description": "Snack when the server refused an edit of a custom exercise made on the device: the account's version replaces it", "type": "text", "placeholders": {"exerciseName": {}}},
   "exerciseCreateRefused": "{exerciseName} couldn't be saved to your account. It stays on this device.",
   "@exerciseCreateRefused": {"description": "Snack when the server refused a custom exercise made offline for any reason other than its name", "type": "text", "placeholders": {"exerciseName": {}}},
   "programs": "Programs",

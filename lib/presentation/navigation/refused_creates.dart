@@ -1,3 +1,4 @@
+import 'package:heart/core/utils/visual.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart' show Exercise, ExerciseId;
 import 'package:heart_state/heart_state.dart';
@@ -19,13 +20,19 @@ class RefusedCreatesPresenter extends StatefulWidget {
 class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
   Exercises? _exercises;
 
+  /// The namer this state gave [_exercises]: a newer state's is not this
+  /// one's to clear.
+  String Function(String name, int number)? _namer;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     // the app's language, as Localizations resolved it, and again whenever
     // it changes
     final copy = L.of(context);
-    _exercises = Exercises.of(context)..numbered = copy.exerciseNumberedName;
+    final String Function(String, int) namer = copy.exerciseNumberedName;
+    _namer = namer;
+    _exercises = Exercises.of(context)..numbered = namer;
     // the listeners after the frame: one set tells what waited for it, and a
     // snack can't be shown while the tree builds
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -33,17 +40,21 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
       _exercises
         ?..onCreateRefused = _refused
         ..onCreateRenamed = _renamed
-        ..onNoteRefused = _noteRefused;
+        ..onNoteRefused = _noteRefused
+        ..onEditRefused = _editRefused;
     });
   }
 
   @override
   void dispose() {
-    _exercises
-      ?..numbered = null
-      ..onCreateRefused = null
-      ..onCreateRenamed = null
-      ..onNoteRefused = null;
+    // only what this state installed: a newer one may have set its own
+    if (_exercises case final exercises?) {
+      if (identical(exercises.numbered, _namer)) exercises.numbered = null;
+      if (identical(exercises.onCreateRefused, _refused)) exercises.onCreateRefused = null;
+      if (identical(exercises.onCreateRenamed, _renamed)) exercises.onCreateRenamed = null;
+      if (identical(exercises.onNoteRefused, _noteRefused)) exercises.onNoteRefused = null;
+      if (identical(exercises.onEditRefused, _editRefused)) exercises.onEditRefused = null;
+    }
     super.dispose();
   }
 
@@ -53,7 +64,7 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
     if (!mounted) return false;
     final messenger = ScaffoldMessenger.maybeOf(context);
     if (messenger == null) return false;
-    messenger.showSnackBar(SnackBar(content: Text(text(L.of(context)))));
+    messenger.snack(text(L.of(context)));
     return true;
   }
 
@@ -64,6 +75,8 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
     if (name == null) return false;
     return _say((copy) => copy.pinnedNoteRefused(name));
   }
+
+  bool _editRefused(Exercise exercise) => _say((copy) => copy.exerciseEditRefused(exercise.name));
 
   bool _renamed(Exercise exercise, {required String from}) {
     return _say((copy) => copy.exerciseCreateRenamed(from, exercise.name));

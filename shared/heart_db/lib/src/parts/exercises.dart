@@ -139,22 +139,10 @@ mixin _Exercises on _LocalDatabase
         final batch = txn.batch();
         for (final each in exercises) {
           final row = await _exerciseRow(txn, each, userId);
-
-          final columns = row.keys.join(', ');
-          final placeholders = List.filled(row.length, '?').join(', ');
           // `name` is in the update set on purpose: it is localized display
           // copy now, and refreshing it in place — same id, new language — is
           // how a locale change lands.
-          final updates = row.keys.where((k) => k != 'id').map((k) => '$k = EXCLUDED.$k').join(', ');
-
-          batch.rawInsert(
-            '''
-            INSERT INTO $_exercises ($columns)
-            VALUES ($placeholders)
-            ON CONFLICT(id) DO UPDATE SET $updates
-            ''',
-            row.values.toList(),
-          );
+          batch.rawInsert(sql.upsertExercise(row.keys), row.values.toList());
         }
 
         // The stamp is part of the cache key: localized columns are only as
@@ -340,13 +328,16 @@ mixin _Exercises on _LocalDatabase
   Future<void> storeMadeExercise(Exercise exercise, String userId) {
     return _db.transaction((txn) async {
       final row = {...await _exerciseRow(txn, exercise.copyWith(isMine: true), userId), 'pending_edit': _createPending};
-      final columns = row.keys.join(', ');
-      final placeholders = List.filled(row.length, '?').join(', ');
-      final updates = row.keys.where((k) => k != 'id').map((k) => '$k = EXCLUDED.$k').join(', ');
-      await txn.rawInsert(
-        'INSERT INTO $_exercises ($columns) VALUES ($placeholders) ON CONFLICT(id) DO UPDATE SET $updates',
-        row.values.toList(),
-      );
+      await txn.rawInsert(sql.upsertExercise(row.keys), row.values.toList());
+    });
+  }
+
+  /// Keeps [exercise], numbered by this device, with [base], the name it was
+  /// numbered from, in one write (#917).
+  Future<void> storeNumberedExercise(Exercise exercise, String userId, String base) {
+    return _db.transaction((txn) async {
+      final row = {...await _exerciseRow(txn, exercise.copyWith(isMine: true), userId), 'numbered_from': base};
+      await txn.rawInsert(sql.upsertExercise(row.keys), row.values.toList());
     });
   }
 
