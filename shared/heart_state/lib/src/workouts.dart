@@ -979,9 +979,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-  /// The attempt each row's last queued job will have: what [landed] waits
-  /// for.
-  final _attempts = <String, Future<void>>{};
+  /// The attempts each row's jobs still have to make, its send, its times
+  /// and its delete alike: what [landed] waits for.
+  final _attempts = <String, Set<Future<void>>>{};
 
   /// Queues [workoutId]'s send: one however many writes ask, sending the row
   /// as the device holds it when its turn comes. [written]: a write here just
@@ -1007,18 +1007,29 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   }
 
   Future<void> _attempt(String workoutId, Future<void> attempt) {
-    _attempts[workoutId] = attempt;
-    attempt.whenComplete(() {
-      if (identical(_attempts[workoutId], attempt)) _attempts.remove(workoutId);
-    });
+    final outstanding = _attempts.putIfAbsent(workoutId, () => {})..add(attempt);
+    unawaited(_letGoOf(workoutId, outstanding, attempt));
     return attempt;
+  }
+
+  Future<void> _letGoOf(String workoutId, Set<Future<void>> outstanding, Future<void> attempt) async {
+    try {
+      await attempt;
+    } catch (_) {
+      // its caller's to hear
+    }
+    outstanding.remove(attempt);
+    if (outstanding.isEmpty && identical(_attempts[workoutId], outstanding)) _attempts.remove(workoutId);
   }
 
   /// Completes once the server has heard what this device wrote of
   /// [workoutId] so far, or failed to (#916): a goal credited to a workout,
   /// or a program step taken by one, is refused for one the server hasn't
   /// got. At once when nothing of it is queued.
-  Future<void> landed(String workoutId) => _attempts[workoutId] ?? Future.value();
+  Future<void> landed(String workoutId) async {
+    // every one out or queued now, a send and a time move alike
+    await Future.wait([...?_attempts[workoutId]]);
+  }
 
   /// Once the worker has nothing it can run now. For tests.
   @visibleForTesting
@@ -1061,7 +1072,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       if (!_remote.landedUnread(error)) {
         return switch (await _noteAnswer(workout, error, stacktrace, uid, sentAt: sentAt)) {
           .offline => .offline,
-          .later || .skip => .later,
+          .later => .later,
+          // this build's own failure, counted once a launch: the same at
+          // every try, so held for the next sync, never tried again behind
+          .skip => .parked,
           .refused => .done,
           null => .parked,
         };
@@ -1449,9 +1463,14 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     switch (_remote.owedAnswerOf(error)) {
       case .offline:
         return .offline;
-      case .later || .skip:
+      case .later:
         if (_reportedTimes.add(workoutId)) onError?.call(error, stacktrace: stacktrace);
         return .later;
+      // this build's own failure: the same at every try, held for the next
+      // sync, which sends the whole workout, its times with it
+      case .skip:
+        if (_reportedTimes.add(workoutId)) onError?.call(error, stacktrace: stacktrace);
+        return .parked;
       case .refused:
         onError?.call(error, stacktrace: stacktrace);
     }
@@ -3072,17 +3091,27 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       if (_reported.add(workout.id)) onError?.call(error, stacktrace: stacktrace);
       return answer;
     }
-    if (error case ServerRefusal(code: 'unknown_exercise')) {
-      // with nothing to say whether what it names is on the server yet, the
-      // exercise's to answer for: owed, sent again, never refused for it
-      final first = namedFirst;
-      if (first == null) return .later;
-      if (!await first([for (final exercise in workout) exercise.exercise.id])) return null;
+    // what it names unknown: the exercise's to answer for, when something
+    // can (owed, it holds the workout, never refused for it)
+    final unknownNamed = switch (error) {
+      ServerRefusal(code: 'unknown_exercise') => true,
+      _ => false,
+    };
+    if (unknownNamed) {
+      if (namedFirst case final first? when !await first([for (final exercise in workout) exercise.exercise.id])) {
+        return null;
+      }
     }
-    // with nobody to tell, a refusal is never kept silently: owed, and held
-    // until the next launch's sync, unless written again ([hearsRefusals]).
-    // Reported once
-    if (!hearsRefusals) {
+    // against the counter it was sent at, and for the session it was sent in:
+    // written since, the copy refused is not the one there, and the new one
+    // goes, never held or counted for the older's refusal
+    bool stands() => userId == uid && (_writes[workout.id] ?? 0) == sentAt && _workouts.containsKey(workout.id);
+    if (!stands()) return .later;
+    // with nobody to tell, or nothing to say whether what it names is on the
+    // server yet, a refusal is never kept silently: owed, held until the
+    // next launch's sync, unless written again ([hearsRefusals]). Reported
+    // once
+    if (!hearsRefusals || (unknownNamed && namedFirst == null)) {
       if (_reported.add(workout.id)) onError?.call(error, stacktrace: stacktrace);
       _unheard.add(workout.id);
       return null;
@@ -3093,13 +3122,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       .skip => _skipRefusedKind,
       .offline || .later || .refused => _refusedKind,
     };
-    // against the counter it was sent at: written since,
-    // the copy refused is not the one there, and the new one goes. Counted,
-    // and told, only for the session that can hear it. Its skip count is
-    // kept: refused for its skips, it stays refused until it lands or is
-    // deleted ([_forgetCounts])
-    if (userId != uid || (_writes[workout.id] ?? 0) != sentAt || !_workouts.containsKey(workout.id)) return .later;
-    if (await _remote.firstTime(kind: kind, rowId: workout.id, userId: uid) && userId == uid) {
+    // counted, and told, only for the session that can hear it. Its skip
+    // count is kept: refused for its skips, it stays refused until it lands
+    // or is deleted ([_forgetCounts])
+    if (await _remote.firstTime(kind: kind, rowId: workout.id, userId: uid) && stands()) {
       onError?.call(error, stacktrace: stacktrace);
       // it will never reach the account as it is: the user hears, once
       _say(() => _onWorkoutRefused?.call(workout) ?? false);

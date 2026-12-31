@@ -12,6 +12,8 @@ void main() {
   late _World world;
 
   setUp(() => world = _World('u1'));
+  // its workers' timers end with the test
+  tearDown(() => world.workouts.dispose());
 
   test('a workout finished offline goes up when the server is back', () async {
     world.goOffline();
