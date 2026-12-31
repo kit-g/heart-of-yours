@@ -840,6 +840,24 @@ void main() {
       verify(api.getCheckInSchedules()).called(1);
     });
 
+    testWidgets('#940w6-19 a check-in push whose read failed leaves its tap a read of its own', (tester) async {
+      coach();
+      samAsked();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenThrow(Exception('offline'));
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+        (_) async => const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false),
+      );
+      clearInteractions(api);
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(1);
+    });
+
     testWidgets('#940r5-3 a check-in push that names no client opens the clients', (tester) async {
       coach();
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});

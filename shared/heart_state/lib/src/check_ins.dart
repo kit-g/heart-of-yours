@@ -1099,9 +1099,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         _schedules[connectionId] = saved;
         // what went is what it asks for; another device's later one opens as
         // itself
-        if (saved.content == content) {
-          _openedSchedules[connectionId] = (saved.content, opened);
-          await _keepOpened(userId, saved, opened.value);
+        switch (saved.content == content) {
+          case true:
+            _openedSchedules[connectionId] = (saved.content, opened);
+            await _keepOpened(userId, saved, opened.value);
+          // the server answered with another device's later one
+          case false:
+            _changedElsewhere(connectionId);
         }
         await _saveSchedules(userId);
       });
@@ -1363,7 +1367,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   void _feedRead(String connectionId) {
     _feedsRead.add(connectionId);
     _feedsFailed.remove(connectionId);
+    _feedReadsDone[connectionId] = (_feedReadsDone[connectionId] ?? 0) + 1;
   }
+
+  /// How many reads of each connection's feed got to its end this session:
+  /// what says a read of its own went through.
+  final _feedReadsDone = <String, int>{};
 
   /// Reads [connectionId]'s check-ins again, and nothing else: news of one
   /// that came. Queued behind a read of it already out, which may be past
@@ -1381,10 +1390,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
     try {
       _worker.wake();
+      final before = _feedReadsDone[connectionId] ?? 0;
       await _readFeedOf(connectionId, fresh: true);
-      // through to the server: no longer out of reach, once the schedules
-      // were read too; never read, they are read now
-      final through = _feedsRead.contains(connectionId) && !_feedsFailed.contains(connectionId);
+      // this read through to the server: no longer out of reach, once the
+      // schedules were read too; never read, they are read now
+      final through = (_feedReadsDone[connectionId] ?? 0) > before;
       if (through && _offline && session == _session) {
         if (_hasRead) {
           _offline = false;
@@ -1429,6 +1439,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _fieldsBefore.remove(connectionId);
     _elsewhere[connectionId] = (_elsewhere[connectionId] ?? 0) + 1;
   }
+
+  /// Whether [connectionId]'s schedule was sealed anew elsewhere and hasn't
+  /// opened here since: whether it changed is not known yet.
+  bool changeUnknown(String connectionId) => _fieldsBefore.containsKey(connectionId);
 
   /// What a schedule sealed anew elsewhere asked for before: counted as a
   /// change once it opens to other fields.
@@ -2017,6 +2031,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       // what it replaced, as the server had it: an earlier owed change keeps
       // the copy from before it
       final previous = _owedSchedules[connectionId]?.previous ?? _schedules[connectionId];
+      // a change made here: nothing of before is left to weigh
+      _fieldsBefore.remove(connectionId);
       _owedSchedules[connectionId] = _OwedSchedule(
         put: schedule,
         fields: fields,
@@ -2050,6 +2066,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (userId == null) return;
     await _inTurn(userId, () async {
       final previous = _owedSchedules[connectionId]?.previous ?? _schedules[connectionId];
+      _fieldsBefore.remove(connectionId);
       _owedSchedules[connectionId] = _OwedSchedule(put: null, fields: null, previous: previous, at: _now().toUtc());
       _forgetHere('schedules', connectionId);
       await _saveOwedSchedules(userId);
@@ -2124,6 +2141,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             _schedules[connectionId] = saved;
             // its fields are this one's only when it is what went
             final went = saved.content == sent?.content;
+            // the server answered with another device's later one
+            if (!went) _changedElsewhere(connectionId);
             if (_openedSchedules[connectionId] case (final String content, final OpenedTo<List<BodyField>> fields)
                 when went && content == put.content) {
               _openedSchedules[connectionId] = (saved.content, fields);
@@ -2136,6 +2155,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           // a stop that a later change elsewhere outlived: that change stands
           case (null, final CheckInSchedule later):
             _schedules[connectionId] = later;
+            _changedElsewhere(connectionId);
           case (_, null):
             _forgetHere('schedules', connectionId);
         }
@@ -2447,6 +2467,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
     _pagesBegun.clear();
     _feedPagesOut.clear();
+    _feedReadsDone.clear();
     _readOn = null;
     _elsewhere.clear();
     _fieldsBefore.clear();

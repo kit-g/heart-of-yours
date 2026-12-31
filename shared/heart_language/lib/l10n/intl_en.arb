@@ -7074,5 +7074,9 @@
   "bodyCheckInPaused": "Coaching is paused: check-ins can be asked for again once it resumes.",
   "@bodyCheckInPaused": {"description": "On a coach's page about a client whose coaching is paused: check-ins can't be asked for or changed meanwhile, only stopped (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInPausedHere": "Paused while your coaching is",
-  "@bodyCheckInPausedHere": {"description": "On a client's check-in card while their coaching is paused: nothing is due until it resumes (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInPausedHere": {"description": "On a client's check-in card while their coaching is paused: nothing is due until it resumes (#910)", "type": "text", "placeholders": {}},
+  "bodyCustomFieldYours": "{name} is a field of yours already, in {unit}",
+  "@bodyCustomFieldYours": {"description": "A coach adds a field under the name of one of their own, which another client's schedule asks for: that field is kept, its unit as it was (#910)", "type": "text", "placeholders": {"name": {"type": "String"}, "unit": {"type": "String"}}},
+  "bodyCustomFieldYoursNoUnit": "{name} is a field of yours already, with no unit",
+  "@bodyCustomFieldYoursNoUnit": {"description": "A coach adds a field under the name of one of their own, which another client's schedule asks for, kept with no unit (#910)", "type": "text", "placeholders": {"name": {"type": "String"}}}
 }

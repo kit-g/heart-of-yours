@@ -583,9 +583,9 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
 
   /// A field added again under a name already asked for, kept as it was:
   /// said in the sheet, which a snack would go under.
-  /// [asked]: it was asked for already; otherwise it is one Heart knows,
-  /// asked for now in its own unit.
-  final _kept = ValueNotifier<({String name, String? unit, bool asked})?>(null);
+  /// [of] says whose it was: one Heart knows, one this schedule asks for, or
+  /// one of the coach's own another schedule has.
+  final _kept = ValueNotifier<({String name, String? unit, _Kept of})?>(null);
 
   /// How many changes made elsewhere the schedule had when this opened.
   late final int _elsewhereAtOpen;
@@ -594,7 +594,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   /// other devices go: one changed elsewhere since would be saved over with
   /// the older copy. This device's own changes landing, sealing or being
   /// sealed again are no change.
-  bool _asOpened(CheckInRequest? now, int elsewhere) => elsewhere == _elsewhereAtOpen && !(now?.stale ?? false);
+  bool _asOpened(CheckInRequest? now, int elsewhere, {required bool unknown}) =>
+      elsewhere == _elsewhereAtOpen && !unknown && !(now?.stale ?? false);
 
   @override
   void initState() {
@@ -679,7 +680,11 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
       // in its own unit, not the one typed: said, when one was, and whether
       // it was asked for already
       _kept.value = switch (named.unit) {
-        final String _ => (name: known.label(l), unit: known.unit(l, Preferences.of(context)), asked: already),
+        final String _ => (
+          name: known.label(l),
+          unit: known.unit(l, Preferences.of(context)),
+          of: already ? _Kept.asked : _Kept.heart,
+        ),
         null => null,
       };
       return;
@@ -693,9 +698,11 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     if (!_added.contains(field)) _added.add(field);
     _toggle(field, true);
     // kept as it was: its unit stays, or its having none, and that is said
+    // asked for here already, or a field of the coach's another schedule has
+    final here = among.contains(field);
     _kept.value = switch (field.unit == named.unit) {
       true => null,
-      false => (name: field.name, unit: field.unit, asked: true),
+      false => (name: field.name, unit: field.unit, of: here ? _Kept.asked : _Kept.yours),
     };
   }
 
@@ -786,8 +793,14 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     final own = CheckIns.watch(context).ownFields;
     final current = context.select<CheckIns, CheckInRequest?>((checkIns) => checkIns.requestOf(widget.connectionId));
     final elsewhere = context.select<CheckIns, int>((checkIns) => checkIns.changesElsewhere(widget.connectionId));
+    // paused meanwhile: the server saves no schedule for it
+    final paused = context.select<Coaching, bool>(
+      (coaching) => coaching.all.any((each) => each.connectionId == widget.connectionId && each.status == .paused),
+    );
+    // sealed anew elsewhere and not opened here yet: it may have changed
+    final unknown = context.select<CheckIns, bool>((checkIns) => checkIns.changeUnknown(widget.connectionId));
     // changed elsewhere since it opened: saved, it would go back over that
-    final asOpened = _asOpened(current, elsewhere);
+    final asOpened = _asOpened(current, elsewhere, unknown: unknown);
 
     return SingleChildScrollView(
       padding: .fromLTRB(16, 20, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
@@ -814,10 +827,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
               // at the end of the row; under its name once large text would
               // leave the row no room for both
               final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.5;
-              final (Widget? under, Widget? end) = switch (largeText) {
-                true => (date, null),
-                false => (null, date),
-              };
+              final (Widget? under, Widget? end) = largeText ? (date, null) : (null, date);
               return ListTile(
                 contentPadding: .zero,
                 enabled: !_busy.value,
@@ -878,6 +888,9 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
             listenable: Listenable.merge([_fields, _busy, _failed, _kept]),
             builder: (context, _) {
               final busy = _busy.value;
+              // nothing running, the schedule as it opened and live, and
+              // something asked for
+              final canSave = !busy && asOpened && !paused && _fields.value.isNotEmpty;
               return Column(
                 crossAxisAlignment: .stretch,
                 children: [
@@ -890,16 +903,23 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                       child: Text(l.bodyCustomFieldAdd),
                     ),
                   ),
-                  if (_kept.value case (:final name, :final unit, :final asked))
+                  if (_kept.value case (:final name, :final unit, :final of))
                     Padding(
                       padding: const .only(top: 8),
-                      child: Text(switch ((unit, asked)) {
-                        (final String unit, false) => l.bodyCustomFieldKnown(name, unit),
-                        (final String unit, true) => l.bodyCustomFieldKept(name, unit),
-                        (null, _) => l.bodyCustomFieldKeptNoUnit(name),
+                      child: Text(switch ((unit, of)) {
+                        (final String unit, .heart) => l.bodyCustomFieldKnown(name, unit),
+                        (final String unit, .asked) => l.bodyCustomFieldKept(name, unit),
+                        (final String unit, .yours) => l.bodyCustomFieldYours(name, unit),
+                        (null, .yours) => l.bodyCustomFieldYoursNoUnit(name),
+                        (null, .heart || .asked) => l.bodyCustomFieldKeptNoUnit(name),
                       }, style: textTheme.bodyMedium),
                     ),
                   const SizedBox(height: 16),
+                  if (paused)
+                    Padding(
+                      padding: const .only(bottom: 8),
+                      child: InfoPlaque(words: l.bodyCheckInPaused, icon: Icons.pause_circle_outline_rounded),
+                    ),
                   if (!asOpened)
                     Padding(
                       padding: const .only(bottom: 8),
@@ -915,10 +935,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     ),
                   PrimaryButton.wide(
                     key: AppKeys.coachingCheckInSave,
-                    onPressed: switch (busy || !asOpened || _fields.value.isEmpty) {
-                      true => null,
-                      false => _save,
-                    },
+                    onPressed: canSave ? _save : null,
                     child: Center(child: Text(l.save)),
                   ),
                   // changed elsewhere since it opened: nothing here to stop from
@@ -930,10 +947,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                           key: AppKeys.coachingCheckInStop,
                           danger: true,
                           plain: true,
-                          onPressed: switch (busy) {
-                            true => null,
-                            false => _stop,
-                          },
+                          onPressed: busy ? null : _stop,
                           child: Text(l.bodyCheckInStop),
                         ),
                       ),
@@ -947,6 +961,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     );
   }
 }
+
+/// Whose a field kept as it was is: one Heart knows, one this schedule asks
+/// for already, or one of the coach's own another schedule has.
+enum _Kept { heart, asked, yours }
 
 /// A coach's own field: its name and unit, owned here so they outlive the
 /// dialog's closing. Save waits for a name.

@@ -469,6 +469,25 @@ void main() {
     expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget, reason: 'no snack under the sheet');
   });
 
+  testWidgets('#940w6-20 a refusal landing with Coach people off takes its Stopped back too', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    final stopping = Completer<CheckInSchedule?>();
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) => stopping.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await settle(tester);
+    expect(find.text('Check-ins stopped'), findsOneWidget);
+    Preferences.of(contextOf(tester)).setFeature(.coachPeople, on: false);
+    await tester.pump();
+    stopping.completeError(
+      const ServerRefusal(status: 400, code: 'bad_request', method: 'DELETE', route: '/v1/check-in-schedules/{id}'),
+    );
+    await settle(tester, 10);
+    expect(find.text('Check-ins stopped'), findsNothing, reason: 'its Undo no longer so');
+  });
+
   testWidgets('#940w5-18 a refusal landing with Coach people off says nothing', (tester) async {
     await pump(tester);
     await client(tester);
@@ -1013,6 +1032,83 @@ void main() {
     expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingCheckInSave)).onPressed, isNotNull);
   });
 
+  testWidgets('#940w6-15 a schedule sealed anew elsewhere, not yet opened here, keeps Save off', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await editor(tester);
+    // another device of the coach's sealed it again, under a key not here yet
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            'connectionId': 'c-sam',
+            'every': 'week',
+            'startsOn': '2026-12-28',
+            'content': 'sealed elsewhere',
+            'updatedAt': '2026-12-02T00:00:00Z',
+          }),
+        ],
+      ),
+    );
+    await run(tester, () => CheckIns.of(contextOf(tester)).load(again: true));
+    await settle(tester);
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingCheckInSave)).onPressed, isNull);
+  });
+
+  testWidgets("#940w6-14 a save answered with another device's later schedule counts as changed elsewhere", (
+    tester,
+  ) async {
+    publishesOwn();
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await openedCheckIns(tester, const []);
+    final landing = Completer<CheckInSchedule>();
+    CheckInSchedule? put;
+    when(api.putCheckInSchedule(any)).thenAnswer((invocation) {
+      put = invocation.positionalArguments.single as CheckInSchedule;
+      return landing.future;
+    });
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInField(const KnownField(.waist).key));
+    await tapIn(tester, AppKeys.coachingCheckInSave);
+    await settle(tester);
+    await editor(tester);
+    for (var i = 0; i < 20 && put == null; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    // the server kept another device's, made later: that is what stands
+    landing.complete(
+      CheckInSchedule.fromJson({
+        ...put!.toMap(),
+        'every': 'month',
+        'content': 'sealed elsewhere',
+        'updatedAt': DateTime.now().toUtc().add(const Duration(minutes: 1)).toIso8601String(),
+      }),
+    );
+    await settle(tester);
+    expect(find.text('Changed on another device. Open it again to change it.'), findsOneWidget);
+  });
+
+  testWidgets('#940w6-23 coaching paused while the editor is open turns Save off, and says why', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await editor(tester);
+    when(api.getConnections()).thenAnswer((_) async => [paused()]);
+    await run(tester, () => Coaching.of(contextOf(tester)).load());
+    await settle(tester);
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingCheckInSave)).onPressed, isNull);
+    expect(
+      find.descendant(
+        of: find.byKey(AppKeys.coachingCheckInEditor),
+        matching: find.text('Coaching is paused: check-ins can be asked for again once it resumes.'),
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('#940w4-3 a schedule changed elsewhere while its editor is open: no Stop either', (tester) async {
     await pump(tester);
     await client(tester);
@@ -1316,6 +1412,29 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets("#940w6-21 a field of the coach's this schedule doesn't ask for isn't said to be asked for", (
+    tester,
+  ) async {
+    const grip = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    publishesOwn();
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    // sent before, under a schedule since changed: Grip is the coach's own
+    await openedCheckIns(tester, [
+      (id: 'k1', values: {grip: 40}, sentAt: DateTime.now()),
+    ]);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldUnit), 'lb');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    expect(find.text('Grip is a field of yours already, in kg'), findsOneWidget);
+    expect(find.textContaining('already asked for'), findsNothing);
   });
 
   testWidgets("#940r9-8 a coach's field kept without a unit says the one typed isn't used", (tester) async {

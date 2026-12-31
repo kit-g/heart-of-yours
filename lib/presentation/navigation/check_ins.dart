@@ -50,10 +50,12 @@ class _ScheduleRefusalsState extends State<_ScheduleRefusals> {
   void initState() {
     super.initState();
     _refusals = CheckIns.of(context).scheduleRefusals.listen((connectionId) {
-      // a coach's, said only while the coaching space runs
-      if (!mounted || !coachingSpaceRuns(Preferences.of(context), Auth.of(context))) return;
-      // its Stopped closes, if up; whatever else is up stays, this behind it
+      if (!mounted) return;
+      // its Stopped closes, if up, its Undo no longer so; whatever else is up
+      // stays, this behind it
       closeStoppedSnack(connectionId);
+      // a coach's, said only while the coaching space runs
+      if (!coachingSpaceRuns(Preferences.of(context), Auth.of(context))) return;
       // an editor open on it says so itself, over what a snack would be under
       if (scheduleEditorOpen(connectionId)) return;
       ScaffoldMessenger.maybeOf(context)?.snack(L.of(context).bodyCheckInScheduleFailed);

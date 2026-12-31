@@ -1757,12 +1757,15 @@ void main() {
     await tester.pumpTimes();
     final router = HeartRouter.of(tester.element(find.byType(TemplateEditor)));
     // a program opens on the Workout tab, in place of what is open there
-    router.goToProgram('p-1');
+    var gone = 0;
+    router.goToProgram('p-1', gone: () => gone++);
     await tester.pumpTimes();
     expect(find.text(l.changesWillBeLost), findsOneWidget);
     await tester.tap(find.text(l.stayHere));
     await tester.pumpTimes();
     expect(find.byType(TemplateEditor), findsOneWidget);
+    // #940w6-18: stayed, so nothing says the link opened
+    expect(gone, 0);
   });
 
   testWidgets("#940w2-16 a push's way to Coaching's messages asks before a template being changed goes", (

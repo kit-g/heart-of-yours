@@ -1021,6 +1021,22 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test("#940w6-16 a check-in's news read that gave up at its deadline leaves offline as it was", () {
+    fakeAsync((async) {
+      unawaited(asClient(async));
+      async.elapse(const Duration(seconds: 10));
+      access.account = false;
+      unawaited(checkIns.readFeed(connection));
+      async.elapse(const Duration(seconds: 1));
+      expect(checkIns.offline, isTrue);
+      access.account = true;
+      server.holdFeed = Completer();
+      unawaited(checkIns.readFeed(connection));
+      async.elapse(const Duration(seconds: 5));
+      expect(checkIns.offline, isTrue, reason: 'nothing of it came back');
+    });
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();

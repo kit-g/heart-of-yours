@@ -325,6 +325,7 @@ class _PushPresenterState extends State<PushPresenter> {
     _running = false;
     _session++;
     _cancel();
+    _checkInReads.clear();
     _held = null;
     _withdraw();
     _token = null;
@@ -610,16 +611,26 @@ class _PushPresenterState extends State<PushPresenter> {
     final now = clock.now();
     if (_checkInReads[key] case final DateTime at when now.difference(at) < const Duration(minutes: 1)) return;
     final checkIns = CheckIns.of(context);
-    // marked only for a read that goes: out of reach, the next one reads
-    if (RemoteAccess.of(context).allowed) _checkInReads[key] = now;
-    unawaited(switch ((push.connectionId, all)) {
+    // marked while it is on its way, and kept only once it got through: one
+    // that failed leaves the next its read
+    _checkInReads[key] = now;
+    final connectionId = push.connectionId;
+    final feed = connectionId != null && !all && checkIns.requestOf(connectionId) != null;
+    final read = switch ((connectionId, feed)) {
       // the client's check-ins alone, where their schedule is held here; with
       // none held, the schedules too, or Ask would show over one set elsewhere
-      (final String connectionId, false) when checkIns.requestOf(connectionId) != null => checkIns.readFeed(
-        connectionId,
-      ),
+      (final String connectionId, true) => checkIns.readFeed(connectionId),
       _ => checkIns.load(again: true),
-    });
+    };
+    unawaited(
+      read.whenComplete(() {
+        final through = switch ((connectionId, feed)) {
+          (final String connectionId, true) => checkIns.feedRead(connectionId) && !checkIns.feedFailed(connectionId),
+          _ => checkIns.status == .loaded,
+        };
+        if (!through && _checkInReads[key] == now) _checkInReads.remove(key);
+      }),
+    );
   }
 
   /// When each check-in push was last read for.

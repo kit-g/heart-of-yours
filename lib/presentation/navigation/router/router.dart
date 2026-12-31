@@ -488,9 +488,19 @@ final class HeartRouter {
   /// those in the other space, and those on the tab it opens on, whose pages
   /// it replaces. Another tab of the same space stays alive, and nothing of it
   /// is asked about.
-  void _intoSpace(String name, {required bool coaching, Map<String, String> pathParameters = const {}}) {
+  ///
+  /// [gone] is told once it went: never when the user chose to stay.
+  void _intoSpace(
+    String name, {
+    required bool coaching,
+    Map<String, String> pathParameters = const {},
+    VoidCallback? gone,
+  }) {
     _arriving(
-      () => config.goNamed(name, pathParameters: pathParameters),
+      () {
+        config.goNamed(name, pathParameters: pathParameters);
+        gone?.call();
+      },
       coaching: coaching,
       location: config.namedLocation(name, pathParameters: pathParameters),
     );
@@ -629,8 +639,8 @@ final class HeartRouter {
   }
 
   /// A program's page, from outside it: a calendar event's link (#391).
-  void goToProgram(String programId) {
-    _intoSpace(_programName, coaching: false, pathParameters: {'programId': programId});
+  void goToProgram(String programId, {VoidCallback? gone}) {
+    _intoSpace(_programName, coaching: false, pathParameters: {'programId': programId}, gone: gone);
   }
 
   /// The library showing only [filter] — from a count on the profile, the

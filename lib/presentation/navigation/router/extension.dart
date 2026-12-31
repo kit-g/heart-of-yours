@@ -426,14 +426,16 @@ bool _onTabOf(BuildContext editor, String location) {
     return true;
   });
   final branch = shell.widget.route.branches.where((each) => navigators.contains(each.navigatorKey)).firstOrNull;
-  return branch?.routes.any(
-        (route) => switch (route) {
-          GoRoute(:final path) => location == path || location.startsWith('$path/'),
-          _ => false,
-        },
-      ) ??
-      false;
+  return branch?.routes.any((route) => _opensOn(route, location)) ?? false;
 }
+
+/// Whether [location] lies under [route]: a path of its own, or one of the
+/// routes a shell route holds.
+bool _opensOn(RouteBase route, String location) => switch (route) {
+  GoRoute(:final path) => location == path || location.startsWith('$path/'),
+  ShellRouteBase(:final routes) => routes.any((each) => _opensOn(each, location)),
+  _ => false,
+};
 
 /// Brings the tab [editor] is on forward, when another is showing: a question
 /// about a page is asked over that page, not over whichever tab the user
