@@ -10,12 +10,23 @@ String checkInEvery(L l, CheckInCadence every) {
   };
 }
 
+/// When a check-in went, as a sentence: today and yesterday their own words,
+/// not a label set into one.
+String _checkInSentOn(L l, DateTime at) {
+  return switch (_bodyDaysBetween(at, clock.now())) {
+    0 => l.bodyCheckInSentToday,
+    1 => l.bodyCheckInSentYesterday,
+    _ => l.bodyCheckInSent(bodyDayLabel(l, at)),
+  };
+}
+
 /// Where a schedule stands for its client today: due, late, or next.
 String checkInStanding(L l, CheckInRequest request, {DateTime? today}) {
   final now = today ?? clock.now();
   final day = DateTime(now.year, now.month, now.day);
   return switch ((request.openDue(day), request.nextDue(day))) {
     (final DateTime due, _) when due == day => l.bodyCheckInDueToday,
+    (final DateTime due, _) when _bodyDaysBetween(due, now) == 1 => l.bodyCheckInDueYesterday,
     (final DateTime due, _) => l.bodyCheckInLate(bodyDayLabel(l, due)),
     (null, final DateTime next) => l.bodyCheckInNext(bodyDayLabel(l, next)),
     (null, null) => checkInEvery(l, request.schedule.every),
@@ -84,6 +95,13 @@ class CheckInCard extends StatelessWidget {
                   // out of reach is not a key that is missing
                   child: Text(request.unreached ? l.bodyCheckInOffline : l.bodyCheckInLocked, style: quiet),
                 ),
+              // sealed so this device can never open it: only the coach
+              // setting it again mends that
+              if (request.fields case NeverOpens())
+                Padding(
+                  padding: const .only(left: 36),
+                  child: Text(l.bodyCheckInNeverOpens, style: quiet),
+                ),
               SwitchListTile.adaptive(
                 key: AppKeys.checkInReminders,
                 contentPadding: const .only(left: 36, right: 8),
@@ -111,7 +129,7 @@ class CheckInCard extends StatelessWidget {
                     _ when each.removing => l.bodyCheckInNotTakenBack,
                     (true, true) => l.bodyCheckInNotSent,
                     (true, false) => l.bodyCheckInWaiting,
-                    (false, _) => l.bodyCheckInSent(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
+                    (false, _) => _checkInSentOn(l, each.checkIn.sentAt.toLocal()),
                   }),
                   subtitle: switch (each.opened) {
                     OpenedTo(:final value) => Text(
@@ -268,7 +286,7 @@ class _CheckInFormState extends State<_CheckInForm> {
     // changed, and a health reading they kept as it started
     final own = {
       for (final MapEntry(key: field, value: value) in values.entries)
-        if (_bodyKeeps(field, widget.starts[field], _controllers[field]!.text)) field: value,
+        if (_bodyKeeps(field, widget.starts[field], _controllers[field]!.text, day: widget.today)) field: value,
     };
     final body = Body.of(context);
     final checkIns = CheckIns.of(context);

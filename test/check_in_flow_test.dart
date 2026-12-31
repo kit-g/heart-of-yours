@@ -672,6 +672,46 @@ void main() {
     expect(find.descendant(of: row, matching: find.text('Not taken back')), findsOneWidget);
     expect(find.byKey(AppKeys.checkInRetry(id), skipOffstage: false), findsOneWidget);
   });
+
+  testWidgets('#939r10-5 a schedule that can never open here says to ask the coach to set it again', (tester) async {
+    serves([
+      CheckInSchedule.fromJson({
+        ...request(due: [today()]).schedule.toMap(),
+        'content': 'not sealed for this device',
+      }),
+    ]);
+    await pump(tester);
+    await open(tester, '/profile/body');
+    await settle(tester);
+    expect(find.byKey(AppKeys.checkInCard('c1')), findsOneWidget);
+    expect(find.byKey(AppKeys.checkInFill), findsNothing);
+    expect(find.text('Ask your coach to set it again'), findsOneWidget);
+  });
+
+  testWidgets('#939r10-6 a check-in sent today says so in lowercase, mid-sentence', (tester) async {
+    serves([
+      request(due: [today()]).schedule,
+    ]);
+    // one the coach has, from earlier today
+    final now = DateTime.now().toUtc();
+    sent['k1'] = (
+      checkIn: CheckIn(
+        id: 'k1',
+        connectionId: 'c1',
+        clientId: 'muffin',
+        content: 'sealed',
+        sentAt: now,
+        updatedAt: now,
+      ),
+      pending: false,
+      deleted: false,
+    );
+    await pump(tester, prefs: {'recoveryKeyOffered': true});
+    await open(tester, '/profile/body');
+    await settle(tester);
+    final row = find.byKey(AppKeys.checkInSent('k1'), skipOffstage: false);
+    expect(find.descendant(of: row, matching: find.text('Sent today')), findsOneWidget);
+  });
 }
 
 /// Check-ins that count every load asked of them, and begin none: what was

@@ -7046,5 +7046,13 @@
   "bodyCustomFieldKeptNoUnit": "{name} is already asked for, with no unit",
   "@bodyCustomFieldKeptNoUnit": {"description": "A coach adds a field whose name they have already, which has no unit: that field is kept, with no unit (#910)", "type": "text", "placeholders": {"name": {"type": "String"}}},
   "bodyCheckInNotTakenBack": "Not taken back",
-  "@bodyCheckInNotTakenBack": {"description": "A check-in the client took back that the server refused to remove: the coach still has it, with a try again beside it (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInNotTakenBack": {"description": "A check-in the client took back that the server refused to remove: the coach still has it, with a try again beside it (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInNeverOpens": "Ask your coach to set it again",
+  "@bodyCheckInNeverOpens": {"description": "A coach's check-in schedule sealed so this device can never open it: the coach has to set it again (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInSentToday": "Sent today",
+  "@bodyCheckInSentToday": {"description": "A check-in sent today (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInSentYesterday": "Sent yesterday",
+  "@bodyCheckInSentYesterday": {"description": "A check-in sent yesterday (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInDueYesterday": "Due yesterday",
+  "@bodyCheckInDueYesterday": {"description": "A check-in was due yesterday, with nothing sent (#910)", "type": "text", "placeholders": {}}
 }
