@@ -4,6 +4,10 @@ part of 'body.dart';
 /// the health store rather than the person, where and how old.
 typedef _BodyStart = ({double? value, String? source, bool onDay});
 
+/// Whether [field] is a total for one day: one of Heart's that [_bodyDaily]
+/// says is.
+bool _dailyField(BodyField field) => field is KnownField && _bodyDaily(field.metric);
+
 /// Whether [metric] is a total for one day, not a state that holds from one
 /// reading to the next.
 bool _bodyDaily(BodyMetric metric) => BodyMetric.nutrition.contains(metric) || metric == .activeEnergy;
@@ -92,12 +96,17 @@ class _BodyFieldInput extends StatelessWidget {
 
   final bool autofocus;
 
+  /// A number shown as a hint in the empty field: what it was before, not
+  /// written into it.
+  final String? hint;
+
   const new({
     required this.field,
     required this.controller,
     this.before,
     this.source,
     this.autofocus = false,
+    this.hint,
   });
 
   @override
@@ -130,11 +139,12 @@ class _BodyFieldInput extends StatelessWidget {
               key: AppKeys.bodyField(field.key),
               controller: controller,
               autofocus: autofocus,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const .numberWithOptions(decimal: true),
               inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
               textInputAction: .next,
               decoration: InputDecoration(
                 labelText: field.label(l),
+                hintText: hint,
                 errorText: _bodyNumberInvalid(value.text, l.localeName) ? l.bodyNotANumber : null,
                 suffixText: switch (unit) {
                   '' => null,
@@ -157,7 +167,7 @@ class _BodyFieldInput extends StatelessWidget {
 }
 
 /// What a form's fields start as on [day], written as the person reads them.
-Map<BodyField, ({_BodyStart start, String text})> _bodyFormStarts(
+Map<BodyField, ({_BodyStart start, String text, String? hint})> _bodyFormStarts(
   BuildContext context,
   List<BodyField> fields,
   DateTime day,
@@ -165,15 +175,23 @@ Map<BodyField, ({_BodyStart start, String text})> _bodyFormStarts(
   final starts = _bodyStarts(context, fields, day);
   final preferences = Preferences.of(context);
   final l = L.of(context);
+  // only that day's own number is written in: an older one, logged or read
+  // from the health store, is a hint, never saved unless written again
   return {
     for (final field in fields)
-      field: (
-        start: starts[field]!,
-        text: switch (starts[field]!.value) {
-          final double value => field.input(value, preferences, l),
-          null => '',
-        },
-      ),
+      field: switch (starts[field]!) {
+        (value: final double value, source: _, onDay: true) => (
+          start: starts[field]!,
+          text: field.input(value, preferences, l),
+          hint: null,
+        ),
+        (value: final double value, source: _, onDay: false) => (
+          start: starts[field]!,
+          text: '',
+          hint: field.input(value, preferences, l),
+        ),
+        (value: null, source: _, onDay: _) => (start: starts[field]!, text: '', hint: null),
+      },
   };
 }
 
@@ -207,7 +225,7 @@ class _BodyLog extends StatefulWidget {
   final String title;
   final List<BodyField> fields;
   final DateTime day;
-  final Map<BodyField, ({_BodyStart start, String text})> starts;
+  final Map<BodyField, ({_BodyStart start, String text, String? hint})> starts;
 
   const new({required this.title, required this.fields, required this.day, required this.starts});
 
@@ -217,7 +235,7 @@ class _BodyLog extends StatefulWidget {
 
 class _BodyLogState extends State<_BodyLog> {
   late final ValueNotifier<DateTime> _day;
-  late final ValueNotifier<Map<BodyField, ({_BodyStart start, String text})>> _starts;
+  late final ValueNotifier<Map<BodyField, ({_BodyStart start, String text, String? hint})>> _starts;
   late final Map<BodyField, TextEditingController> _controllers;
   final _saving = ValueNotifier(false);
   final _failed = ValueNotifier(false);
@@ -270,20 +288,16 @@ class _BodyLogState extends State<_BodyLog> {
     final starts = _starts.value;
     final day = _day.value;
     bool changed(BodyField field) => _controllers[field]!.text != starts[field]?.text;
-    // nothing changed: Save is the same number again, for this day
-    final same = !_controllers.keys.any(changed);
     final values = {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
         if (_parseBodyNumber(controller.text, locale) case final double shown)
-          // written or changed here; that day's own health reading kept as it
-          // started; or, on a Save that changed nothing, a number logged
-          // before this day, logged for it too. That day's own value, and an
-          // older health reading, unchanged, stay as they are
+          // written or changed here; or that day's own health reading kept as
+          // it started, a weight or a measurement: a day's total so far, like
+          // today's calories spent, is never frozen by an untouched Save
           if (changed(field) ||
-              (starts[field]?.start.source != null && (starts[field]?.start.onDay ?? false)) ||
-              (same && starts[field]?.start.source == null && !(starts[field]?.start.onDay ?? false)))
+              (starts[field]?.start.source != null && (starts[field]?.start.onDay ?? false) && !_dailyField(field)))
             field: switch (starts[field]) {
-              (start: (value: final double value, source: _, onDay: _), text: _) when !changed(field) => value,
+              (start: (value: final double value, source: _, onDay: _), text: _, hint: _) when !changed(field) => value,
               _ => field.stored(shown, preferences),
             },
     };
@@ -356,6 +370,7 @@ class _BodyLogState extends State<_BodyLog> {
                         _ => body.before(field, day)?.value,
                       },
                       source: _starts.value[field]?.start.source,
+                      hint: _starts.value[field]?.hint,
                       autofocus: index == 0 && widget.fields.length == 1,
                     ),
                 ],
@@ -377,8 +392,11 @@ class _BodyLogState extends State<_BodyLog> {
               listenable: Listenable.merge([_saving, ..._controllers.values]),
               builder: (context, _) => PrimaryButton.wide(
                 key: AppKeys.bodySave,
+                // something written or changed, and nothing that isn't a number
                 onPressed:
-                    _saving.value || _controllers.values.any((each) => _bodyNumberInvalid(each.text, l.localeName))
+                    _saving.value ||
+                        !_controllers.entries.any((each) => each.value.text != _starts.value[each.key]?.text) ||
+                        _controllers.values.any((each) => _bodyNumberInvalid(each.text, l.localeName))
                     ? null
                     : _save,
                 child: Center(child: Text(l.save)),

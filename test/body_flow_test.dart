@@ -174,6 +174,8 @@ void main() {
   }
 
   Future<void> save(WidgetTester tester) async {
+    // a frame after typing: Save waits for something written
+    await tester.pump();
     await tester.ensureVisible(find.byKey(AppKeys.bodySave));
     await tester.tap(find.byKey(AppKeys.bodySave));
     await settle(tester, 20);
@@ -235,7 +237,8 @@ void main() {
     await settle(tester);
 
     await logGroup(tester, 'measurements');
-    expect(textOf(tester, waist), '71');
+    // an older value is a hint (#937r8-7)
+    expect(tester.widget<TextField>(field(waist)).decoration?.hintText, '71');
     await tester.enterText(field(const KnownField(.hips)), '90');
     await save(tester);
     expect(body(tester).valuesOf(waist), hasLength(1), reason: 'the untouched waist is not logged again');
@@ -400,13 +403,16 @@ void main() {
     await tester.pump();
     await tester.tap(find.text('OK'));
     await settle(tester);
-    expect(textOf(tester, weight), '63');
+    expect(tester.widget<TextField>(field(weight)).decoration?.hintText, '63');
   });
 
   testWidgets('#937r2-3 in pounds, the weight as it was reads as the same as last time', (tester) async {
     await pump(tester, prefs: {'weightUnit': 'imperial', 'distanceUnit': 'imperial'});
     await logged(tester, weight, today().subtract(const Duration(days: 1)), 63.2);
     await logGroup(tester, 'weight');
+    // the hint, written in as it reads
+    await tester.enterText(field(weight), tester.widget<TextField>(field(weight)).decoration!.hintText!);
+    await tester.pump();
     expect(find.text('Same as last time'), findsOneWidget);
   });
 
@@ -530,9 +536,11 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     await logGroup(tester, 'weight');
-    expect(textOf(tester, weight), '64', reason: 'the weighing starts the field');
-    await save(tester);
-    expect(body(tester).valuesOf(weight), isEmpty);
+    // #937r8-7: an older reading is a hint, never prefilled, and nothing
+    // typed is nothing to save
+    expect(textOf(tester, weight), '', reason: "an older weighing isn't this day's");
+    expect(tester.widget<TextField>(field(weight)).decoration?.hintText, '64');
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.bodySave)).onPressed, isNull);
   });
 
   testWidgets(
@@ -590,11 +598,14 @@ void main() {
     expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
   });
 
-  testWidgets('#937r6-10 the same weight as yesterday, saved today, is today\'s', (tester) async {
+  testWidgets('#937r6-10 #937r8-7 the same weight as yesterday, typed today, is today\'s', (tester) async {
     await pump(tester);
     await logged(tester, weight, today().subtract(const Duration(days: 1)), 63);
     await logGroup(tester, 'weight');
-    expect(textOf(tester, weight), '63');
+    // yesterday's is a hint: the field is this day's to write
+    expect(textOf(tester, weight), '');
+    expect(tester.widget<TextField>(field(weight)).decoration?.hintText, '63');
+    await tester.enterText(field(weight), '63');
     await save(tester);
     expect(body(tester).on(weight, today())?.value, 63);
   });
@@ -684,6 +695,57 @@ void main() {
     await tester.enterText(field(weight), '0,500');
     await save(tester);
     expect(body(tester).latest(weight)?.value, .5);
+  });
+
+  testWidgets("#937r8-8 a coach's own field's page closes with its last value, whatever else stays locked", (
+    tester,
+  ) async {
+    const own = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    await pump(tester);
+    await logged(tester, own, today(), 40);
+    // an entry another device sealed, its key not here
+    server['x'] = SealedEntry(
+      id: 'x',
+      content: 'n1.00000000-0000-0000-0000-000000000000.AAAA',
+      updatedAt: DateTime.utc(2026, 12, 1),
+    );
+    unawaited(body(tester).load());
+    await settle(tester);
+    expect(body(tester).locked, greaterThan(0));
+    await open(tester, '/profile/body');
+    GoRouter.of(contextOf(tester)).push('/profile/body/${own.key}');
+    await settle(tester);
+    final id = body(tester).latest(own)!.id;
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyValue(id)), matching: find.byType(IconButton)));
+    await settle(tester, 20);
+    expect(find.byType(BodyFieldPage), findsNothing);
+  });
+
+  testWidgets("#937r8-9 today's calories spent, as Health has them so far, aren't frozen by a bare Save", (
+    tester,
+  ) async {
+    when(
+      db.getDailyHealth(
+        userId: anyNamed('userId'),
+        metric: anyNamed('metric'),
+        from: anyNamed('from'),
+        to: anyNamed('to'),
+      ),
+    ).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#metric]) {
+        HealthMetric.activeEnergy => [(day: today(), value: 300.0)],
+        _ => const <HealthDailyValue>[],
+      },
+    );
+    await pump(tester, health: FakeHealthDevice());
+    var done = false;
+    unawaited(Health.of(contextOf(tester)).init().whenComplete(() => done = true));
+    for (var i = 0; i < 20 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await logGroup(tester, 'spent');
+    expect(textOf(tester, const KnownField(.activeEnergy)), '300');
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.bodySave)).onPressed, isNull);
   });
 }
 
