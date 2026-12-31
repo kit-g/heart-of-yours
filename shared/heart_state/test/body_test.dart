@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
@@ -26,12 +27,14 @@ void main() {
   final monday = DateTime(2026, 12, 28);
   final tuesday = DateTime(2026, 12, 29);
 
-  Body build({String userId = me}) {
+  Body build({String userId = me, Duration? deadline, Duration Function()? elapsed}) {
     return Body(
       service: server,
       local: store,
       cipher: cipher,
       remote: access,
+      deadline: deadline,
+      elapsed: elapsed,
       onError: (error, {stacktrace}) => errors.add(error),
       newId: () => 'e${ids++}',
       now: () => DateTime.utc(2026, 12, 29, 9, minute++),
@@ -54,6 +57,92 @@ void main() {
     await pumpEventQueue();
     body.dispose();
     cipher.dispose();
+  });
+
+  test('#937w5-0 a change whose send ran out of time and landed late is sent again by its own id: one entry', () {
+    fakeAsync((async) {
+      body.dispose();
+      body = build(deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
+      server.hold = Completer();
+      final hold = server.hold!;
+      unawaited(body.log(weight, monday, 64));
+      async.elapse(const Duration(seconds: 2));
+      // the server took it after all, the answer too late to apply
+      server.hold = null;
+      hold.complete();
+      async.elapse(const Duration(seconds: 10));
+      expect(server.entries, hasLength(1));
+      expect(body.latest(weight)?.pending, isFalse, reason: 'sent again, and that answer applied');
+    });
+  });
+
+  test('#937w5-0 a removal that ran out of time and landed late, sent again, finds it gone: done', () {
+    fakeAsync((async) {
+      unawaited(body.log(weight, monday, 64));
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 1));
+      body.dispose();
+      body = build(deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
+      unawaited(body.load());
+      async.elapse(const Duration(seconds: 1));
+      server.hold = Completer();
+      final hold = server.hold!;
+      unawaited(body.remove(body.latest(weight)!.id));
+      async.elapse(const Duration(seconds: 2));
+      server.hold = null;
+      hold.complete();
+      async.elapse(const Duration(seconds: 10));
+      expect(server.entries, isEmpty);
+      expect(body.latest(weight), isNull);
+      expect(errors, isEmpty);
+    });
+  });
+
+  test("#937w5-1 a change is sent only after the account's devices were handed the keys again", () async {
+    await body.load();
+    await body.flush();
+    final shares = cipher.shares;
+    await body.log(weight, monday, 64);
+    await body.flush();
+    expect(cipher.shares, greaterThan(shares), reason: 'its key may be new: handed over again');
+  });
+
+  test("#937w5-2 a change sent while a whole read walks stays, whatever the walk's last page lists", () async {
+    server.pageSize = 1;
+    server.entries['x1'] = _Cipher.entry('x1', {'k': 'value', 'f': 'waist', 'd': '2026-12-28', 'v': 72});
+    server.entries['x2'] = _Cipher.entry('x2', {'k': 'value', 'f': 'waist', 'd': '2026-12-27', 'v': 73});
+    server.holdPage = Completer();
+    final page = server.holdPage!;
+    final loading = body.load();
+    await pumpEventQueue(times: 50);
+    // logged and sent while the first page is out; the pages after it were
+    // read as the server stood before it landed
+    server.listBefore = true;
+    await body.log(weight, monday, 64);
+    page.complete();
+    await loading;
+    await pumpEventQueue(times: 50);
+    expect(body.latest(weight)?.value, 64);
+  });
+
+  test("#937w5-4 a change kept as the account signed out is sent on that account's next load", () async {
+    store.holdStore = Completer();
+    final keeping = store.holdStore!;
+    final logging = body.log(weight, monday, 64);
+    await pumpEventQueue();
+    body.userId = null;
+    keeping.complete();
+    await logging;
+    body.userId = me;
+    await body.load();
+    await body.flush();
+    expect(server.entries, hasLength(1));
+  });
+
+  test('#937w5-5 a read of the feed that gets no answer ends quietly', () async {
+    server.readFails = Exception('no route to host');
+    await body.load();
+    expect(errors, isEmpty);
   });
 
   test('a value is kept here sealed, shown at once, and sent', () async {
@@ -731,6 +820,14 @@ class _Server implements RemoteEntryService {
   /// From this call on, reads fail.
   int? failFrom;
 
+  /// Whether what lands from now on is left out of the feed's pages, as a
+  /// snapshot read before it would.
+  var listBefore = false;
+  final unlisted = <String>{};
+
+  /// What the next read of the feed throws, when a test says.
+  Object? readFails;
+
   /// A removal answers that a later change stands.
   var stands = false;
 
@@ -745,9 +842,14 @@ class _Server implements RemoteEntryService {
       await hold.future;
     }
     if (failFrom case final int from when calls.length >= from) throw const ServerFailed();
+    if (readFails case final Object failure) {
+      readFails = null;
+      throw failure;
+    }
     if (since == 'from-before-a-move') throw refusedAs({'code': 'stale_cursor'}, status: 400);
     final start = int.tryParse(since ?? '') ?? 0;
-    final all = entries.values.toList();
+    // as the server's snapshot stood: what landed after it isn't listed
+    final all = entries.values.where((each) => !unlisted.contains(each.id)).toList();
     final end = (start + pageSize).clamp(0, all.length);
     return SealedEntryChanges(
       entries: all.sublist(start.clamp(0, all.length), end),
@@ -761,6 +863,7 @@ class _Server implements RemoteEntryService {
   @override
   Future<SealedEntry> putSealedEntry(SealedEntry entry) async {
     calls.add('put ${entry.id}');
+    if (listBefore) unlisted.add(entry.id);
     await hold?.future;
     // once: the next put of it is a new change
     if (refuse.remove(entry.id) case final Object refusal) throw refusal;

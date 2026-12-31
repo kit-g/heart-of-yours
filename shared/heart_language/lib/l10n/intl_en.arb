@@ -7072,5 +7072,7 @@
   "bodyGoalOver": "{over} over",
   "@bodyGoalOver": {"description": "Past a day's ceiling, such as calories eaten: by how much today, with its unit (#937)", "type": "text", "placeholders": {"over": {"type": "String"}}},
   "bodyCheckInPaused": "Coaching is paused: check-ins can be asked for again once it resumes.",
-  "@bodyCheckInPaused": {"description": "On a coach's page about a client whose coaching is paused: check-ins can't be asked for or changed meanwhile, only stopped (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInPaused": {"description": "On a coach's page about a client whose coaching is paused: check-ins can't be asked for or changed meanwhile, only stopped (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInPausedHere": "Paused while your coaching is",
+  "@bodyCheckInPausedHere": {"description": "On a client's check-in card while their coaching is paused: nothing is due until it resumes (#910)", "type": "text", "placeholders": {}}
 }

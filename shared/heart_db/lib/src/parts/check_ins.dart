@@ -147,6 +147,8 @@ mixin _CheckIns on _LocalDatabase {
 
   static String _owedSchedulesKey(String userId) => 'check_in_owed_schedules:$userId';
 
+  static String _schedulesReadKey(String userId) => 'check_in_schedules_read:$userId';
+
   /// Every key a user's check-in state is kept under, one a store: what
   /// erasing the account takes, never a list kept apart that can drift.
   static List<String> blobKeys(String userId) => [
@@ -156,6 +158,7 @@ mixin _CheckIns on _LocalDatabase {
     _openedKey(userId),
     _allowedKey(userId),
     _owedSchedulesKey(userId),
+    _schedulesReadKey(userId),
   ];
 
   /// A coach's schedule changes made here and not yet on the server, by
@@ -173,6 +176,18 @@ mixin _CheckIns on _LocalDatabase {
   Future<void> storeOwedSchedules(String userId, Map<String, Map<String, dynamic>> owed) {
     return _keepBlob(_owedSchedulesKey(userId), owed, empty: owed.isEmpty);
   }
+
+  /// The day the schedules were last read from the server here: what says a
+  /// date they left out fell in a pause, offline too. Null where never.
+  Future<DateTime?> getSchedulesReadOn(String userId) async {
+    return switch (await _blob(_schedulesReadKey(userId))) {
+      final String on => DateTime.tryParse(on),
+      _ => null,
+    };
+  }
+
+  Future<void> storeSchedulesReadOn(String userId, DateTime on) =>
+      _keepBlob(_schedulesReadKey(userId), on.toIso8601String(), empty: false);
 
   /// Whether this device last let the server remind: null where it never did.
   Future<bool?> getRemindersAllowed(String userId) async {

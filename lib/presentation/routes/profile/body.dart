@@ -3,9 +3,10 @@ part of 'profile.dart';
 /// Body numbers' slot on the profile (#910).
 ///
 /// Off, an empty sliver that reads nothing, and the profile is what it was
-/// before. Asked once, here, at the one moment that marks someone who tracks
-/// their body: the health store holds a weighing. An anonymous session is
-/// never asked: what it would log is sealed under an account's keys.
+/// before. Asked once, here, at either moment that marks someone who tracks
+/// their body: the health store holds a weighing, or a coach asked for
+/// check-ins. An anonymous session is never asked: what it would log is
+/// sealed under an account's keys.
 class _BodySection extends StatelessWidget {
   final VoidCallback onOpen;
 
@@ -23,16 +24,20 @@ class _BodySection extends StatelessWidget {
     final coached = preferences.isOn(.yourCoach);
     final offerable = preferences.shouldOffer(.body) || preferences.isOn(.body);
     final asked = context.select<CheckIns, bool>((checkIns) => coached && checkIns.given.isNotEmpty);
-    // started once, however often this builds while it is idle
+    // read once a session, however often this builds: done once the server
+    // was read; one that couldn't be is tried again when the app comes back
     final checkIns = CheckIns.of(context);
-    if (!auth.isAnonymous &&
+    if (auth.user != null &&
+        !auth.isAnonymous &&
+        DeviceKeys.of(context).supported &&
         coached &&
         offerable &&
-        checkIns.status == .idle &&
+        !checkIns.hasRead &&
+        checkIns.status != .loading &&
         _offerRead[checkIns] != checkIns.session) {
       _offerRead[checkIns] = checkIns.session;
       scheduleMicrotask(() {
-        if (context.mounted) checkIns.load();
+        if (context.mounted) unawaited(_readForOffer(checkIns, checkIns.session));
       });
     }
 
@@ -94,6 +99,20 @@ Future<void> _remind(CheckIns checkIns, String connectionId) async {
 /// The session each check-ins' read for the offer was started in: once a
 /// session, however often Profile builds.
 final _offerRead = Expando<int>('offer read');
+
+/// Reads a coach's schedules for the offer: once, and again on each return to
+/// the app until one gets through, for as long as [session] lasts.
+Future<void> _readForOffer(CheckIns checkIns, int session) async {
+  await checkIns.load();
+  if (checkIns.hasRead || checkIns.session != session) return;
+  late final AppLifecycleListener listener;
+  listener = AppLifecycleListener(
+    onResume: () {
+      listener.dispose();
+      if (checkIns.session == session) unawaited(_readForOffer(checkIns, session));
+    },
+  );
+}
 
 /// The weight as last logged, how it moved, and the way to every body number.
 class _BodyCard extends StatefulWidget {

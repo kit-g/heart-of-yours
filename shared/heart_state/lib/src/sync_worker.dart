@@ -31,9 +31,13 @@ final class SyncSession {
   final SyncWorker _worker;
   final int _generation;
 
-  /// Whether this is still the worker's session: read before applying
-  /// anything of an answer.
-  bool get current => _worker._generation == _generation && !_worker._disposed;
+  /// The job ran out its deadline ([SyncWorker.deadline]): the worker went
+  /// on, and an answer that comes after is applied to nothing.
+  bool _expired = false;
+
+  /// Whether this is still the worker's session, and the job's time not out:
+  /// read before applying anything of an answer.
+  bool get current => !_expired && _worker._generation == _generation && !_worker._disposed;
 }
 
 /// One area's worker (#917): every server call of the area goes through it,
@@ -44,7 +48,19 @@ final class SyncSession {
 /// Jobs are queued by key: one queued under a key is the one job however
 /// many ask, and runs once. One asked for while its key is out goes after it.
 class SyncWorker {
-  new({this.backoff = defaultBackoff, this.onError, Duration Function()? clock}) : _now = clock ?? _monotonic();
+  new({this.backoff = defaultBackoff, this.deadline = defaultDeadline, this.onError, Duration Function()? clock})
+    : _now = clock ?? _monotonic();
+
+  /// How long a job may take before the worker goes on without it.
+  static const defaultDeadline = Duration(seconds: 30);
+
+  /// How long each job may take (#917): one whose request never answers (a
+  /// half-open socket) would hold every job of the area behind it. Run out,
+  /// it counts as *later*, backing its row off: a timeout proves nothing of
+  /// the network. Its answer, should it come after, is applied to nothing
+  /// ([SyncSession.current]); a write it made may have landed all the same,
+  /// so what it sent must be safe to send again.
+  final Duration deadline;
 
   /// Time since the worker was made, on a clock that only goes forward: a
   /// wall clock set back would leave a row waiting out a day's backoff.
@@ -85,6 +101,9 @@ class SyncWorker {
   /// nothing.
   bool _woken = false;
   Timer? _timer;
+
+  /// The deadline of the job out ([deadline]).
+  Timer? _deadline;
   final _settled = <Completer<void>>[];
 
   /// Whether the worker is stopped on an *offline* answer, waiting for
@@ -206,6 +225,8 @@ class SyncWorker {
 
   void dispose() {
     _disposed = true;
+    _deadline?.cancel();
+    _deadline = null;
     drain();
     // nothing more will run: whoever waits for the worker to settle goes on,
     // a job out or not
@@ -277,17 +298,27 @@ class SyncWorker {
   Future<void> _run(_Job job) async {
     final session = this.session;
     JobOutcome outcome;
+    // a timer of the worker's own, let go as the job ends or the worker
+    // goes, never left running behind either
+    final expired = Completer<JobOutcome>();
+    _deadline = Timer(deadline, () {
+      // out of time: the worker goes on, and the job waits its backoff
+      session._expired = true;
+      expired.complete(.later);
+    });
     try {
-      outcome = await job.body(session);
+      outcome = await Future.any([job.body(session), expired.future]);
     } catch (error, stacktrace) {
       // let go, as done, and said: a job never fails silently
       onError?.call(error, stacktrace: stacktrace);
       outcome = .done;
     }
+    _deadline?.cancel();
+    _deadline = null;
     _running = false;
     _out = null;
     _outJob = null;
-    if (!session.current) {
+    if (session._generation != _generation || _disposed) {
       for (final each in job.attempts) {
         each.complete();
       }

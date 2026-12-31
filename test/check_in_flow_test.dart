@@ -4,7 +4,6 @@ import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:heart/core/utils/body.dart';
-import 'package:heart/presentation/routes/body/body.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/redacted.dart';
@@ -226,9 +225,30 @@ void main() {
     );
   }
 
-  Future<void> form(WidgetTester tester, CheckInRequest request, {List<BodyField> fields = const [weight]}) async {
+  /// The coach's [request] for [fields], as this device holds it and the
+  /// server lists it: set before the app is pumped, so its first read finds it.
+  void asks(CheckInRequest request, {List<BodyField> fields = const [weight]}) {
+    final schedule = request.schedule;
+    when(db.getCheckInSchedules(any)).thenAnswer((_) async => [schedule]);
+    when(api.getCheckInSchedules()).thenAnswer((_) async => CheckInSchedules(schedules: [schedule]));
+    when(db.getOpenedSchedules(any)).thenAnswer(
+      (_) async => {
+        schedule.connectionId: {
+          'content': schedule.content,
+          'f': [for (final field in fields) field.toFields()],
+        },
+      },
+    );
+  }
+
+  /// The check-in form, as the client opens it: from the coach's request on
+  /// their Body page.
+  Future<void> form(WidgetTester tester) async {
     await open(tester, '/profile/body');
-    unawaited(showCheckInForm(contextOf(tester), request: request, fields: fields));
+    await settle(tester);
+    await tester.ensureVisible(find.byKey(AppKeys.checkInFill));
+    await tester.pumpTimes(3);
+    await tester.tap(find.byKey(AppKeys.checkInFill));
     await settle(tester);
   }
 
@@ -241,6 +261,31 @@ void main() {
     await tester.tap(find.byKey(AppKeys.checkInSend));
     await settle(tester, 20);
   }
+
+  testWidgets("#939w5-10 Profile's read for the offer that couldn't go is tried again on the app's return", (
+    tester,
+  ) async {
+    when(api.getCheckInSchedules()).thenThrow(Exception('offline'));
+    await pump(tester, bodyAsked: false);
+    await open(tester, '/profile');
+    await settle(tester);
+    final reads = verify(api.getCheckInSchedules()).callCount;
+    expect(reads, greaterThan(0));
+    when(api.getCheckInSchedules()).thenAnswer((_) async => const CheckInSchedules(schedules: []));
+    // away from the app, and back
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester);
+    verify(api.getCheckInSchedules()).called(greaterThan(0));
+  });
 
   testWidgets("#939w3-11 with Body declined, Profile reads no coach's schedules: no offer can show", (tester) async {
     await pump(tester, prefs: {'feature-body': 'off'});
@@ -257,8 +302,9 @@ void main() {
   });
 
   testWidgets('#939-6 a check-in sent closes the form, whatever logging the numbers here comes to', (tester) async {
+    asks(request(due: [today()]));
     await pump(tester);
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     when(db.storeSealedEntries(any, any)).thenThrow(StateError('disk full'));
     await send(tester);
@@ -268,16 +314,58 @@ void main() {
 
   testWidgets('#939-13 sent two days early, a check-in answers the next date', (tester) async {
     final next = today().add(const Duration(days: 2));
+    asks(request(due: [next]));
     await pump(tester);
-    await form(tester, request(due: [next]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     await send(tester);
     expect(sent.values.single.checkIn.dueOn, next);
   });
 
-  testWidgets('#939-14 Send waits until something is filled in', (tester) async {
+  testWidgets('a check-in answers the date due that nothing answers yet', (tester) async {
+    final yesterday = today().subtract(const Duration(days: 1));
+    asks(request(due: [yesterday, today().add(const Duration(days: 6))]));
     await pump(tester);
-    await form(tester, request(due: [today()]));
+    await form(tester);
+    await tester.enterText(field(weight), '63');
+    await send(tester);
+    expect(sent.values.single.checkIn.dueOn, yesterday);
+  });
+
+  testWidgets('a check-in five days early answers no date, and says so', (tester) async {
+    asks(request(due: [today().add(const Duration(days: 5))]));
+    await pump(tester);
+    await form(tester);
+    expect(find.byKey(AppKeys.checkInAnswersNone), findsOneWidget);
+  });
+
+  testWidgets("#939w5-12 a paused coaching's check-ins say they're paused, and how often once", (tester) async {
+    when(api.getConnections()).thenAnswer(
+      (_) async => [
+        Connection(
+          targetId: 'alex',
+          role: .student,
+          domain: .fitness,
+          status: .paused,
+          createdAt: DateTime.utc(2026, 11, 8),
+          connectionId: 'c1',
+          acceptedAt: DateTime.utc(2026, 11, 8),
+          name: 'Alex',
+        ),
+      ],
+    );
+    asks(request(due: [today()]));
+    await pump(tester);
+    await open(tester, '/profile/body');
+    await settle(tester);
+    expect(find.text('Paused while your coaching is'), findsOneWidget);
+    expect(find.text('Your coach asks every week'), findsOneWidget);
+  });
+
+  testWidgets('#939-14 Send waits until something is filled in', (tester) async {
+    asks(request(due: [today()]));
+    await pump(tester);
+    await form(tester);
     await tester.enterText(field(weight), '');
     await tester.pump();
     expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.checkInSend)).onPressed, isNull);
@@ -317,8 +405,9 @@ void main() {
   });
 
   testWidgets('#939r2-1 a check-in sent as its sheet is closed closes nothing else', (tester) async {
+    asks(request(due: [today()]));
     await pump(tester);
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     final keeping = Completer<void>();
     when(db.storeCheckIns(any, any)).thenAnswer((_) => keeping.future);
@@ -334,18 +423,14 @@ void main() {
     tester,
   ) async {
     final yesterday = today().subtract(const Duration(days: 1));
+    asks(
+      request(due: [today()], fields: const [weight, waist]),
+      fields: const [weight, waist],
+    );
     await pump(tester);
     await logged(tester, weight, yesterday, 63);
     await logged(tester, waist, yesterday, 71);
-    await open(tester, '/profile/body');
-    unawaited(
-      showCheckInForm(
-        contextOf(tester),
-        request: request(due: [today()]),
-        fields: const [weight, waist],
-      ),
-    );
-    await settle(tester);
+    await form(tester);
     await tester.enterText(field(weight), '62');
     await send(tester);
     expect(body(tester).valuesOf(waist), hasLength(1), reason: 'the untouched waist is not logged again');
@@ -389,8 +474,9 @@ void main() {
       request(due: [today()]).schedule,
     ]);
     // the recovery key offered before: nothing over the list
+    asks(request(due: [today()]));
     await pump(tester, prefs: {'recoveryKeyOffered': true});
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     await send(tester);
     await settle(tester);
@@ -420,8 +506,9 @@ void main() {
   });
 
   testWidgets('#939r7-1 the check-in form is hidden from a screenshot of the app', (tester) async {
+    asks(request(due: [today()]));
     await pump(tester);
-    await form(tester, request(due: [today()]));
+    await form(tester);
     expect(
       find.ancestor(of: find.byKey(AppKeys.checkInForm), matching: find.byType(RedactedInCapture)),
       findsOneWidget,
@@ -429,17 +516,13 @@ void main() {
   });
 
   testWidgets("#939r7-3 a number from days ago isn't sent to the coach as today's", (tester) async {
+    asks(
+      request(due: [today()], fields: const [weight, waist]),
+      fields: const [weight, waist],
+    );
     await pump(tester);
     await logged(tester, weight, today().subtract(const Duration(days: 12)), 63);
-    await open(tester, '/profile/body');
-    unawaited(
-      showCheckInForm(
-        contextOf(tester),
-        request: request(due: [today()]),
-        fields: const [weight, waist],
-      ),
-    );
-    await settle(tester);
+    await form(tester);
     await tester.enterText(field(waist), '71');
     await send(tester);
     final opened = sent.values.single;
@@ -453,8 +536,9 @@ void main() {
       request(due: [today()]).schedule,
     ]);
     when(api.putCheckIn(any)).thenThrow(Exception('offline'));
+    asks(request(due: [today()]));
     await pump(tester);
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     await send(tester);
     await settle(tester);
@@ -493,8 +577,9 @@ void main() {
       request(due: [today()]).schedule,
     ]);
     when(api.putCheckIn(any)).thenThrow(Exception('offline'));
+    asks(request(due: [today()]));
     await pump(tester, prefs: {'feature-coachPeople': 'on'});
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     await send(tester);
     await settle(tester);
@@ -558,17 +643,17 @@ void main() {
         _ => const <HealthDailyValue>[],
       },
     );
+    asks(
+      request(due: [today()], fields: const [spent]),
+      fields: const [spent],
+    );
     await pump(tester, health: FakeHealthDevice());
     var done = false;
     unawaited(Health.of(contextOf(tester)).init().whenComplete(() => done = true));
     for (var i = 0; i < 20 && !done; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
-    await form(
-      tester,
-      request(due: [today()], fields: const [spent]),
-      fields: const [spent],
-    );
+    await form(tester);
     await tester.enterText(find.byKey(AppKeys.checkInNote), 'tired');
     await send(tester);
     expect(sent, hasLength(1), reason: 'sent to the coach');
@@ -578,6 +663,7 @@ void main() {
   testWidgets('#939r9-2 a check-in sent as a dialog stands over its sheet closes the sheet, not the dialog', (
     tester,
   ) async {
+    asks(request(due: [today()]));
     await pump(tester);
     // what sending waits on, here: the device's own copy first
     final landing = Completer<void>();
@@ -587,7 +673,7 @@ void main() {
         sent[each.checkIn.id] = each;
       }
     });
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     await tester.testTextInput.receiveAction(.done);
     await tester.pump();
@@ -611,8 +697,9 @@ void main() {
 
   testWidgets('#939r9-6 a check-in that logs the first number offers the recovery key', (tester) async {
     when(api.getKeyBackup()).thenAnswer((_) async => null);
+    asks(request(due: [today()]));
     await pump(tester);
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     await send(tester);
     expect(body(tester).on(weight, today())?.value, 63);
@@ -647,8 +734,9 @@ void main() {
   });
 
   testWidgets("#939r9-5 a note as long as the form takes always fits what's sealed", (tester) async {
+    asks(request(due: [today()]));
     await pump(tester);
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     // a thousand characters, each many bytes
     await tester.enterText(find.byKey(AppKeys.checkInNote), List.filled(1000, '👨‍👩‍👧‍👦').join());
@@ -664,8 +752,9 @@ void main() {
     when(api.deleteCheckIn(any, at: anyNamed('at'))).thenThrow(
       const ServerRefusal(status: 409, code: 'conflict', method: 'DELETE', route: '/v1/check-ins/{id}'),
     );
+    asks(request(due: [today()]));
     await pump(tester, prefs: {'recoveryKeyOffered': true});
-    await form(tester, request(due: [today()]));
+    await form(tester);
     await tester.enterText(field(weight), '63');
     await send(tester);
     await settle(tester);
@@ -721,8 +810,9 @@ void main() {
   });
 
   testWidgets('#939w1-15 a note at its limit takes nothing more, and keeps its end', (tester) async {
+    asks(request(due: [today()]));
     await pump(tester);
-    await form(tester, request(due: [today()]));
+    await form(tester);
     final note = find.byKey(AppKeys.checkInNote);
     // as full as sealing takes, many bytes a character
     final full = List.filled(240, '👨‍👩‍👧‍👦').join();
