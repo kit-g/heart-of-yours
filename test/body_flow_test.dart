@@ -901,6 +901,21 @@ void main() {
     await settle(tester);
     expect(find.text('Reached'), findsNothing);
   });
+
+  testWidgets('#937r10-8 the log sheet outlives the page it was opened from', (tester) async {
+    await pump(tester);
+    await logGroup(tester, 'weight');
+    expect(find.byKey(AppKeys.bodyLog), findsOneWidget);
+    // the page under it goes; the sheet, on the root navigator, stays
+    GoRouter.of(contextOf(tester)).go('/profile');
+    await settle(tester);
+    expect(find.byKey(AppKeys.bodyPage, skipOffstage: false), findsNothing);
+    expect(find.byKey(AppKeys.bodyLog), findsOneWidget);
+    // and is dragged down a little, as a person would
+    await tester.drag(find.byKey(AppKeys.bodyLog), const Offset(0, 80));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+  });
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys
