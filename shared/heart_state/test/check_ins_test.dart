@@ -29,6 +29,9 @@ void main() {
 
   /// Whether the thread can be had: from the server, or the device's copy.
   var threadReachable = true;
+
+  /// Whether this device holds the thread itself, from an earlier read.
+  var threadHeld = true;
   var threadAsks = 0;
 
   CheckIns build(String me) {
@@ -46,6 +49,7 @@ void main() {
           if (!threadReachable) throw const ServerFailed(503);
           return 't1';
         },
+        heldThreadOf: (id) => threadHeld ? 't1' : null,
         connections: () => [...known],
         onError: (error, {stacktrace}) => errors.add(error),
         newId: () => 'k${ids++}',
@@ -59,6 +63,7 @@ void main() {
     ids = 0;
     known = {connection};
     threadReachable = true;
+    threadHeld = true;
     threadAsks = 0;
     server = _Server();
     store = _Store();
@@ -219,6 +224,7 @@ void main() {
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
     checkIns.dispose();
     threadReachable = false;
+    threadHeld = false;
     checkIns = build(client);
     await checkIns.load();
     expect(threadAsks, greaterThan(0));
@@ -360,6 +366,7 @@ void main() {
     checkIns.dispose();
     // a fresh launch, offline, the thread never read here
     threadReachable = false;
+    threadHeld = false;
     checkIns = build(client);
     await checkIns.load();
     final id = await checkIns.send(connection, dueOn: DateTime(2027, 1, 4), values: {weight: 63});
@@ -449,6 +456,7 @@ void main() {
     await checkIns.setReminders(connection, on: true);
     checkIns.dispose();
     threadReachable = false;
+    threadHeld = false;
     access.account = false;
     checkIns = build(client);
     await checkIns.load();
@@ -500,6 +508,7 @@ void main() {
     expect(checkIns.given.single.fields, isA<OpenedTo<List<BodyField>>>());
     checkIns.dispose();
     threadReachable = false;
+    threadHeld = false;
     access.account = false;
     checkIns = build(client);
     await checkIns.load();
@@ -683,6 +692,7 @@ void main() {
     await given(due: const ['2027-01-04']);
     checkIns.dispose();
     threadReachable = false;
+    threadHeld = false;
     checkIns = build(client);
     await checkIns.load();
     await checkIns.send(connection, values: {weight: 63});
@@ -698,11 +708,112 @@ void main() {
     await schedule(connection, by: coach);
     await schedule('c2', by: 'dana');
     checkIns = two(client, connections: [connection, 'c2']);
+    // both shows read what is kept before either writes
+    store.openedGate = Completer();
+    final gate = store.openedGate!;
     final loading = checkIns.load();
+    // the first show holds at the first schedule's keeping as a key arrives
+    await pumpEventQueue(times: 50);
     cipher.arrive('t1');
+    await pumpEventQueue(times: 50);
+    store.openedGate = null;
+    gate.complete();
     await loading;
     await pumpEventQueue(times: 50);
     expect(store.opened[client]?.keys.toSet(), {connection, 'c2'});
+  });
+
+  test('#939r6-1 a draft taken back while it is being sealed never goes', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    threadReachable = false;
+    threadHeld = false;
+    checkIns = build(client);
+    await checkIns.load();
+    final id = await checkIns.send(connection, values: {weight: 63});
+    threadReachable = true;
+    cipher.sealing = Completer();
+    final hold = cipher.sealing!;
+    final flushing = checkIns.flush();
+    await pumpEventQueue();
+    await checkIns.takeBack(id);
+    hold.complete();
+    await flushing;
+    await checkIns.flush();
+    expect(server.checkIns, isEmpty);
+    expect(checkIns.sentOn(connection), isEmpty);
+  });
+
+  test('#939r6-2 a store read again after a failed read brings back nothing removed since', () async {
+    await given(due: const ['2027-01-04']);
+    // an old owed choice on disk, from before
+    store.owed[client] = {connection: (on: true, at: DateTime.utc(2027, 1, 1))};
+    checkIns.dispose();
+    // read at launch failing
+    store.owedFail = StateError('disk busy');
+    store.owedFailures = 1;
+    checkIns = build(client);
+    await checkIns.load();
+    await checkIns.setReminders(connection, on: false);
+    await checkIns.flush();
+    await checkIns.flush();
+    expect(store.owed[client]?[connection], isNull, reason: 'superseded, and not brought back');
+    expect(server.schedules[connection]!.reminders, isNot(isTrue));
+  });
+
+  test('#939r6-3 showing what is held never waits on, or asks, the server for a thread', () async {
+    await given(due: const ['2027-01-04']);
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    checkIns.dispose();
+    threadAsks = 0;
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    expect(threadAsks, 0);
+    expect(checkIns.sentOn(connection), hasLength(1));
+  });
+
+  test('#939r6-4 Body off before the connections are read still owes reminders off once they are', () async {
+    await given(due: const ['2027-01-04']);
+    await checkIns.setReminders(connection, on: true);
+    await checkIns.flush();
+    checkIns.dispose();
+
+    known = {};
+    checkIns = build(client);
+    await checkIns.load();
+    checkIns.remindersAllowed = false;
+    await pumpEventQueue();
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isTrue, reason: 'whose it is is unknown yet');
+    checkIns.dispose();
+
+    known = {connection};
+    checkIns = build(client);
+    checkIns.remindersAllowed = false;
+    await checkIns.load();
+    await pumpEventQueue();
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isFalse);
+  });
+
+  test('#939r6-5 schedules that failed to read are never written over', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    checkIns.dispose();
+    known = {connection, 'c2'};
+    store.schedulesFail = StateError('disk busy');
+    checkIns = build(coach);
+    server.holdRead = Completer();
+    final hold = server.holdRead!;
+    final loading = checkIns.load();
+    await pumpEventQueue();
+    // a second client's schedule set while the read is still on its way
+    await checkIns.setSchedule('c2', every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    expect(store.schedules[coach]?.map((each) => each.connectionId).toSet(), {connection, 'c2'});
+    hold.complete();
+    await loading;
   });
 
   test('a stopped schedule is gone, and what was sent stays', () async {
@@ -794,7 +905,25 @@ class _Store implements LocalCheckInService {
   final cursors = <String, String>{};
 
   @override
-  Future<List<CheckInSchedule>> getCheckInSchedules(String userId) async => [...?schedules[userId]];
+  Future<List<CheckInSchedule>> getCheckInSchedules(String userId) async {
+    if (schedulesFail case final Object failure) {
+      schedulesFail = null;
+      throw failure;
+    }
+    return [...?schedules[userId]];
+  }
+
+  /// What reading the schedules, or the owed reminders, throws, once, when a
+  /// test says.
+  Object? schedulesFail;
+  Object? owedFail;
+
+  /// How many reads of the owed reminders [owedFail] fails.
+  var owedFailures = 1;
+
+  /// Holds every read of the opened schedules until a test lets them go.
+  Completer<void>? openedGate;
+  var openedReads = 0;
 
   @override
   Future<void> replaceCheckInSchedules(String userId, Iterable<CheckInSchedule> list) async {
@@ -848,7 +977,10 @@ class _Store implements LocalCheckInService {
   final owed = <String, Map<String, ({bool on, DateTime at})>>{};
 
   @override
-  Future<Map<String, ({bool on, DateTime at})>> getOwedReminders(String userId) async => {...?owed[userId]};
+  Future<Map<String, ({bool on, DateTime at})>> getOwedReminders(String userId) async {
+    if (owedFail case final Object failure when owedFailures-- > 0) throw failure;
+    return {...?owed[userId]};
+  }
 
   /// What keeping owed reminders, or check-ins, throws, when a test says.
   Object? owedFails;
@@ -896,9 +1028,11 @@ class _Store implements LocalCheckInService {
 
   @override
   Future<Map<String, Map<String, dynamic>>> getOpenedSchedules(String userId) async {
-    // a disk takes its time: two at once can interleave
-    await Future<void>.delayed(Duration.zero);
-    return {...?opened[userId]};
+    final read = {...?opened[userId]};
+    // a disk takes its time: two at once can both read before either writes
+    // (the launch's own read aside)
+    if (openedReads++ > 0) await openedGate?.future;
+    return read;
   }
 
   @override
@@ -942,6 +1076,10 @@ class _Cipher implements CheckInCipher {
     required List<int> lengths,
   }) async {
     if (sealFails case final Object failure) throw failure;
+    if (sealing case final Completer<void> waiting) {
+      sealing = null;
+      await waiting.future;
+    }
     return 'sealed:$session:$kind:$itemId:${base64.encode(utf8.encode(jsonEncode(fields)).reversed.toList())}';
   }
 
@@ -950,6 +1088,9 @@ class _Cipher implements CheckInCipher {
 
   /// What sealing throws, when a test says.
   Object? sealFails;
+
+  /// Holds the next sealing until a test lets it go.
+  Completer<void>? sealing;
 
   @override
   Future<List<OpenedEntry>> openForTwo(String threadId, String kind, List<SealedForTwo> items) async {

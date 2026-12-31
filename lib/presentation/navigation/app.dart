@@ -549,6 +549,8 @@ class HeartApp extends StatelessWidget {
             },
             // the device's own copy of the thread first
             threadOf: (connectionId) async => (await Messages.of(context).threadFor(connectionId)).id,
+            // and what showing opens with: the device's copy alone
+            heldThreadOf: (connectionId) => Messages.of(context).threadOf(connectionId)?.id,
           ),
         ),
         // A coach's work on a client's copy (#558): server-only, read when
