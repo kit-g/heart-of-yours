@@ -94,8 +94,9 @@ class SyncWorker {
   /// Queues [body] under [key], for [row]'s backoff. Answers once the job
   /// has had its attempt, whatever it came to, or was let go ([drain],
   /// [remove]). [fresh]: the row was written again, and its backoff starts
-  /// over. [read]: a read, which is let go rather than kept while the worker
-  /// is stopped: nothing would answer it, and its caller goes on without.
+  /// over. [read]: a read, which still goes while the worker is stopped: a
+  /// caller is waiting on it, and a server truly out of reach answers it
+  /// with its own failure.
   Future<void> enqueue(
     String key,
     Future<JobOutcome> Function(SyncSession session) body, {
@@ -103,7 +104,7 @@ class SyncWorker {
     bool fresh = false,
     bool read = false,
   }) {
-    if (_disposed || (read && _stopped)) return Future.value();
+    if (_disposed) return Future.value();
     if (fresh && row != null) _tries.remove(row);
     final queued = _queue[key];
     final attempt = Completer<void>();
@@ -181,7 +182,7 @@ class SyncWorker {
 
   void _settle() {
     if (_running) return;
-    final runnable = !_stopped && _queue.values.any((job) => job.isDue);
+    final runnable = _queue.values.any(_runnable);
     if (runnable) return;
     final waiting = [..._settled];
     _settled.clear();
@@ -192,8 +193,7 @@ class SyncWorker {
 
   void _pump() {
     if (_running || _disposed) return;
-    if (_stopped) return _settle();
-    final next = _queue.values.where((job) => job.isDue).firstOrNull;
+    final next = _queue.values.where(_runnable).firstOrNull;
     if (next == null) {
       _arm();
       return _settle();
@@ -206,6 +206,9 @@ class SyncWorker {
     _outJob = next;
     unawaited(_run(next));
   }
+
+  /// Whether [job] can go now: due, and the worker going, or a read.
+  bool _runnable(_Job job) => job.isDue && (!_stopped || job.read);
 
   /// A timer for the soonest job waiting out its backoff.
   void _arm() {
@@ -250,10 +253,9 @@ class SyncWorker {
       case .offline:
         _stopped = true;
         if (!job.read) _requeue(job, front: true, due: null);
-        // what is queued behind it would fare the same: its attempt is had
-        // (whoever waits on it goes on), and a read is let go
-        for (final each in [..._queue.values]) {
-          if (each.read) _queue.remove(each.key);
+        // the writes queued behind it would fare the same: their attempt is
+        // had (whoever waits on it goes on); they stay queued for the wake
+        for (final each in _queue.values.where((each) => !each.read)) {
           for (final attempt in each.attempts) {
             attempt.complete();
           }

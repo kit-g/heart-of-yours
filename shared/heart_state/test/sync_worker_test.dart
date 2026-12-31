@@ -190,6 +190,17 @@ void main() {
     expect(ran, isEmpty, reason: 'b was let go');
   });
 
+  test('a read still goes while the worker is stopped: a caller waits on it', () async {
+    unawaited(worker.enqueue('send:a', does('a', .offline), row: 'a'));
+    await worker.settled;
+    expect(worker.stopped, isTrue);
+
+    await worker.enqueue('page:1', does('page'), read: true);
+
+    expect(ran, ['a', 'page']);
+    expect(worker.stopped, isTrue, reason: 'the write waits for the wake');
+  });
+
   test('parked is off the queue, not tried again until queued again', () async {
     unawaited(worker.enqueue('send:a', does('a', .parked), row: 'a'));
     await worker.settled;

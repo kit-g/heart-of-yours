@@ -90,7 +90,9 @@ The classifier is the same (below), and its readings move the queue:
 - **offline**: the job goes back to the front, and the worker stops until
   something wakes it: a resume, connectivity, a sign-in, the replay opening
   the remote leg, or a new local write (the user acting is a good moment to
-  try once). Nothing behind it is tried: it would fare the same.
+  try once). No write behind it is tried: it would fare the same. A read
+  still goes (a page, the feed, a fetch): a screen is waiting on it, and a
+  server truly out of reach answers it with its own failure.
 - **later**: the job goes to the back, with a backoff before that row's job
   runs again, and the worker goes on to the next. One row the server or the
   gateway keeps answering holds none behind it. The backoff is the row's
