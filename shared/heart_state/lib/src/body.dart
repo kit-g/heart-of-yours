@@ -388,9 +388,6 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// hold one they can't open.
   var _shared = false;
 
-  /// Whether the last read of the feed failed.
-  var _readFailed = false;
-
   /// Entries the server refused for good since the app started: each waits
   /// here until it is changed again.
   final _refused = <String>{};
@@ -480,10 +477,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     // what waits here goes first, then the feed: one job after another
     _worker.wake();
     _owe();
-    _readFailed = true;
-    await _worker.enqueue('feed', _readFeedJob, read: true);
+    final read = await _readFeed();
     if (userId != _userId) return;
-    _status = _readFailed ? .failed : .loaded;
+    _status = read ? .loaded : .failed;
     await _show();
     // the account's other devices get the note keys once a load, a job of its
     // own for one with nothing to send
@@ -508,52 +504,50 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// short of it: moving past would lose them, and a later build reads them.
   Future<JobOutcome> _readFeedJob(SyncSession session) async {
     final userId = _userId;
-    if (userId == null) return .done;
+    if (userId == null) return _walked();
+    // the gate as the job runs, not as it was queued
+    if (!_remote.allowed) return _walked();
     try {
-      var cursor = await _local.getSealedEntriesCursor(userId);
+      final cursor = await _local.getSealedEntriesCursor(userId);
+      if (!session.current) return _walked();
       // from the beginning: what the server lists, to forget the rest after
-      Set<String>? listed = switch (cursor) {
+      final listed = _listed ??= switch (cursor) {
         null => {},
         String() => null,
       };
-      while (true) {
-        final SealedEntryChanges page;
-        try {
-          page = await _service.getSealedEntries(since: cursor, limit: _page);
-        } on ServerRefusal catch (refusal) {
-          // a database moved: everything again, from the beginning
-          if (refusal.code != 'stale_cursor' || cursor == null) rethrow;
-          if (!session.current) return .done;
-          await _local.forgetSealedEntriesCursor(userId);
-          cursor = null;
-          listed = {};
-          continue;
-        }
-        if (!session.current) return .done;
-        final unread = page.unread.isNotEmpty;
-        if (unread) onError?.call(const FormatException('unread_entries'));
-        await _local.takeSealedEntries(
-          userId,
-          entries: page.entries,
-          removed: page.deleted,
-          cursor: switch (unread) {
-            true => cursor,
-            false => page.cursor ?? cursor,
-          },
-        );
-        if (!session.current) return .done;
-        final held = await _local.getSealedEntries(userId);
-        // the session may have ended while the store was read
-        if (!session.current) return .done;
-        _adopt(held);
-        listed?.addAll(page.entries.map((each) => each.id));
-        if (unread) {
-          _readFailed = false;
-          return .done;
-        }
-        if (!page.hasMore || page.cursor == null) break;
-        cursor = page.cursor;
+      final SealedEntryChanges page;
+      try {
+        page = await _service.getSealedEntries(since: cursor, limit: _page);
+      } on ServerRefusal catch (refusal) {
+        // a database moved: everything again, from the beginning
+        if (refusal.code != 'stale_cursor' || cursor == null) rethrow;
+        if (!session.current) return _walked();
+        await _local.forgetSealedEntriesCursor(userId);
+        _listed = {};
+        return _nextPage(session);
       }
+      if (!session.current) return _walked();
+      final unread = page.unread.isNotEmpty;
+      if (unread) onError?.call(const FormatException('unread_entries'));
+      await _local.takeSealedEntries(
+        userId,
+        entries: page.entries,
+        removed: page.deleted,
+        cursor: switch (unread) {
+          true => cursor,
+          false => page.cursor ?? cursor,
+        },
+      );
+      if (!session.current) return _walked();
+      final held = await _local.getSealedEntries(userId);
+      // the session may have ended while the store was read
+      if (!session.current) return _walked();
+      _adopt(held);
+      listed?.addAll(page.entries.map((each) => each.id));
+      if (unread) return _walked(read: true);
+      // the next page, a job of its own behind what is queued: what a person
+      // waits on never sits behind the whole walk
+      if (page.hasMore && page.cursor != null) return _nextPage(session);
       // whole: what waits here stays too
       if (listed case final Set<String> listed) {
         final waiting = {
@@ -561,19 +555,52 @@ class Body with ChangeNotifier implements SignOutStateSentry {
             if (each.pending) each.entry.id,
         };
         await _local.keepListedSealedEntries(userId, {...listed, ...waiting});
-        if (!session.current) return .done;
+        if (!session.current) return _walked();
         final held = await _local.getSealedEntries(userId);
         // the session may have ended while the store was read
-        if (!session.current) return .done;
+        if (!session.current) return _walked();
         _adopt(held);
       }
-      _readFailed = false;
-      return .done;
+      return _walked(read: true);
     } catch (error, stacktrace) {
-      if (!session.current) return .done;
+      if (!session.current) return _walked();
       onError?.call(error, stacktrace: stacktrace);
-      return .done;
+      return _walked();
     }
+  }
+
+  /// What the feed's walk has listed so far, when it began at the beginning.
+  Set<String>? _listed;
+
+  /// The walk of the feed on its way, page by page: what a load waits on.
+  Completer<bool>? _walk;
+
+  /// Queues the walk's next page behind what is queued now.
+  JobOutcome _nextPage(SyncSession session) {
+    if (session.current) unawaited(_worker.enqueue('feed', _readFeedJob, fresh: true, read: true));
+    return .done;
+  }
+
+  /// The walk is over, [read] whole or not.
+  JobOutcome _walked({bool read = false}) {
+    _listed = null;
+    final walk = _walk;
+    _walk = null;
+    if (walk != null && !walk.isCompleted) walk.complete(read);
+    return .done;
+  }
+
+  /// Reads the feed, page by page, each a job: whether it was read whole.
+  Future<bool> _readFeed() {
+    if (_walk case final Completer<bool> walk) return walk.future;
+    final walk = _walk = Completer<bool>();
+    unawaited(
+      _worker.enqueue('feed', _readFeedJob, read: true).then((_) {
+        // never run, as a drain lets it go: the walk is over
+        if (identical(_walk, walk) && !_worker.has('feed')) _walked();
+      }),
+    );
+    return walk.future;
   }
 
   /// Reads again on coming back to the app, once anything was read.
@@ -1018,6 +1045,8 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _refused.clear();
     _loading = null;
     _shared = false;
+    // a walk of the session that ended is over
+    _walked();
     _values = {};
     _goals = {};
     _locked = 0;
