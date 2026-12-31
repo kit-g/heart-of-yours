@@ -1202,6 +1202,23 @@ void main() {
       },
     );
 
+    test('a launch never waits on the owed sends: a slow network holds none of it (#917)', () async {
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      final slow = Completer<Workout>();
+      when(remote.saveWorkout(any)).thenAnswer((_) => slow.future);
+      final sut = _built(Workouts(service: local, remoteService: remote, remote: testAccess()))..userId = 'u1';
+
+      var launched = false;
+      unawaited(sut.initHistory().then((_) => launched = true));
+      await pumpEventQueue();
+
+      expect(launched, isTrue, reason: 'the send still out');
+      verify(remote.saveWorkout(any)).called(1);
+      slow.complete(a);
+    });
+
     test("a delete whose mark the mirror won't keep still goes to the server (#917)", () async {
       final owed = _Owed()..deleteMarkFails = true;
       final errors = <Object?>[];
@@ -3031,6 +3048,34 @@ void main() {
       return workout;
     }
 
+    test("an edit made while a move waits for the network is the device's when the move's echo lands (#917)", () async {
+      final workout = await held(sut);
+      // offline: the move waits
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenThrow(Exception('Connection failed'));
+      await sut.editWorkoutTimes('w1', end: end);
+      await sut.sending;
+      // and the user renames it, still offline
+      when(remote.editWorkout(any)).thenThrow(Exception('Connection failed'));
+      final renamed = models.Workout.fromJson({...workout.toMap(), 'name': 'Renamed', 'end': end.toIso8601String()});
+      await sut.editWorkout(renamed);
+      await sut.sending;
+      // back online: the move's echo carries the server's old name
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((_) async => patched());
+      when(remote.editWorkout(any)).thenAnswer((i) async => i.positionalArguments.first as Workout);
+
+      await sut.syncPendingWorkouts();
+
+      expect(sut.lookup('w1')?.name, 'Renamed');
+      expect(
+        verify(remote.editWorkout(captureAny)).captured.map((each) => (each as Workout).name),
+        contains('Renamed'),
+      );
+    });
+
     test('moves the times on the device at once, owed, then takes the patched copy (#916)', () async {
       final workout = await held(sut);
       final result = patched();
@@ -3256,6 +3301,34 @@ void main() {
       ).captured;
       expect(sent.sublist(sent.length - 2), [laterStart, laterEnd]);
       expect((sut.lookup('w1')?.start, sut.lookup('w1')?.end), (laterStart, laterEnd));
+    });
+
+    test("a stripped copy's move made before sign-in is done is held as a PATCH, never owed as a PUT (#917)", () async {
+      var token = false;
+      final access = RemoteAccess(
+        hasToken: () => token,
+        failures: testFailures,
+        owedAnswers: testOwedAnswers,
+      );
+      final sut = _built(Workouts(service: local, remoteService: remote, remote: access))..userId = 'u1';
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [patched()]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      await sut.initHistory();
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((_) async => patched());
+      clearInteractions(remote);
+
+      final shown = await sut.editWorkoutTimes('w1', end: end);
+      expect(shown?.end, end, reason: 'the move shown at once');
+      // signed in: the leg opens, and what is held goes
+      token = true;
+      await sut.initHistory();
+      await sut.sending;
+
+      verify(remote.patchWorkout('w1', start: null, end: end, name: anyNamed('name'))).called(1);
+      verifyNever(remote.editWorkout(any));
+      verifyNever(remote.saveWorkout(any));
     });
 
     test("a stripped copy's move is answered with the worker stopped offline (#917)", () async {
@@ -4885,6 +4958,38 @@ void main() {
       verifyNever(remote.getWorkouts(any, pageSize: anyNamed('pageSize'), since: anyNamed('since')));
     });
 
+    test('a backfill page queued behind the last page asks for nothing: never the first page again (#917)', () async {
+      final w1 = Workout(name: 'w1');
+      final w2 = Workout(name: 'w2');
+      whenFirstPage([w1], more: true);
+      await sut.initHistory();
+      final last = Completer<models.Page<Workout>>();
+      when(
+        remote.getWorkouts(
+          any,
+          pageSize: anyNamed('pageSize'),
+          since: argThat(equals(w1.id), named: 'since'),
+        ),
+      ).thenAnswer((_) => last.future);
+      clearInteractions(remote);
+
+      // the user scrolls on a slow network; the backfill asks meanwhile
+      final scrolling = sut.loadMoreHistory();
+      await pumpEventQueue();
+      final backfill = sut.backfillPage();
+      last.complete(models.Page(items: [w2], hasMore: false));
+      await scrolling;
+
+      expect(await backfill, (stored: 0, more: false));
+      verifyNever(
+        remote.getWorkouts(
+          any,
+          pageSize: anyNamed('pageSize'),
+          since: argThat(isNull, named: 'since'),
+        ),
+      );
+    });
+
     test('loadMoreHistory ignores a re-entrant call while a page is in flight', () async {
       final w1 = Workout(name: 'w1');
       whenFirstPage([w1], more: true);
@@ -5031,6 +5136,39 @@ void main() {
       verify(local.storeWorkoutHistory([full], 'u1')).called(1);
       expect(sut.lookup('w1'), full);
       expect(sut.lookup('w1')!.single.sets, hasLength(1));
+    });
+
+    test('a heal batch let go at its deadline is healed at the next pass, not marked checked (#917)', () {
+      fakeAsync((async) {
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            remote: testAccess(),
+            worker: SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed),
+          ),
+        )..userId = 'u1';
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [stripped('w1')]);
+        final full = detailed('w1');
+        final slow = Completer<Workout>();
+        var asks = 0;
+        serverGet('w1').thenAnswer((_) {
+          asks++;
+          return asks == 1 ? slow.future : Future.value(full);
+        });
+        unawaited(sut.initHistory());
+        // a slow network: the first ask outlasts the deadline, and lands late
+        async.elapse(const Duration(seconds: 31));
+        slow.complete(full);
+        async.elapse(const Duration(seconds: 1));
+
+        // the next visit to History
+        unawaited(sut.initHistory());
+        async.elapse(const Duration(seconds: 1));
+
+        expect(asks, 2, reason: 'asked again');
+        expect(sut.lookup('w1')?.single.sets, hasLength(1));
+      });
     });
 
     test("an edit made while a healed copy is being stored is the device's still (#917)", () async {

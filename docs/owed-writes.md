@@ -110,9 +110,10 @@ review finding.
    user's or a job's, goes through one local queue per row, so the mirror
    ends as memory did. It holds local I/O only, never a call of the server,
    and is the one per-row lock left: it never waits on the network.
-3. **Lanes.** Owed writes, and the reads a screen waits on (a page the user
-   scrolled to, a fetch, a photo, Move history's preview and move), go ahead
-   of background reads. A background walk (the feed, the heal, the backfill)
+3. **Lanes.** The reads a screen waits on (a page the user scrolled to, a
+   fetch, a photo, Move history's preview and move) go first, ahead even of
+   the owed writes queued before them: a slow network never holds a scroll
+   behind every send. Owed writes go next, ahead of background reads. A background walk (the feed, the heal, the backfill)
    is one job per page, queued again behind what waits, so nothing the user
    waits on sits behind a walk of fifty pages.
 4. **The gate is checked as a job runs.** Whether the server may be called
@@ -211,7 +212,8 @@ The launch reads the mirror (memory and the owed marks), then queues, in
 order: the reads a screen waits on (History's first page; the account's list
 and preferences for exercises), a `send` or `delete` for each row owed, then
 the background walks (the heal, the feed), each a page at a time behind
-whatever else is queued. A launch never waits on the worker: the catalog and
+whatever else is queued. A launch never waits on the worker (History's
+launch read queues the owed sends and goes on): the catalog and
 History show what the device holds, and fill in as jobs land.
 
 ### What this replaces
