@@ -40,9 +40,12 @@ Future<void> _onMoveHistory(
   final target = await showSingleExercisePicker(
     context,
     except: source.id,
-    refuses: (exercise) => switch (logsAlike(exercise, source)) {
-      true => null,
-      false => copy.moveHistoryIncompatible(exercise.name, source.name),
+    // greyed, not hidden (#338): one the account has yet to have, made
+    // offline or refused (#917), and one that logs its sets otherwise
+    refuses: (exercise) => switch ((exercises.canMoveHistoryOf(exercise), logsAlike(exercise, source))) {
+      (false, _) => copy.moveHistoryNotSaved(exercise.name),
+      (true, false) => copy.moveHistoryIncompatible(exercise.name, source.name),
+      (true, true) => null,
     },
   );
   if (target == null || !context.mounted) return;

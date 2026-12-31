@@ -30,6 +30,9 @@ void main() {
   final dumbbell = lift('Dumbbell Bench Press', category: 'Dumbbell');
   final cycling = lift('Cycling', category: 'Cardio');
   final assisted = lift('Assisted Dip', category: 'Assisted Body Weight');
+  // made offline, and refused (#917): the account has neither yet
+  final owed = lift('My Press', mine: true);
+  final refused = lift('My Fly', mine: true);
 
   late _Moves moves;
   late RemoteAccess access;
@@ -48,7 +51,8 @@ void main() {
     access = RemoteAccess();
 
     final service = MockExerciseService();
-    when(service.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, <Exercise>[custom]));
+    when(service.getExercises(userId: anyNamed('userId')))
+        .thenAnswer((_) async => (null, <Exercise>[custom, owed, refused]));
     when(service.getExerciseUnits(any)).thenAnswer((_) async => {});
     final library = MockExerciseLibraryService();
     when(library.getLibrary(cached: anyNamed('cached'))).thenAnswer(
@@ -63,6 +67,7 @@ void main() {
     ).thenAnswer((_) async {});
     final remote = MockRemoteExerciseService();
     when(remote.getOwnExercises()).thenAnswer((_) async => [custom]);
+    when(remote.makeExercise(any)).thenThrow(Exception('Connection failed'));
     final preferenceService = MockRemoteExercisePreferenceService();
     when(preferenceService.getExercisePreferences()).thenAnswer((_) async => []);
     exercises = Exercises(
@@ -73,6 +78,7 @@ void main() {
       preferenceService: preferenceService,
       moveService: moves,
       remote: access,
+      pendingService: _Pending({owed.id: .created, refused.id: .refused}),
     )..userId = 'u1';
     await exercises.init();
     // the library behind what the device held (#915)
@@ -256,6 +262,37 @@ void main() {
     expect(moved, isEmpty);
   });
 
+  testWidgets('the picker greys an exercise the account has yet to have, and says why (#917)', (tester) async {
+    await pump(tester, custom);
+    final l = copy(tester);
+
+    await tester.tap(find.byTooltip(l.exerciseOptions));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.moveHistory));
+    await tester.pumpAndSettle();
+
+    for (final exercise in [owed, refused]) {
+      final row = find.ancestor(of: find.text(exercise.name), matching: find.byType(ExerciseItem));
+      expect(tester.widget<ExerciseItem>(row).enabled, isFalse);
+      await tester.tap(find.text(exercise.name));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text(l.moveHistoryNotSaved(exercise.name)), findsOneWidget);
+      await tester.pumpAndSettle(const Duration(seconds: 2));
+      expect(moves.calls, isEmpty);
+    }
+  });
+
+  testWidgets('an exercise the account has yet to have offers no move of its own (#917)', (tester) async {
+    await pump(tester, owed);
+    final l = copy(tester);
+
+    if (find.byTooltip(l.exerciseOptions).evaluate().isNotEmpty) {
+      await tester.tap(find.byTooltip(l.exerciseOptions));
+      await tester.pumpAndSettle();
+    }
+    expect(find.text(l.moveHistory), findsNothing);
+  });
+
   testWidgets('a refused preview says so and offers no Move', (tester) async {
     moves.refuse = .unknownExercise;
     final moved = await pump(tester, bench);
@@ -329,3 +366,35 @@ class _UnusedFolders extends Fake implements LocalTemplateFolderService;
 class _UnusedRemoteFolders extends Fake implements ApiTemplateFolderService;
 
 class _UnusedFiling extends Fake implements RemoteTemplateFilingService;
+
+/// Marks kept in memory (#917).
+class _Pending implements PendingExerciseEditService {
+  new(this.marked);
+
+  final Map<String, PendingExerciseEdit> marked;
+
+  @override
+  Future<Map<String, PendingExerciseEdit>> read(String userId) async => {...marked};
+
+  @override
+  Future<void> mark(String exerciseId, String userId, PendingExerciseEdit? edit) async {
+    switch (edit) {
+      case final PendingExerciseEdit edit:
+        marked[exerciseId] = edit;
+      case null:
+        marked.remove(exerciseId);
+    }
+  }
+
+  @override
+  Future<void> made(Exercise exercise, String userId) => mark(exercise.id, userId, .created);
+
+  @override
+  Future<Map<String, String>> numbered(String userId) async => {};
+
+  @override
+  Future<void> numberedFrom(String exerciseId, String userId, String? base) async {}
+
+  @override
+  Future<void> numberedAs(Exercise exercise, String userId, String base) async {}
+}

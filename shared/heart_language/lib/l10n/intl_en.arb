@@ -4675,6 +4675,8 @@
   "@moveHistoryGone": {"description": "Snack when a history move is refused because one of the two exercises is no longer on the account", "type": "text", "placeholders": {}},
   "moveHistoryIncompatible": "{target} logs its sets differently from {source}, so the history can't go there.",
   "@moveHistoryIncompatible": {"description": "Tooltip on a greyed exercise in the history move picker: its sets have other columns, or an assisted weight, so the source's history cannot move onto it", "type": "text", "placeholders": {"target": {}, "source": {}}},
+  "moveHistoryNotSaved": "{target} isn't saved to your account yet, so the history can't go there.",
+  "@moveHistoryNotSaved": {"description": "Tooltip on a greyed exercise in the history move picker: a custom exercise made offline, or refused by the server, that the account doesn't have yet", "type": "text", "placeholders": {"target": {}}},
   "exerciseCreateRenamed": "You already had {exerciseName}, so this one is now {newName}. Use “Move history” to merge them.",
   "@exerciseCreateRenamed": {"description": "Snack when a custom exercise made offline reached the server and the account already had one by the same name (made on another device): this one was renamed with a number and saved", "type": "text", "placeholders": {"exerciseName": {}, "newName": {}}},
   "exerciseNumberedName": "{name} ({number})",
