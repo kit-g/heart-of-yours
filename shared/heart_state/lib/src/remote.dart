@@ -352,59 +352,6 @@ abstract interface class OwedTryService {
   Future<Set<String>> counted(String kind, String userId);
 }
 
-/// One turn at a time for each row (#917): every read-modify-write of a row
-/// (a user's write, a delete, a pass applying the server's answer) runs in
-/// its turn, after every turn of that row before it. A turn reads the row
-/// afresh; nothing it read is carried into the next. See
-/// docs/owed-writes.md.
-class RowTurns {
-  final _lines = <String, Future<void>>{};
-
-  /// Runs [body] in the turn of every row of [rowIds] at once, after every
-  /// turn of each before: for what reads and writes many rows in one go (a
-  /// page of history), stored in one write.
-  Future<T> runAll<T>(Iterable<String> rowIds, FutureOr<T> Function() body) {
-    final ids = rowIds.toSet();
-    final before = [for (final id in ids) ?_lines[id]];
-    final turn = () async {
-      await Future.wait(before);
-      return body();
-    }();
-    final done = turn.then<void>((_) {}, onError: (Object _) {});
-    for (final id in ids) {
-      _lines[id] = done;
-    }
-    done.whenComplete(() {
-      for (final id in ids) {
-        if (identical(_lines[id], done)) _lines.remove(id);
-      }
-    });
-    return turn;
-  }
-
-  /// Runs [body] in [rowId]'s turn, once every turn of it before is done.
-  ///
-  /// Its place in the line is taken before [body] starts: a turn of the same
-  /// row asked for from inside it, synchronously, goes after it, never
-  /// beside it.
-  Future<T> run<T>(String rowId, FutureOr<T> Function() body) {
-    final before = _lines[rowId];
-    final ended = Completer<void>();
-    final done = ended.future;
-    _lines[rowId] = done;
-    done.whenComplete(() {
-      if (identical(_lines[rowId], done)) _lines.remove(rowId);
-    });
-    final turn = () async {
-      if (before != null) await before;
-      return body();
-    }();
-    // what the turn throws is its caller's; the line goes on regardless
-    turn.then<void>((_) {}, onError: (Object _) {}).whenComplete(ended.complete);
-    return turn;
-  }
-}
-
 /// Counts held for this launch only: what a build without a store keeps.
 class _LaunchTries implements OwedTryService {
   final _counts = <(String, String, String), int>{};

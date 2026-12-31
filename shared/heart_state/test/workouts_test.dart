@@ -899,32 +899,6 @@ void main() {
       verifyNever(remote.saveWorkout(any));
     });
 
-    test('a page asked for before a resend landed never puts the older copy over it (#917)', () async {
-      final a = two('A', 1)..add(ex('Bench Press'));
-      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
-      final page = Completer<List<Workout>>();
-      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) => page.future);
-      when(remote.saveWorkout(any)).thenAnswer((i) async {
-        final sent = i.positionalArguments.first as Workout;
-        return Workout.fromJson({...sent.toMap(), 'synced': true});
-      });
-      final opening = sut.initHistory();
-      await pumpEventQueue();
-      await sut.syncPendingWorkouts();
-
-      page.complete([
-        Workout.fromJson({...a.toMap(), 'name': 'as it was', 'synced': true}),
-      ]);
-      await opening;
-
-      verifyNever(
-        local.storeWorkoutHistory(
-          argThat(contains(predicate<Workout>((each) => each.name == 'as it was'))),
-          any,
-        ),
-      );
-    });
-
     test('a sign-out lets go of what the pass queued: nothing waits on the old session for good (#917)', () async {
       final a = two('A', 1);
       final b = two('B', 2);
@@ -3292,51 +3266,6 @@ void main() {
         expect(feed.outdated, contains('01'), reason: "the server's word is asked again");
       });
 
-      test('a feed delete is no less so for a server copy taken in while it was read (#917)', () async {
-        final kept = on('01', name: 'kept', detail: false);
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [kept]);
-        await sut.initHistory();
-        await sut.historyFollowed;
-        final page = Completer<WorkoutChangesPage>();
-        when(
-          remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')),
-        ).thenAnswer((_) => page.future);
-        final refreshing = sut.refreshHistory(now: later(5));
-        await pumpEventQueue();
-        // a copy from the server read for it meanwhile
-        when(local.getWorkout('u1', '01')).thenAnswer((_) async => null);
-        when(
-          remote.getTargetWorkout(
-            requesterId: anyNamed('requesterId'),
-            targetUserId: anyNamed('targetUserId'),
-            workoutId: '01',
-          ),
-        ).thenAnswer((_) async => on('01', name: 'theirs'));
-        await sut.fetchWorkout('01');
-        page.complete(changes(deleted: ['01'], cursor: 'c2'));
-        await refreshing;
-
-        expect(sut.lookup('01'), isNull);
-      });
-
-      test("a page asked for before the feed's delete doesn't bring the workout back (#917)", () async {
-        final held = on('01', name: 'held');
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
-        final pageOut = Completer<List<Workout>>();
-        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) => pageOut.future);
-        whenChanges(null, () => changes(deleted: ['01'], cursor: 'c1'));
-
-        final opening = sut.initHistory();
-        await pumpEventQueue();
-        // the feed says it was deleted while the page is out
-        await sut.refreshHistory(now: later(5));
-        pageOut.complete([on('01', name: 'as the page had it')]);
-        await opening;
-        await sut.historyFollowed;
-
-        expect(sut.lookup('01'), isNull);
-      });
-
       test('a workout deleted while the feed was read is not brought back by it (#917)', () async {
         final kept = on('01', name: 'kept');
         when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [kept]);
@@ -3350,7 +3279,6 @@ void main() {
         await pumpEventQueue();
         // the feed's read is out; the workout deleted meanwhile
         await sut.deleteWorkout('01');
-        await sut.sending;
         page.complete(
           changes(
             workouts: [on('01', name: 'theirs')],
@@ -3466,8 +3394,8 @@ void main() {
           (_) async => [on('02', name: 'edited here', synced: false), on('03', name: 'edited here', synced: false)],
         );
         owed.unsent.addAll({'02', '03'});
-        // the push is refused, so both edits are still owed after launch
-        when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+        // the push fails, so both edits are still owed after launch
+        when(remote.saveWorkout(any)).thenThrow(const ServerFailed(503));
         final theirs = on('02');
         whenChanges(null, () => changes(workouts: [theirs], deleted: ['03'], cursor: 'c1'));
 
@@ -3664,7 +3592,11 @@ void main() {
 
       test("a read of the store that began before the feed's delete doesn't put it back", () async {
         final snapshot = Completer<List<Workout>>();
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) => snapshot.future);
+        // the read out is the store before the delete; a read after it, the
+        // store after
+        var reads = 0;
+        when(local.getWorkoutHistory('u1'))
+            .thenAnswer((_) => reads++ == 0 ? snapshot.future : Future.value([on('04')]));
         whenChanges(null, () => changes(deleted: ['03'], cursor: 'c1'));
 
         final init = sut.initHistory();

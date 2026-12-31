@@ -108,6 +108,31 @@ void main() {
     expect(calls, 1);
   });
 
+  test('#910 a wake while a job is out outlives that job answering offline', () async {
+    final out = Completer<void>();
+    var tries = 0;
+    unawaited(
+      worker.enqueue('send:a', (_) async {
+        tries++;
+        ran.add('a$tries');
+        if (tries == 1) {
+          await out.future;
+          return .offline;
+        }
+        return .done;
+      }, row: 'a'),
+    );
+    unawaited(worker.enqueue('send:b', does('b'), row: 'b'));
+    await pumpEventQueue();
+    // back online while a's first try is out
+    worker.wake();
+    out.complete();
+    await worker.settled;
+
+    expect(worker.stopped, isFalse);
+    expect(ran, ['a1', 'a2', 'b']);
+  });
+
   test("later goes to the back, after its row's backoff; the rest go on", () async {
     var tries = 0;
     unawaited(

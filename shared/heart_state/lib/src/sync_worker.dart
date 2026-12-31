@@ -67,6 +67,10 @@ class SyncWorker {
   bool _disposed = false;
   bool _running = false;
   bool _stopped = false;
+
+  /// Woken while the job out was out ([wake]): its *offline* answer stops
+  /// nothing.
+  bool _woken = false;
   Timer? _timer;
   final _settled = <Completer<void>>[];
 
@@ -82,6 +86,10 @@ class SyncWorker {
 
   String? _out;
   _Job? _outJob;
+
+  /// The session the job out started in: one of an older session is never
+  /// joined.
+  int _outGeneration = 0;
 
   /// Queues [body] under [key], for [row]'s backoff. Answers once the job
   /// has had its attempt, whatever it came to, or was let go ([drain],
@@ -100,7 +108,7 @@ class SyncWorker {
     final queued = _queue[key];
     final attempt = Completer<void>();
     // asked again while it is out, with nothing new: the one out answers
-    if (_outJob case final out? when !fresh && queued == null && out.key == key) {
+    if (_outJob case final out? when !fresh && queued == null && out.key == key && _outGeneration == _generation) {
       out.attempts.add(attempt);
       return attempt.future;
     }
@@ -128,6 +136,9 @@ class SyncWorker {
   /// Something says the server may be back, or the user acted: a stopped
   /// worker goes again, and no row waits out an old backoff.
   void wake() {
+    // a wake while a job is out outlives that job's answer: one that comes
+    // back offline was asked before the server was back
+    if (_running) _woken = true;
     _stopped = false;
     _tries.clear();
     for (final job in _queue.values) {
@@ -189,6 +200,8 @@ class SyncWorker {
     }
     _queue.remove(next.key);
     _running = true;
+    _woken = false;
+    _outGeneration = _generation;
     _out = next.key;
     _outJob = next;
     unawaited(_run(next));
@@ -231,6 +244,9 @@ class SyncWorker {
         if (row != null) _tries.remove(row);
       case .again:
         _requeue(job, front: false, due: null);
+      case .offline when _woken:
+        // asked before the wake: tried again first, the worker going on
+        _requeue(job, front: true, due: null);
       case .offline:
         _stopped = true;
         if (!job.read) _requeue(job, front: true, due: null);

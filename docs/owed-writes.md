@@ -148,8 +148,16 @@ check after every await, a write's own send joined to the pass
 (`_sendingOf`, `landed`), passes that joined or chained one another, and the
 feed's and pages' stand-back rules. The worker makes those interleavings
 impossible, so that machinery goes. What stays: the classifier, the state
-tables below, the write counter (now only between a send and its answer),
-`owed_tries`, and the rule that giving up never reverts silently.
+tables below, the write counter (between a send and its answer, and for a
+read of the server against a write made here meanwhile), `owed_tries`, and
+the rule that giving up never reverts silently.
+
+**A read of the device's own mirror** (a launch's, History's, a pass's, a
+reread after an exercise moved, a fetch's first look) is never a worker job:
+local first, it never waits behind a request on the network. It stands back,
+instead, for any row changed in memory since it was asked (a write here, an
+answer applied, a copy the feed brought, a delete the feed made): one change
+counter per row (`_touches`), compared as the rows are put in memory.
 
 The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 
