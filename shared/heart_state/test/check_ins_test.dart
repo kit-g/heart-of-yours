@@ -953,6 +953,40 @@ void main() {
     expect(server.reads, greaterThan(reads), reason: 'a fresh read, not the old failure');
   });
 
+  test("#940r7-1 one client's feed failing still leaves the schedules read", () async {
+    await schedule(connection, by: coach);
+    await schedule('c2', by: 'dana');
+    server.feedFails['c2'] = const ServerFailed(500);
+    checkIns = two(client, connections: [connection, 'c2']);
+    await checkIns.load();
+    expect(checkIns.hasRead, isTrue);
+  });
+
+  test("#940r7-2 a load that fails on its way says so, and never throws", () async {
+    await given(due: const ['2027-01-04']);
+    sideFails = true;
+    await checkIns.load();
+    sideFails = false;
+    expect(errors, isNotEmpty);
+  });
+
+  test("#940r7-4 a coach's own field outlives the schedule that asked for it, and comes back as itself", () async {
+    checkIns = build(coach);
+    final grip = checkIns.newField('Grip', unit: 'kg');
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, grip]);
+    checkIns.dispose();
+    checkIns = build(client);
+    await checkIns.load();
+    await checkIns.send(connection, values: {grip: 40});
+    await checkIns.flush();
+    checkIns.dispose();
+    checkIns = build(coach);
+    await checkIns.load();
+    await checkIns.stopSchedule(connection);
+    expect(checkIns.ownFields, [grip], reason: 'what was sent with it still has it');
+    expect(checkIns.newField('grip'), grip, reason: 'the same name is the same field');
+  });
+
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);

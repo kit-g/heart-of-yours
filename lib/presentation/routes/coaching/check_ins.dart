@@ -119,36 +119,82 @@ class _CheckInsSection extends StatelessWidget {
                 padding: const .fromLTRB(56, 0, 16, 8),
                 child: Text(l.bodyCheckInNoneYet, style: quiet),
               ),
-            for (final each in sent.take(6))
+            for (final each in sent.take(_checkInsListed)) _SentRow(sent: each, all: sent),
+            // every one reachable: the rest in a list of its own
+            if (sent.length > _checkInsListed)
               ListTile(
-                key: AppKeys.coachingCheckIn(each.id),
-                leading: const Icon(Icons.assignment_turned_in_outlined),
-                title: Text(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
-                subtitle: switch (each.opened) {
-                  OpenedTo(:final value) => Text(
-                    [
-                      for (final MapEntry(key: field, value: number) in value.values.entries)
-                        '${field.label(l)} ${field.format(number, Preferences.of(context), l)}',
-                    ].join(' · '),
-                    maxLines: 2,
-                    overflow: .ellipsis,
-                  ),
-                  StillLocked() => Text(l.bodyCheckInWaitingKey),
-                  NeverOpens() => null,
-                },
-                // the way into one this device can read, and only that
-                trailing: switch (each.opened) {
-                  OpenedTo() => const Icon(Icons.chevron_right_rounded),
-                  StillLocked() || NeverOpens() => null,
-                },
-                onTap: switch (each.opened) {
-                  OpenedTo() => () => _showCheckIn(context, each, sent),
-                  StillLocked() || NeverOpens() => null,
-                },
+                key: AppKeys.coachingCheckInAll,
+                leading: const Icon(Icons.list_rounded),
+                title: Text(l.bodyCheckInAll(sent.length)),
+                onTap: () => _showAll(context, sent),
               ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// How many check-ins the section lists before "All check-ins".
+const _checkInsListed = 6;
+
+/// Every check-in [sent] holds, newest first, each opening as on the page:
+/// hidden from screenshots, as the page is.
+Future<void> _showAll(BuildContext context, List<SentCheckIn> sent) {
+  return showModalBottomSheet<void>(
+    context: context,
+    useRootNavigator: true,
+    isScrollControlled: true,
+    useSafeArea: true,
+    constraints: const BoxConstraints(maxWidth: dialogWidth),
+    builder: (_) => RedactedInCapture(
+      child: SingleChildScrollView(
+        padding: const .symmetric(vertical: 16),
+        child: Column(
+          mainAxisSize: .min,
+          children: [for (final each in sent) _SentRow(sent: each, all: sent)],
+        ),
+      ),
+    ),
+  );
+}
+
+/// One check-in a client sent: when, and what, once it opens here.
+class _SentRow extends StatelessWidget {
+  final SentCheckIn sent;
+  final List<SentCheckIn> all;
+
+  const new({required this.sent, required this.all});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = L.of(context);
+    final each = sent;
+    return ListTile(
+      key: AppKeys.coachingCheckIn(each.id),
+      leading: const Icon(Icons.assignment_turned_in_outlined),
+      title: Text(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
+      subtitle: switch (each.opened) {
+        OpenedTo(:final value) => Text(
+          [
+            for (final MapEntry(key: field, value: number) in value.values.entries)
+              '${field.label(l)} ${field.format(number, Preferences.of(context), l)}',
+          ].join(' · '),
+          maxLines: 2,
+          overflow: .ellipsis,
+        ),
+        StillLocked() => Text(l.bodyCheckInWaitingKey),
+        NeverOpens() => null,
+      },
+      // the way into one this device can read, and only that
+      trailing: switch (each.opened) {
+        OpenedTo() => const Icon(Icons.chevron_right_rounded),
+        StillLocked() || NeverOpens() => null,
+      },
+      onTap: switch (each.opened) {
+        OpenedTo() => () => _showCheckIn(context, each, all),
+        StillLocked() || NeverOpens() => null,
+      },
     );
   }
 }
@@ -176,8 +222,8 @@ Future<void> _stopUnread(BuildContext context, String connectionId) async {
   }
 }
 
-/// How often a coach asks: the house switch when its four labels fit the
-/// width, else a row whose value opens them.
+/// How often a coach asks: the house picker, segments where they fit and a
+/// menu where they don't; told disabled, and still, while a change runs.
 class _Cadence extends StatelessWidget {
   final CheckInCadence every;
   final ValueChanged<CheckInCadence>? onChanged;
@@ -187,53 +233,23 @@ class _Cadence extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
-    final labels = {for (final cadence in CheckInCadence.values) cadence: _coachEvery(l, cadence)};
-    // still while a change runs: told so, not only untouchable
+    final changes = onChanged;
     return Semantics(
-      enabled: onChanged != null,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (SettingSwitcher.widthOf(context, labels.values) <= constraints.maxWidth) {
-            return Semantics(
-              enabled: onChanged != null,
-              child: Opacity(
-                opacity: onChanged == null ? .5 : 1,
-                child: IgnorePointer(
-                  ignoring: onChanged == null,
-                  child: SettingSwitcher<CheckInCadence>(
-                    key: AppKeys.coachingCheckInCadence,
-                    value: every,
-                    children: {for (final MapEntry(:key, :value) in labels.entries) key: Text(value)},
-                    onValueChanged: (picked) {
-                      if (picked != null) onChanged?.call(picked);
-                    },
-                  ),
-                ),
-              ),
-            );
-          }
-          return ListTile(
+      enabled: changes != null,
+      child: Opacity(
+        opacity: changes == null ? .5 : 1,
+        child: IgnorePointer(
+          ignoring: changes == null,
+          child: FixedLengthSettingPicker<CheckInCadence>(
             key: AppKeys.coachingCheckInCadence,
-            contentPadding: .zero,
-            enabled: onChanged != null,
-            leading: const Icon(Icons.repeat_rounded),
-            title: Text(labels[every]!),
-            trailing: const Icon(Icons.expand_more_rounded),
-            onTap: () async {
-              final box = context.findRenderObject() as RenderBox?;
-              if (box == null) return;
-              final origin = box.localToGlobal(Offset.zero);
-              final picked = await showMenu<CheckInCadence>(
-                context: context,
-                position: RelativeRect.fromLTRB(origin.dx, origin.dy + box.size.height, origin.dx + box.size.width, 0),
-                items: [
-                  for (final MapEntry(:key, :value) in labels.entries) PopupMenuItem(value: key, child: Text(value)),
-                ],
-              );
-              if (picked != null) onChanged?.call(picked);
+            title: l.bodyCheckInHowOften,
+            value: every,
+            labels: {for (final cadence in CheckInCadence.values) cadence: _coachEvery(l, cadence)},
+            onValueChanged: (picked) {
+              if (picked != null) changes?.call(picked);
             },
-          );
-        },
+          ),
+        ),
       ),
     );
   }

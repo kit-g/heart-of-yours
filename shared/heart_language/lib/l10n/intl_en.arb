@@ -7030,5 +7030,9 @@
   "bodyCheckInOffline": "Opens once you're online",
   "@bodyCheckInOffline": {"description": "A coach's check-in not yet read on this device, which is offline (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInCoachOffline": "Check-ins show once you're online",
-  "@bodyCheckInCoachOffline": {"description": "A coach's client page offline, before the check-ins could be read (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInCoachOffline": {"description": "A coach's client page offline, before the check-ins could be read (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInAll": "All {count} check-ins",
+  "@bodyCheckInAll": {"description": "Row on a client's page past the newest check-ins: opens every one sent (#910)", "type": "text", "placeholders": {"count": {"type": "int"}}},
+  "bodyCheckInHowOften": "How often",
+  "@bodyCheckInHowOften": {"description": "Schedule editor: the row choosing how often a coach asks (#910)", "type": "text", "placeholders": {}}
 }

@@ -303,18 +303,32 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// The fields of a coach's own that their schedules ask for, by name: kept
   /// with the coaching, in each schedule, so every device of the coach's that
   /// opens one has them to ask for again.
+  ///
+  /// And those what a client sent carries: a field outlives the schedule that
+  /// asked for it, and its history stays one.
   List<CustomField> get ownFields {
+    final userId = _userId;
     final own = <String, CustomField>{
       for (final request in _requests.values)
         if ((request.asCoach, request.fields) case (true, OpenedTo(value: final fields)))
           for (final field in fields.whereType<CustomField>()) field.id: field,
+      for (final MapEntry(key: connectionId, value: sent) in _sent.entries)
+        if (_sideFor(connectionId)?.coachId == userId)
+          for (final each in sent)
+            if (each.opened case OpenedTo(value: (:final values, note: _)))
+              for (final field in values.keys.whereType<CustomField>()) field.id: field,
     };
     return [...own.values]..sort((a, b) => a.name.compareTo(b.name));
   }
 
   /// A field of a coach's own, such as "steps a day": asked for once a
-  /// schedule that has it is saved.
-  CustomField newField(String name, {String? unit}) => CustomField(id: _newId(), name: name, unit: unit);
+  /// schedule that has it is saved. A name the coach already has is that
+  /// field again, so its history stays one.
+  CustomField newField(String name, {String? unit}) {
+    final named = name.trim().toLowerCase();
+    return ownFields.where((each) => each.name.trim().toLowerCase() == named).firstOrNull ??
+        CustomField(id: _newId(), name: name, unit: unit);
+  }
 
   /// Whether a read of the server ever ended here this session: a read again
   /// shows what the last one said meanwhile, not a spinner.
@@ -534,21 +548,33 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// Reads what this device holds, then sends what waits and reads the
   /// server. [again] when there is news since a read already on its way may
   /// have passed it: another read follows that one.
+  ///
+  /// Never throws: what fails is reported, through [onError], as health data.
   Future<void> load({bool again = false}) {
     if (_loading case final Future<void> running) {
       if (!again) return running;
-      // after the running one, however it ends: a failure of its own is no
-      // reason the next read fails
-      return _loadAgain ??= running.then((_) {}, onError: (Object _) {}).then((_) {
-        _loadAgain = null;
-        return load();
-      });
+      return _loadAgain ??= _loadAfter(running);
     }
     late final Future<void> loading;
-    loading = _load().whenComplete(() {
+    loading = _loadReported().whenComplete(() {
       if (identical(_loading, loading)) _loading = null;
     });
     return _loading = loading;
+  }
+
+  /// Another read, after [running], however it ends.
+  Future<void> _loadAfter(Future<void> running) async {
+    await running;
+    _loadAgain = null;
+    await load();
+  }
+
+  Future<void> _loadReported() async {
+    try {
+      await _load();
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
   }
 
   Future<void>? _loadAgain;

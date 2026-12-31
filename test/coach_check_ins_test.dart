@@ -617,6 +617,53 @@ void main() {
     final opened = CheckIns.of(contextOf(tester)).requestOf('c-sam')!.fields as OpenedTo<List<BodyField>>;
     expect(opened.value, [weight], reason: "the waist was the editor's, never saved");
   });
+  testWidgets('#940r7-3 every check-in a client sent can be reached, not only the six newest', (tester) async {
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => CheckInChanges(
+        checkIns: [
+          for (var day = 1; day <= 8; day++)
+            CheckIn(
+              id: 'k$day',
+              connectionId: 'c-sam',
+              clientId: 'sam',
+              content: 'sealed',
+              sentAt: DateTime.utc(2026, 12, day),
+              updatedAt: DateTime.utc(2026, 12, day),
+            ),
+        ],
+        deleted: const [],
+        cursor: 'c',
+        hasMore: false,
+      ),
+    );
+    final held = <String, StoredCheckInItem>{};
+    when(db.storeCheckIns(any, any)).thenAnswer((invocation) async {
+      for (final StoredCheckInItem each in invocation.positionalArguments[1] as Iterable) {
+        held[each.checkIn.id] = each;
+      }
+    });
+    when(
+      db.takeCheckIns(
+        any,
+        any,
+        checkIns: anyNamed('checkIns'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+        keep: anyNamed('keep'),
+      ),
+    ).thenAnswer((invocation) async {
+      for (final CheckIn each in invocation.namedArguments[#checkIns] as Iterable) {
+        held[each.id] = (checkIn: each, pending: false, deleted: false);
+      }
+    });
+    when(db.getCheckIns(any)).thenAnswer((_) async => [...held.values]);
+    await pump(tester);
+    await client(tester);
+    // the row past the newest six, as a tap on it would
+    tester.widget<ListTile>(find.byKey(AppKeys.coachingCheckInAll)).onTap!();
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckIn('k1'), skipOffstage: false), findsOneWidget);
+  });
 }
 
 /// Sam's phone's server, as far as their keys start: what they publish, kept.
