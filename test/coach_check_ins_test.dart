@@ -497,7 +497,7 @@ void main() {
     expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
   });
 
-  testWidgets("#940r5-2 #940r4-11 the server out of reach: said, no Ask, and read again on Retry", (tester) async {
+  testWidgets('#940r5-2 #940r4-11 the server out of reach: said, no Ask, and read again on Retry', (tester) async {
     await pump(tester);
     when(api.isAuthenticated).thenReturn(false);
     await client(tester);
