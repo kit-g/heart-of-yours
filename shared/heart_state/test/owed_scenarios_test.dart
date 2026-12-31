@@ -192,8 +192,14 @@ class _World {
           ..userId = uid
           ..isInitialized = true
           ..numbered = ((name, number) => '$name ($number)')
-          ..onCreateRenamed = ((exercise, {required from}) => renamed.add((from, exercise.name)))
-          ..onCreateRefused = ((exercise) => refused.add(exercise.id));
+          ..onCreateRenamed = ((exercise, {required from}) {
+            renamed.add((from, exercise.name));
+            return true;
+          })
+          ..onCreateRefused = ((exercise) {
+            refused.add(exercise.id);
+            return true;
+          });
     workouts = Workouts(service: localWorkouts, remoteService: remoteWorkouts, remote: access)..userId = uid;
     // as the app wires them: what names an owed thing waits for it, and one
     // signal sends what waited once anything lands
@@ -232,6 +238,30 @@ class _Pending implements PendingExerciseEditService {
     switch (edit) {
       case final PendingExerciseEdit edit:
         held[exerciseId] = edit;
+      case null:
+        held.remove(exerciseId);
+    }
+  }
+
+  /// The exercises kept as made, row and mark together (#917).
+  final kept = <Exercise>[];
+  final numberedAt = <String, Map<String, String>>{};
+
+  @override
+  Future<void> made(Exercise exercise, String userId) async {
+    kept.add(exercise);
+    await mark(exercise.id, userId, PendingExerciseEdit.created);
+  }
+
+  @override
+  Future<Map<String, String>> numbered(String userId) async => {...?numberedAt[userId]};
+
+  @override
+  Future<void> numberedFrom(String exerciseId, String userId, String? base) async {
+    final held = numberedAt.putIfAbsent(userId, () => {});
+    switch (base) {
+      case final String base:
+        held[exerciseId] = base;
       case null:
         held.remove(exerciseId);
     }

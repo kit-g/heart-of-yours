@@ -31,8 +31,12 @@ class NoteStore implements ExerciseNoteService {
   /// Holds the next store open, its row written, until it completes (#917).
   Completer<void>? storeGate;
 
+  /// The mirror's write of a pin failing (#917).
+  bool storeFails = false;
+
   @override
   Future<void> store(String exerciseId, String userId, String? note, {bool pending = false, bool owed = false}) async {
+    if (storeFails) throw StateError('locked');
     if (owed) owing[exerciseId] = note;
     if (storeGate case final held?) {
       storeGate = null;

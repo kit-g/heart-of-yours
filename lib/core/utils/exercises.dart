@@ -94,6 +94,17 @@ class PendingExerciseEdits implements PendingExerciseEditService {
     };
     return _db.setExerciseEditPending(exerciseId, userId, owed);
   }
+
+  @override
+  Future<void> made(Exercise exercise, String userId) => _db.storeMadeExercise(exercise, userId);
+
+  @override
+  Future<Map<String, String>> numbered(String userId) => _db.getNumberedExercises(userId);
+
+  @override
+  Future<void> numberedFrom(String exerciseId, String userId, String? base) {
+    return _db.setExerciseNumberedFrom(exerciseId, userId, base);
+  }
 }
 
 /// Local pins and their account copy share the same adapter during replay.

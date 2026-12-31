@@ -334,6 +334,45 @@ mixin _Exercises on _LocalDatabase
     };
   }
 
+  /// Keeps [exercise], made here, as [userId]'s own and owed to the account
+  /// as made (heart-of-yours#917): the row and its mark in one write, so an
+  /// app killed between them never holds one it would not send.
+  Future<void> storeMadeExercise(Exercise exercise, String userId) {
+    return _db.transaction((txn) async {
+      final row = {...await _exerciseRow(txn, exercise.copyWith(isMine: true), userId), 'pending_edit': _createPending};
+      final columns = row.keys.join(', ');
+      final placeholders = List.filled(row.length, '?').join(', ');
+      final updates = row.keys.where((k) => k != 'id').map((k) => '$k = EXCLUDED.$k').join(', ');
+      await txn.rawInsert(
+        'INSERT INTO $_exercises ($columns) VALUES ($placeholders) ON CONFLICT(id) DO UPDATE SET $updates',
+        row.values.toList(),
+      );
+    });
+  }
+
+  /// The name each of [userId]'s own exercises was numbered from by this
+  /// device (#917), the account having one by it already: what a resend
+  /// numbers again, never the number itself.
+  Future<Map<String, String>> getNumberedExercises(String userId) async {
+    final rows = await _db.query(
+      _exercises,
+      columns: ['id', 'numbered_from'],
+      where: 'user_id = ? AND numbered_from IS NOT NULL',
+      whereArgs: [userId],
+    );
+    return {for (final row in rows) row['id'] as String: row['numbered_from'] as String};
+  }
+
+  /// [exerciseId] numbered from [base] by this device, or no longer, for null.
+  Future<void> setExerciseNumberedFrom(String exerciseId, String userId, String? base) {
+    return _db.update(
+      _exercises,
+      {'numbered_from': base},
+      where: 'id = ? AND user_id = ?',
+      whereArgs: [exerciseId, userId],
+    );
+  }
+
   /// Marks [userId]'s own exercise as owing the account [owed], or nothing
   /// for null.
   Future<void> setExerciseEditPending(String exerciseId, String userId, OwedExercise? owed) async {

@@ -62,7 +62,8 @@ void main() {
       ..hangs = false
       ..gate = null
       ..storeGate = null
-      ..readFails = false;
+      ..readFails = false
+      ..storeFails = false;
     access.account = true;
 
     when(preferences.getExercisePreferences()).thenAnswer((_) async => <ExercisePreference>[]);
@@ -283,6 +284,18 @@ void main() {
     expect(reopened.noteFor('bench'), 'Mine', reason: "an owed pin is the device's, read or not");
   });
 
+  test('a pin the mirror would not take is not owed, and never sent (#917)', () async {
+    notes.storeFails = true;
+    await expectLater(sut.setNote('bench', 'Mine'), throwsStateError);
+    notes.storeFails = false;
+
+    await sut.sendPendingEdits();
+    await pumpEventQueue();
+
+    expect(notes.sent, isEmpty);
+    expect(sut.hasPendingEdits, isFalse);
+  });
+
   test('a pin sent behind one that outlived its session is not sent for the next account (#917)', () async {
     final held = Completer<void>();
     notes.gate = held;
@@ -302,7 +315,10 @@ void main() {
     await sut.init();
     await sut.refreshing;
     final told = <ExerciseId>[];
-    sut.onNoteRefused = told.add;
+    sut.onNoteRefused = (id) {
+      told.add(id);
+      return true;
+    };
     when(preferences.getExercisePreferences()).thenAnswer(
       (_) async => [ExercisePreference(exerciseId: bench.id, note: 'Theirs')],
     );
@@ -1462,7 +1478,10 @@ void main() {
       final told = <(String, String)>[];
       sut
         ..numbered = ((name, number) => '$name ($number)')
-        ..onCreateRenamed = (exercise, {required from}) => told.add((from, exercise.name));
+        ..onCreateRenamed = (exercise, {required from}) {
+          told.add((from, exercise.name));
+          return true;
+        };
 
       await sut.makeExercise(mine);
       await sut.creating;
@@ -1484,7 +1503,10 @@ void main() {
       final reread = <ExerciseId>{};
       sut
         ..numbered = ((name, number) => '$name ($number)')
-        ..onCreateRenamed = ((exercise, {required from}) => told.add((from, exercise.name)))
+        ..onCreateRenamed = ((exercise, {required from}) {
+          told.add((from, exercise.name));
+          return true;
+        })
         ..onOwnRenamed = reread.addAll;
 
       await sut.makeExercise(mine);
@@ -1518,7 +1540,10 @@ void main() {
               )
               ..userId = 'u1'
               ..isInitialized = true
-              ..onCreateRefused = (exercise) => refused.add(exercise.id);
+              ..onCreateRefused = (exercise) {
+                refused.add(exercise.id);
+                return true;
+              };
         when(remote.makeExercise(any)).thenAnswer((i) async {
           final sent = i.positionalArguments.first as Exercise;
           if (sent.id == mine.id) throw TypeError();
@@ -1913,6 +1938,113 @@ void main() {
       verifyNever(remote.makeExercise(any));
     });
 
+    test('each notice waits for its own listener: one set tells only what it can (#917)', () async {
+      sut
+        ..onCreateRefused = null
+        ..onCreateRenamed = null
+        ..numbered = (name, number) => '$name ($number)';
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      final other = Exercise.fromJson({...mine.toMap(), 'id': 'own-10', 'name': 'Sled Push'});
+      when(remote.makeExercise(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Exercise;
+        if (each.id == other.id) throw refusedAs({'code': 'invalid_category'});
+        return each.name == 'Cable Fly' ? theirs : each;
+      });
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.makeExercise(other);
+      await sut.creating;
+      final told = <String>[];
+
+      sut.onCreateRefused = (exercise) {
+        told.add('refused ${exercise.id}');
+        return true;
+      };
+      sut.onCreateRenamed = (exercise, {required from}) {
+        told.add('renamed ${exercise.name}');
+        return true;
+      };
+
+      expect(told, ['refused ${other.id}', 'renamed Cable Fly (2)']);
+    });
+
+    test("a notice the app couldn't show waits for the next time it can (#917)", () async {
+      sut.onCreateRefused = null;
+      when(remote.makeExercise(any)).thenThrow(refusedAs({'code': 'invalid_category'}));
+      await sut.makeExercise(mine);
+      await sut.creating;
+      final told = <String>[];
+
+      sut.onCreateRefused = (_) => false;
+      sut.onCreateRefused = (exercise) {
+        told.add(exercise.id);
+        return true;
+      };
+
+      expect(told, [mine.id]);
+    });
+
+    test('made for an account, the row and its mark are one write (#917)', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      clearInteractions(local);
+
+      await sut.makeExercise(mine);
+      await sut.creating;
+
+      expect(pending.kept.map((each) => each.id), [mine.id]);
+      verifyNever(
+        local.storeExercises(
+          argThat(contains(predicate<Exercise>((each) => each.id == mine.id))),
+          userId: anyNamed('userId'),
+        ),
+      );
+    });
+
+    test('a unit set while it was made here goes when its mark is settled by the list (#917)', () async {
+      when(remote.makeExercise(any)).thenThrow(offline);
+      await sut.makeExercise(mine);
+      await sut.creating;
+      await sut.setUnit(mine, .imperial);
+      // landed on another pass, its answer lost: the account lists it
+      when(remote.makeExercise(any)).thenThrow(offline);
+      when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
+      when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
+      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      clearInteractions(remote);
+
+      await sut.sendPendingEdits();
+
+      verify(remote.saveUnitPreference(mine.id, .imperial)).called(1);
+    });
+
+    test('a create the server keeps failing is answered for what names it, without a pass each (#917)', () async {
+      // throttled: the server answered, but nothing of the row
+      when(remote.makeExercise(any)).thenThrow(refusedAs({'code': 'rate_limited'}, status: 429));
+      await sut.makeExercise(mine);
+      await sut.creating;
+      clearInteractions(remote);
+
+      expect(await sut.sendOwedCreates([mine.id]), isFalse);
+      expect(await sut.sendOwedCreates([mine.id]), isFalse);
+
+      verifyNever(remote.makeExercise(any));
+    });
+
+    test("a name the user typed with a number on it is the user's: the number goes after it (#917)", () async {
+      final typed = Exercise.fromJson({...mine.toMap(), 'name': 'Cable Fly (2)'});
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere', 'name': 'Cable Fly (2)'});
+      when(remote.makeExercise(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Exercise;
+        return each.name == 'Cable Fly (2)' ? theirs : each;
+      });
+      sut.numbered = (name, number) => '$name ($number)';
+
+      await sut.makeExercise(typed);
+      await sut.creating;
+
+      expect(sut.lookup(mine.id)?.name, 'Cable Fly (2) (2)');
+    });
+
     test('a refusal said before the app was there to hear it is told once it is (#917)', () async {
       sut
         ..onCreateRefused = null
@@ -1922,8 +2054,14 @@ void main() {
       await sut.creating;
       final told = <String>[];
 
-      sut.onCreateRefused = (exercise) => told.add(exercise.id);
-      sut.onCreateRefused = (exercise) => told.add(exercise.id);
+      sut.onCreateRefused = (exercise) {
+        told.add(exercise.id);
+        return true;
+      };
+      sut.onCreateRefused = (exercise) {
+        told.add(exercise.id);
+        return true;
+      };
 
       expect(told, [mine.id]);
     });
@@ -1933,7 +2071,10 @@ void main() {
       () async {
         when(remote.makeExercise(any)).thenThrow(refusedAs({'code': 'invalid_category'}));
         final told = <String>[];
-        sut.onCreateRefused = (exercise) => told.add(exercise.id);
+        sut.onCreateRefused = (exercise) {
+          told.add(exercise.id);
+          return true;
+        };
 
         await sut.makeExercise(mine);
         await sut.creating;
@@ -2039,7 +2180,10 @@ void main() {
         final reread = <Set<String>>[];
         sut
           ..numbered = ((name, number) => '$name ($number)')
-          ..onCreateRenamed = ((exercise, {required from}) => told.add(exercise.name))
+          ..onCreateRenamed = ((exercise, {required from}) {
+            told.add(exercise.name);
+            return true;
+          })
           ..onOwnRenamed = reread.add;
 
         await sut.makeExercise(mine);
@@ -2109,7 +2253,10 @@ void main() {
     test('an answer that is no refusal of the create leaves it owed, to ask again (#917)', () async {
       when(remote.makeExercise(any)).thenThrow(const FormatException('unreadable'));
       final told = <bool>[];
-      sut.onCreateRefused = (_) => told.add(true);
+      sut.onCreateRefused = (_) {
+        told.add(true);
+        return true;
+      };
 
       await sut.makeExercise(mine);
       await sut.creating;
@@ -2356,7 +2503,10 @@ void main() {
       final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
       when(remote.makeExercise(any)).thenAnswer((_) async => theirs);
       final told = <String>[];
-      sut.onCreateRefused = (exercise) => told.add(exercise.id);
+      sut.onCreateRefused = (exercise) {
+        told.add(exercise.id);
+        return true;
+      };
 
       await sut.makeExercise(mine);
       await sut.creating;
@@ -3531,6 +3681,30 @@ class _Pending implements PendingExerciseEditService {
     switch (edit) {
       case final PendingExerciseEdit edit:
         held[exerciseId] = edit;
+      case null:
+        held.remove(exerciseId);
+    }
+  }
+
+  /// The exercises kept as made, row and mark together (#917).
+  final kept = <Exercise>[];
+  final numberedAt = <String, Map<String, String>>{};
+
+  @override
+  Future<void> made(Exercise exercise, String userId) async {
+    kept.add(exercise);
+    await mark(exercise.id, userId, PendingExerciseEdit.created);
+  }
+
+  @override
+  Future<Map<String, String>> numbered(String userId) async => {...?numberedAt[userId]};
+
+  @override
+  Future<void> numberedFrom(String exerciseId, String userId, String? base) async {
+    final held = numberedAt.putIfAbsent(userId, () => {});
+    switch (base) {
+      case final String base:
+        held[exerciseId] = base;
       case null:
         held.remove(exerciseId);
     }

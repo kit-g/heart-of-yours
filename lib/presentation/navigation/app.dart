@@ -1233,11 +1233,16 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     // the app's language, as Localizations resolved it, and again whenever
     // it changes
     final copy = L.of(context);
-    _exercises = Exercises.of(context)
-      ..numbered = copy.exerciseNumberedName
-      ..onCreateRefused = _refused
-      ..onCreateRenamed = _renamed
-      ..onNoteRefused = _noteRefused;
+    _exercises = Exercises.of(context)..numbered = copy.exerciseNumberedName;
+    // the listeners after the frame: one set tells what waited for it, and a
+    // snack can't be shown while the tree builds
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _exercises
+        ?..onCreateRefused = _refused
+        ..onCreateRenamed = _renamed
+        ..onNoteRefused = _noteRefused;
+    });
   }
 
   @override
@@ -1250,20 +1255,26 @@ class _RefusedCreatesState extends State<_RefusedCreates> {
     super.dispose();
   }
 
-  void _say(String Function(L copy) text) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text(L.of(context)))));
+  /// Shows [text], answering whether it could: one that can't waits in the
+  /// model for the next listener.
+  bool _say(String Function(L copy) text) {
+    if (!mounted) return false;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return false;
+    messenger.showSnackBar(SnackBar(content: Text(text(L.of(context)))));
+    return true;
   }
 
-  void _refused(Exercise exercise) => _say((copy) => copy.exerciseCreateRefused(exercise.name));
+  bool _refused(Exercise exercise) => _say((copy) => copy.exerciseCreateRefused(exercise.name));
 
-  void _noteRefused(ExerciseId exerciseId) {
+  bool _noteRefused(ExerciseId exerciseId) {
     final name = _exercises?.lookup(exerciseId)?.name;
-    if (name != null) _say((copy) => copy.pinnedNoteRefused(name));
+    if (name == null) return false;
+    return _say((copy) => copy.pinnedNoteRefused(name));
   }
 
-  void _renamed(Exercise exercise, {required String from}) {
-    _say((copy) => copy.exerciseCreateRenamed(from, exercise.name));
+  bool _renamed(Exercise exercise, {required String from}) {
+    return _say((copy) => copy.exerciseCreateRenamed(from, exercise.name));
   }
 
   @override
