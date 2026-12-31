@@ -2579,11 +2579,16 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
           .map((workout) => workout.id)
           .toList();
       for (final workoutId in holding) {
+        // an edit made while the mirror is read is newer than what it gives
+        final asked = {..._writes};
         final fresh = await _localService.getWorkout(id, workoutId);
-        if ((fresh, _workouts[workoutId]) case (final Workout fresh, final Workout held) when userId == id) {
-          _keepEnergy(fresh, from: held);
-          _workouts[workoutId] = fresh;
-        }
+        await _turns.run(workoutId, () {
+          if (userId != id || _writtenSince(workoutId, asked)) return;
+          if ((fresh, _workouts[workoutId]) case (final Workout fresh, final Workout held)) {
+            _keepEnergy(fresh, from: held);
+            _workouts[workoutId] = fresh;
+          }
+        });
       }
       final swapped = active && await _rereadActive(id, names);
       if (holding.isNotEmpty || swapped) notifyListeners();
