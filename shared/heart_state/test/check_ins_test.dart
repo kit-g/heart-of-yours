@@ -92,6 +92,7 @@ void main() {
   test("the coach's schedule opens on the client's side, with its fields and what is due", () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, waist]);
+    await checkIns.flush();
     expect(cipher.shared, ['t1 $client'], reason: "the client's devices get the key before it is set");
     checkIns.dispose();
 
@@ -170,6 +171,7 @@ void main() {
   test("reminders: the client's choice shows at once, waits here offline, and the latest goes", () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .month, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     checkIns.dispose();
     checkIns = build(client);
     await checkIns.load();
@@ -196,6 +198,7 @@ void main() {
   test("a coach's own schedule is never one given, even before the connections are read", () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     checkIns.dispose();
 
     known = {};
@@ -232,6 +235,7 @@ void main() {
   test('a thread out of reach is no failure to report', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     checkIns.dispose();
     threadReachable = false;
     threadHeld = false;
@@ -244,6 +248,7 @@ void main() {
   test('a check-in sent answers its date at once, and taking it back opens the date again', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     server.schedules[connection] = CheckInSchedule.fromJson({
       ...server.schedules[connection]!.toMap(),
       'due': [
@@ -303,6 +308,7 @@ void main() {
   test("a schedule is sealed again for a client's device that can't open the old one", () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, waist]);
+    await checkIns.flush();
     final first = server.schedules[connection]!.content;
 
     await checkIns.load();
@@ -326,6 +332,7 @@ void main() {
   test('#939-9 a schedule set while the others are being opened breaks nothing', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     checkIns.dispose();
 
     known = {connection, 'c2'};
@@ -346,6 +353,7 @@ void main() {
   Future<void> given({required List<String> due, String startsOn = '2027-01-04'}) async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime.parse(startsOn), fields: [weight]);
+    await checkIns.flush();
     server.schedules[connection] = CheckInSchedule.fromJson({
       ...server.schedules[connection]!.toMap(),
       'due': [
@@ -387,6 +395,51 @@ void main() {
     await checkIns.flush();
     expect(server.checkIns.keys, [id]);
     expect(errors, isEmpty);
+  });
+
+  test('#910 a schedule set offline is the coach\'s at once, owed, and goes once the server can be reached', () async {
+    checkIns = build(coach);
+    access.account = false;
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    expect(checkIns.requestOf(connection)?.fields, isA<OpenedTo<List<BodyField>>>());
+    expect(checkIns.scheduleOwed(connection), isTrue);
+    expect(server.schedules, isEmpty);
+    // and after a relaunch, still owed
+    checkIns.dispose();
+    checkIns = build(coach);
+    await checkIns.load();
+    expect(checkIns.scheduleOwed(connection), isTrue);
+    access.account = true;
+    await checkIns.flush();
+    expect(server.schedules.keys, [connection]);
+    expect(checkIns.scheduleOwed(connection), isFalse);
+  });
+
+  test('#910 a schedule stopped offline is gone at once, and its stop goes later', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    access.account = false;
+    await checkIns.stopSchedule(connection);
+    expect(checkIns.requests, isEmpty);
+    expect(server.schedules.keys, [connection]);
+    access.account = true;
+    await checkIns.flush();
+    expect(server.schedules, isEmpty);
+  });
+
+  test('#910 a schedule change the server refuses is said once, and the server\'s copy comes back', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    server.scheduleFails = refusedAs({'code': 'bad_request'}, status: 400);
+    await checkIns.setSchedule(connection, every: .twoWeeks, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    expect(checkIns.requestOf(connection)?.schedule.every, CheckInCadence.week, reason: "the server's copy");
+    expect(checkIns.scheduleOwed(connection), isFalse);
+    expect(checkIns.takeScheduleRefusal(connection), isTrue);
+    expect(checkIns.takeScheduleRefusal(connection), isFalse, reason: 'said once');
   });
 
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
@@ -712,6 +765,7 @@ void main() {
   test('#939r4-8 a schedule sealed again is kept as opened, so it opens offline', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     cipher.session++;
     await checkIns.load();
     final again = server.schedules[connection]!.content;
@@ -748,6 +802,7 @@ void main() {
       now: () => DateTime.utc(2027, 1, 4, 18),
     )..userId = by;
     await setting.setSchedule(connectionId, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await setting.flush();
     setting.dispose();
   }
 
@@ -967,6 +1022,7 @@ void main() {
   test('#939r6-5 schedules that failed to read are never written over', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     checkIns.dispose();
     known = {connection, 'c2'};
     store.schedulesFail = StateError('disk busy');
@@ -1026,6 +1082,7 @@ void main() {
   test('#939r7-5 a coach\'s load seals nothing while the key it was sealed under stands', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     final sealed = cipher.seals;
     cipher.shared.clear();
     await checkIns.load();
@@ -1073,6 +1130,7 @@ void main() {
       now: () => DateTime.utc(2027, 1, 4, 18, minute++),
     )..userId = coach;
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     cipher.session++;
     cipher.asking = Completer();
     final hold = cipher.asking!;
@@ -1115,6 +1173,7 @@ void main() {
   test('#939r8-5 sealing a schedule again hands its key over once', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     cipher.session++;
     cipher.shared.clear();
     await checkIns.load();
@@ -1124,7 +1183,9 @@ void main() {
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
     await checkIns.stopSchedule(connection);
+    await checkIns.flush();
     expect(checkIns.requests, isEmpty);
     expect(errors, isEmpty);
   });
@@ -1148,8 +1209,12 @@ class _Server implements RemoteCheckInService {
     return read;
   }
 
+  /// What putting a schedule throws, when a test says.
+  Object? scheduleFails;
+
   @override
   Future<CheckInSchedule> putCheckInSchedule(CheckInSchedule schedule) async {
+    if (scheduleFails case final Object failure) throw failure;
     // the later change stands: one older than a stop doesn't bring it back
     if (stoppedAt[schedule.connectionId] case final DateTime at when !schedule.updatedAt.isAfter(at)) {
       throw refusedAs({'code': 'stale_change'}, status: 409);
@@ -1366,6 +1431,16 @@ class _Store implements LocalCheckInService {
   Future<void> storeOpenedSchedules(String userId, Map<String, Map<String, dynamic>> kept) async {
     await Future<void>.delayed(Duration.zero);
     opened[userId] = {...kept};
+  }
+
+  final owedSchedules = <String, Map<String, Map<String, dynamic>>>{};
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> getOwedSchedules(String userId) async => {...?owedSchedules[userId]};
+
+  @override
+  Future<void> storeOwedSchedules(String userId, Map<String, Map<String, dynamic>> owed) async {
+    owedSchedules[userId] = {...owed};
   }
 }
 

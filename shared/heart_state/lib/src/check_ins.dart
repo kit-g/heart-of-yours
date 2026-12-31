@@ -10,6 +10,7 @@ import 'coaching.dart' show CoachingStatus;
 import 'device_keys.dart';
 import 'refusals.dart';
 import 'remote.dart';
+import 'sync_worker.dart';
 
 /// What the server does with check-ins (heart-of-yours#910, heart-api#564):
 /// the app's view of its routes, which the app adapts `Api` onto.
@@ -79,6 +80,13 @@ abstract interface class LocalCheckInService {
   Future<Map<String, Map<String, dynamic>>> getOpenedSchedules(String userId);
 
   Future<void> storeOpenedSchedules(String userId, Map<String, Map<String, dynamic>> opened);
+
+  /// A coach's schedule changes made here and not yet on the server, by
+  /// connection: a schedule to put, or a stop, each with the copy it
+  /// replaced, as the server had it.
+  Future<Map<String, Map<String, dynamic>>> getOwedSchedules(String userId);
+
+  Future<void> storeOwedSchedules(String userId, Map<String, Map<String, dynamic>> owed);
 
   /// Whether this device last let the server remind: Body and Your coach both
   /// on here. Null on a device where they never were.
@@ -304,7 +312,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }) : _remote = remote ?? RemoteAccess(),
        _newId = newId ?? uuidV7,
        _now = now ?? DateTime.now {
-    _keys = _cipher.threadKeys.listen((_) => _guarded(_show()));
+    // a key arriving opens what showed locked, and lets go what waited for it
+    _keys = _cipher.threadKeys.listen((_) {
+      _guarded(_show());
+      _written();
+    });
     _sides?.addListener(_sidesChanged);
   }
 
@@ -321,7 +333,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       _show().then((_) async {
         if (_allowed == null) return;
         await _settleAllowed(userId);
-        await flush();
+        _written();
       }),
     );
   }
@@ -431,6 +443,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         _reminders.remove(key);
       case 'drafts':
         _drafts.remove(key);
+      case 'owedSchedules':
+        _owedSchedules.remove(key);
     }
     (_gone[store] ??= {}).add(key);
   }
@@ -439,15 +453,35 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// keys on this device so far. Sealed and sent once there are.
   var _drafts = <String, _Draft>{};
 
-  /// The schedules set or stopped here while a read was on its way: that
-  /// read's copy of them is older.
-  Set<String>? _scheduleTouched;
+  /// A coach's schedule changes made here and not yet on the server, by
+  /// connection: the schedule to put, or a stop, with the copy each
+  /// replaced, as the server had it, for a refusal to put back.
+  var _owedSchedules = <String, _OwedSchedule>{};
+
+  /// The schedules whose change the server refused, not yet said to the
+  /// coach: each said once ([takeScheduleRefusal]).
+  final _refusedSchedules = <String>{};
+
+  /// Whether [connectionId]'s schedule, as shown, waits to reach the server.
+  bool scheduleOwed(String connectionId) => _owedSchedules.containsKey(connectionId);
+
+  /// Whether the server refused [connectionId]'s schedule change, not yet
+  /// said: answers once, then not again.
+  bool takeScheduleRefusal(String connectionId) => _refusedSchedules.remove(connectionId);
 
   bool? _allowed;
 
   /// Whether a client's check-ins may be opened and sent here: Body on. Off,
   /// they stay as they are, sealed and owed, and a coach's side reads on.
-  bool valuesAllowed = true;
+  bool get valuesAllowed => _valuesAllowed;
+  var _valuesAllowed = true;
+
+  set valuesAllowed(bool value) {
+    if (value == _valuesAllowed) return;
+    _valuesAllowed = value;
+    // on again: what waited for it goes
+    if (value) _written();
+  }
 
   /// Whether the server may remind this client at all: Body and Your coach
   /// both on. Off, every reminder goes off on the server, owed until it
@@ -459,7 +493,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final userId = _userId;
     if (userId == null) return;
     // every schedule held here, whether or not anything read them this launch
-    _guarded(_loadHeld(userId).then((_) => _show()).then((_) => _settleAllowed(userId)).then((_) => flush()));
+    _guarded(_loadHeld(userId).then((_) => _show()).then((_) => _settleAllowed(userId)).then((_) => _written()));
   }
 
   /// What this device last let the server do, as kept here.
@@ -531,6 +565,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
               if (!(_gone['drafts']?.contains(each.id) ?? false)) each.id: each,
             ..._drafts,
           };
+        case 'owedSchedules':
+          _owedSchedules = {
+            for (final MapEntry(:key, :value) in (await _local.getOwedSchedules(userId)).entries)
+              if (_OwedSchedule.parse(value) case final _OwedSchedule owed
+                  when !(_gone['owedSchedules']?.contains(key) ?? false))
+                key: owed,
+            ..._owedSchedules,
+          };
       }
       _unread.remove(store);
       return true;
@@ -550,6 +592,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   Future<void> _saveSchedules(String userId) async {
     if (await _read(userId, 'schedules')) await _local.replaceCheckInSchedules(userId, _schedules.values);
+  }
+
+  Future<void> _saveOwedSchedules(String userId) async {
+    if (await _read(userId, 'owedSchedules')) {
+      await _local.storeOwedSchedules(userId, {
+        for (final MapEntry(:key, :value) in _owedSchedules.entries) key: value.toFields(),
+      });
+    }
   }
 
   Future<void> _saveDrafts(String userId) async {
@@ -592,11 +642,18 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   var _sent = <String, List<SentCheckIn>>{};
 
   Future<void>? _loading;
-  Future<void>? _flushing;
-  var _again = false;
+
+  /// Every server call of check-ins, one at a time (#917): see
+  /// docs/2026-12-29.body.md, "Check-ins on the wire".
+  final _worker = SyncWorker();
+
+  /// The device's own stores, one write after another: a job's answer and a
+  /// write made here never interleave on disk. No server call runs in one.
   Future<void>? _turn;
   final _refused = <String>{};
-  Set<String>? _touched;
+
+  /// Whether the last read of the schedules failed.
+  var _schedulesFailed = false;
 
   /// Every schedule this account set or was given, by connection.
   Iterable<CheckInRequest> get requests => _requests.values;
@@ -660,7 +717,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   bool get offline => _offline;
   var _offline = false;
 
-  Future<void> _load() async {
+  Future<void> _load({bool again = false}) async {
     final userId = _userId;
     final session = _session;
     if (userId == null) return;
@@ -677,95 +734,46 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _offline = false;
     _status = .loading;
     _reading = true;
-    final touched = _touched = {};
-    final scheduleTouched = _scheduleTouched = {};
     notifyListeners();
-    try {
-      await flush();
-      final CheckInSchedules read;
-      try {
-        read = await _service.getCheckInSchedules();
-      } catch (_) {
-        // the schedules themselves not read: what was read of them before
-        // says nothing of now; of this session's, never another's
-        if (session == _session) _hasRead = false;
-        rethrow;
-      }
-      await _inTurn(userId, () async {
-        // a reminder choice made here and not yet sent stays the one shown;
-        // one set or stopped here meanwhile stands as it is here
-        final schedules = [
-          for (final each in read.schedules)
-            if (!scheduleTouched.contains(each.connectionId)) _withOwed(each),
-          for (final connectionId in scheduleTouched) ?_schedules[connectionId],
-        ];
-        // a choice another of this client's devices made, while this one has none
-        for (final each in schedules) {
-          if (each.reminders case final bool on when !_choices.containsKey(each.connectionId) && on) {
-            _choices[each.connectionId] = (on: on, at: DateTime.utc(2000));
-          }
-        }
-        await _saveChoices(userId);
-        await _local.replaceCheckInSchedules(userId, schedules);
-        // the server's word on them: what failed to read is read now
-        _unread.remove('schedules');
-        if (userId == _userId) {
-          _schedules = {for (final each in schedules) each.connectionId: each};
-          // shown at once, then known read: never a moment when there is a
-          // read and no schedule shown for one that is there
-          _publish(userId);
-          // what the server holds of the schedules is known: a feed failing
-          // later says nothing of whether there is one to ask for
-          _hasRead = true;
-          notifyListeners();
-        }
-      });
-      // and every connection something is held for: one that ended answers
-      // 403, and what this device holds of it goes
-      final connections = {
-        ..._schedules.keys,
-        ..._connections(),
-        for (final each in _stored.values) each.checkIn.connectionId,
-      };
-      // each on its own: one that fails is reported, the others still read
-      var failed = false;
-      for (final connectionId in connections) {
+    // what waits here goes first, then the reads, each a job in turn: a
+    // read never lands under a write of its own rows
+    _worker.wake();
+    _oweJobs();
+    await _job('schedules', _readSchedulesJob, fresh: again);
+    if (session != _session) return;
+    // and every connection something is held for: one that ended answers
+    // 403, and what this device holds of it goes
+    final connections = {
+      ..._schedules.keys,
+      ..._connections(),
+      for (final each in _stored.values) each.checkIn.connectionId,
+    };
+    final reading = [
+      for (final connectionId in connections)
         // a client's own numbers, with Body off: neither read nor opened
-        if (_ownWaiting(connectionId, userId)) continue;
-        try {
-          await _readFeed(userId, connectionId, touched);
-          if (userId == _userId) {
-            _feedsRead.add(connectionId);
-            _feedsFailed.remove(connectionId);
-          }
-        } catch (error, stacktrace) {
-          failed = true;
-          if (userId == _userId) {
-            _feedsFailed.add(connectionId);
-            onError?.call(error, stacktrace: stacktrace);
-          }
-        }
-        if (userId != _userId) return;
-      }
-      // each was said as it failed: failed, said no more
-      _status = failed ? .failed : .loaded;
-    } catch (error, stacktrace) {
-      if (userId != _userId) return;
-      _status = .failed;
-      // the server out of reach: what has no thread here can't be opened yet
-      if (_remote.failureOf(error) case .unanswered || .transient) _outOfReach();
-      onError?.call(error, stacktrace: stacktrace);
-    } finally {
-      if (identical(_touched, touched)) _touched = null;
-      if (identical(_scheduleTouched, scheduleTouched)) _scheduleTouched = null;
-    }
+        if (!_ownWaiting(connectionId, userId))
+          (connectionId, _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: again)),
+    ];
+    await Future.wait([for (final (_, read) in reading) read]);
+    if (session != _session) return;
+    // each was said as it failed: failed, said no more
+    final failed =
+        _schedulesFailed || reading.any((each) => !_feedsRead.contains(each.$1) || _feedsFailed.contains(each.$1));
+    _status = failed ? .failed : .loaded;
     // the threads to open with, from the server where the device has none:
     // here, never while showing
-    if (_status == .loaded && userId == _userId) {
-      for (final connectionId in {..._schedules.keys, for (final each in _stored.values) each.checkIn.connectionId}) {
-        if (_ownWaiting(connectionId, userId)) continue;
-        if (_sideFor(connectionId) != null && _heldPeersFor(connectionId) == null) await _threadFor(connectionId);
-      }
+    if (_status == .loaded) {
+      await Future.wait([
+        for (final connectionId in {..._schedules.keys, for (final each in _stored.values) each.checkIn.connectionId})
+          if (!_ownWaiting(connectionId, userId) &&
+              _sideFor(connectionId) != null &&
+              _heldPeersFor(connectionId) == null)
+            _job('thread:$connectionId', (job) async {
+              await _threadFor(connectionId);
+              return .done;
+            }),
+      ]);
+      if (session != _session) return;
     }
     await _show();
     // opened what it read: a changed schedule shows as itself from here on
@@ -774,66 +782,172 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     // are known
     if (_allowed != null && userId == _userId) {
       await _settleAllowed(userId);
-      unawaited(flush());
+      _written();
     }
-    if (_status == .loaded) await _reseal(userId);
+    if (_status == .loaded && session == _session) {
+      await Future.wait([
+        for (final request in [..._requests.values.where((each) => each.asCoach ?? false)])
+          _job('reseal:${request.connectionId}', (job) => _resealJob(job, request.connectionId)),
+      ]);
+    }
+  }
+
+  /// Queues [body] under [key], for [row]'s backoff (the key's own, unless
+  /// said).
+  Future<void> _job(String key, Future<JobOutcome> Function(SyncSession job) body, {String? row, bool fresh = false}) {
+    return _worker.enqueue(key, body, row: row ?? key, fresh: fresh);
+  }
+
+  /// Something was written here, or let go: a worker stopped offline goes
+  /// again, and every write owed is queued (once a key, however many ask).
+  void _written() {
+    if (_userId == null) return;
+    _worker.wake();
+    _oweJobs();
+  }
+
+  /// Queues every write owed here: drafts to seal, check-ins to send or take
+  /// back, a coach's schedule changes, and reminders.
+  void _oweJobs() {
+    for (final id in _drafts.keys) {
+      if (!_refused.contains(id)) unawaited(_job('seal:$id', (job) => _sealJob(job, id)));
+    }
+    for (final each in _stored.values) {
+      final id = each.checkIn.id;
+      if (each.pending && !_refused.contains(id)) unawaited(_job('send:$id', (job) => _sendJob(job, id)));
+    }
+    for (final connectionId in _owedSchedules.keys) {
+      unawaited(_job('schedule:$connectionId', (job) => _scheduleJob(job, connectionId)));
+    }
+    for (final connectionId in _reminders.keys) {
+      unawaited(_job('remind:$connectionId', (job) => _remindJob(job, connectionId)));
+    }
+  }
+
+  /// What a failure of a job's request comes to: out of reach stops the
+  /// queue; a later answer backs the item off.
+  JobOutcome? _passing(Object error) {
+    return switch (_remote.failureOf(error)) {
+      .unanswered => .offline,
+      .transient => .later,
+      .gone || .answered => null,
+    };
+  }
+
+  Future<JobOutcome> _readSchedulesJob(SyncSession job) async {
+    final userId = _userId;
+    if (userId == null || !job.current) return .done;
+    final CheckInSchedules read;
+    try {
+      read = await _service.getCheckInSchedules();
+    } catch (error, stacktrace) {
+      if (!job.current) return .done;
+      _schedulesFailed = true;
+      // the schedules themselves not read: what was read of them before
+      // says nothing of now
+      _hasRead = false;
+      // the server out of reach: what has no thread here can't be opened yet
+      if (_remote.failureOf(error) case .unanswered || .transient) _outOfReach();
+      onError?.call(error, stacktrace: stacktrace);
+      return .done;
+    }
+    if (!job.current) return .done;
+    _schedulesFailed = false;
+    await _inTurn(userId, () async {
+      // a reminder choice made here and not yet sent stays the one shown; a
+      // schedule set or stopped here and not yet on the server stands as it
+      // is here
+      final schedules = [
+        for (final each in read.schedules)
+          if (!_owedSchedules.containsKey(each.connectionId)) _withOwed(each),
+        for (final MapEntry(key: connectionId, value: owed) in _owedSchedules.entries)
+          if (owed.put != null) ?_schedules[connectionId],
+      ];
+      // a choice another of this client's devices made, while this one has none
+      for (final each in schedules) {
+        if (each.reminders case final bool on when !_choices.containsKey(each.connectionId) && on) {
+          _choices[each.connectionId] = (on: on, at: DateTime.utc(2000));
+        }
+      }
+      await _saveChoices(userId);
+      await _local.replaceCheckInSchedules(userId, schedules);
+      // the server's word on them: what failed to read is read now
+      _unread.remove('schedules');
+      if (!job.current) return;
+      _schedules = {for (final each in schedules) each.connectionId: each};
+      // shown at once, then known read: never a moment when there is a read
+      // and no schedule shown for one that is there
+      _publish(userId);
+      // what the server holds of the schedules is known: a feed failing
+      // later says nothing of whether there is one to ask for
+      _hasRead = true;
+      notifyListeners();
+    });
+    return .done;
   }
 
   /// A client's device that joined after a schedule was sealed, and that
   /// nobody approved, never opens it: such a device gets the thread's keys
   /// from its joining on, none from before (#763). So the coach's device seals
-  /// each of its schedules again under the key in use now, which such a
-  /// device gets, and sends it only when that key is another one.
-  Future<void> _reseal(String userId) async {
-    final own = [..._requests.values.where((each) => each.asCoach ?? false)];
-    for (final CheckInRequest(:schedule, fields: opened) in own) {
-      if (opened is! OpenedTo<List<BodyField>>) continue;
-      final peers = await _peersFor(schedule.connectionId);
-      if (peers == null) continue;
-      try {
-        // whether a seal now would go under another key: asked without
-        // sealing, so a load moves no key on and shares nothing needlessly
-        if (!await _cipher.sealsAnew(
-          peers.threadId,
-          schedule.content,
-          userId: peers.clientId,
-          fingerprint: peers.fingerprint,
-        )) {
-          continue;
-        }
-        // changed or stopped since it was read: that change stands
-        if (!identical(_schedules[schedule.connectionId], schedule)) continue;
-        final content = await _sealSchedule(peers, schedule.connectionId, opened.value);
-        if (_cipher.sameKey(content, schedule.content)) continue;
-        // the key, to the client's devices, once: then what is sealed under it
-        await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
-        if (!identical(_schedules[schedule.connectionId], schedule)) continue;
-        // stamped just after the copy sealed again, never now: a change made
-        // since, here or on another of the coach's devices, is later and wins
-        final saved = await _service.putCheckInSchedule(
-          CheckInSchedule(
-            connectionId: schedule.connectionId,
-            every: schedule.every,
-            startsOn: schedule.startsOn,
-            content: content,
-            updatedAt: schedule.updatedAt.add(const Duration(milliseconds: 1)),
-          ),
-        );
-        if (userId != _userId) return;
-        // in its turn, read again: one changed meanwhile keeps that change
-        await _inTurn(userId, () async {
-          if (!identical(_schedules[schedule.connectionId], schedule)) return;
-          _schedules[schedule.connectionId] = saved;
-          _openedSchedules[schedule.connectionId] = (saved.content, opened);
-          await _keepOpened(userId, saved, opened.value);
-          await _saveSchedules(userId);
-        });
-      } catch (error, stacktrace) {
-        if (_remote.failureOf(error) case .unanswered || .transient) return;
-        onError?.call(error, stacktrace: stacktrace);
+  /// its schedule again under the key in use now, which such a device gets,
+  /// and sends it only when that key is another one.
+  Future<JobOutcome> _resealJob(SyncSession job, String connectionId) async {
+    final userId = _userId;
+    if (userId == null || !job.current) return .done;
+    // one changed or stopped here, not yet on the server, goes as it is
+    if (_owedSchedules.containsKey(connectionId)) return .done;
+    final request = _requests[connectionId];
+    if (request == null || !(request.asCoach ?? false)) return .done;
+    final CheckInRequest(:schedule, fields: opened) = request;
+    if (opened is! OpenedTo<List<BodyField>>) return .done;
+    try {
+      final peers = await _peersFor(connectionId);
+      if (peers == null || !job.current) return .done;
+      // whether a seal now would go under another key: asked without
+      // sealing, so a load moves no key on and shares nothing needlessly
+      if (!await _cipher.sealsAnew(
+        peers.threadId,
+        schedule.content,
+        userId: peers.clientId,
+        fingerprint: peers.fingerprint,
+      )) {
+        return .done;
       }
+      // changed or stopped since it was read: that change stands
+      if (!identical(_schedules[connectionId], schedule) || !job.current) return .done;
+      final content = await _sealSchedule(peers, connectionId, opened.value);
+      if (_cipher.sameKey(content, schedule.content)) return .done;
+      // the key, to the client's devices, once: then what is sealed under it
+      await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
+      if (!identical(_schedules[connectionId], schedule) || !job.current) return .done;
+      // stamped just after the copy sealed again, never now: a change made
+      // since, here or on another of the coach's devices, is later and wins
+      final saved = await _service.putCheckInSchedule(
+        CheckInSchedule(
+          connectionId: connectionId,
+          every: schedule.every,
+          startsOn: schedule.startsOn,
+          content: content,
+          updatedAt: schedule.updatedAt.add(const Duration(milliseconds: 1)),
+        ),
+      );
+      if (!job.current) return .done;
+      // in its turn, read again: one changed meanwhile keeps that change
+      await _inTurn(userId, () async {
+        if (!identical(_schedules[connectionId], schedule)) return;
+        _schedules[connectionId] = saved;
+        _openedSchedules[connectionId] = (saved.content, opened);
+        await _keepOpened(userId, saved, opened.value);
+        await _saveSchedules(userId);
+      });
+      await _show();
+      return .done;
+    } catch (error, stacktrace) {
+      if (!job.current) return .done;
+      if (_remote.failureOf(error) case .unanswered || .transient) return .done;
+      onError?.call(error, stacktrace: stacktrace);
+      return .done;
     }
-    await _show();
   }
 
   Future<String> _sealSchedule(CheckInPeers peers, String connectionId, List<BodyField> fields) {
@@ -880,7 +994,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final drafts = await read('drafts', () => _local.getCheckInDrafts(userId)) ?? const [];
     final opened = await read('opened', () => _local.getOpenedSchedules(userId)) ?? const {};
     final allowedHere = await read('allowed', () => _local.getRemindersAllowed(userId));
+    final owedSchedules = await read('owedSchedules', () => _local.getOwedSchedules(userId)) ?? const {};
     if (userId != _userId) return;
+    _owedSchedules = {
+      for (final MapEntry(:key, :value) in owedSchedules.entries)
+        if (_OwedSchedule.parse(value) case final _OwedSchedule owed) key: owed,
+      ..._owedSchedules,
+    };
     _allowedHere ??= allowedHere;
     for (final MapEntry(key: connectionId, value: fields) in opened.entries) {
       if ((fields['content'], fields['f']) case (final String content, final List asked)) {
@@ -911,47 +1031,73 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// their own numbers, is off: what is there waits for it.
   bool _ownWaiting(String connectionId, String userId) => !valuesAllowed && _sideFor(connectionId)?.clientId == userId;
 
-  Future<void> _readFeed(String userId, String connectionId, Set<String> touched) async {
-    var cursor = await _local.getCheckInsCursor(userId, connectionId);
-    while (true) {
-      final CheckInChanges page;
-      try {
-        page = await _service.getCheckIns(connectionId, since: cursor, limit: _page);
-      } on ServerRefusal catch (refusal) {
-        if (refusal.code == 'stale_cursor' && cursor != null) {
-          await _inTurn(userId, () => _local.restartCheckIns(userId, connectionId));
-          cursor = null;
-          continue;
+  /// [connectionId]'s check-ins from the server, page by page, each applied
+  /// before the next: one that fails is reported, the others still read.
+  Future<JobOutcome> _readFeedJob(SyncSession job, String connectionId) async {
+    final userId = _userId;
+    if (userId == null || !job.current) return .done;
+    try {
+      var cursor = await _local.getCheckInsCursor(userId, connectionId);
+      while (true) {
+        final CheckInChanges page;
+        try {
+          page = await _service.getCheckIns(connectionId, since: cursor, limit: _page);
+        } on ServerRefusal catch (refusal) {
+          if (!job.current) return .done;
+          if (refusal.code == 'stale_cursor' && cursor != null) {
+            await _inTurn(userId, () => _local.restartCheckIns(userId, connectionId));
+            cursor = null;
+            continue;
+          }
+          // ended: a coach reads nothing any more, and drops their copies
+          if (refusal.status == 403 || refusal.status == 404) {
+            await _inTurn(userId, () async {
+              await _local.restartCheckIns(userId, connectionId);
+              if (job.current) {
+                _stored.removeWhere((_, each) => each.checkIn.connectionId == connectionId && !each.pending);
+              }
+            });
+            _feedRead(connectionId);
+            return .done;
+          }
+          rethrow;
         }
-        // ended: a coach reads nothing any more, and drops their copies
-        if (refusal.status == 403 || refusal.status == 404) {
-          await _inTurn(userId, () async {
-            await _local.restartCheckIns(userId, connectionId);
-            if (userId != _userId) return;
-            _stored.removeWhere((_, each) => each.checkIn.connectionId == connectionId && !each.pending);
-          });
-          return;
-        }
-        rethrow;
+        if (!job.current) return .done;
+        await _inTurn(userId, () async {
+          await _local.takeCheckIns(
+            userId,
+            connectionId,
+            checkIns: page.checkIns,
+            removed: [for (final gone in page.deleted) gone.id],
+            cursor: page.cursor ?? cursor,
+            // what waits here stays as it is here
+            keep: {
+              for (final each in _stored.values)
+                if (each.pending) each.checkIn.id,
+            },
+          );
+          final stored = await _local.getCheckIns(userId);
+          if (!job.current) return;
+          _stored
+            ..clear()
+            ..addAll({for (final each in stored) each.checkIn.id: each});
+        });
+        if (!job.current || !page.hasMore || page.cursor == null) break;
+        cursor = page.cursor;
       }
-      await _inTurn(userId, () async {
-        await _local.takeCheckIns(
-          userId,
-          connectionId,
-          checkIns: page.checkIns,
-          removed: [for (final gone in page.deleted) gone.id],
-          cursor: page.cursor ?? cursor,
-          keep: touched,
-        );
-        final stored = await _local.getCheckIns(userId);
-        if (userId != _userId) return;
-        _stored
-          ..clear()
-          ..addAll({for (final each in stored) each.checkIn.id: each});
-      });
-      if (userId != _userId || !page.hasMore || page.cursor == null) return;
-      cursor = page.cursor;
+      if (job.current) _feedRead(connectionId);
+      return .done;
+    } catch (error, stacktrace) {
+      if (!job.current) return .done;
+      _feedsFailed.add(connectionId);
+      onError?.call(error, stacktrace: stacktrace);
+      return .done;
     }
+  }
+
+  void _feedRead(String connectionId) {
+    _feedsRead.add(connectionId);
+    _feedsFailed.remove(connectionId);
   }
 
   /// [connectionId]'s two people, with no thread asked for.
@@ -1042,12 +1188,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         await _saveDrafts(userId);
       });
       await _show();
-      unawaited(flush());
+      _written();
       return checkInId;
     }
     await _keep(userId, sealed, values: values, note: note);
     await _show();
-    unawaited(flush());
+    _written();
     return checkInId;
   }
 
@@ -1103,7 +1249,6 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await _local.storeCheckIns(userId, [stored]);
       if (userId != _userId) return;
       _stored[checkIn.id] = stored;
-      _touched?.add(checkIn.id);
       _refused.remove(checkIn.id);
       _openedCheckIns[checkIn.id] = (checkIn.content, OpenedTo<CheckInValues>((values: values, note: note)));
       // answered here at once, and so after a relaunch too: the date is never
@@ -1115,43 +1260,56 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-  /// Seals what was written here before it could be: once it can, it is a
-  /// check-in like any other.
-  Future<void> _sealDrafts(String userId) async {
-    for (final draft in [..._drafts.values]) {
-      if (!valuesAllowed) break;
-      final CheckIn? sealed;
-      try {
-        sealed = await _sealed(
-          userId,
-          draft.connectionId,
-          draft.id,
-          dueOn: draft.dueOn,
-          values: draft.values,
-          note: draft.note,
-          sentAt: draft.at,
-        );
-      } catch (error, stacktrace) {
-        // one that won't seal stays as written, reported once: the rest goes
-        if (_refused.add(draft.id)) onError?.call(error, stacktrace: stacktrace);
-        continue;
-      }
-      if (sealed == null || userId != _userId) continue;
-      final checkIn = sealed;
-      try {
-        // in its turn, read again: one taken back meanwhile is gone, and goes
-        // nowhere
-        await _inTurn(userId, () async {
-          if (!_drafts.containsKey(draft.id)) return;
-          await _keepNow(userId, checkIn, values: draft.values, note: draft.note);
-          _forgetHere('drafts', draft.id);
-          await _saveDrafts(userId);
-        });
-      } catch (error, stacktrace) {
-        // kept as written still: sealed again on the next pass
-        if (_refused.add(draft.id)) onError?.call(error, stacktrace: stacktrace);
-      }
+  /// Seals the draft [id], written here before it could be: once it can, it
+  /// is a check-in like any other, and goes.
+  Future<JobOutcome> _sealJob(SyncSession job, String id) async {
+    final userId = _userId;
+    if (userId == null || !job.current) return .done;
+    // nothing asks the server while it can't be reached: a draft is sealed
+    // once it can, with the thread it gives
+    if (!_remote.allowed) return .offline;
+    // the client's own, with Body off: it waits as written
+    if (!valuesAllowed) return .parked;
+    final draft = _drafts[id];
+    if (draft == null || _refused.contains(id)) return .done;
+    final CheckIn? sealed;
+    try {
+      sealed = await _sealed(
+        userId,
+        draft.connectionId,
+        draft.id,
+        dueOn: draft.dueOn,
+        values: draft.values,
+        note: draft.note,
+        sentAt: draft.at,
+      );
+    } catch (error, stacktrace) {
+      if (!job.current) return .done;
+      // one that won't seal stays as written, said once: the rest goes
+      if (_refused.add(draft.id)) onError?.call(error, stacktrace: stacktrace);
+      _publish(userId);
+      return .done;
     }
+    if (!job.current) return .done;
+    // no thread, or no keys, yet: it waits for them
+    if (sealed == null) return .parked;
+    final checkIn = sealed;
+    try {
+      // in its turn, read again: one taken back meanwhile is gone, and goes
+      // nowhere
+      await _inTurn(userId, () async {
+        if (!_drafts.containsKey(draft.id)) return;
+        await _keepNow(userId, checkIn, values: draft.values, note: draft.note);
+        _forgetHere('drafts', draft.id);
+        await _saveDrafts(userId);
+      });
+    } catch (error, stacktrace) {
+      // kept as written still: sealed again on the next pass
+      if (_refused.add(draft.id)) onError?.call(error, stacktrace: stacktrace);
+      return .done;
+    }
+    if (_stored[id]?.pending ?? false) unawaited(_job('send:$id', (job) => _sendJob(job, id)));
+    return .done;
   }
 
   /// The most a check-in's note takes, as the bytes it is sealed as: with
@@ -1216,7 +1374,6 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await _local.storeCheckIns(userId, [removing]);
       if (userId != _userId) return;
       _stored[id] = removing;
-      _touched?.add(id);
       // the date it answered is open again
       if (_schedules[stored.checkIn.connectionId] case final CheckInSchedule schedule) {
         _schedules[schedule.connectionId] = _unanswered(schedule, id);
@@ -1224,27 +1381,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       }
     });
     await _show();
-    unawaited(flush());
+    _written();
   }
 
+  /// Sends what waits here, and completes once nothing more can go now:
+  /// sent, out of reach, waiting on what it needs, or backed off. Never
+  /// throws: what fails is said through onError, as health data.
   Future<void> flush() {
-    if (_flushing case final Future<void> running) {
-      _again = true;
-      return running;
-    }
-    return _flushing = _flushAll().whenComplete(() => _flushing = null);
-  }
-
-  Future<void> _flushAll() async {
-    // never thrown: what fails is said through onError, as health data
-    try {
-      do {
-        _again = false;
-        await _flushOnce();
-      } while (_again);
-    } catch (error, stacktrace) {
-      onError?.call(error, stacktrace: stacktrace);
-    }
+    if (_userId == null) return Future.value();
+    _written();
+    return _worker.settled;
   }
 
   /// Keeps here what the server already took, by [write]; and in memory by
@@ -1262,102 +1408,107 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     });
   }
 
-  Future<void> _flushOnce() async {
+  /// Sends the check-in [id] as it is here when the job starts: itself, or
+  /// its take-back; nothing, if it no longer waits.
+  Future<JobOutcome> _sendJob(SyncSession job, String id) async {
     final userId = _userId;
-    if (userId == null) return;
-    // nothing asks the server while it can't be reached: drafts are sealed
-    // once it can, with the thread it gives
-    if (!_remote.allowed) return;
-    await _sealDrafts(userId);
-    if (userId != _userId) return;
-    final waiting = _stored.values
-        .where((each) => each.pending && !_refused.contains(each.checkIn.id))
-        // a client's own wait while Body is off
-        .where((each) => valuesAllowed || _sideFor(each.checkIn.connectionId)?.coachId == userId)
-        .toList();
-    final blocked = <String>{};
-    for (final (:checkIn, pending: _, :deleted) in waiting) {
-      try {
-        switch (deleted) {
-          case true:
-            await _sendTakeBack(userId, checkIn);
-          case false:
-            // the coach's devices open it only with the key: until it can be
-            // shared, it waits here
-            final peers = await _peersFor(checkIn.connectionId);
-            if (peers == null || blocked.contains(checkIn.connectionId)) continue;
-            try {
-              await _cipher.share(peers.threadId, userId: peers.coachId, fingerprint: peers.fingerprint);
-            } on Object catch (error, stacktrace) {
-              // the keys can't go to that coach's devices (a changed device,
-              // no device, keys off): their check-ins wait; the rest goes
-              if (error is! KeyFailure && error is! KeyMismatch && error is! StateError) rethrow;
-              blocked.add(checkIn.connectionId);
-              onError?.call(error, stacktrace: stacktrace);
-              continue;
-            }
-            await _sendOne(userId, checkIn);
-        }
-      } catch (error, stacktrace) {
-        if (error is ServerRefusal && error.code == 'check_in_removed') {
-          await _drop(userId, checkIn.id);
-          continue;
-        }
-        final failure = _remote.failureOf(error);
-        if (error is! ServerRefusal || !error.isThrottle) onError?.call(error, stacktrace: stacktrace);
-        if (failure case .unanswered || .transient) break;
-        _refused.add(checkIn.id);
+    if (userId == null || !job.current) return .done;
+    if (!_remote.allowed) return .offline;
+    final held = _stored[id];
+    if (held == null || !held.pending || _refused.contains(id)) return .done;
+    final (:checkIn, pending: _, :deleted) = held;
+    // a client's own wait while Body is off
+    if (!valuesAllowed && _sideFor(checkIn.connectionId)?.coachId != userId) return .parked;
+    try {
+      switch (deleted) {
+        case true:
+          await _sendTakeBack(job, userId, checkIn);
+        case false:
+          // the coach's devices open it only with the key: until it can be
+          // shared, it waits here
+          final peers = await _peersFor(checkIn.connectionId);
+          if (!job.current) return .done;
+          if (peers == null) return .parked;
+          try {
+            await _cipher.share(peers.threadId, userId: peers.coachId, fingerprint: peers.fingerprint);
+          } on Object catch (error, stacktrace) {
+            // the keys can't go to that coach's devices (a changed device,
+            // no device, keys off): it waits until a key or a load comes
+            if (error is! KeyFailure && error is! KeyMismatch && error is! StateError) rethrow;
+            onError?.call(error, stacktrace: stacktrace);
+            return .parked;
+          }
+          if (!job.current) return .done;
+          await _sendOne(job, userId, checkIn);
       }
-      if (userId != _userId) return;
+      return .done;
+    } catch (error, stacktrace) {
+      if (!job.current) return .done;
+      if (error is ServerRefusal && error.code == 'check_in_removed') {
+        await _drop(userId, checkIn.id);
+        return .done;
+      }
+      if (error is! ServerRefusal || !error.isThrottle) onError?.call(error, stacktrace: stacktrace);
+      if (_passing(error) case final JobOutcome passing) return passing;
+      // refused: it waits, said, for a try again or a take-back
+      _refused.add(checkIn.id);
+      return .done;
+    } finally {
+      if (job.current) await _show();
     }
-    await _sendReminders(userId);
-    await _show();
   }
 
-  /// Sends the reminder choices made here, the latest of each.
-  Future<void> _sendReminders(String userId) async {
-    for (final MapEntry(key: connectionId, value: (:on, :at)) in {..._reminders}.entries) {
-      try {
-        final saved = await _service.putCheckInReminders(connectionId, on: on, at: at);
+  /// Sends [connectionId]'s reminder choice as it stands when the job runs.
+  Future<JobOutcome> _remindJob(SyncSession job, String connectionId) async {
+    final userId = _userId;
+    if (userId == null || !job.current) return .done;
+    if (!_remote.allowed) return .offline;
+    final owed = _reminders[connectionId];
+    if (owed == null) return .done;
+    final (:on, :at) = owed;
+    try {
+      final saved = await _service.putCheckInReminders(connectionId, on: on, at: at);
+      if (!job.current) return .done;
+      await _inTurn(userId, () async {
+        // chosen again while this one travelled: that goes next
+        if (_reminders[connectionId] != (on: on, at: at)) return;
+        _forgetHere('owed', connectionId);
+        await _saveOwed(userId);
+        // the server kept a newer choice, another device's: it is this
+        // client's choice now
+        if ((saved.reminders ?? false) != on && (_allowed ?? false)) {
+          _choices[connectionId] = (on: saved.reminders ?? false, at: at);
+          await _saveChoices(userId);
+        }
+        _schedules[connectionId] = saved;
+        await _saveSchedules(userId);
+      });
+    } catch (error, stacktrace) {
+      if (!job.current) return .done;
+      if (_remote.isGone(error)) {
+        // nothing scheduled any more: nothing to be reminded of
         await _inTurn(userId, () async {
-          // chosen again while this one travelled: that goes next
-          if (_reminders[connectionId] != (on: on, at: at)) return;
           _forgetHere('owed', connectionId);
           await _saveOwed(userId);
-          // the server kept a newer choice, another device's: it is this
-          // client's choice now
-          if ((saved.reminders ?? false) != on && (_allowed ?? false)) {
-            _choices[connectionId] = (on: saved.reminders ?? false, at: at);
-            await _saveChoices(userId);
-          }
-          _schedules[connectionId] = saved;
-          await _saveSchedules(userId);
         });
-      } catch (error, stacktrace) {
-        if (_remote.isGone(error)) {
-          // nothing scheduled any more: nothing to be reminded of
-          await _inTurn(userId, () async {
-            _forgetHere('owed', connectionId);
-            await _saveOwed(userId);
-          });
-          continue;
-        }
-        // refused: said once, and dropped; the others still go. Only a
-        // server out of reach stops them all
-        if (_remote.failureOf(error) case .unanswered || .transient) return;
-        onError?.call(error, stacktrace: stacktrace);
-        await _inTurn(userId, () async {
-          // gone for good: a store read again later never brings it back
-          if (_reminders[connectionId] == (on: on, at: at)) _forgetHere('owed', connectionId);
-          await _saveOwed(userId);
-        });
+        return .done;
       }
-      if (userId != _userId) return;
+      if (_passing(error) case final JobOutcome passing) return passing;
+      // refused: said once, and dropped
+      onError?.call(error, stacktrace: stacktrace);
+      await _inTurn(userId, () async {
+        // gone for good: a store read again later never brings it back
+        if (_reminders[connectionId] == (on: on, at: at)) _forgetHere('owed', connectionId);
+        await _saveOwed(userId);
+      });
     }
+    if (job.current) await _show();
+    return .done;
   }
 
-  Future<void> _sendOne(String userId, CheckIn checkIn) async {
+  Future<void> _sendOne(SyncSession job, String userId, CheckIn checkIn) async {
     final saved = await _service.putCheckIn(checkIn);
+    if (!job.current) return;
     final sent = (checkIn: saved, pending: false, deleted: false);
     bool still() {
       final current = _stored[checkIn.id];
@@ -1436,15 +1587,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   static bool _sameDay(DateTime a, DateTime b) => a.year == b.year && a.month == b.month && a.day == b.day;
 
-  Future<void> _sendTakeBack(String userId, CheckIn checkIn) async {
+  Future<void> _sendTakeBack(SyncSession job, String userId, CheckIn checkIn) async {
     final CheckIn? stands;
     try {
       stands = await _service.deleteCheckIn(checkIn.id, at: checkIn.updatedAt);
     } catch (error) {
       if (!_remote.isGone(error)) rethrow;
-      await _drop(userId, checkIn.id);
+      if (job.current) await _drop(userId, checkIn.id);
       return;
     }
+    if (!job.current) return;
     bool removing() => _stored[checkIn.id]?.deleted ?? false;
     switch (stands) {
       case final CheckIn later:
@@ -1476,7 +1628,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// Sets [connectionId]'s schedule, as its coach: how often, from when, and
-  /// which fields it asks for. On the server before it is shown.
+  /// which fields it asks for. Sealed and kept here at once, shown as owed,
+  /// and on the server once its job lands (`docs/local-first.md`). Throws
+  /// only where it can't be sealed: no thread to seal it in.
   Future<void> setSchedule(
     String connectionId, {
     required CheckInCadence every,
@@ -1487,24 +1641,27 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (userId == null) throw StateError('no account');
     final peers = await _peersFor(connectionId) ?? (throw StateError('no thread'));
     final content = await _sealSchedule(peers, connectionId, fields);
-    // the client's devices open it only with the key
-    await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
-    final saved = await _service.putCheckInSchedule(
-      CheckInSchedule(
-        connectionId: connectionId,
-        every: every,
-        startsOn: startsOn,
-        content: content,
-        updatedAt: _now().toUtc(),
-      ),
+    if (userId != _userId) return;
+    final schedule = CheckInSchedule(
+      connectionId: connectionId,
+      every: every,
+      startsOn: startsOn,
+      content: content,
+      updatedAt: _now().toUtc(),
+      reminders: _schedules[connectionId]?.reminders,
+      due: _schedules[connectionId]?.due ?? const [],
     );
     var asked = false;
     await _inTurn(userId, () async {
       asked = !_schedules.containsKey(connectionId);
-      _schedules[connectionId] = saved;
-      _openedSchedules[connectionId] = (saved.content, OpenedTo(fields));
-      await _keepOpened(userId, saved, fields);
-      _scheduleTouched?.add(connectionId);
+      // what it replaced, as the server had it: an earlier owed change keeps
+      // the copy from before it
+      final previous = _owedSchedules[connectionId]?.previous ?? _schedules[connectionId];
+      _owedSchedules[connectionId] = _OwedSchedule(put: schedule, previous: previous, at: schedule.updatedAt);
+      _schedules[connectionId] = schedule;
+      _openedSchedules[connectionId] = (schedule.content, OpenedTo(fields));
+      await _keepOpened(userId, schedule, fields);
+      await _saveOwedSchedules(userId);
       await _saveSchedules(userId);
     });
     // asked for the first time, of a client whose check-ins weren't read:
@@ -1518,24 +1675,96 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       }
     }
     await _show();
+    _written();
   }
 
-  /// Stops [connectionId]'s schedule, as its coach. What was sent stays.
+  /// Stops [connectionId]'s schedule, as its coach: gone here at once, its
+  /// removal owed. What was sent stays.
   Future<void> stopSchedule(String connectionId) async {
     final userId = _userId;
     if (userId == null) return;
-    final stands = await _service.deleteCheckInSchedule(connectionId, at: _now().toUtc());
     await _inTurn(userId, () async {
-      switch (stands) {
-        case final CheckInSchedule later:
-          _schedules[connectionId] = later;
-        case null:
-          _schedules.remove(connectionId);
-      }
-      _scheduleTouched?.add(connectionId);
+      final previous = _owedSchedules[connectionId]?.previous ?? _schedules[connectionId];
+      _owedSchedules[connectionId] = _OwedSchedule(put: null, previous: previous, at: _now().toUtc());
+      _schedules.remove(connectionId);
+      await _saveOwedSchedules(userId);
       await _saveSchedules(userId);
     });
     await _show();
+    _written();
+  }
+
+  /// Sends [connectionId]'s owed schedule change as it stands when the job
+  /// runs: the schedule, once its client's devices have the key, or its stop.
+  /// A refusal is said once, and the server's copy goes back.
+  Future<JobOutcome> _scheduleJob(SyncSession job, String connectionId) async {
+    final userId = _userId;
+    if (userId == null || !job.current) return .done;
+    if (!_remote.allowed) return .offline;
+    final owed = _owedSchedules[connectionId];
+    if (owed == null) return .done;
+    try {
+      final CheckInSchedule? stands;
+      switch (owed.put) {
+        case final CheckInSchedule schedule:
+          final peers = await _peersFor(connectionId);
+          if (!job.current) return .done;
+          if (peers == null) return .parked;
+          // the client's devices open it only with the key
+          await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
+          if (!job.current) return .done;
+          stands = await _service.putCheckInSchedule(schedule);
+        case null:
+          stands = await _service.deleteCheckInSchedule(connectionId, at: owed.at);
+      }
+      if (!job.current) return .done;
+      await _inTurn(userId, () async {
+        // changed again while this one travelled: that goes next
+        if (!identical(_owedSchedules[connectionId], owed)) return;
+        _forgetHere('owedSchedules', connectionId);
+        await _saveOwedSchedules(userId);
+        switch ((owed.put, stands)) {
+          case (final CheckInSchedule put, final CheckInSchedule saved):
+            _schedules[connectionId] = saved;
+            if (_openedSchedules[connectionId] case (final String content, final OpenedTo<List<BodyField>> fields)
+                when content == put.content) {
+              _openedSchedules[connectionId] = (saved.content, fields);
+              await _keepOpened(userId, saved, fields.value);
+            }
+          // a stop that a later change elsewhere outlived: that change stands
+          case (null, final CheckInSchedule later):
+            _schedules[connectionId] = later;
+          case (_, null):
+            _schedules.remove(connectionId);
+        }
+        await _saveSchedules(userId);
+      });
+    } catch (error, stacktrace) {
+      if (!job.current) return .done;
+      if (error is KeyFailure || error is KeyMismatch || error is StateError) {
+        // the keys can't go to the client's devices yet: it waits
+        onError?.call(error, stacktrace: stacktrace);
+        return .parked;
+      }
+      if (_passing(error) case final JobOutcome passing) return passing;
+      // refused: said to the coach once, and the server's copy back
+      onError?.call(error, stacktrace: stacktrace);
+      await _inTurn(userId, () async {
+        if (!identical(_owedSchedules[connectionId], owed)) return;
+        _forgetHere('owedSchedules', connectionId);
+        await _saveOwedSchedules(userId);
+        switch (owed.previous) {
+          case final CheckInSchedule previous:
+            _schedules[connectionId] = previous;
+          case null:
+            _schedules.remove(connectionId);
+        }
+        await _saveSchedules(userId);
+        _refusedSchedules.add(connectionId);
+      });
+    }
+    if (job.current) await _show();
+    return .done;
   }
 
   /// Whether this client wants to be reminded when [connectionId]'s check-in
@@ -1561,7 +1790,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       }
     });
     await _show();
-    unawaited(flush());
+    _written();
   }
 
   Future<void> _show() async {
@@ -1772,7 +2001,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _reminders = {};
     _choices = {};
     _drafts = {};
-    _scheduleTouched = null;
+    _owedSchedules = {};
+    _refusedSchedules.clear();
+    _worker.drain();
     _hasRead = false;
     _heldFor = null;
     _holding = null;
@@ -1787,7 +2018,6 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _askedFor.clear();
     _loading = null;
     _loadAgain = null;
-    _touched = null;
     _status = .idle;
     _reading = false;
     _offline = false;
@@ -1821,6 +2051,41 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
 /// A check-in written here before it could be sealed: what its writer wrote,
 /// kept on this device only, as any health value kept here is.
+/// A coach's schedule change made here, owed to the server: [put] the
+/// schedule to put, or none for a stop; [previous] the copy it replaced, as
+/// the server had it, to put back on a refusal.
+final class _OwedSchedule {
+  final CheckInSchedule? put;
+  final CheckInSchedule? previous;
+  final DateTime at;
+
+  const new({required this.put, required this.previous, required this.at});
+
+  static _OwedSchedule? parse(Map<String, dynamic> fields) {
+    try {
+      return _OwedSchedule(
+        put: switch (fields['put']) {
+          final Map put => CheckInSchedule.fromJson(put),
+          _ => null,
+        },
+        previous: switch (fields['previous']) {
+          final Map previous => CheckInSchedule.fromJson(previous),
+          _ => null,
+        },
+        at: DateTime.parse(fields['at'] as String),
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> toFields() => {
+    'put': ?put?.toMap(),
+    'previous': ?previous?.toMap(),
+    'at': at.toUtc().toIso8601String(),
+  };
+}
+
 class _Draft {
   final String id;
   final String connectionId;

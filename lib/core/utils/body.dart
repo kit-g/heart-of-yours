@@ -176,4 +176,12 @@ class LocalCheckIns implements LocalCheckInService {
   Future<void> storeOpenedSchedules(String userId, Map<String, Map<String, dynamic>> opened) {
     return _db.storeOpenedSchedules(userId, opened);
   }
+
+  @override
+  Future<Map<String, Map<String, dynamic>>> getOwedSchedules(String userId) => _db.getOwedSchedules(userId);
+
+  @override
+  Future<void> storeOwedSchedules(String userId, Map<String, Map<String, dynamic>> owed) {
+    return _db.storeOwedSchedules(userId, owed);
+  }
 }
