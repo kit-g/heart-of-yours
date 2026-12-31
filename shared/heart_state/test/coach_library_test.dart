@@ -322,6 +322,28 @@ void main() {
     expect(library.saving(program.id), isFalse);
   });
 
+  test('a program naming an exercise the server has yet to have waits for it, unsaved (#917)', () async {
+    final program = await written();
+    var landed = false;
+    final asked = <Set<String>>[];
+    library.namedFirst = (named) async {
+      asked.add({...?named});
+      return landed;
+    };
+    server.saves.clear();
+
+    final saved = await library.save(program.copyWith(program: program.program.copyWith(name: 'Strength block v2')));
+
+    expect(saved, isFalse);
+    expect(server.saves, isEmpty, reason: 'never sent to be refused for it');
+    expect(library.unsaved(program.id), isTrue);
+    expect(asked.single, {_squat.id});
+
+    landed = true;
+    expect(await library.retry(program.id), isTrue);
+    expect(server.bodies[program.id]!['name'], 'Strength block v2');
+  });
+
   test("a save that doesn't arrive is kept here, unsaved, until a retry gets it there", () async {
     final program = await written();
     server.refuse = const ServerFailed();

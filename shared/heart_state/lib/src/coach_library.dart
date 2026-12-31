@@ -207,6 +207,10 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
   final CoachLibraryService _service;
   final RemoteAccess _remote;
   final Exercise? Function(String id) _exerciseOf;
+
+  /// Whether the exercises [named] are on the server, sending those made
+  /// offline first (#917). Set by the app.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
   final void Function(dynamic error, {dynamic stacktrace})? onError;
   final Analytics? analytics;
 
@@ -371,7 +375,20 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
     _saving.add(program.id);
     notifyListeners();
     try {
-      final saved = await _service.saveLibraryProgram(program.id, program.toBody());
+      final body = program.toBody();
+      // an own exercise of the coach's made offline goes first (#917): the
+      // server refuses a program naming one it has yet to have. Not there yet,
+      // the change stays unsaved, for a retry once it lands
+      final named = {
+        for (final session in (body['sessions'] as List?) ?? const [])
+          if (session is Map)
+            for (final each in (session['exercises'] as List?) ?? const [])
+              if (each case {'exercise': final String id}) id,
+      };
+      if (namedFirst case final first? when named.isNotEmpty && !await first(named)) {
+        throw const NamedNotYetSent();
+      }
+      final saved = await _service.saveLibraryProgram(program.id, body);
       // a later change made while this one was on its way is the one kept
       if (identical(_open[program.id], program)) {
         _open[program.id] = CoachLibraryProgram.fromCoachProgram(saved, exerciseOf: _exerciseOf);
@@ -382,7 +399,8 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
       notifyListeners();
       return true;
     } catch (error, stacktrace) {
-      onError?.call(error, stacktrace: stacktrace);
+      // waiting on an exercise is no fault
+      if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
       if (identical(_open[program.id], program)) {
         _unsaved.add(program.id);
         _saving.remove(program.id);

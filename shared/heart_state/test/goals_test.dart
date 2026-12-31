@@ -313,6 +313,36 @@ void main() {
   });
 
   group('create', () {
+    test('a goal on an exercise the server has yet to have waits for it, and goes once it lands (#917)', () async {
+      var landed = false;
+      final asked = <List<String>>[];
+      sut.namedFirst = (named) async {
+        asked.add([...?named]);
+        return landed;
+      };
+
+      final made = await sut.create(ladder());
+
+      expect(remote.created, isEmpty, reason: 'held for the exercise');
+      expect(asked.single, ['exercise-1']);
+      expect(sut.any((each) => each.id == made.id), isTrue, reason: 'shown, and kept, as it waits');
+
+      // the mirror holds it unsynced, as it holds any goal the server lacks
+      local.unsynced.add(made);
+      landed = true;
+      await sut.pushPending();
+
+      expect(remote.created, hasLength(1));
+    });
+
+    test('an unknown exercise is no refusal of the goal: it stays, owed (#917)', () async {
+      remote.refusal = {'code': 'unknown_exercise', 'error': 'no such exercise'};
+
+      final made = await sut.create(ladder());
+
+      expect(sut.any((each) => each.id == made.id), isTrue, reason: 'never discarded for what it names');
+    });
+
     test('writes locally first, then adopts the id the server mints', () async {
       remote.mintedId = 'server-9';
 

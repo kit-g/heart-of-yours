@@ -161,14 +161,20 @@ The classifier is the same (below), and its readings move the queue:
 
 ### Dependencies between areas
 
-A workout, a template or a program's row can name an own exercise the
+A workout, a template, a program's row, a goal or a coach's library
+program can name an own exercise the
 server has yet to have. Its `send` checks that as a precondition, against
 the exercises area's state (made here and not landed, or refused). Not
 there yet, the job is **parked**: off the queue, nothing sent, no request
 made, and never counted as an attempt. When the exercises worker lands a create it signals the area that
 named it, and the parked jobs naming that exercise go back on the queue. No
 polling, and no job waits inside another. A refused exercise holds
-what names it parked until the user fixes it and it lands.
+what names it parked until the user fixes it and it lands. A goal waits
+unsynced and goes with the goals' next push, once the landed signal comes;
+a server's `unknown_exercise` for a goal is no refusal of it. A coach's
+library program that names one stays unsaved, for a retry. What else names
+an exercise is the device's alone (charts, timers, rest and side defaults),
+or replays its exercises first (the anonymous store's upsync).
 
 ### Sessions
 

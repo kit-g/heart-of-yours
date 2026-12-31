@@ -326,7 +326,12 @@ class HeartApp extends StatelessWidget {
               );
             }
 
-            exercises.onCreatesLanded = somethingLanded;
+            // beside what another area hung there (goals', made apart)
+            final landedBefore = exercises.onCreatesLanded;
+            exercises.onCreatesLanded = () {
+              landedBefore?.call();
+              somethingLanded();
+            };
             return programs;
           },
         ),
@@ -405,12 +410,24 @@ class HeartApp extends StatelessWidget {
           ),
         ),
         ChangeNotifierProvider<Goals>(
-          create: (context) => Goals(
-            service: LocalGoals(db),
-            remoteService: api,
-            remote: RemoteAccess.of(context),
-            onError: reportToSentry,
-          ),
+          create: (context) {
+            final goals = Goals(
+              service: LocalGoals(db),
+              remoteService: api,
+              remote: RemoteAccess.of(context),
+              onError: reportToSentry,
+            );
+            // a goal on an own exercise made offline waits for it (#917), and
+            // goes once it lands, with whatever else waited on it
+            final exercises = Exercises.of(context);
+            goals.namedFirst = exercises.sendOwedCreates;
+            final landed = exercises.onCreatesLanded;
+            exercises.onCreatesLanded = () {
+              landed?.call();
+              unawaited(goals.pushPending());
+            };
+            return goals;
+          },
         ),
         // Workouts planned for a day to come (#871): on this device only, as
         // nothing on the server holds one yet. Read whatever the switch says;
@@ -572,7 +589,7 @@ class HeartApp extends StatelessWidget {
             onError: reportToSentry,
             analytics: analytics,
             snapshots: LocalSnapshots(db),
-          ),
+          )..namedFirst = Exercises.of(context).sendOwedCreates,
         ),
         ChangeNotifierProvider<Health>(
           // No remote service, deliberately: health data never leaves the

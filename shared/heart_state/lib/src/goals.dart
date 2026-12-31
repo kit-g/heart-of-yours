@@ -82,6 +82,9 @@ class GoalRejected implements Exception {
   static GoalRejected? from(Object? error) {
     return switch (error) {
       ServerRefusal(:final isThrottle) when isThrottle => null,
+      // the exercise it names is one the server has yet to have (#917): the
+      // goal is owed, never refused for it
+      ServerRefusal(code: 'unknown_exercise') => null,
       ServerRefusal(:final code, :final reason) => GoalRejected(code, reason: reason),
       _ => null,
     };
@@ -98,6 +101,11 @@ class GoalRejected implements Exception {
 /// correctly offline. The server's one job beyond storage is remembering that a
 /// stage was achieved, which is why [markStageAchieved] pushes.
 class Goals with ChangeNotifier, Iterable<Goal> implements SignOutStateSentry {
+  /// Whether the exercises [named] are on the server, sending those made
+  /// offline first (#917): true lets a goal naming them go now; false leaves
+  /// it unsynced, for [pushPending] once they land. Set by the app.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
+
   final LocalGoalService _service;
   final GoalService _remoteService;
   final RemoteAccess _remote;
@@ -559,6 +567,16 @@ class Goals with ChangeNotifier, Iterable<Goal> implements SignOutStateSentry {
     required Future<void> Function(Goal local) onRejected,
   }) async {
     if (!_remote.allowed) return local;
+    // what it names, an exercise made offline, goes first: until then the
+    // goal waits unsynced, and goes once that lands ([pushPending]) (#917)
+    if ((local.exerciseId, namedFirst) case (final String exerciseId, final first?)) {
+      try {
+        if (!await first([exerciseId])) return local;
+      } catch (error, stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+        return local;
+      }
+    }
     final id = userId!;
     final localId = local.id!;
     _inFlight.add(localId);
