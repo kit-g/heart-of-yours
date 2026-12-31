@@ -545,5 +545,5 @@ class _CountedCheckIns extends CheckIns {
   var loads = 0;
 
   @override
-  Future<void> load() async => loads++;
+  Future<void> load({bool again = false}) async => loads++;
 }
