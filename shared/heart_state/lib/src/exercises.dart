@@ -2986,11 +2986,16 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // over what is owed. The mirror follows as a step of the move's job, so
     // nothing of the area's lands between the move and the reads after it
     final report =
-        await _serial('move', () async {
-          final report = await service.move(source.id, target.id);
-          await _moved(service, report, source);
-          return report;
-        }, fresh: true, read: true) ??
+        await _serial(
+          'move',
+          () async {
+            final report = await service.move(source.id, target.id);
+            await _moved(service, report, source);
+            return report;
+          },
+          fresh: true,
+          read: true,
+        ) ??
         (throw const MoveNotAsked());
     analytics?.exerciseHistoryMoved(
       fromCustom: source.isMine,

@@ -3279,20 +3279,13 @@ void main() {
         };
       });
       final reread = <Set<String>>[];
-      var namer = true;
+      // the namer the app's copy, gone after the first number: the pass waits
       sut
         ..numbered = ((name, number) {
-          if (!namer) throw StateError('unreachable');
+          sut.numbered = null;
           return '$name ($number)';
         })
         ..onOwnRenamed = reread.add;
-      // the namer the app's copy, gone after the first number: the pass waits
-      final firstNumber = sut.numbered!;
-      sut.numbered = (name, number) {
-        final named = firstNumber(name, number);
-        sut.numbered = null;
-        return named;
-      };
 
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
