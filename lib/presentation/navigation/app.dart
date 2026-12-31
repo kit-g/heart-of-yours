@@ -1711,6 +1711,12 @@ void _resync(BuildContext context, Upsync upsync, {VoidCallback? onOpened}) {
   // rekeyed with the rest: an anonymous session's plans are the account's now
   DayPlans.of(context).init();
   Anomalies.of(context).init();
+  // the token is in: Body's entries go and are read, as nothing woke them
+  // while it was out (#910)
+  // bodyRuns, from here, where Auth is still being made: an account's Body,
+  // the session's own, on a device that keeps keys
+  final body = Body.of(context);
+  if (body.userId != null && preferences.isOn(.body) && DeviceKeys.of(context).supported) unawaited(body.load());
   final owner = exercises.userId;
   exercises
       .init(locale: languageTag())

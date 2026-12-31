@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -543,6 +544,101 @@ void main() {
     expect(server.schedules.keys, [connection]);
     expect(checkIns.scheduleOwed(connection), isFalse);
     expect(checkIns.requestOf(connection)?.fields, isA<OpenedTo<List<BodyField>>>());
+  });
+
+  test("#939w2-7 a put answered with another device's later schedule never takes this one's fields", () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    // the coach's tablet asked for the waist since
+    server.newerElsewhere = CheckInSchedule(
+      connectionId: connection,
+      every: .week,
+      startsOn: DateTime(2027, 1, 4),
+      content: await cipher.sealForTwo(
+        't1',
+        itemId: connection,
+        connectionId: connection,
+        kind: CheckIns.scheduleKind,
+        fields: {
+          'f': [waist.toFields()],
+        },
+        lengths: CheckInSchedule.lengths,
+      ),
+      updatedAt: DateTime.utc(2027, 1, 5),
+    );
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    expect(checkIns.requestOf(connection)?.fields, isA<OpenedTo<List<BodyField>>>());
+    expect((checkIns.requestOf(connection)!.fields as OpenedTo<List<BodyField>>).value, [waist]);
+  });
+
+  test("#939w2-9 a schedule that can't be sealed is refused, said, never parked for ever", () async {
+    threadHeld = false;
+    threadWait = Completer();
+    checkIns = build(coach);
+    final refused = <String>[];
+    final listening = checkIns.scheduleRefusals.listen(refused.add);
+    addTearDown(listening.cancel);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    cipher.sealFails = const KeyFailure('check_in_too_long');
+    threadWait!.complete();
+    await checkIns.flush();
+    await pumpEventQueue();
+    expect(refused, [connection]);
+    expect(checkIns.scheduleOwed(connection), isFalse);
+  });
+
+  test('#939w2-10 a schedule the server says was removed is gone here, not put back', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    server.scheduleFails = refusedAs({'code': 'schedule_removed'}, status: 409);
+    await checkIns.setSchedule(connection, every: .twoWeeks, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    expect(checkIns.requests, isEmpty);
+  });
+
+  test('#939w2-11 a draft kept here that no longer reads is skipped, and the load goes on', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    store.drafts[client] = [
+      {'id': 'd1', 'c': connection, 'v': [], 'at': 'not a time'},
+    ];
+    checkIns = build(client);
+    await checkIns.load();
+    expect(checkIns.status, CoachingStatus.loaded);
+    expect(checkIns.requests, isNotEmpty);
+  });
+
+  test('#939w2-12 news of the connections sends nothing backed off before its time', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    final sides = ChangeNotifier();
+    addTearDown(sides.dispose);
+    checkIns =
+        CheckIns(
+            service: server,
+            local: store,
+            cipher: cipher,
+            remote: access,
+            sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+            threadOf: (id) async => 't1',
+            heldThreadOf: (id) => 't1',
+            connections: () => [connection],
+            sides: sides,
+            now: () => DateTime.utc(2027, 1, 4, 18),
+          )
+          ..userId = client
+          ..remindersAllowed = true;
+    await checkIns.load();
+    server.putFails = const ServerFailed(503);
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    final puts = server.puts;
+    sides.notifyListeners();
+    await pumpEventQueue(times: 50);
+    expect(server.puts, puts, reason: 'its backoff stands');
   });
 
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
@@ -1498,9 +1594,16 @@ class _Server implements RemoteCheckInService {
   /// What putting a schedule throws, when a test says.
   Object? scheduleFails;
 
+  /// A later schedule, another device's, that the next put is answered with.
+  CheckInSchedule? newerElsewhere;
+
   @override
   Future<CheckInSchedule> putCheckInSchedule(CheckInSchedule schedule) async {
     if (scheduleFails case final Object failure) throw failure;
+    if (newerElsewhere case final CheckInSchedule newer) {
+      newerElsewhere = null;
+      return schedules[schedule.connectionId] = newer;
+    }
     // the later change stands: one older than a stop doesn't bring it back
     if (stoppedAt[schedule.connectionId] case final DateTime at when !schedule.updatedAt.isAfter(at)) {
       throw refusedAs({'code': 'stale_change'}, status: 409);
