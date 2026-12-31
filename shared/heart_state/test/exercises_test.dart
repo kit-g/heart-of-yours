@@ -2306,27 +2306,30 @@ void main() {
       expect(told, [mine.id], reason: 'waited, and said once there is a screen');
     });
 
-    test("an owed unit isn't sent while the device's units are unread: it would take the account's off (#917)", () async {
-      final units = _Units()..owing.add(mine.id);
-      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine]));
-      when(local.getExerciseUnits('u1')).thenThrow(StateError('locked'));
-      when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
-      final sut = withUnits(units)..isInitialized = false;
+    test(
+      "an owed unit isn't sent while the device's units are unread: it would take the account's off (#917)",
+      () async {
+        final units = _Units()..owing.add(mine.id);
+        when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine]));
+        when(local.getExerciseUnits('u1')).thenThrow(StateError('locked'));
+        when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
+        final sut = withUnits(units)..isInitialized = false;
 
-      await sut.init();
-      await sut.refreshing;
-      await sut.sendPendingEdits();
-      await pumpEventQueue();
+        await sut.init();
+        await sut.refreshing;
+        await sut.sendPendingEdits();
+        await pumpEventQueue();
 
-      verifyNever(remote.deleteUnitPreference(any));
-      expect(units.owing, {mine.id});
+        verifyNever(remote.deleteUnitPreference(any));
+        expect(units.owing, {mine.id});
 
-      // read on a resume, it goes as it is
-      when(local.getExerciseUnits('u1')).thenAnswer((_) async => {mine.id: MeasurementUnit.imperial});
-      when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
-      await sut.sendPendingEdits();
-      verify(remote.saveUnitPreference(mine.id, .imperial)).called(1);
-    });
+        // read on a resume, it goes as it is
+        when(local.getExerciseUnits('u1')).thenAnswer((_) async => {mine.id: MeasurementUnit.imperial});
+        when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
+        await sut.sendPendingEdits();
+        verify(remote.saveUnitPreference(mine.id, .imperial)).called(1);
+      },
+    );
 
     test('a unit set again while an owed one is out goes after it, the newest last (#917)', () async {
       final units = _Units();
@@ -2364,8 +2367,13 @@ void main() {
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
       final stored = Completer<void>();
-      when(local.setExerciseUnit(exerciseName: anyNamed('exerciseName'), userId: anyNamed('userId'), unit: anyNamed('unit')))
-          .thenAnswer((_) => stored.future);
+      when(
+        local.setExerciseUnit(
+          exerciseName: anyNamed('exerciseName'),
+          userId: anyNamed('userId'),
+          unit: anyNamed('unit'),
+        ),
+      ).thenAnswer((_) => stored.future);
       final setting = sut.setUnit(mine, .imperial);
       await pumpEventQueue();
       sut.userId = 'u2';
@@ -2376,7 +2384,7 @@ void main() {
       expect(units.owing, isEmpty);
     });
 
-    test("a unit set while the server is closed to the account for now is owed (#917)", () async {
+    test('a unit set while the server is closed to the account for now is owed (#917)', () async {
       final units = _Units();
       final sut = withUnits(units);
       when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
@@ -2391,19 +2399,20 @@ void main() {
     });
 
     test("owed pins go on a resume even when the account's list fails (#917)", () async {
-      final sut = Exercises(
-        onError: (e, {stacktrace}) => errors.add(e as Object),
-        remoteService: remote,
-        remote: access,
-        service: local,
-        libraryService: library,
-        catalogService: catalog,
-        preferenceService: preferences,
-        pendingService: pending,
-        noteService: notes,
-      )
-        ..userId = 'u1'
-        ..isInitialized = true;
+      final sut =
+          Exercises(
+              onError: (e, {stacktrace}) => errors.add(e as Object),
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              noteService: notes,
+            )
+            ..userId = 'u1'
+            ..isInitialized = true;
       when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
@@ -2434,17 +2443,18 @@ void main() {
         return sent.name == 'Cable Fly' ? Exercise.fromJson({...sent.toMap(), 'id': 'theirs'}) : sent;
       });
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
-      final sut = Exercises(
-        remoteService: remote,
-        remote: access,
-        service: local,
-        libraryService: library,
-        catalogService: catalog,
-        preferenceService: preferences,
-        pendingService: pending,
-      )
-        ..userId = 'u1'
-        ..numbered = ((name, number) => '$name ($number)');
+      final sut =
+          Exercises(
+              remoteService: remote,
+              remote: access,
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+            )
+            ..userId = 'u1'
+            ..numbered = ((name, number) => '$name ($number)');
 
       final launching = sut.init();
       await pumpEventQueue();

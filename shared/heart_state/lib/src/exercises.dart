@@ -2074,14 +2074,15 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // out goes after it, and only if the unit is owed still
     final before = _unitsOut[exerciseId];
     late final Future<bool> out;
-    out = () async {
-      if (before != null) await before;
-      if (userId != owner) return false;
-      if (!_unitsOwed.contains(exerciseId)) return true;
-      return _sendingUnit(exerciseId, owner);
-    }().whenComplete(() {
-      if (identical(_unitsOut[exerciseId], out)) _unitsOut.remove(exerciseId);
-    });
+    out =
+        () async {
+          if (before != null) await before;
+          if (userId != owner) return false;
+          if (!_unitsOwed.contains(exerciseId)) return true;
+          return _sendingUnit(exerciseId, owner);
+        }().whenComplete(() {
+          if (identical(_unitsOut[exerciseId], out)) _unitsOut.remove(exerciseId);
+        });
     return _unitsOut[exerciseId] = out;
   }
 

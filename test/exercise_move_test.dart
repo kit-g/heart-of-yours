@@ -284,7 +284,9 @@ void main() {
     }
   });
 
-  testWidgets("one the device can't yet tell is on the account is greyed for that, not as unsaved (#917)", (tester) async {
+  testWidgets("one the device can't yet tell is on the account is greyed for that, not as unsaved (#917)", (
+    tester,
+  ) async {
     exercises = build(_Pending({})..fails = true);
     await exercises.init();
     await exercises.refreshing;
