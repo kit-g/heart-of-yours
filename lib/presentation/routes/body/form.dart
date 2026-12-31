@@ -208,6 +208,9 @@ Future<void> _showBodyLog(
 }) {
   final now = clock.now();
   final start = day ?? DateTime(now.year, now.month, now.day);
+  // read once, from the page as it opens the sheet: never again from a page
+  // that may be gone while the sheet is up
+  final starts = _bodyFormStarts(context, fields, start);
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
@@ -216,7 +219,7 @@ Future<void> _showBodyLog(
     constraints: const BoxConstraints(maxWidth: dialogWidth),
     // health values, on the root navigator, outside the page's own redaction
     builder: (_) => RedactedInCapture(
-      child: _BodyLog(title: title, fields: fields, day: start, starts: _bodyFormStarts(context, fields, start)),
+      child: _BodyLog(title: title, fields: fields, day: start, starts: starts),
     ),
   );
 }
@@ -282,13 +285,15 @@ class _BodyLogState extends State<_BodyLog> {
   bool _changed(BodyField field) => _controllers[field]!.text != _starts.value[field]?.text;
 
   /// Whether [field] is saved: written or changed here; or that day's own
-  /// health reading kept as it started, a weight or a measurement. A day's
-  /// total so far, like today's calories spent, is never frozen by an
-  /// untouched Save.
+  /// health reading kept as it started. Today's total so far, like today's
+  /// calories spent, is never frozen by an untouched Save; a past day's is
+  /// whole, and is.
   bool _saves(BodyField field) {
     if (_changed(field)) return true;
     final start = _starts.value[field]?.start;
-    return start?.source != null && (start?.onDay ?? false) && !_dailyField(field);
+    final now = clock.now();
+    final soFar = _dailyField(field) && _day.value == DateTime(now.year, now.month, now.day);
+    return start?.source != null && (start?.onDay ?? false) && !soFar;
   }
 
   Future<void> _pickDay() async {
@@ -300,7 +305,8 @@ class _BodyLogState extends State<_BodyLog> {
       lastDate: DateTime(now.year, now.month, now.day),
       title: L.of(context).bodyDay,
     );
-    if (picked == null || !mounted) return;
+    // the same day again: what was typed stays
+    if (picked == null || !mounted || picked == _day.value) return;
     // what that day says, not what the first day did
     final starts = _bodyFormStarts(context, widget.fields, picked);
     for (final MapEntry(key: field, value: controller) in _controllers.entries) {

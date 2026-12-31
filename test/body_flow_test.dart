@@ -816,6 +816,91 @@ void main() {
     expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
     await tester.pumpTimes(60);
   });
+
+  testWidgets('#937r10-9 picking the same day again keeps what was typed', (tester) async {
+    await pump(tester);
+    await logGroup(tester, 'weight');
+    await tester.enterText(field(weight), '63');
+    await tester.pump();
+    // the day picked again, as it was
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyLog), matching: find.byIcon(Icons.event_rounded)));
+    await settle(tester);
+    await tester.tap(find.text('OK'));
+    await settle(tester);
+    expect(textOf(tester, weight), '63');
+  });
+
+  testWidgets("#937r10-10 a past day's calories spent, whole as Health has them, save untouched", (tester) async {
+    final yesterday = today().subtract(const Duration(days: 1));
+    when(
+      db.getDailyHealth(
+        userId: anyNamed('userId'),
+        metric: anyNamed('metric'),
+        from: anyNamed('from'),
+        to: anyNamed('to'),
+      ),
+    ).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#metric]) {
+        HealthMetric.activeEnergy => [(day: yesterday, value: 500.0)],
+        _ => const <HealthDailyValue>[],
+      },
+    );
+    await pump(tester, health: FakeHealthDevice());
+    var done = false;
+    unawaited(Health.of(contextOf(tester)).init().whenComplete(() => done = true));
+    for (var i = 0; i < 20 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await logGroup(tester, 'spent');
+    // yesterday, picked as a person would
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyLog), matching: find.byIcon(Icons.event_rounded)));
+    await settle(tester);
+    if (yesterday.month != today().month) {
+      await tester.tap(find.byTooltip('Previous month'));
+      await settle(tester);
+    }
+    await tester.tap(find.text('${yesterday.day}'));
+    await tester.tap(find.text('OK'));
+    await settle(tester);
+    const spent = KnownField(.activeEnergy);
+    expect(textOf(tester, spent), '500');
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.bodySave)).onPressed, isNotNull);
+    await save(tester);
+    expect(body(tester).on(spent, yesterday)?.value, 500);
+  });
+
+  testWidgets("#937r10-11 a day's total is measured against its goal as the day's, not from where it started", (
+    tester,
+  ) async {
+    await pump(tester);
+    // set the day after a big one, and today's total so far is small
+    await logged(tester, calories, today().subtract(const Duration(days: 3)), 2500);
+    var done = false;
+    unawaited(body(tester).setGoal(calories, 2000).whenComplete(() => done = true));
+    for (var i = 0; i < 50 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await logged(tester, calories, today(), 800);
+    await open(tester, '/profile/body/calories');
+    await settle(tester);
+    expect(find.text('Reached'), findsNothing);
+    expect(find.textContaining('to go'), findsOneWidget);
+  });
+
+  testWidgets('#937r10-11 how near a goal counts as reached is in the unit shown', (tester) async {
+    // pounds shown: 0.04 kg is 0.09 lb, still to go
+    await pump(tester, prefs: {'weightUnit': 'imperial'});
+    await logged(tester, weight, today().subtract(const Duration(days: 3)), 70);
+    await logged(tester, weight, today(), 60.04);
+    var done = false;
+    unawaited(body(tester).setGoal(weight, 60).whenComplete(() => done = true));
+    for (var i = 0; i < 50 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await open(tester, '/profile/body/bodyWeight');
+    await settle(tester);
+    expect(find.text('Reached'), findsNothing);
+  });
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys

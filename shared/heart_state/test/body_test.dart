@@ -106,6 +106,22 @@ void main() {
     expect(body.goalOf(waist), isNull);
   });
 
+  test('#937r10-7 a goal kept with no start keeps the one it had when only its date changes', () async {
+    server.entries['x1'] = _Cipher.entry('x1', {'k': 'value', 'f': 'waist', 'd': '2026-12-20', 'v': 80});
+    server.entries['x2'] = _Cipher.entry('x2', {'k': 'value', 'f': 'waist', 'd': '2026-12-28', 'v': 68});
+    // set elsewhere, before goals kept where they started
+    server.entries['g1'] = SealedEntry(
+      id: 'g1',
+      content: _Cipher.sealed('g1', {'k': 'goal', 'f': 'waist', 't': 70}),
+      updatedAt: DateTime.utc(2026, 12, 25),
+    );
+    await body.load();
+    expect(body.goalOf(waist)?.start, isNull);
+    expect(body.startOf(body.goalOf(waist)!), 80, reason: 'the last value before it was set');
+    await body.setGoal(waist, 70, by: DateTime(2027, 3, 1));
+    expect(body.goalOf(waist)?.start, 80, reason: "today's value is past the target: never the start");
+  });
+
   test('a removal hides it at once, and goes when it can', () async {
     await body.log(weight, monday, 64);
     await body.flush();
