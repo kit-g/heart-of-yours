@@ -645,6 +645,18 @@ void main() {
     expect(server.puts, puts, reason: 'its backoff stands');
   });
 
+  test("#910-ab0 a write of one row doesn't start another's backoff over", () async {
+    await given(due: const ['2027-01-04']);
+    server.putFails = const ServerFailed(503);
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    final puts = server.puts;
+    // the reminder choice is another row: the check-in's backoff stands
+    await checkIns.setReminders(connection, on: false);
+    await pumpEventQueue(times: 50);
+    expect(server.puts, puts);
+  });
+
   test("#940w2-18 a check-in's news read out of reach reads nothing, and says it is offline", () async {
     await given(due: const ['2027-01-04']);
     access.account = false;

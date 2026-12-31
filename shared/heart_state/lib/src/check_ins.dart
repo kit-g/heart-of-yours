@@ -360,7 +360,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         await _settleAllowed(userId);
         // queued, as owed, not fresh: news of the connections is no news of
         // the server, so nothing backed off goes before its time
-        _oweJobs(fresh: false);
+        _oweJobs();
       }),
     );
   }
@@ -525,7 +525,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final userId = _userId;
     if (userId == null) return;
     // every schedule held here, whether or not anything read them this launch
-    _guarded(_loadHeld(userId).then((_) => _show()).then((_) => _settleAllowed(userId)).then((_) => _written()));
+    // what may be reminded of changed: every reminder owed starts over
+    _guarded(
+      _loadHeld(userId)
+          .then((_) => _show())
+          .then((_) => _settleAllowed(userId))
+          .then((_) => _written(fresh: {for (final connectionId in _reminders.keys) 'remind:$connectionId'})),
+    );
   }
 
   /// What this device last let the server do, as kept here.
@@ -830,10 +836,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Something was written here, or let go: a worker stopped offline goes
   /// again, and every write owed is queued (once a key, however many ask).
-  void _written() {
+  /// Only the jobs of what was written, [fresh], start their backoff over:
+  /// news of one row is no news of the server for another.
+  void _written({Set<String> fresh = const {}}) {
     if (_userId == null) return;
     _worker.wake();
-    _oweJobs();
+    _oweJobs(fresh: fresh);
   }
 
   /// Queues every write owed here: drafts to seal, check-ins to send or take
@@ -841,21 +849,25 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   ///
   /// Each fresh: one whose job is out goes again after it, as what it sends
   /// may have changed since that job read it.
-  void _oweJobs({bool fresh = true}) {
+  void _oweJobs({Set<String> fresh = const {}}) {
     for (final id in _drafts.keys) {
-      if (!_refused.contains(id)) unawaited(_job('seal:$id', (job) => _sealJob(job, id), fresh: fresh));
+      if (!_refused.contains(id)) {
+        unawaited(_job('seal:$id', (job) => _sealJob(job, id), fresh: fresh.contains('seal:$id')));
+      }
     }
     for (final each in _stored.values) {
       final id = each.checkIn.id;
       if (each.pending && !_refused.contains(id)) {
-        unawaited(_job('send:$id', (job) => _sendJob(job, id), fresh: fresh));
+        unawaited(_job('send:$id', (job) => _sendJob(job, id), fresh: fresh.contains('send:$id')));
       }
     }
     for (final connectionId in _owedSchedules.keys) {
-      unawaited(_job('schedule:$connectionId', (job) => _scheduleJob(job, connectionId), fresh: fresh));
+      final key = 'schedule:$connectionId';
+      unawaited(_job(key, (job) => _scheduleJob(job, connectionId), fresh: fresh.contains(key)));
     }
     for (final connectionId in _reminders.keys) {
-      unawaited(_job('remind:$connectionId', (job) => _remindJob(job, connectionId), fresh: fresh));
+      final key = 'remind:$connectionId';
+      unawaited(_job(key, (job) => _remindJob(job, connectionId), fresh: fresh.contains(key)));
     }
   }
 
@@ -1355,12 +1367,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         await _saveDrafts(userId);
       });
       await _show();
-      _written();
+      _written(fresh: {'seal:$checkInId'});
       return checkInId;
     }
     await _keep(userId, sealed, values: values, note: note);
     await _show();
-    _written();
+    _written(fresh: {'send:$checkInId'});
     return checkInId;
   }
 
@@ -1551,7 +1563,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       }
     });
     await _show();
-    _written();
+    _written(fresh: {'send:$id'});
   }
 
   /// Sends what waits here, and completes once nothing more can go now:
@@ -1869,7 +1881,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       }
     }
     await _show();
-    _written();
+    _written(fresh: {'schedule:$connectionId'});
   }
 
   /// Stops [connectionId]'s schedule, as its coach: gone here at once, its
@@ -1885,7 +1897,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await _saveSchedules(userId);
     });
     await _show();
-    _written();
+    _written(fresh: {'schedule:$connectionId'});
   }
 
   /// Sends [connectionId]'s owed schedule change as it stands when the job
@@ -2008,7 +2020,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       }
     });
     await _show();
-    _written();
+    _written(fresh: {'remind:$connectionId'});
   }
 
   Future<void> _show() async {
