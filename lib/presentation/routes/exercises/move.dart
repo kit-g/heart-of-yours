@@ -1,7 +1,8 @@
 part of 'exercises.dart';
 
 /// Whether [source]'s menu offers to move its history (#338): the page was
-/// given somewhere to go afterwards, there is an account to move it on, and the
+/// given somewhere to go afterwards, there is an account to move it on, the
+/// account has [source] (one made offline, or refused, it has yet to), and the
 /// workout in progress, if any, does not hold [source]. That workout lives on
 /// the device alone: its sets would save under [source] once the history had
 /// left it, and fail outright where the move deleted it. [listen] is for a
@@ -21,7 +22,7 @@ bool _canMoveHistory(
     final workout => workout.any((each) => each.exercise.id == source.id),
   };
   final exercises = listen ? Exercises.watch(context) : Exercises.of(context);
-  return exercises.canMoveHistory && !holdsSource;
+  return exercises.canMoveHistoryOf(source) && !holdsSource;
 }
 
 /// Moves [source]'s history onto an exercise the user picks: the target, then

@@ -61,19 +61,28 @@ void main() {
     expect(world.sent, ['exercise Cable Fly (2)', 'workout ${done.id}']);
   });
 
-  test('an exercise the server refuses stays on the device, and what names it is let go', () async {
-    world.refuseExercises = true;
-    final fly = exercise('own-fly', 'Cable Fly');
+  test(
+    'an exercise the server refuses stays on the device, what names it stays owed, and both go once it is fixed',
+    () async {
+      world.refuseExercises = true;
+      final fly = exercise('own-fly', 'Cable Fly');
 
-    await world.exercises.makeExercise(fly);
-    final done = await world.workouts.logWorkout(workoutOf(fly));
-    await world.settle();
+      await world.exercises.makeExercise(fly);
+      final done = await world.workouts.logWorkout(workoutOf(fly));
+      await world.settle();
 
-    expect(world.exercises.lookup('own-fly'), isNotNull);
-    expect(world.refused, ['own-fly']);
-    // never held for good: it goes, and the server says what it says of it
-    expect(world.sent.toSet(), {'workout ${done.id}'});
-  });
+      expect(world.exercises.lookup('own-fly'), isNotNull);
+      expect(world.refused, ['own-fly']);
+      // the user's: held on the device, never refused for the exercise's sake
+      expect(world.sent, isEmpty);
+
+      world.refuseExercises = false;
+      await world.exercises.editExercise(fly.renamed('Cable Flye'));
+      await world.settle();
+
+      expect(world.sent, ['exercise Cable Flye', 'workout ${done.id}']);
+    },
+  );
 
   test('a pin on an exercise made offline goes up after the exercise', () async {
     world.goOffline();

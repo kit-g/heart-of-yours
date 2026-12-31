@@ -102,11 +102,24 @@ copy the user has since edited is no refusal: the edit goes.
 | — → owed create | user | the row and its mark in one write | "made for an account, the row and its mark are one write" |
 | owed create → landed | server answer | applied in a new turn; an edit made while it was out is owed after it, and sent | "a create the server already had answers its older copy, and the edit goes after it" |
 | owed create → numbered | server answer (name taken) | in a turn: the row read there, numbered from the name the user last gave it, written with `numbered_from`; an edit saved meanwhile is the copy numbered | "an edit saved while the number is written is kept…", "renamed while the server has yet to have it, the next number goes on the new name" |
-| numbered → told | the pass | once it is done with the row, landed or not; never for a number the user's rename replaced | "renamed by the user mid-pass, no number is told that was never kept" |
-| owed create → refused | *refused*, or *skip* on a third launch | kept; what names it is let go; told once | "a refusal of another kind keeps it on the device…" |
+| numbered → read again | the pass | once it is done with the row, landed or not: what holds a copy reads the number | "numbered, then refused: what holds it reads the number…" |
+| numbered → told | server answer | once it lands, at whichever launch: only then is there a history to move; never for a number the user's rename replaced. Move history is offered for no exercise owed or refused (`canMoveHistoryOf`) | "numbered for a name taken, it is read again at once, and told once the resend lands…", "renamed by the user mid-pass, no number is told that was never kept" |
+| owed create → refused | *refused*, or *skip* on a third launch | kept, and so is what names it: owed, never sent to be refused for it (`namedFirst` answers false); told once | "a refusal of another kind keeps it on the device… and holds what names it" |
+| refused → owed create | user | an edit asks again; landed, what names it goes (`onCreatesLanded`) | "an exercise the server refuses stays on the device, what names it stays owed, and both go once it is fixed" (`owed_scenarios_test.dart`) |
 | owed edit → landed | server answer | in a turn: settled unless edited again since | "an edit owed when the create lands that gets no answer stays owed" |
 | owed edit → server's copy | *refused* | the account's copy is back, and the user told once (`onEditRefused`) | "an edit the server refuses is told once: the account's copy is back" |
 | owed edit → owed | *skip* on a third launch | never given up: owed still, reported once | "an edit skipped three launches is never given up…" |
+
+A launch that can't read the marks (`pending_edit`) can't tell an own
+exercise made here from the account's: nothing of its own exercises goes up
+(no create, edit, pin or unit), what names one waits, and the account's list
+writes over none of them, until a later read (by a send, an edit or a
+resume) has them. The numbers (`numbered_from`) are a read of their own: one
+unread costs no marks.
+
+A notice the app couldn't show waits, and is tried again after each pass, on
+a resume and when a teller is set; one no longer so (the exercise fixed, or
+renamed since) is never said.
 
 *offline* stops a pass; *later* and *skip* wait that row alone, and what names
 it is answered from that pass rather than starting one of its own. One
@@ -115,7 +128,9 @@ those that landed.
 
 ## Units
 
-A unit saved straight to the account is owed no more. One owed with an edit
+A unit saved straight to the account is owed no more. One owed with nothing
+else is sent on a resume (`hasPendingEdits` counts it). A rename made while
+it is out is the mark it leaves, never marked down by its failing. One owed with an edit
 the server refuses still goes, alone. A launch that can't read which units, or
 pins, it owes takes none of the account's over the device's.
 

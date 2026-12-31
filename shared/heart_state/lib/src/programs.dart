@@ -977,7 +977,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return local;
 
     try {
-      await _waitFor((row: .program, id: id, programId: id, change: ProgramOwedChange.created), uid, filed);
+      await _waitFor((row: .program, id: id, programId: id, change: .created), uid, filed);
       final row = await _push(local, uid, sessions: filed);
       await _settle(.program, id);
       return row;
@@ -1099,7 +1099,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
     try {
       // behind a held create, and the exercises it names (#917)
-      await _waitFor((row: .session, id: session.id, programId: id, change: ProgramOwedChange.edited), uid, null);
+      await _waitFor((row: .session, id: session.id, programId: id, change: .edited), uid, null);
       await _file(filed, id, uid);
       await onSessionsChanged?.call();
       if (edited) {
@@ -1184,7 +1184,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return program;
 
     try {
-      await _waitFor((row: .program, id: id, programId: id, change: ProgramOwedChange.edited), uid, null);
+      await _waitFor((row: .program, id: id, programId: id, change: .edited), uid, null);
       final row = await _sendEdit(program, uid);
       await _settle(.program, id);
       return row;
@@ -2067,7 +2067,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
     try {
       if (userId case final String uid) {
-        await _waitFor((row: kind, id: id, programId: programId, change: ProgramOwedChange.created), uid, null);
+        await _waitFor((row: kind, id: id, programId: programId, change: .created), uid, null);
       }
       final saved = await confirm(row);
       await _settle(kind, id);
@@ -2332,7 +2332,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     };
     final action = switch (row) {
       .action => _held(_actions, programId, id, (action) => action.id),
-      _ => null,
+      .program || .session || .base || .skip => null,
     };
     final exercises = {
       if (row == .program) ...?_programs[id]?.rules.keys,

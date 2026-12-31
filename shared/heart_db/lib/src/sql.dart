@@ -1064,8 +1064,17 @@ ON CONFLICT (user_id, kind, row_id) DO UPDATE SET tries = tries + 1
 
 /// An exercise row, written over the one with its id: every column given
 /// but the id is updated.
+///
+/// Built, not a constant, and the one statement here that is: its columns
+/// are the row's, which differ by who writes it (the catalog, an own
+/// exercise, one made or numbered here, #917).
 String upsertExercise(Iterable<String> columns) {
   final names = columns.toList();
-  return 'INSERT INTO exercises (${names.join(', ')}) VALUES (${List.filled(names.length, '?').join(', ')}) '
-      'ON CONFLICT(id) DO UPDATE SET ${names.where((each) => each != 'id').map((each) => '$each = EXCLUDED.$each').join(', ')}';
+  final values = List.filled(names.length, '?').join(', ');
+  final updates = names.where((each) => each != 'id').map((each) => '$each = EXCLUDED.$each').join(', ');
+  return '''
+INSERT INTO exercises (${names.join(', ')})
+VALUES ($values)
+ON CONFLICT(id) DO UPDATE SET $updates
+''';
 }
