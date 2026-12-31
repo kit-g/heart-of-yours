@@ -375,6 +375,47 @@ void main() {
     });
   });
 
+  test('a job that never answers is let go at its deadline, backing off; its late answer applies to nothing', () {
+    fakeAsync((async) {
+      final worker = SyncWorker(
+        backoff: const [Duration(minutes: 1)],
+        deadline: const Duration(seconds: 30),
+        clock: () => async.elapsed,
+      );
+      final ran = <String>[];
+      final never = Completer<void>();
+      late SyncSession out;
+      var tries = 0;
+      unawaited(
+        worker.enqueue('send:a', (session) async {
+          tries++;
+          if (tries == 1) {
+            out = session;
+            await never.future;
+          }
+          ran.add('a$tries');
+          return .done;
+        }, row: 'a'),
+      );
+      unawaited(
+        worker.enqueue('send:b', (_) async {
+          ran.add('b');
+          return .done;
+        }, row: 'b'),
+      );
+      async.flushMicrotasks();
+      expect(ran, isEmpty, reason: 'a holds the worker');
+
+      async.elapse(const Duration(seconds: 31));
+      expect(ran, ['b'], reason: 'the worker went on without a');
+      expect(out.current, isFalse, reason: "a's answer, coming now, would apply to nothing");
+
+      async.elapse(const Duration(minutes: 1));
+      expect(ran, ['b', 'a2'], reason: 'a tried again after its backoff');
+      worker.dispose();
+    });
+  });
+
   test('a job whose body throws is reported, and the worker goes on', () async {
     final reported = <Object>[];
     final told = SyncWorker(onError: (error, {stacktrace}) => reported.add(error as Object));

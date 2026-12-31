@@ -54,7 +54,7 @@ class _BodyPageState extends State<BodyPage> {
                     padding: const .fromLTRB(16, 8, 16, 0),
                     child: InfoPlaque(words: l.bodyLocked(body.locked), icon: Icons.lock_outline_rounded),
                   ),
-                for (final group in BodyGroup.values)
+                for (final group in _BodyGroup.values)
                   _Group(
                     id: group.name,
                     title: group.title(l),
@@ -198,7 +198,7 @@ class _FieldRow extends StatelessWidget {
             field.number(previous.value, preferences, l),
             field.format(latest.value, preferences, l),
           ),
-          null => bodyDayLabel(l, latest.day),
+          null => _bodyDayLabel(l, latest.day),
         },
       if (goal case final BodyGoal goal) l.bodyGoalOf(field.format(goal.target, preferences, l)),
     ];

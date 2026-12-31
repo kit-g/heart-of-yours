@@ -82,7 +82,7 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
               children: [
                 if (latest case final BodyValue latest) ...[
                   Text(field.format(latest.value, preferences, l), style: textTheme.headlineMedium),
-                  Text(bodyDayLabel(l, latest.day), style: quiet),
+                  Text(_bodyDayLabel(l, latest.day), style: quiet),
                 ] else
                   Text(l.bodyNothingYet, style: textTheme.bodyLarge),
                 if (values.length > 1) ...[
@@ -128,7 +128,7 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
                     // inside the page's margins: rounded, not cut square
                     shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
                     title: Text(field.format(value.value, preferences, l)),
-                    subtitle: Text(bodyDayLabel(l, value.day)),
+                    subtitle: Text(_bodyDayLabel(l, value.day)),
                     onTap: switch (field) {
                       KnownField() => () => _showBodyLog(
                         context,

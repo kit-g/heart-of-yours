@@ -16,7 +16,7 @@ String _checkInSentOn(L l, DateTime at) {
   return switch (_bodyDaysBetween(at, clock.now())) {
     0 => l.bodyCheckInSentToday,
     1 => l.bodyCheckInSentYesterday,
-    _ => l.bodyCheckInSent(bodyDayLabel(l, at)),
+    _ => l.bodyCheckInSent(_bodyDayLabel(l, at)),
   };
 }
 
@@ -27,8 +27,8 @@ String checkInStanding(L l, CheckInRequest request, {DateTime? today}) {
   return switch ((request.openDue(day), request.nextDue(day))) {
     (final DateTime due, _) when due == day => l.bodyCheckInDueToday,
     (final DateTime due, _) when _bodyDaysBetween(due, now) == 1 => l.bodyCheckInDueYesterday,
-    (final DateTime due, _) => l.bodyCheckInLate(bodyDayLabel(l, due)),
-    (null, final DateTime next) => l.bodyCheckInNext(bodyDayLabel(l, next)),
+    (final DateTime due, _) => l.bodyCheckInLate(_bodyDayLabel(l, due)),
+    (null, final DateTime next) => l.bodyCheckInNext(_bodyDayLabel(l, next)),
     (null, null) => checkInEvery(l, request.schedule.every),
   };
 }

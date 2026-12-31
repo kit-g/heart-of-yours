@@ -293,10 +293,13 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     String Function()? newId,
     DateTime Function()? now,
     Listenable? keys,
+    Duration? deadline,
+    this._elapsed,
   }) : _remote = remote ?? RemoteAccess(),
        _newId = newId ?? uuidV7,
        _now = now ?? DateTime.now,
-       _keysRunning = keys {
+       _keysRunning = keys,
+       _deadline = deadline ?? SyncWorker.defaultDeadline {
     _keys = _cipher.noteKeys.listen((_) => unawaited(_show()));
     _ran = _cipher.keysRunning;
     _keysRunning?.addListener(_keysChanged);
@@ -382,7 +385,16 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   /// Every server call of Body's entries, one at a time (#917): see
   /// docs/2026-12-29.body.md, "Entries on the wire".
-  late final _worker = SyncWorker(onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace));
+  late final _worker = SyncWorker(
+    deadline: _deadline,
+    clock: _elapsed,
+    onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace),
+  );
+
+  /// How long a job of the worker may take ([SyncWorker.deadline]), and the
+  /// worker's clock for its backoffs, when a test says.
+  final Duration _deadline;
+  final Duration Function()? _elapsed;
 
   Future<void>? _loading;
 
@@ -556,9 +568,12 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       if (page.hasMore && page.cursor != null) return _nextPage(session);
       // whole: what waits here stays too
       if (listed case final Set<String> listed) {
+        // and what was sent since the walk began, which the server's pages,
+        // read before it landed, may not list
         final waiting = {
           for (final each in _stored.values)
             if (each.pending) each.entry.id,
+          ..._sentInWalk,
         };
         await _local.keepListedSealedEntries(userId, {...listed, ...waiting});
         if (!session.current) return .done;
@@ -570,13 +585,18 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       return _walked(read: true);
     } catch (error, stacktrace) {
       if (!session.current) return .done;
-      onError?.call(error, stacktrace: stacktrace);
+      // no answer at all is no news: the walk ends quietly, read again on
+      // the next resume
+      if (_remote.failureOf(error) != .unanswered) onError?.call(error, stacktrace: stacktrace);
       return _walked();
     }
   }
 
   /// What the feed's walk has listed so far, when it began at the beginning.
   Set<String>? _listed;
+
+  /// What was sent since the walk began: kept whatever its pages list.
+  final _sentInWalk = <String>{};
 
   /// The walk of the feed on its way, page by page: what a load waits on.
   Completer<bool>? _walk;
@@ -590,6 +610,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// The walk is over, [read] whole or not.
   JobOutcome _walked({bool read = false}) {
     _listed = null;
+    _sentInWalk.clear();
     final walk = _walk;
     _walk = null;
     if (walk != null && !walk.isCompleted) walk.complete(read);
@@ -746,10 +767,14 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _refused.remove(id);
     if (opened != null) _opened[id] = opened;
     _keeping.add(id);
+    final session = _worker.session;
     try {
       await _local.storeSealedEntries(userId, [stored]);
+      // the session ended meanwhile: kept on the device, owed to the next
+      if (!session.current) return;
       if (identical(_stored[id], stored)) _keeping.remove(id);
     } catch (_) {
+      if (!session.current) rethrow;
       if (identical(_stored[id], stored)) _keeping.remove(id);
       // taken back, unless something newer was held meanwhile
       if (identical(_stored[id], stored)) {
@@ -783,6 +808,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// [id] written here: its send queued afresh, and a worker stopped offline
   /// woken, as a write is news the person is about.
   void _written(String id) {
+    // a change may be the first under a note key just made: the account's
+    // other devices are handed the keys again before it goes
+    _shared = false;
     _worker.wake();
     unawaited(_worker.enqueue('send:$id', (session) => _sendJob(session, id), row: id, fresh: true));
   }
@@ -863,6 +891,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     if (current == null || current.deleted || current.entry.content != entry.content) return;
     final sent = (entry: saved, pending: false, deleted: false);
     _stored[entry.id] = sent;
+    if (_walk != null) _sentInWalk.add(entry.id);
     await _keep(() => _local.storeSealedEntries(userId, [sent]));
   }
 
@@ -1094,6 +1123,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _refused.clear();
     _loading = null;
     _shared = false;
+    _keeping.clear();
     // a walk of the session that ended is over
     _walked();
     _values = {};
