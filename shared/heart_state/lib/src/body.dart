@@ -324,9 +324,10 @@ class Body with ChangeNotifier implements SignOutStateSentry {
           if (!_disposed) return _show();
         }),
       );
-      // and what was parked for them goes
+      // and what was parked for them goes, queued afresh: one out as they
+      // started may answer parked after this
       _worker.wake();
-      _owe();
+      _owe(fresh: true);
     }
   }
 
@@ -384,7 +385,8 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   Future<void>? _loading;
 
   /// Whether the account's other devices were handed the note keys since
-  /// the last load: a send goes only once they were.
+  /// the last load: a change is sent only once they were, so they never
+  /// hold one they can't open.
   var _shared = false;
 
   /// Whether the last read of the feed failed.
@@ -484,17 +486,23 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     if (userId != _userId) return;
     _status = _readFailed ? .failed : .loaded;
     await _show();
-    unawaited(_shareKeys());
+    // the account's other devices get the note keys once a load, a job of its
+    // own for one with nothing to send
+    unawaited(_worker.enqueue('share', _shareJob));
   }
 
   /// Queues a send for every entry that waits here.
-  void _owe() {
+  ///
+  /// [fresh]: queued again even where one is out, as a parked one may be.
+  void _owe({bool fresh = false}) {
     for (final each in _stored.values) {
-      if (each.pending && !_refused.contains(each.entry.id)) _queue(each.entry.id);
+      if (each.pending && !_refused.contains(each.entry.id)) _queue(each.entry.id, fresh: fresh);
     }
   }
 
-  void _queue(String id) => unawaited(_worker.enqueue('send:$id', (session) => _sendJob(session, id), row: id));
+  void _queue(String id, {bool fresh = false}) {
+    unawaited(_worker.enqueue('send:$id', (session) => _sendJob(session, id), row: id, fresh: fresh));
+  }
 
   /// The feed, read from where this device stands. A read from the beginning
   /// (a first one, or after `stale_cursor`) that reaches the end also forgets
@@ -539,7 +547,10 @@ class Body with ChangeNotifier implements SignOutStateSentry {
           },
         );
         if (!session.current) return .done;
-        _adopt(await _local.getSealedEntries(userId));
+        final held = await _local.getSealedEntries(userId);
+        // the session may have ended while the store was read
+        if (!session.current) return .done;
+        _adopt(held);
         listed?.addAll(page.entries.map((each) => each.id));
         if (unread) {
           _readFailed = false;
@@ -556,7 +567,10 @@ class Body with ChangeNotifier implements SignOutStateSentry {
         };
         await _local.keepListedSealedEntries(userId, {...listed, ...waiting});
         if (!session.current) return .done;
-        _adopt(await _local.getSealedEntries(userId));
+        final held = await _local.getSealedEntries(userId);
+        // the session may have ended while the store was read
+        if (!session.current) return .done;
+        _adopt(held);
       }
       _readFailed = false;
       return .done;
@@ -759,10 +773,12 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       } else {
         // the account's other devices read what goes up only with the key
         if (!_cipher.keysRunning) return .parked;
-        // once a load: again on the next send if it failed
+        // once a load, before the first change goes: one sent before the
+        // other devices hold the key would show them locked
         if (!_shared) {
           _shared = await _shareKeys();
           if (!session.current) return .done;
+          if (!_shared) return .later;
         }
         await _send(session, userId, entry);
       }
@@ -848,6 +864,15 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// The note keys' handing over, as a job: once a load until it goes.
+  Future<JobOutcome> _shareJob(SyncSession session) async {
+    if (_shared || _userId == null || !_remote.allowed) return .done;
+    final shared = await _shareKeys();
+    if (!session.current) return .done;
+    _shared = shared;
+    return shared ? .done : .later;
+  }
+
   /// Hands the note keys to the account's other devices: whether it went.
   Future<bool> _shareKeys() async {
     try {
@@ -859,13 +884,13 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// The show on its way, if one is: what the keys' start waits for.
+  Future<void> _showing = Future.value();
+
   /// Opens what changed since it was last opened, and shows every value and
   /// goal but the removed. Calls overlap (a key arriving, a send, a read):
   /// only the latest to start shows what it found, from what is stored once
   /// its opening is done, so an older one never puts back a stale copy.
-  /// The show on its way, if one is: what the keys' start waits for.
-  Future<void> _showing = Future.value();
-
   Future<void> _show() {
     _inShow = true;
     final showing = _showOnce();
