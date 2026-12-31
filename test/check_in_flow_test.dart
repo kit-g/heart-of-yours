@@ -712,6 +712,23 @@ void main() {
     final row = find.byKey(AppKeys.checkInSent('k1'), skipOffstage: false);
     expect(find.descendant(of: row, matching: find.text('Sent today')), findsOneWidget);
   });
+
+  testWidgets('#939w1-15 a note at its limit takes nothing more, and keeps its end', (tester) async {
+    await pump(tester);
+    await form(tester, request(due: [today()]));
+    final note = find.byKey(AppKeys.checkInNote);
+    // as full as sealing takes, many bytes a character
+    final full = List.filled(240, '👨‍👩‍👧‍👦').join();
+    await tester.enterText(note, full);
+    final kept = tester.widget<TextField>(note).controller!.text;
+    // something more, in its middle
+    final middle = kept.characters.length ~/ 2;
+    await tester.enterText(
+      note,
+      '${kept.characters.take(middle)}${List.filled(80, 'Ж').join()}${kept.characters.skip(middle)}',
+    );
+    expect(tester.widget<TextField>(note).controller!.text, kept, reason: 'the end of what was written stays');
+  });
 }
 
 /// Check-ins that count every load asked of them, and begin none: what was

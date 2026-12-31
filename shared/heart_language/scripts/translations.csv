@@ -2135,7 +2135,7 @@ bodyCheckInWeekly,How often a coach asks for a check-in: every week (#910),Your 
 bodyCheckInTwoWeeks,How often a coach asks for a check-in: every two weeks (#910),Your coach asks every two weeks,Your coach asks every two weeks,Тренер просит раз в две недели,Tu entrenador lo pide cada dos semanas,Votre coach le demande toutes les deux semaines
 bodyCheckInHalfMonth,How often a coach asks for a check-in: on the 1st and the 15th (#910),Your coach asks on the 1st and the 15th,Your coach asks on the 1st and the 15th,Тренер просит 1-го и 15-го числа,Tu entrenador lo pide el día 1 y el 15,Votre coach le demande le 1er et le 15
 bodyCheckInMonthly,How often a coach asks for a check-in: once a month (#910),Your coach asks once a month,Your coach asks once a month,Тренер просит раз в месяц,Tu entrenador lo pide una vez al mes,Votre coach le demande une fois par mois
-bodyCheckInDueToday,A check-in is due today (#910),Due today,Due today,Сегодня,Para hoy,À faire aujourd’hui
+bodyCheckInDueToday,A check-in is due today (#910),Due today,Due today,Нужно сегодня,Para hoy,À faire aujourd’hui
 bodyCheckInLate,"A check-in was due on a day that has passed, with nothing sent (#910)",Due {day},Due {day},Нужно было {day},Era para {day},Attendu {day}
 bodyCheckInNext,The next day a check-in is due (#910),Next: {day},Next: {day},Следующий: {day},Próximo: {day},Prochain : {day}
 bodyCheckInFill,The button that opens the check-in form (#910),Fill in,Fill in,Заполнить,Rellenar,Remplir

@@ -952,6 +952,46 @@ void main() {
     expect(find.text('Reached'), findsNothing);
     expect(find.textContaining('2,000 kcal to go'), findsOneWidget);
   });
+
+  testWidgets('#937w1-4 Save follows the day picked, the text the same', (tester) async {
+    final yesterday = today().subtract(const Duration(days: 1));
+    when(
+      db.getDailyHealth(
+        userId: anyNamed('userId'),
+        metric: anyNamed('metric'),
+        from: anyNamed('from'),
+        to: anyNamed('to'),
+      ),
+    ).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#metric]) {
+        HealthMetric.bodyMass => [(day: yesterday, value: 64.0)],
+        _ => const <HealthDailyValue>[],
+      },
+    );
+    await pump(tester, health: FakeHealthDevice());
+    var done = false;
+    unawaited(Health.of(contextOf(tester)).init().whenComplete(() => done = true));
+    for (var i = 0; i < 20 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    // today's own 64: nothing to save untouched
+    await logged(tester, weight, today(), 64);
+    await logGroup(tester, 'weight');
+    expect(textOf(tester, weight), '64');
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.bodySave)).onPressed, isNull);
+    // yesterday's 64, from Health: saved untouched
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyLog), matching: find.byIcon(Icons.event_rounded)));
+    await settle(tester);
+    if (yesterday.month != today().month) {
+      await tester.tap(find.byTooltip('Previous month'));
+      await settle(tester);
+    }
+    await tester.tap(find.text('${yesterday.day}'));
+    await tester.tap(find.text('OK'));
+    await settle(tester);
+    expect(textOf(tester, weight), '64');
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.bodySave)).onPressed, isNotNull);
+  });
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys

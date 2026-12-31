@@ -326,7 +326,7 @@ class _GoalFormState extends State<_GoalForm> {
             ),
             ValueListenableBuilder<TextEditingValue>(
               valueListenable: _target,
-              builder: (context, value, _) => QuietButton(
+              builder: (context, value, _) => PrimaryButton.shrunk(
                 key: AppKeys.bodyGoalSave,
                 onPressed: switch (_parseBodyNumber(value.text, l.localeName, widget.field)) {
                   final double target => () => Navigator.of(

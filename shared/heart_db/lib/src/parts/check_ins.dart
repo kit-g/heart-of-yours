@@ -147,6 +147,17 @@ mixin _CheckIns on _LocalDatabase {
 
   static String _owedSchedulesKey(String userId) => 'check_in_owed_schedules:$userId';
 
+  /// Every key a user's check-in state is kept under, one a store: what
+  /// erasing the account takes, never a list kept apart that can drift.
+  static List<String> blobKeys(String userId) => [
+    _remindersKey(userId),
+    _choicesKey(userId),
+    _draftsKey(userId),
+    _openedKey(userId),
+    _allowedKey(userId),
+    _owedSchedulesKey(userId),
+  ];
+
   /// A coach's schedule changes made here and not yet on the server, by
   /// connection: ciphertext and dates only.
   Future<Map<String, Map<String, dynamic>>> getOwedSchedules(String userId) async {

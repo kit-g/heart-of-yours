@@ -67,6 +67,9 @@ class SyncWorker {
   bool _disposed = false;
   bool _running = false;
   bool _stopped = false;
+
+  /// Woken while the job out was out ([wake]): its *offline* answer stops
+  /// nothing.
   bool _woken = false;
   Timer? _timer;
   final _settled = <Completer<void>>[];
@@ -82,27 +85,40 @@ class SyncWorker {
   bool has(String key) => _queue.containsKey(key) || _out == key;
 
   String? _out;
+  _Job? _outJob;
+
+  /// The session the job out started in: one of an older session is never
+  /// joined.
+  int _outGeneration = 0;
 
   /// Queues [body] under [key], for [row]'s backoff. Answers once the job
   /// has had its attempt, whatever it came to, or was let go ([drain],
   /// [remove]). [fresh]: the row was written again, and its backoff starts
-  /// over.
+  /// over. [read]: a read, which still goes while the worker is stopped: a
+  /// caller is waiting on it, and a server truly out of reach answers it
+  /// with its own failure.
   Future<void> enqueue(
     String key,
     Future<JobOutcome> Function(SyncSession session) body, {
     String? row,
     bool fresh = false,
+    bool read = false,
   }) {
     if (_disposed) return Future.value();
     if (fresh && row != null) _tries.remove(row);
     final queued = _queue[key];
     final attempt = Completer<void>();
+    // asked again while it is out, with nothing new: the one out answers
+    if (_outJob case final out? when !fresh && queued == null && out.key == key && _outGeneration == _generation) {
+      out.attempts.add(attempt);
+      return attempt.future;
+    }
     if (queued != null) {
       queued.attempts.add(attempt);
       queued.body = body;
       if (fresh) queued.due = null;
     } else {
-      _queue[key] = _Job(key, row, body)..attempts.add(attempt);
+      _queue[key] = _Job(key, row, body, read: read)..attempts.add(attempt);
     }
     _pump();
     return attempt.future;
@@ -121,9 +137,10 @@ class SyncWorker {
   /// Something says the server may be back, or the user acted: a stopped
   /// worker goes again, and no row waits out an old backoff.
   void wake() {
-    _stopped = false;
-    // a wake while a job is out outlives that job's own offline answer
+    // a wake while a job is out outlives that job's answer: one that comes
+    // back offline was asked before the server was back
     if (_running) _woken = true;
+    _stopped = false;
     _tries.clear();
     for (final job in _queue.values) {
       job.due = null;
@@ -165,7 +182,7 @@ class SyncWorker {
 
   void _settle() {
     if (_running) return;
-    final runnable = !_stopped && _queue.values.any((job) => job.isDue);
+    final runnable = _queue.values.any(_runnable);
     if (runnable) return;
     final waiting = [..._settled];
     _settled.clear();
@@ -176,8 +193,7 @@ class SyncWorker {
 
   void _pump() {
     if (_running || _disposed) return;
-    if (_stopped) return _settle();
-    final next = _queue.values.where((job) => job.isDue).firstOrNull;
+    final next = _queue.values.where(_runnable).firstOrNull;
     if (next == null) {
       _arm();
       return _settle();
@@ -185,9 +201,14 @@ class SyncWorker {
     _queue.remove(next.key);
     _running = true;
     _woken = false;
+    _outGeneration = _generation;
     _out = next.key;
+    _outJob = next;
     unawaited(_run(next));
   }
+
+  /// Whether [job] can go now: due, and the worker going, or a read.
+  bool _runnable(_Job job) => job.isDue && (!_stopped || job.read);
 
   /// A timer for the soonest job waiting out its backoff.
   void _arm() {
@@ -213,6 +234,7 @@ class SyncWorker {
     }
     _running = false;
     _out = null;
+    _outJob = null;
     if (!session.current) {
       for (final each in job.attempts) {
         each.complete();
@@ -226,12 +248,19 @@ class SyncWorker {
       case .again:
         _requeue(job, front: false, due: null);
       case .offline when _woken:
-        // woken while it was out: the news of being back is newer than its
-        // answer, so it goes again rather than stopping the queue
+        // asked before the wake: tried again first, the worker going on
         _requeue(job, front: true, due: null);
       case .offline:
         _stopped = true;
-        _requeue(job, front: true, due: null);
+        if (!job.read) _requeue(job, front: true, due: null);
+        // the writes queued behind it would fare the same: their attempt is
+        // had (whoever waits on it goes on); they stay queued for the wake
+        for (final each in _queue.values.where((each) => !each.read)) {
+          for (final attempt in each.attempts) {
+            attempt.complete();
+          }
+          each.attempts.clear();
+        }
       case .later:
         final tries = row == null ? 0 : (_tries[row] = (_tries[row] ?? 0) + 1);
         final wait = backoff.isEmpty ? Duration.zero : backoff[(tries - 1).clamp(0, backoff.length - 1)];
@@ -248,7 +277,7 @@ class SyncWorker {
   /// which is the newer and goes as it is.
   void _requeue(_Job job, {required bool front, required DateTime? due}) {
     if (_queue.containsKey(job.key)) return;
-    final again = _Job(job.key, job.row, job.body)..due = due;
+    final again = _Job(job.key, job.row, job.body, read: job.read)..due = due;
     if (!front) {
       _queue[job.key] = again;
       return;
@@ -264,9 +293,10 @@ class SyncWorker {
 }
 
 final class _Job {
-  new(this.key, this.row, this.body);
+  new(this.key, this.row, this.body, {this.read = false});
 
   final String key;
+  final bool read;
   final String? row;
   Future<JobOutcome> Function(SyncSession session) body;
   final attempts = <Completer<void>>[];
