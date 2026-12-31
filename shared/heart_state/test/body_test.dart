@@ -237,6 +237,46 @@ void main() {
     expect(body.valuesOf(waist), isEmpty, reason: "whiskers' waist is never dana's");
   });
 
+  test('#937rules-3 a change written while the feed walks goes before its next page', () async {
+    for (var day = 1; day <= 3; day++) {
+      server.entries['x$day'] = _Cipher.entry('x$day', {
+        'k': 'value',
+        'f': 'waist',
+        'd': '2026-12-2$day',
+        'v': 70 + day,
+      });
+    }
+    server.pageSize = 1;
+    server.holdPage = Completer();
+    final page = server.holdPage!;
+    final loading = body.load();
+    await pumpEventQueue(times: 50);
+    // a change, while the first page is out
+    await body.log(weight, monday, 64);
+    page.complete();
+    await loading;
+    final put = server.calls.indexWhere((each) => each.startsWith('put'));
+    final second = server.calls.indexOf('get 1');
+    expect(put, lessThan(second), reason: 'the change ahead of the walk');
+  });
+
+  test('#937rules-4 a feed read finds the gate shut when its turn comes, and asks nothing', () async {
+    // a send out, holding, and the feed queued behind it
+    access.account = false;
+    await body.log(weight, monday, 64);
+    access.account = true;
+    server.hold = Completer();
+    final hold = server.hold!;
+    final loading = body.load();
+    await pumpEventQueue(times: 50);
+    // the account goes while the send is out
+    access.account = false;
+    final reads = server.calls.where((each) => each.startsWith('get')).length;
+    hold.complete();
+    await loading;
+    expect(server.calls.where((each) => each.startsWith('get')).length, reads);
+  });
+
   test('a removal hides it at once, and goes when it can', () async {
     await body.log(weight, monday, 64);
     await body.flush();
@@ -572,9 +612,16 @@ class _Server implements RemoteEntryService {
   /// A removal answers that a later change stands.
   var stands = false;
 
+  /// The next page read waits here.
+  Completer<void>? holdPage;
+
   @override
   Future<SealedEntryChanges> getSealedEntries({String? since, int? limit}) async {
     calls.add('get ${since ?? ''}');
+    if (holdPage case final Completer<void> hold) {
+      holdPage = null;
+      await hold.future;
+    }
     if (failFrom case final int from when calls.length >= from) throw const ServerFailed();
     if (since == 'from-before-a-move') throw refusedAs({'code': 'stale_cursor'}, status: 400);
     final start = int.tryParse(since ?? '') ?? 0;
