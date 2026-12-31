@@ -463,16 +463,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// replaced, as the server had it, for a refusal to put back.
   var _owedSchedules = <String, _OwedSchedule>{};
 
-  /// The schedules whose change the server refused, not yet said to the
-  /// coach: each said once ([takeScheduleRefusal]).
-  final _refusedSchedules = <String>{};
+  /// The schedules whose change the server refused, by connection, as each
+  /// refusal lands: what the app says to the coach then, once.
+  Stream<String> get scheduleRefusals => _scheduleRefusals.stream;
+  final _scheduleRefusals = StreamController<String>.broadcast();
 
   /// Whether [connectionId]'s schedule, as shown, waits to reach the server.
   bool scheduleOwed(String connectionId) => _owedSchedules.containsKey(connectionId);
-
-  /// Whether the server refused [connectionId]'s schedule change, not yet
-  /// said: answers once, then not again.
-  bool takeScheduleRefusal(String connectionId) => _refusedSchedules.remove(connectionId);
 
   bool? _allowed;
 
@@ -1790,7 +1787,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             _schedules.remove(connectionId);
         }
         await _saveSchedules(userId);
-        _refusedSchedules.add(connectionId);
+        if (!_scheduleRefusals.isClosed) _scheduleRefusals.add(connectionId);
       });
     }
     if (job.current) await _show();
@@ -2032,7 +2029,6 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _choices = {};
     _drafts = {};
     _owedSchedules = {};
-    _refusedSchedules.clear();
     _worker.drain();
     _hasRead = false;
     _heldFor = null;
@@ -2078,6 +2074,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     // a job's answer on its way is for no one
     _session++;
     _worker.dispose();
+    unawaited(_scheduleRefusals.close());
     super.dispose();
   }
 }
