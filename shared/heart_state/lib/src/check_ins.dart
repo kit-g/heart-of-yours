@@ -383,14 +383,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   bool? _allowedHere;
 
   /// Owes the server what [remindersAllowed] says against what this device
-  /// last said: a real switch here is news of now, off included; a device
+  /// last said: a real switch here owes off too, stamped as the choice it stands
+  /// against, never now; a device
   /// where Body never ran says nothing of the account's reminders, off least
   /// of all.
   Future<void> _settleAllowed(String userId) async {
     final allowed = _allowed;
     if (allowed == null) return;
     final switched = _allowedHere != null && _allowedHere != allowed;
-    await _oweAll(userId, fresh: switched, offToo: switched);
+    await _oweAll(userId, offToo: switched);
     // kept as said only once it was owed for every schedule held: one whose
     // side is still unknown waits for the next settling
     final all = _schedules.keys.every((each) => _sideFor(each) != null);
@@ -407,11 +408,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Owes the server every given schedule's reminders as they should stand:
   /// kept only when that changed anything.
-  Future<void> _oweAll(String userId, {bool fresh = false, bool offToo = false}) {
+  Future<void> _oweAll(String userId, {bool offToo = false}) {
     return _inTurn(userId, () async {
       final before = {..._reminders};
       for (final request in given.toList()) {
-        _owe(request.connectionId, fresh: fresh, offToo: offToo);
+        _owe(request.connectionId, offToo: offToo);
       }
       final same =
           before.length == _reminders.length && before.entries.every((each) => _reminders[each.key] == each.value);
@@ -480,10 +481,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// Owes the server [connectionId]'s reminders as they should stand, unless
   /// it already has them so.
   ///
-  /// The choice says when it was made: sent again as it stands, it goes with
-  /// that time, so the server keeps a newer one another device made. A
-  /// switch just flipped is news of now ([fresh]).
-  void _owe(String connectionId, {bool fresh = false, bool offToo = false}) {
+  /// It goes with when the choice was made, whatever made it owed now: the
+  /// server keeps the newest choice, and Body or Your coach going off here
+  /// is no choice to outweigh one another device made since.
+  void _owe(String connectionId, {bool offToo = false}) {
     final allowed = _allowed;
     if (allowed == null) return;
     // off is owed only for a switch, or a choice, made here just now: never
@@ -491,10 +492,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (!allowed && !offToo) return;
     final on = allowed && remindsOf(connectionId);
     if (_reminders[connectionId] == null && (_schedules[connectionId]?.reminders ?? false) == on) return;
-    final at = switch ((fresh, allowed, _choices[connectionId])) {
-      (false, true, (on: _, :final at)) => at,
-      _ => _now().toUtc(),
-    };
+    // stamped with when the choice was made, never now, off for Body or Your
+    // coach included: what the server keeps is the newest choice, and a
+    // device's switch going off never outweighs a choice another device made
+    // since (a device with none stamps the oldest time there is)
+    final at = _choices[connectionId]?.at ?? DateTime.utc(2000);
     _reminders[connectionId] = (on: on, at: at);
   }
 
@@ -1071,10 +1073,30 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }
 
   Future<void> _flushAll() async {
-    do {
-      _again = false;
-      await _flushOnce();
-    } while (_again);
+    // never thrown: what fails is said through onError, as health data
+    try {
+      do {
+        _again = false;
+        await _flushOnce();
+      } while (_again);
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
+  }
+
+  /// Keeps here what the server already took, by [write]; and in memory by
+  /// [shown] whether or not that write lands, so what landed is never sent
+  /// again this session. A write that fails is said, never taken for the
+  /// server being out of reach.
+  Future<void> _keepLanded(String userId, Future<void> Function() write, void Function() shown) {
+    return _inTurn(userId, () async {
+      try {
+        await write();
+      } catch (error, stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+      }
+      if (userId == _userId) shown();
+    });
   }
 
   Future<void> _flushOnce() async {
@@ -1162,7 +1184,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         if (_remote.failureOf(error) case .unanswered || .transient) return;
         onError?.call(error, stacktrace: stacktrace);
         await _inTurn(userId, () async {
-          if (_reminders[connectionId] == (on: on, at: at)) _reminders.remove(connectionId);
+          // gone for good: a store read again later never brings it back
+          if (_reminders[connectionId] == (on: on, at: at)) _forgetHere('owed', connectionId);
           await _saveOwed(userId);
         });
       }
@@ -1172,18 +1195,26 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   Future<void> _sendOne(String userId, CheckIn checkIn) async {
     final saved = await _service.putCheckIn(checkIn);
-    await _inTurn(userId, () async {
+    final sent = (checkIn: saved, pending: false, deleted: false);
+    bool still() {
       final current = _stored[checkIn.id];
-      if (current == null || current.deleted || current.checkIn.content != checkIn.content) return;
-      final sent = (checkIn: saved, pending: false, deleted: false);
-      await _local.storeCheckIns(userId, [sent]);
-      if (userId != _userId) return;
-      _stored[checkIn.id] = sent;
-      // the due date it answered is answered
-      if (_schedules[checkIn.connectionId] case final CheckInSchedule schedule) {
-        _schedules[checkIn.connectionId] = _answered(schedule, saved);
-      }
-    });
+      return current != null && !current.deleted && current.checkIn.content == checkIn.content;
+    }
+
+    await _keepLanded(
+      userId,
+      () async {
+        if (still()) await _local.storeCheckIns(userId, [sent]);
+      },
+      () {
+        if (!still()) return;
+        _stored[checkIn.id] = sent;
+        // the due date it answered is answered
+        if (_schedules[checkIn.connectionId] case final CheckInSchedule schedule) {
+          _schedules[checkIn.connectionId] = _answered(schedule, saved);
+        }
+      },
+    );
   }
 
   static CheckInSchedule _answered(CheckInSchedule schedule, CheckIn checkIn) {
@@ -1251,26 +1282,34 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await _drop(userId, checkIn.id);
       return;
     }
-    await _inTurn(userId, () async {
-      if (_stored[checkIn.id] case (pending: _, deleted: true, checkIn: _)) {
-        switch (stands) {
-          case final CheckIn later:
-            final kept = (checkIn: later, pending: false, deleted: false);
-            await _local.storeCheckIns(userId, [kept]);
-            if (userId == _userId) _stored[checkIn.id] = kept;
-          case null:
-            await _local.deleteCheckIn(userId, checkIn.id);
-            if (userId == _userId) _stored.remove(checkIn.id);
-        }
-      }
-    });
+    bool removing() => _stored[checkIn.id]?.deleted ?? false;
+    switch (stands) {
+      case final CheckIn later:
+        final kept = (checkIn: later, pending: false, deleted: false);
+        await _keepLanded(
+          userId,
+          () async {
+            if (removing()) await _local.storeCheckIns(userId, [kept]);
+          },
+          () {
+            if (removing()) _stored[checkIn.id] = kept;
+          },
+        );
+      case null:
+        await _keepLanded(
+          userId,
+          () async {
+            if (removing()) await _local.deleteCheckIn(userId, checkIn.id);
+          },
+          () {
+            if (removing()) _stored.remove(checkIn.id);
+          },
+        );
+    }
   }
 
   Future<void> _drop(String userId, String id) {
-    return _inTurn(userId, () async {
-      await _local.deleteCheckIn(userId, id);
-      if (userId == _userId) _stored.remove(id);
-    });
+    return _keepLanded(userId, () => _local.deleteCheckIn(userId, id), () => _stored.remove(id));
   }
 
   /// Sets [connectionId]'s schedule, as its coach: how often, from when, and
@@ -1334,7 +1373,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       _choices[connectionId] = (on: on, at: _now().toUtc());
       await _saveChoices(userId);
       // owed only while the server may remind: before, settling owes it
-      if (_allowed ?? false) _owe(connectionId, fresh: true, offToo: true);
+      if (_allowed ?? false) _owe(connectionId, offToo: true);
       // a choice made now supersedes whatever was owed of an older one
       if (_reminders[connectionId] == null) _forgetHere('owed', connectionId);
       await _saveOwed(userId);

@@ -37,6 +37,10 @@ void main() {
   Completer<void>? threadWait;
   var threadAsks = 0;
 
+  /// The clock every device reads: moved on by a test that needs one change
+  /// to come after another.
+  var minutes = 0;
+
   CheckIns build(String me) {
     return CheckIns(
         service: server,
@@ -57,7 +61,7 @@ void main() {
         connections: () => [...known],
         onError: (error, {stacktrace}) => errors.add(error),
         newId: () => 'k${ids++}',
-        now: () => DateTime.utc(2027, 1, 4, 18),
+        now: () => DateTime.utc(2027, 1, 4, 18, minutes),
       )
       ..userId = me
       ..remindersAllowed = true;
@@ -70,6 +74,7 @@ void main() {
     threadHeld = true;
     threadWait = null;
     threadAsks = 0;
+    minutes = 0;
     server = _Server();
     store = _Store();
     cipher = _Cipher();
@@ -413,6 +418,78 @@ void main() {
     await pumpEventQueue();
     await checkIns.flush();
     expect(server.schedules[connection]!.reminders, isTrue);
+  });
+
+  test(
+    "#939r10-2 Body off on the tablet never overwrites the phone's choice: the phone's next read puts it back",
+    () async {
+      await given(due: const ['2027-01-04']);
+      final phone = checkIns..remindersAllowed = true;
+      await phone.setReminders(connection, on: true);
+      await phone.flush();
+      expect(server.schedules[connection]!.reminders, isTrue);
+
+      // the tablet, its own store, Body on and then off
+      final phoneStore = store;
+      store = _Store();
+      final tablet = build(client)..remindersAllowed = true;
+      await tablet.load();
+      await tablet.flush();
+      minutes = 5;
+      tablet.remindersAllowed = false;
+      await pumpEventQueue();
+      await tablet.flush();
+      // the tablet's switch is no choice: it never outweighs the phone's
+      expect(server.schedules[connection]!.reminders, isTrue);
+      store = phoneStore;
+
+      // the phone reads again, later
+      minutes = 10;
+      await phone.load();
+      await phone.flush();
+      expect(phone.remindsOf(connection), isTrue, reason: "the phone's switch still shows its choice");
+      expect(server.schedules[connection]!.reminders, isTrue, reason: 'and the phone puts it back');
+      tablet.dispose();
+    },
+  );
+
+  test('#939r10-1 a reminder the server refused stays gone, whatever a store read again holds', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    // owed from before, on disk; and the store unreadable twice this launch
+    store.owed[client] = {connection: (on: true, at: DateTime.utc(2027, 1, 3))};
+    store.owedFail = StateError('disk busy');
+    store.owedFailures = 2;
+    checkIns = build(client)..remindersAllowed = true;
+    await checkIns.load();
+    await pumpEventQueue();
+    server.remindersFail[connection] = refusedAs({'code': 'bad_request'}, status: 400);
+    await checkIns.setReminders(connection, on: true);
+    await checkIns.flush();
+    await checkIns.flush();
+    expect(errors.whereType<ServerRefusal>(), hasLength(1), reason: 'refused once, never sent again');
+    expect(store.owed[client], isNot(contains(connection)));
+  });
+
+  test('#939r10-3 a store failing while a refusal is handled is reported, and flush never throws', () async {
+    await given(due: const ['2027-01-04']);
+    await checkIns.send(connection, values: {weight: 63});
+    server.putFails = refusedAs({'code': 'check_in_removed'}, status: 409);
+    store.deleteFail = StateError('disk full');
+    await expectLater(checkIns.flush(), completes);
+    expect(errors, contains(isA<StateError>()));
+  });
+
+  test('#939r10-4 a check-in the server took, not kept here, is reported and not sent again', () async {
+    await given(due: const ['2027-01-04']);
+    access.account = false;
+    await checkIns.send(connection, values: {weight: 63});
+    access.account = true;
+    store.checkInsFail = StateError('disk full');
+    await checkIns.flush();
+    await checkIns.flush();
+    expect(server.puts, 1, reason: 'it landed: once');
+    expect(errors, contains(isA<StateError>()));
   });
 
   test('#940r2-2 switched off offline, reminders go off once the server can be reached', () async {
@@ -1058,8 +1135,11 @@ class _Server implements RemoteCheckInService {
   /// What sending a check-in throws, when a test says.
   Object? putFails;
 
+  var puts = 0;
+
   @override
   Future<CheckIn> putCheckIn(CheckIn checkIn) async {
+    puts++;
     if (putFails case final Object failure) throw failure;
     return checkIns[checkIn.id] = checkIn;
   }
@@ -1162,7 +1242,13 @@ class _Store implements LocalCheckInService {
   }
 
   @override
-  Future<void> deleteCheckIn(String userId, String id) async => checkIns[userId]?.remove(id);
+  Future<void> deleteCheckIn(String userId, String id) async {
+    if (deleteFail case final Object failure) throw failure;
+    checkIns[userId]?.remove(id);
+  }
+
+  /// What removing a check-in here throws, when a test says.
+  Object? deleteFail;
 
   final owed = <String, Map<String, ({bool on, DateTime at})>>{};
 
