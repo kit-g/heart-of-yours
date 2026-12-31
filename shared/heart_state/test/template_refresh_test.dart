@@ -249,6 +249,22 @@ void main() {
       expect(pending.bases.keys, contains('t1'));
     });
 
+    test("closed for now, the mirror's copy unread, a change is owed from the copy held before it (#917)", () async {
+      final access = RemoteAccess();
+      server.rows['t1'] = _template('t1', 'Push');
+      final templates = build(remote: access)..userId = uid;
+      await templates.init();
+      access.replaying = true;
+      mirror.readFails = true;
+
+      // edited on a copy, as the editor does, not on the one held
+      final copy = Template.fromJson(templates.lookup('t1')!.toMap())..name = 'Push, heavier';
+      templates.editable = copy;
+      await templates.saveEditable();
+
+      expect(pending.bases['t1']?.name, 'Push', reason: 'owed from what it started from, never from itself');
+    });
+
     test('an account whose server is closed for now owes it', () async {
       final access = RemoteAccess();
       server.rows['t1'] = _template('t1', 'Push');

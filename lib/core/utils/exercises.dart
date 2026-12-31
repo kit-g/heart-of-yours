@@ -96,7 +96,10 @@ class PendingExerciseEdits implements PendingExerciseEditService {
   }
 
   @override
-  Future<void> made(Exercise exercise, String userId) => _db.storeMadeExercise(exercise, userId);
+  Future<void> made(Exercise exercise, String userId, {bool unnumbered = false}) => switch (unnumbered) {
+    true => _db.storeRemadeExercise(exercise, userId),
+    false => _db.storeMadeExercise(exercise, userId),
+  };
 
   @override
   Future<Map<String, String>> numbered(String userId) => _db.getNumberedExercises(userId);

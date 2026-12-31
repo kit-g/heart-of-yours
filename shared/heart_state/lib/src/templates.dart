@@ -830,7 +830,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       // an account whose server is closed to it for now (a replay running, a
       // token on its way): the change is owed. An anonymous session owes
       // nothing: its whole store goes up when an account arrives.
-      if (_remote.account) await _owe(template, base ?? _snapshot(template));
+      if (_remote.account) await _owe(template, base ?? (template.local ? null : held ?? _snapshot(template)));
       return template;
     }
 

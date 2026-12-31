@@ -149,7 +149,7 @@ class _Pending implements PendingExerciseEditService {
   }
 
   @override
-  Future<void> made(Exercise exercise, String userId) => mark(exercise.id, userId, .created);
+  Future<void> made(Exercise exercise, String userId, {bool unnumbered = false}) => mark(exercise.id, userId, .created);
 
   @override
   Future<Map<String, String>> numbered(String userId) async => {};

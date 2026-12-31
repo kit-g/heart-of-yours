@@ -257,7 +257,8 @@ class _Pending implements PendingExerciseEditService {
   final numberedAt = <String, Map<String, String>>{};
 
   @override
-  Future<void> made(Exercise exercise, String userId) async {
+  Future<void> made(Exercise exercise, String userId, {bool unnumbered = false}) async {
+    if (unnumbered) numberedAt[userId]?.remove(exercise.id);
     kept.add(exercise);
     await mark(exercise.id, userId, PendingExerciseEdit.created);
   }

@@ -338,6 +338,16 @@ mixin _Exercises on _LocalDatabase
     });
   }
 
+  /// [storeMadeExercise], for one the user gave a new name: the name it was
+  /// numbered from is forgotten in the same write (heart-of-yours#917).
+  Future<void> storeRemadeExercise(Exercise exercise, String userId) {
+    return _db.transaction((txn) async {
+      await _upsertExercise(txn, exercise.copyWith(isMine: true), userId);
+      await txn.rawUpdate(sql.markExerciseMade, [_createPending, exercise.id, userId]);
+      await txn.rawUpdate(sql.numberExercise, [null, exercise.id, userId]);
+    });
+  }
+
   /// Keeps [exercise], numbered by this device, with [base], the name it was
   /// numbered from, in one write (#917).
   Future<void> storeNumberedExercise(Exercise exercise, String userId, String base) {
