@@ -164,6 +164,12 @@ class LocalCheckIns implements LocalCheckInService {
   }
 
   @override
+  Future<bool?> getRemindersAllowed(String userId) => _db.getRemindersAllowed(userId);
+
+  @override
+  Future<void> storeRemindersAllowed(String userId, bool allowed) => _db.storeRemindersAllowed(userId, allowed);
+
+  @override
   Future<Map<String, Map<String, dynamic>>> getOpenedSchedules(String userId) => _db.getOpenedSchedules(userId);
 
   @override

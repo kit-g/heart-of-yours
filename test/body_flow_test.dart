@@ -571,6 +571,23 @@ void main() {
     await save(tester);
     expect(find.byKey(AppKeys.recoveryOffer), findsOneWidget);
   });
+
+  testWidgets('#937r5-1 a save that lands after its sheet was closed closes nothing else', (tester) async {
+    await pump(tester);
+    await logGroup(tester, 'weight');
+    await tester.enterText(field(weight), '63');
+    final keeping = Completer<void>();
+    when(db.storeSealedEntries(any, any)).thenAnswer((_) => keeping.future);
+    await tester.ensureVisible(find.byKey(AppKeys.bodySave));
+    await tester.pumpTimes(3);
+    await tester.tap(find.byKey(AppKeys.bodySave));
+    await tester.pump();
+    Navigator.of(tester.element(find.byKey(AppKeys.bodyLog))).pop();
+    await settle(tester);
+    keeping.complete();
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
+  });
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys

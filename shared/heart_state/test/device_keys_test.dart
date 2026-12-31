@@ -151,6 +151,14 @@ void main() {
       expect(phone.keysRunning, isTrue);
     });
 
+    test('#937r5-2 keys let go of right after their start say nothing after', () async {
+      final phone = DeviceKeys(service: server.as('dana'), vault: _Vault(), remote: RemoteAccess(allowed: false));
+      final started = phone.start('dana');
+      phone.dispose();
+      await started.catchError((Object _) {});
+      await pumpEventQueue();
+    });
+
     test('nothing goes over the wire without an account behind the session', () async {
       final phone = device('dana', remote: RemoteAccess(allowed: false));
 
