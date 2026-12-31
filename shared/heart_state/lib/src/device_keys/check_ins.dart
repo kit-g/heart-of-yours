@@ -36,6 +36,11 @@ abstract interface class CheckInCipher {
   /// can open one can open the other.
   bool sameKey(String a, String b);
 
+  /// Whether a seal of [threadId] now would go under another key than
+  /// [content]'s: the key in use replaced, due, or one of [userId]'s devices
+  /// added since that must not get it. Seals nothing.
+  Future<bool> sealsAnew(String threadId, String content, {required String userId, String? fingerprint});
+
   /// The thread whose key just arrived.
   Stream<String> get threadKeys;
 }
@@ -117,6 +122,25 @@ extension _ForTwo on DeviceKeys {
       return content;
     }
     throw const KeyFailure('check_in_too_long');
+  }
+
+  Future<bool> _sealsAnew(String threadId, String content, String userId, String? fingerprint) async {
+    final run = _run;
+    if (run == null) return false;
+    await _local(run);
+    // the devices as they stand: one added since is what moves the key on
+    await devicesOf(userId, fingerprint: fingerprint);
+    final parts = _partsOf(content);
+    return _serial(run, () async {
+      final record = await _ThreadRecord.read(run, threadId);
+      final out = record.current;
+      if (out == null || parts == null) return true;
+      if (record.held(out) case final Map<String, String> held when await run.heldByGone(held)) return true;
+      if (await _joinedSince(run, record, out)) return true;
+      if (out.due(_now(), _Threads._messagesPerKey, _Threads._keyLife)) return true;
+      final (now, then) = (_bytesOf(out.sessionId), _bytesOf(parts.sessionId));
+      return now.length != then.length || now.indexed.any((each) => each.$2 != then[each.$1]);
+    });
   }
 
   static bool sameKey(String a, String b) {

@@ -168,11 +168,23 @@ Future<void> showCheckInForm(BuildContext context, {required CheckInRequest requ
     isScrollControlled: true,
     useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: dialogWidth),
-    builder: (_) => _CheckInForm(
-      request: request,
-      fields: fields,
-      today: today,
-      starts: _bodyFormStarts(context, fields, today),
+    // health values, on the root navigator, outside the page's redaction
+    builder: (_) => RedactedInCapture(
+      child: _CheckInForm(
+        request: request,
+        fields: fields,
+        today: today,
+        // what is sent is today's: only today's own numbers start written
+        // in; an older one is a hint, never sent unless written again
+        starts: {
+          for (final MapEntry(key: field, value: start) in _bodyFormStarts(context, fields, today).entries)
+            field: start.start.onDay ? start : (start: start.start, text: ''),
+        },
+        hints: {
+          for (final MapEntry(key: field, value: start) in _bodyFormStarts(context, fields, today).entries)
+            if (!start.start.onDay && start.text.isNotEmpty) field: start.text,
+        },
+      ),
     ),
   );
 }
@@ -183,7 +195,16 @@ class _CheckInForm extends StatefulWidget {
   final DateTime today;
   final Map<BodyField, ({_BodyStart start, String text})> starts;
 
-  const new({required this.request, required this.fields, required this.today, required this.starts});
+  /// Older numbers, shown in their empty fields as hints.
+  final Map<BodyField, String> hints;
+
+  const new({
+    required this.request,
+    required this.fields,
+    required this.today,
+    required this.starts,
+    this.hints = const {},
+  });
 
   @override
   State<_CheckInForm> createState() => _CheckInFormState();
@@ -300,6 +321,7 @@ class _CheckInFormState extends State<_CheckInForm> {
                 controller: _controllers[field]!,
                 before: body.before(field, widget.today)?.value ?? body.latest(field)?.value,
                 source: widget.starts[field]?.start.source,
+                hint: widget.hints[field],
               ),
             TextField(
               key: AppKeys.checkInNote,

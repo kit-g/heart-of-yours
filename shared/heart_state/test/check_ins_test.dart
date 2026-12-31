@@ -32,6 +32,9 @@ void main() {
 
   /// Whether this device holds the thread itself, from an earlier read.
   var threadHeld = true;
+
+  /// Holds every ask for the thread until a test lets it go.
+  Completer<void>? threadWait;
   var threadAsks = 0;
 
   /// Whether reading whose side a connection is on throws.
@@ -52,6 +55,7 @@ void main() {
         },
         threadOf: (id) async {
           threadAsks++;
+          await threadWait?.future;
           if (!threadReachable) throw const ServerFailed(503);
           return 't1';
         },
@@ -70,6 +74,7 @@ void main() {
     known = {connection};
     threadReachable = true;
     threadHeld = true;
+    threadWait = null;
     threadAsks = 0;
     sideFails = false;
     server = _Server();
@@ -823,6 +828,83 @@ void main() {
     await loading;
   });
 
+  test('#939r7-2 a check-in sent with no thread held is kept at once, never waiting on the server', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    threadHeld = false;
+    threadWait = Completer();
+    checkIns = build(client);
+    var sent = false;
+    unawaited(checkIns.send(connection, values: {weight: 63}).then((_) => sent = true));
+    await pumpEventQueue();
+    expect(sent, isTrue, reason: 'kept here, not waiting on a thread from the server');
+    threadWait!.complete();
+    await checkIns.flush();
+  });
+
+  test('#939r7-4 a choice of reminders made before they may reach the server goes once they may', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    var minute = 0;
+    checkIns = CheckIns(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+      threadOf: (id) async => 't1',
+      heldThreadOf: (id) => 't1',
+      connections: () => [connection],
+      now: () => DateTime.utc(2027, 1, 4, 18, minute++),
+    )..userId = client;
+    checkIns.remindersAllowed = false;
+    await checkIns.load();
+    await pumpEventQueue();
+    // the offer's yes, while Body is still turning on
+    await checkIns.setReminders(connection, on: true);
+    checkIns.remindersAllowed = true;
+    await pumpEventQueue();
+    await checkIns.flush();
+    await checkIns.flush();
+    expect(server.schedules[connection]!.reminders, isTrue);
+  });
+
+  test('#939r7-5 a coach\'s load seals nothing while the key it was sealed under stands', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    final sealed = cipher.seals;
+    cipher.shared.clear();
+    await checkIns.load();
+    await checkIns.load();
+    expect(cipher.seals, sealed);
+    expect(cipher.shared, isEmpty, reason: 'shared only when sealed again');
+  });
+
+  test("#939r7-6 a schedule not opened yet, online, isn't said to be out of reach", () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    threadHeld = false;
+    store.opened.clear();
+    checkIns = build(client);
+    // while the read is on its way, the device holds no thread yet
+    server.holdRead = Completer();
+    final hold = server.holdRead!;
+    final loading = checkIns.load();
+    await pumpEventQueue();
+    expect(checkIns.given.single.unreached, isFalse, reason: 'online: nothing failed to reach the server');
+    hold.complete();
+    await loading;
+  });
+
+  test('#939r7-7 a feed that fails is said once', () async {
+    await schedule(connection, by: coach);
+    await schedule('c2', by: 'dana');
+    server.feedFails['c2'] = const ServerFailed(500);
+    checkIns = two(client, connections: [connection, 'c2']);
+    await checkIns.load();
+    expect(errors, hasLength(1));
+  });
+
   test('#940r2-6 how a number moved is read from the last check-in that had it', () async {
     var minute = 0;
     checkIns = CheckIns(
@@ -1134,6 +1216,7 @@ class _Cipher implements CheckInCipher {
     required List<int> lengths,
   }) async {
     if (sealFails case final Object failure) throw failure;
+    seals++;
     if (sealing case final Completer<void> waiting) {
       sealing = null;
       await waiting.future;
@@ -1149,6 +1232,12 @@ class _Cipher implements CheckInCipher {
 
   /// Holds the next sealing until a test lets it go.
   Completer<void>? sealing;
+  var seals = 0;
+
+  @override
+  Future<bool> sealsAnew(String threadId, String content, {required String userId, String? fingerprint}) async {
+    return content.split(':')[1] != '$session';
+  }
 
   @override
   Future<List<OpenedEntry>> openForTwo(String threadId, String kind, List<SealedForTwo> items) async {

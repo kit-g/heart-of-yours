@@ -65,7 +65,7 @@ double? _parseBodyNumber(String text, String locale) {
   if (trimmed.isEmpty) return null;
   final symbols = NumberFormat.decimalPattern(locale).symbols;
   final (group, decimal) = (symbols.GROUP_SEP, symbols.DECIMAL_SEP);
-  final grouped = RegExp('^\\d{1,3}(${RegExp.escape(group)}\\d{3})+(${RegExp.escape(decimal)}\\d+)?\$');
+  final grouped = RegExp('^[1-9]\\d{0,2}(${RegExp.escape(group)}\\d{3})+(${RegExp.escape(decimal)}\\d+)?\$');
   final plain = grouped.hasMatch(trimmed) ? trimmed.replaceAll(group, '') : trimmed;
   if (RegExp('[.,]').allMatches(plain).length > 1) return null;
   return switch (double.tryParse(plain.replaceAll(',', '.'))) {
@@ -92,12 +92,17 @@ class _BodyFieldInput extends StatelessWidget {
 
   final bool autofocus;
 
+  /// A number shown as a hint in the empty field: what it was before, not
+  /// written into it.
+  final String? hint;
+
   const new({
     required this.field,
     required this.controller,
     this.before,
     this.source,
     this.autofocus = false,
+    this.hint,
   });
 
   @override
@@ -135,6 +140,7 @@ class _BodyFieldInput extends StatelessWidget {
               textInputAction: .next,
               decoration: InputDecoration(
                 labelText: field.label(l),
+                hintText: hint,
                 errorText: _bodyNumberInvalid(value.text, l.localeName) ? l.bodyNotANumber : null,
                 suffixText: switch (unit) {
                   '' => null,
