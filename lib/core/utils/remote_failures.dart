@@ -61,14 +61,19 @@ OwedAnswer remoteOwedAnswer(Object error) {
 class OwedTries implements OwedTryService {
   final LocalDatabase _db;
 
-  const new(this._db);
+  /// The running build: counts of another are its bug's, and start again.
+  final String Function() _build;
+
+  const new(this._db, {required this._build});
 
   @override
-  Future<int> countTry(String kind, String rowId, String userId) => _db.countOwedTry(kind, rowId, userId);
+  Future<int> countTry(String kind, String rowId, String userId) {
+    return _db.countOwedTry(kind, rowId, userId, build: _build());
+  }
 
   @override
   Future<void> forgetTries(String kind, String rowId, String userId) => _db.forgetOwedTries(kind, rowId, userId);
 
   @override
-  Future<Set<String>> counted(String kind, String userId) => _db.getOwedTryRows(kind, userId);
+  Future<Set<String>> counted(String kind, String userId) => _db.getOwedTryRows(kind, userId, build: _build());
 }

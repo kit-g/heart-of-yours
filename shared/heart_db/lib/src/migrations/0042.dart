@@ -20,13 +20,15 @@ const addExerciseNumberedFrom = 'ALTER TABLE exercises ADD COLUMN numbered_from 
 
 /// The launches each owed row went unsent on for a reason on this build: a
 /// body it could not build, an answer it could not read. Three, and the row
-/// is let go of as refused.
+/// is let go of as refused. Kept with the build that counted them: a count,
+/// or a refusal, of another build is its bug, and a new build starts again.
 const createOwedTries = '''
 CREATE TABLE IF NOT EXISTS owed_tries
 (
     user_id TEXT    NOT NULL,
     kind    TEXT    NOT NULL,
     row_id  TEXT    NOT NULL,
+    build   TEXT    NOT NULL DEFAULT '',
     tries   INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, kind, row_id)
 )
