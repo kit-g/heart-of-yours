@@ -805,7 +805,11 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   }) async {
     // the copy held before this change: what it is owed from when the
     // mirror's copy of the server's can't be read (#917)
-    final held = before ?? _own(template.id);
+    // the editor's own object, edited in place, is no copy from before
+    final held = switch (before ?? _own(template.id)) {
+      final Template copy when !identical(copy, template) => copy,
+      _ => null,
+    };
     // over the copy held, whichever object that is: a read of the server may
     // have swapped it since the editor opened this one
     _templates

@@ -70,22 +70,24 @@ Look for these, and treat each as a finding:
   fallback; a template's save and a program's rows wait for an exercise
   made offline that they name.
 - **One reading of an answer.** Every write the device owes reads a failed
-  answer through `RemoteAccess.owedAnswerOf`, one of four:
+  answer through `RemoteAccess.owedAnswerOf`, one of four; the model, row by
+  row, is `docs/owed-writes.md`.
   - *offline*: nothing reaches the server (no answer, a timeout, a socket,
     a 401 a reauth couldn't mend, an anonymous session's 403, a build the
     server no longer serves). It stays owed and the pass stops.
-  - *later*: the server answered, but nothing of the row (5xx, 408, 425,
-    429, the gateway's own `route_not_found` or `gateway_rejected`, a 403
-    or 404 with no code). That row stays owed, uncounted, and the pass goes
-    on: one row the server keeps failing never holds the rest.
-  - *skip*: this build couldn't build the body or read the answer (any
-    `Error`, a parse failure, an unreadable 2xx). It stays owed, the pass
-    goes on, and after three launches (`owed_tries`, counted once a launch
-    through `owedAnswerFor`) it is refused, and stays so until it lands.
+  - *later*: an answer that may differ next time (5xx, 408, 425, 429), or a
+    2xx this build couldn't read, which is the server having it. That row
+    stays owed, uncounted, and the pass goes on.
+  - *skip*: the same next time and nothing of the row: a body this build
+    couldn't build, the gateway's own `route_not_found` or
+    `gateway_rejected`, a 4xx with no code but 400, 409, 413, 422. It stays
+    owed, the pass goes on, and it is counted once a launch (`owed_tries`):
+    on the third it is refused, unless giving up would put the account's
+    copy back over the user's, which never happens silently.
   - *refused*: a 4xx naming the row's code, or a 400, 409, 413 or 422 with
     none. The server's word on the row.
   What passes is the client's own reading (`NetworkException.isTransient`),
-  the same one `remoteFailure` takes. A delete answered 404 in any shape is
+  the same one `remoteFailure` takes. A delete answered 404 by the API is
   done. A send held back for what it names throws `NamedNotYetSent`.
   `test/owed_scenarios_test.dart` in heart_state drives the flow offline and
   back.

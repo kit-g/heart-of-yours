@@ -1,6 +1,6 @@
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart_language/heart_language.dart';
-import 'package:heart_models/heart_models.dart' show Exercise, ExerciseId;
+import 'package:heart_models/heart_models.dart' show Exercise, ExerciseId, Workout;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -20,9 +20,18 @@ class RefusedCreatesPresenter extends StatefulWidget {
 class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
   Exercises? _exercises;
 
+  Workouts? _workouts;
+
   /// The namer this state gave [_exercises]: a newer state's is not this
   /// one's to clear.
   String Function(String name, int number)? _namer;
+
+  // each listener torn off once, so the one given is the one compared
+  late final bool Function(Exercise) _onRefused = _refused;
+  late final bool Function(Exercise, {required String from}) _onRenamed = _renamed;
+  late final bool Function(ExerciseId) _onNoteRefused = _noteRefused;
+  late final bool Function(Exercise) _onEditRefused = _editRefused;
+  late final bool Function(Workout) _onWorkoutRefused = _workoutRefused;
 
   @override
   void didChangeDependencies() {
@@ -33,15 +42,17 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
     final String Function(String, int) namer = copy.exerciseNumberedName;
     _namer = namer;
     _exercises = Exercises.of(context)..numbered = namer;
+    _workouts = Workouts.of(context);
     // the listeners after the frame: one set tells what waited for it, and a
     // snack can't be shown while the tree builds
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _exercises
-        ?..onCreateRefused = _refused
-        ..onCreateRenamed = _renamed
-        ..onNoteRefused = _noteRefused
-        ..onEditRefused = _editRefused;
+        ?..onCreateRefused = _onRefused
+        ..onCreateRenamed = _onRenamed
+        ..onNoteRefused = _onNoteRefused
+        ..onEditRefused = _onEditRefused;
+      _workouts?.onWorkoutRefused = _onWorkoutRefused;
     });
   }
 
@@ -50,10 +61,13 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
     // only what this state installed: a newer one may have set its own
     if (_exercises case final exercises?) {
       if (identical(exercises.numbered, _namer)) exercises.numbered = null;
-      if (identical(exercises.onCreateRefused, _refused)) exercises.onCreateRefused = null;
-      if (identical(exercises.onCreateRenamed, _renamed)) exercises.onCreateRenamed = null;
-      if (identical(exercises.onNoteRefused, _noteRefused)) exercises.onNoteRefused = null;
-      if (identical(exercises.onEditRefused, _editRefused)) exercises.onEditRefused = null;
+      if (identical(exercises.onCreateRefused, _onRefused)) exercises.onCreateRefused = null;
+      if (identical(exercises.onCreateRenamed, _onRenamed)) exercises.onCreateRenamed = null;
+      if (identical(exercises.onNoteRefused, _onNoteRefused)) exercises.onNoteRefused = null;
+      if (identical(exercises.onEditRefused, _onEditRefused)) exercises.onEditRefused = null;
+    }
+    if (_workouts case final workouts? when identical(workouts.onWorkoutRefused, _onWorkoutRefused)) {
+      workouts.onWorkoutRefused = null;
     }
     super.dispose();
   }
@@ -77,6 +91,8 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
   }
 
   bool _editRefused(Exercise exercise) => _say((copy) => copy.exerciseEditRefused(exercise.name));
+
+  bool _workoutRefused(Workout workout) => _say((copy) => copy.workoutRefused(workout.name ?? copy.workout));
 
   bool _renamed(Exercise exercise, {required String from}) {
     return _say((copy) => copy.exerciseCreateRenamed(from, exercise.name));

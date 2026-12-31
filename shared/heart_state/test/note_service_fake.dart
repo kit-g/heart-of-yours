@@ -37,7 +37,12 @@ class NoteStore implements ExerciseNoteService {
   @override
   Future<void> store(String exerciseId, String userId, String? note, {bool pending = false, bool owed = false}) async {
     if (storeFails) throw StateError('locked');
-    if (owed) owing[exerciseId] = note;
+    if (owed) {
+      owing[exerciseId] = note;
+    } else {
+      // stored as the account's: nothing of it owed
+      owing.remove(exerciseId);
+    }
     if (storeGate case final held?) {
       storeGate = null;
       await held.future;
@@ -55,7 +60,8 @@ class NoteStore implements ExerciseNoteService {
 
   @override
   Future<void> sync(String exerciseId, String? note) async {
-    if (fails) throw StateError('offline');
+    // no answer: offline, as the network failing reads
+    if (fails) throw Exception('offline');
     if (failure case final Object error) throw error;
     if (hangs) await Completer<void>().future;
     if (gate case final held?) {
