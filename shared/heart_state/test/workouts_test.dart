@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
@@ -943,7 +944,7 @@ void main() {
       expect(sut.lookup(a.id)?.name, 'second');
     });
 
-    test('a refusal with nobody to tell is reported once, and the workout stays owed (#917)', () async {
+    test('a refusal with nobody to tell is reported once, and held till the next launch (#917)', () async {
       final errors = <Object?>[];
       final sut = Workouts(
         service: local,
@@ -959,7 +960,7 @@ void main() {
       await sut.syncPendingWorkouts();
 
       expect(errors, hasLength(1));
-      verify(remote.saveWorkout(any)).called(2);
+      verify(remote.saveWorkout(any)).called(1);
     });
 
     test('a send the remote leg closed on while it waited is held, and goes once it opens (#917)', () async {
@@ -1422,7 +1423,7 @@ void main() {
       expect(sut.lookup(a.id)?.name, 'A edited');
     });
 
-    test('a refusal with nobody to tell of it is never kept: owed, and sent again (#917)', () async {
+    test('a refusal with nobody to tell of it is never kept: owed, and sent again at the next launch (#917)', () async {
       final tries = _LaunchCounts();
       final sut = Workouts(
         service: local,
@@ -1436,6 +1437,14 @@ void main() {
       await sut.syncPendingWorkouts();
       clearInteractions(remote);
       await sut.syncPendingWorkouts();
+      verifyNever(remote.saveWorkout(any));
+      // the next launch
+      final next = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(tries: tries),
+      )..userId = 'u1';
+      await next.syncPendingWorkouts();
 
       verify(remote.saveWorkout(any)).called(1);
       expect(tries.counts.keys.where((key) => key.$1 == 'workout refused'), isEmpty);
@@ -1488,6 +1497,7 @@ void main() {
         remoteService: remote,
         remote: testAccess(),
         onError: (e, {stacktrace}) => errors.add(e),
+        backoff: const [Duration(milliseconds: 10)],
       )..userId = 'u1';
       final a = two('A', 1)..add(ex('Bench Press'));
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -1496,7 +1506,10 @@ void main() {
       when(remote.saveWorkout(any)).thenAnswer(
         (i) async => Workout.fromJson({...(i.positionalArguments.first as Workout).toMap(), 'synced': true}),
       );
-      await sut.syncPendingWorkouts();
+      // its backoff waited out, as a resume waits it out too: its next try
+      clearInteractions(remote);
+      await untilCalled(remote.saveWorkout(any));
+      await sut.sending;
       when(remote.editWorkout(any)).thenThrow(const ServerFailed(503));
 
       await sut.editWorkout(Workout.fromJson({...sut.lookup(a.id)!.toMap(), 'name': 'edited'}));
@@ -1770,8 +1783,11 @@ void main() {
       });
       addTearDown(() => reset(remote));
 
+      // a slow disk, as a loaded machine gives: the delete is waited for,
+      // never a clock
+      when(local.deleteWorkout(id)).thenAnswer((_) => Future<void>.delayed(const Duration(milliseconds: 100)));
       final finished = await sut.finishActiveWorkout();
-      await sut.deleteWorkout(id).timeout(const Duration(milliseconds: 50), onTimeout: () {});
+      await sut.deleteWorkout(id);
       await sut.sending;
       pushed.complete(finished!);
       await sut.sending;
@@ -2684,7 +2700,7 @@ void main() {
       verifyNever(local.storeWorkoutHistory(any, any));
     });
 
-    test('a move the server refuses is taken back, not owed for ever (#916)', () async {
+    test("a move the server refuses is taken back: the server's copy again, nothing owed (#916)", () async {
       final workout = await held(sut);
       final was = workout.end;
       when(
@@ -2695,7 +2711,13 @@ void main() {
       await sut.sending;
 
       expect(sut.lookup('w1')?.end, was);
-      verifyNever(local.storeWorkoutHistory(any, any));
+      // written back as the server has it, synced: never owed whole, which
+      // would put this copy over edits made elsewhere
+      verify(local.storeWorkoutHistory([workout], 'u1')).called(1);
+      clearInteractions(remote);
+      await sut.syncPendingWorkouts();
+      verifyNever(remote.saveWorkout(any));
+      verifyNever(remote.editWorkout(any));
     });
 
     test('a move answered 404 for a workout the server has yet to have is kept and owed (#917)', () async {
@@ -2853,6 +2875,32 @@ void main() {
       final returned = await sut.editWorkoutTimes('w1', end: end);
 
       expect(returned, isNotNull);
+    });
+
+    test("a move's failure said in one session is said again in the next (#917)", () async {
+      final errors = <Object?>[];
+      final sut = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(),
+        onError: (error, {stacktrace}) => errors.add(error),
+      )..userId = 'u1';
+      await held(sut);
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenThrow(const ServerFailed(503));
+      await sut.editWorkoutTimes('w1', end: end);
+      await sut.sending;
+      expect(errors, hasLength(1));
+
+      sut
+        ..onSignOut()
+        ..userId = 'u1';
+      await held(sut);
+      await sut.editWorkoutTimes('w1', end: end.add(const Duration(minutes: 1)));
+      await sut.sending;
+
+      expect(errors, hasLength(2));
     });
 
     test('two moves of a stripped copy made while its PATCH is out both reach the server (#917)', () async {
@@ -3120,6 +3168,20 @@ void main() {
         expect(sut.lookup('02')?.name, 'edited here');
       });
 
+      test("the mirror's own read never takes back an edit whose mirror write failed (#917)", () async {
+        final held = on('02', name: 'held');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.initHistory();
+        when(remote.editWorkout(any)).thenThrow(Exception('offline'));
+        owed.editFails = true;
+        await expectLater(sut.editWorkout(on('02', name: 'edited here', synced: false)), throwsStateError);
+
+        // a resume reads the mirror, which still has the copy before it
+        await sut.syncPendingWorkouts();
+
+        expect(sut.lookup('02')?.name, 'edited here');
+      });
+
       test('a delete the server could not be told of is owed, kept out of every page, and sent again', () async {
         final doomed = on('02');
         final other = on('03');
@@ -3283,6 +3345,23 @@ void main() {
       });
 
       test("a delete the API answers 404 is done, silently; a gateway's is owed (#917)", () async {
+        // the gateway's answers back off: a short wait, waited out below
+        final sut = Workouts(
+          service: local,
+          remoteService: remote,
+          owed: owed,
+          remote: testAccess(),
+          onError: (error, {stacktrace}) => errors.add(error),
+          backoff: const [Duration(milliseconds: 10)],
+        )..userId = 'u1';
+        // the next try, once the backoff is waited out: a resume waits it
+        // out too
+        Future<void> backedOff() async {
+          clearInteractions(remote);
+          await untilCalled(remote.deleteWorkout('03'));
+          await sut.sending;
+        }
+
         when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_found'}));
         await sut.deleteWorkout('02');
         await sut.sending;
@@ -3295,11 +3374,11 @@ void main() {
         expect(owed.deletes, {'03'}, reason: 'a 404 with no code is the gateway: nothing said of the row');
 
         when(remote.deleteWorkout('03')).thenThrow(refusedAs({'code': 'route_not_found'}, status: 404));
-        await sut.syncPendingWorkouts();
+        await backedOff();
         expect(owed.deletes, {'03'});
 
         when(remote.deleteWorkout('03')).thenThrow(refusedAs({'code': 'not_found'}));
-        await sut.syncPendingWorkouts();
+        await backedOff();
         expect(owed.deletes, isEmpty);
       });
 
@@ -3964,6 +4043,61 @@ void main() {
 
         expect(sut.lookup('05'), isNull, reason: 'gone from the server, as a delete in the feed');
         expect(feed.due, isEmpty);
+      });
+
+      test('an out-of-date copy the gateway answers 404 for is kept, out of date still (#917)', () async {
+        final held = on('05', name: 'held');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.initHistory();
+        await sut.historyFollowed;
+        feed
+          ..cursor = null
+          ..outdated.add('05')
+          ..due.add('05');
+        // a deploy that dropped the route: nothing said of the row
+        when(
+          remote.getTargetWorkout(
+            requesterId: anyNamed('requesterId'),
+            targetUserId: anyNamed('targetUserId'),
+            workoutId: '05',
+          ),
+        ).thenThrow(refusedAs({'code': 'route_not_found'}, status: 404));
+        whenChanges(null, () => changes(cursor: 'c1'));
+
+        await sut.refreshHistory(now: later(1));
+        await sut.historyFollowed;
+
+        expect(sut.lookup('05')?.name, 'held');
+        expect(feed.outdated, contains('05'));
+      });
+
+      test('a copy the feed brings while a photo is taken off the row is asked for again (#917)', () async {
+        final held = on('06', name: 'held');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        whenChanges(null, () => changes(cursor: 'c0'));
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final writing = Completer<void>();
+        when(
+          local.updateWorkout(workoutId: '06', images: anyNamed('images'), name: anyNamed('name')),
+        ).thenAnswer((_) => writing.future);
+        when(remote.deleteWorkoutImage(any, any)).thenAnswer((_) async => true);
+        final photo = WorkoutImage.local('https://cdn/06/photo.jpg', '06', Uint8List(1));
+        final attaching = sut.detachImageFromWorkout(sut.lookup('06')!, photo);
+        await pumpEventQueue();
+        whenChanges(
+          'c0',
+          () => changes(
+            workouts: [on('06', name: 'edited elsewhere')],
+            cursor: 'c1',
+          ),
+        );
+
+        await sut.refreshHistory(now: later(1));
+        writing.complete();
+        await attaching;
+
+        expect(feed.due, contains('06'), reason: 'skipped for the photo going in, never let go');
       });
 
       test('a re-read of the out-of-date copies reads the gate before each batch (#917)', () async {

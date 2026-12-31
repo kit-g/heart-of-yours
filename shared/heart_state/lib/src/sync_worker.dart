@@ -158,16 +158,14 @@ class SyncWorker {
   }
 
   /// Something says the server may be back, or the user acted: a stopped
-  /// worker goes again, and no row waits out an old backoff.
+  /// worker goes again. A row's backoff stands: only a write of the row
+  /// starts it over ([enqueue]'s fresh), so a row the server keeps failing
+  /// never goes ahead of what was written since at each wake.
   void wake() {
     // a wake while a job is out outlives that job's answer: one that comes
     // back offline was asked before the server was back
     if (_running) _woken = true;
     _stopped = false;
-    _tries.clear();
-    for (final job in _queue.values) {
-      job.due = null;
-    }
     _pump();
   }
 
@@ -247,8 +245,8 @@ class SyncWorker {
   bool _goes(_Job job) => !_stopped || job.read;
 
   bool _due(_Job job) => switch (job.due) {
-    null => true,
     final DateTime due => !due.isAfter(_now()),
+    null => true,
   };
 
   /// A timer for the soonest job waiting out its backoff that goes once it

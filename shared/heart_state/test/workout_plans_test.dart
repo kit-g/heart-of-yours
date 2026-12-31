@@ -229,6 +229,16 @@ void main() {
     expect(errors, hasLength(1));
   });
 
+  test('a sync is done once the plans it owes are sent (#917)', () async {
+    store.plans['w1'] = plan.plan;
+    store.synced.add('w1');
+    when(local.getWorkoutHistory(any)).thenAnswer((_) async => <Workout>[]);
+
+    await workouts.syncPendingWorkouts();
+
+    expect(store.sent, {'w1'});
+  });
+
   test('a workout the server does not have yet keeps its plan for later', () async {
     store.plans['w1'] = plan.plan;
     store.synced.add('w1');
