@@ -1603,6 +1603,18 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     );
   }
 
+  static CheckInSchedule _withContent(CheckInSchedule schedule, String content) {
+    return CheckInSchedule(
+      connectionId: schedule.connectionId,
+      every: schedule.every,
+      startsOn: schedule.startsOn,
+      content: content,
+      updatedAt: schedule.updatedAt,
+      reminders: schedule.reminders,
+      due: schedule.due,
+    );
+  }
+
   static CheckInSchedule _copy(CheckInSchedule schedule, {List<DueCheckIn>? due, bool? reminders}) {
     return CheckInSchedule(
       connectionId: schedule.connectionId,
@@ -1676,8 +1688,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }) async {
     final userId = _userId;
     if (userId == null) throw StateError('no account');
-    final peers = await _peersFor(connectionId) ?? (throw StateError('no thread'));
-    final content = await _sealSchedule(peers, connectionId, fields);
+    // sealed now with the thread the device holds; with none held, kept as
+    // asked for, and sealed by its job once the thread is had
+    final content = switch (_heldPeersFor(connectionId)) {
+      final CheckInPeers peers => await _sealSchedule(peers, connectionId, fields),
+      null => '',
+    };
     if (userId != _userId) return;
     final schedule = CheckInSchedule(
       connectionId: connectionId,
@@ -1694,7 +1710,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       // what it replaced, as the server had it: an earlier owed change keeps
       // the copy from before it
       final previous = _owedSchedules[connectionId]?.previous ?? _schedules[connectionId];
-      _owedSchedules[connectionId] = _OwedSchedule(put: schedule, previous: previous, at: schedule.updatedAt);
+      _owedSchedules[connectionId] = _OwedSchedule(
+        put: schedule,
+        fields: fields,
+        previous: previous,
+        at: schedule.updatedAt,
+      );
       _schedules[connectionId] = schedule;
       _openedSchedules[connectionId] = (schedule.content, OpenedTo(fields));
       await _keepOpened(userId, schedule, fields);
@@ -1722,7 +1743,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (userId == null) return;
     await _inTurn(userId, () async {
       final previous = _owedSchedules[connectionId]?.previous ?? _schedules[connectionId];
-      _owedSchedules[connectionId] = _OwedSchedule(put: null, previous: previous, at: _now().toUtc());
+      _owedSchedules[connectionId] = _OwedSchedule(put: null, fields: null, previous: previous, at: _now().toUtc());
       _schedules.remove(connectionId);
       await _saveOwedSchedules(userId);
       await _saveSchedules(userId);
@@ -1743,10 +1764,19 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     try {
       final CheckInSchedule? stands;
       switch (owed.put) {
-        case final CheckInSchedule schedule:
+        case final CheckInSchedule asked:
           final peers = await _peersFor(connectionId);
           if (!job.current) return .done;
           if (peers == null) return .parked;
+          // kept unsealed, no thread held when it was set: sealed now
+          final schedule = switch ((asked.content, owed.fields)) {
+            ('', final List<BodyField> fields) => _withContent(
+              asked,
+              await _sealSchedule(peers, connectionId, fields),
+            ),
+            _ => asked,
+          };
+          if (!job.current) return .done;
           // the client's devices open it only with the key
           await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
           if (!job.current) return .done;
@@ -1767,6 +1797,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
                 when content == put.content) {
               _openedSchedules[connectionId] = (saved.content, fields);
               await _keepOpened(userId, saved, fields.value);
+            }
+            if (owed.fields case final List<BodyField> fields when put.content.isEmpty) {
+              _openedSchedules[connectionId] = (saved.content, OpenedTo(fields));
+              await _keepOpened(userId, saved, fields);
             }
           // a stop that a later change elsewhere outlived: that change stands
           case (null, final CheckInSchedule later):
@@ -2096,16 +2130,24 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 /// the server had it, to put back on a refusal.
 final class _OwedSchedule {
   final CheckInSchedule? put;
+
+  /// What [put] asks for: for one kept unsealed, no thread held when it was
+  /// set, what its job seals. Field names, never values.
+  final List<BodyField>? fields;
   final CheckInSchedule? previous;
   final DateTime at;
 
-  const new({required this.put, required this.previous, required this.at});
+  const new({required this.put, required this.fields, required this.previous, required this.at});
 
   static _OwedSchedule? parse(Map<String, dynamic> fields) {
     try {
       return _OwedSchedule(
         put: switch (fields['put']) {
           final Map put => CheckInSchedule.fromJson(put),
+          _ => null,
+        },
+        fields: switch (fields['f']) {
+          final List asked => CheckIns._fieldsOf(asked),
           _ => null,
         },
         previous: switch (fields['previous']) {
@@ -2121,6 +2163,7 @@ final class _OwedSchedule {
 
   Map<String, dynamic> toFields() => {
     'put': ?put?.toMap(),
+    if (fields case final List<BodyField> fields) 'f': [for (final field in fields) field.toFields()],
     'previous': ?previous?.toMap(),
     'at': at.toUtc().toIso8601String(),
   };
