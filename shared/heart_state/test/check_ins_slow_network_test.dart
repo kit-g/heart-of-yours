@@ -249,9 +249,9 @@ class _Run {
           expect(
             server.schedules[_connection]?.reminders ?? false,
             on,
-            reason: why("the server lacks the last reminder choice"),
+            reason: why('the server lacks the last reminder choice'),
           );
-          expect(checkIns.remindsOf(_connection), on, reason: why("the device lacks the last reminder choice"));
+          expect(checkIns.remindsOf(_connection), on, reason: why('the device lacks the last reminder choice'));
         }
         expect(store.owed['sam'] ?? const {}, isEmpty, reason: why('a reminder choice left owed'));
       case true:
