@@ -18,7 +18,7 @@ dependencies:
     git:
       url: "https://github.com/kit-g/dart-network-utils.git"
       # pinned: a later push to that repo never changes Heart underneath
-      ref: "35fbd88e4efa2870031d0c96bbc600640b172fe4"
+      ref: "ce9dfe27a0d6b068fb3dd9d658275dc5f3252e7c"
     version: 0.8.0
 
 resolution: workspace
