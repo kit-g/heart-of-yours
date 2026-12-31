@@ -173,7 +173,9 @@ named it, and the parked jobs naming that exercise go back on the queue. No
 polling, and no job waits inside another. A refused exercise holds
 what names it parked until the user fixes it and it lands. A goal waits
 unsynced and goes with the goals' next push, once the landed signal comes;
-a server's `unknown_exercise` for a goal is no refusal of it. A coach's
+a server's `unknown_exercise` for a goal is no refusal of it while the
+exercise is owed, and a refusal once the server should have it (one
+deleted, say). A coach's
 library program that names one stays unsaved, for a retry. What else names
 an exercise is the device's alone (charts, timers, rest and side defaults),
 or replays its exercises first (the anonymous store's upsync).

@@ -374,37 +374,57 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     final wanted = rows.toSet().difference(held);
     if (wanted.isEmpty) return body();
     final before = [for (final id in wanted) ?_rowTurns[id]];
-    final done = Future.wait(before).then(
-      (_) => runZoned(
+    // registered as the rows' last before anything is awaited
+    final done = _afterTurns(
+      before,
+      () => runZoned(
         body,
         zoneValues: {
           _heldRows: {...held, ...wanted},
         },
       ),
     );
-    final tail = done.then<void>((_) {}, onError: (_) {});
+    final tail = _quietly(done);
     for (final id in wanted) {
       _rowTurns[id] = tail;
     }
-    unawaited(
-      tail.whenComplete(() {
-        for (final id in wanted) {
-          if (identical(_rowTurns[id], tail)) _rowTurns.remove(id);
-        }
-      }),
-    );
+    unawaited(_letGoOfTurns(wanted, tail));
     return done;
+  }
+
+  static Future<T> _afterTurns<T>(List<Future<void>> before, Future<T> Function() body) async {
+    await Future.wait(before);
+    return body();
+  }
+
+  static Future<void> _quietly(Future<Object?> turn) async {
+    try {
+      await turn;
+    } catch (_) {
+      // the turn's caller's to hear
+    }
+  }
+
+  Future<void> _letGoOfTurns(Set<ExerciseId> rows, Future<void> tail) async {
+    await tail;
+    for (final id in rows) {
+      if (identical(_rowTurns[id], tail)) _rowTurns.remove(id);
+    }
   }
 
   /// This area's one worker (docs/owed-writes.md): every server call of the
   /// own exercises, their pins and units goes through it, one at a time.
   late final _worker = SyncWorker(
     backoff: _backoff,
+    deadline: _deadline,
     onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace),
   );
 
   /// The worker's waits after each failure that may pass ([SyncWorker.backoff]).
   final List<Duration> _backoff;
+
+  /// How long each job of the worker may take ([SyncWorker.deadline]).
+  final Duration _deadline;
 
   /// What a job of [_worker] runs in: a call made from inside one is that
   /// job's own step, run then and there, never queued behind it. The value
@@ -607,6 +627,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     RemoteAccess? remote,
     this.libraryWait = const Duration(seconds: 30),
     @visibleForTesting this._backoff = SyncWorker.defaultBackoff,
+    @visibleForTesting this._deadline = SyncWorker.defaultDeadline,
   }) : _remote = remote ?? RemoteAccess();
 
   /// Whether people outgrow the catalog. Absent in tests.
@@ -2201,6 +2222,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       if (theirs.id != sending.id) {
         // the names numbered before, unread: none is numbered again on top
         if (!await _numbersRead(owner)) return .later;
+        // the name it was numbered from, read just now if it wasn't before
+        base = _numberedFrom[id] ?? base;
         // taken on the server: never offered again
         known.add(sending.name.toLowerCase());
         final namer = numbered;
@@ -2565,7 +2588,14 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       return;
     }
     // a rename now, or one still pending, which the server has yet to hear of
-    final renamed = _pending[exercise.id] == .renamed || _exercises[exercise.id]?.name != exercise.name;
+    final renamedNow = _exercises[exercise.id]?.name != exercise.name;
+    final renamed = _pending[exercise.id] == .renamed || renamedNow;
+    // renamed by the user: a number put on it before is no longer its name,
+    // and nothing of it is to be said
+    if (renamedNow && owner != null && _numberedFrom.containsKey(exercise.id)) {
+      _numberToTell.remove(exercise.id);
+      await _setNumberedFrom(exercise.id, owner, null);
+    }
     var sent = false;
     // with nowhere to keep the mark, the server is asked first, as before.
     // Anywhere else an edit never waits on the server: it lands here, owed,
@@ -3032,6 +3062,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         .named || .renamed || null => true,
       };
 
+  /// A key for each move of history: two moves are never the one job.
+  int _moves = 0;
+
   /// What moving [source]'s history onto [target] would do; nothing is written.
   Future<ExerciseMoveReport> previewMove(Exercise source, Exercise target) async {
     final report = await _serial(
@@ -3056,7 +3089,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // nothing of the area's lands between the move and the reads after it
     final report =
         await _serial(
-          'move',
+          // its own job: a second move never takes the first's place
+          'move:${_moves++}',
           () async {
             final report = await service.move(source.id, target.id);
             await _moved(service, report, source);

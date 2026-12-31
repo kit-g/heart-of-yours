@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/src/exercises.dart';
@@ -3397,6 +3398,82 @@ void main() {
       },
     );
 
+    test('a numbered exercise renamed by the user is never told of its number (#917)', () async {
+      final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
+      var calls = 0;
+      when(remote.makeExercise(any)).thenAnswer((i) async {
+        calls++;
+        return switch (calls) {
+          1 => theirs,
+          _ => i.positionalArguments.first as Exercise,
+        };
+      });
+      final told = <String>[];
+      sut
+        ..numbered = ((name, number) => '$name ($number)')
+        ..onCreateRenamed = ((exercise, {required from}) {
+          told.add(exercise.name);
+          // no screen yet: it waits
+          return false;
+        });
+      await sut.makeExercise(mine);
+      await sut.sendOwedCreates();
+      await sut.sending;
+      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      when(remote.getOwnExercises()).thenAnswer((_) async => [sut.lookup(mine.id)!]);
+
+      // renamed by the user before the notice could be shown
+      await sut.editExercise(sut.lookup(mine.id)!.renamed('Squat'));
+      await sut.sending;
+
+      expect(
+        pending.numberedAt['u1'] ?? const {},
+        isEmpty,
+        reason: 'nothing of a number left to say, now or at a launch',
+      );
+    });
+
+    test('a create that runs out its time and lands late is sent again as the same row, once (#917)', () {
+      fakeAsync((async) {
+        final server = <String, Exercise>{};
+        final asked = <String>[];
+        final late = Completer<void>();
+        final replays = _LateReplays(server, asked, late.future);
+        final sut =
+            Exercises(
+                onError: (_, {stacktrace}) {},
+                remoteService: remote,
+                replayService: replays,
+                remote: access,
+                service: local,
+                libraryService: library,
+                catalogService: catalog,
+                preferenceService: preferences,
+                pendingService: pending,
+                // tried again at once once its time runs out
+                backoff: const [Duration.zero, Duration(hours: 1)],
+                deadline: const Duration(seconds: 30),
+              )
+              ..userId = 'u1'
+              ..isInitialized = true;
+        when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+        unawaited(sut.makeExercise(mine));
+        async.flushMicrotasks();
+
+        // no answer in its time: the worker goes on, the create backs off
+        async.elapse(const Duration(seconds: 31));
+        // and the first lands, late, its answer applied to nothing
+        late.complete();
+        async.flushMicrotasks();
+        async.elapse(const Duration(seconds: 2));
+
+        expect(asked, [mine.id, mine.id], reason: 'sent again as the same row');
+        expect(server.keys, [mine.id], reason: 'one row on the server');
+        expect(pending.marked['u1'], isEmpty, reason: 'landed');
+        sut.dispose();
+      });
+    });
+
     test("a long name numbered for one taken still fits the server's limit (#917)", () async {
       final long = Exercise.fromJson({...mine.toMap(), 'name': 'a' * 198});
       final theirs = Exercise.fromJson({...long.toMap(), 'id': 'own-elsewhere'});
@@ -4096,13 +4173,15 @@ void main() {
         ..numberedFails = true;
       when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [numbered]));
       when(remote.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+      // the first send out until the numbers can be read; taken, it answers
+      final answered = Completer<Exercise>();
       final sent = <String>[];
-      when(remote.makeExercise(any)).thenAnswer((i) async {
+      when(remote.makeExercise(any)).thenAnswer((i) {
         final asked = i.positionalArguments.first as Exercise;
         sent.add(asked.name);
         return switch (sent.length) {
-          1 => theirs,
-          _ => asked,
+          1 => answered.future,
+          _ => Future.value(asked),
         };
       });
       final sut = Exercises(
@@ -4119,13 +4198,15 @@ void main() {
       sut.numbered = (name, number) => '$name ($number)';
       await sut.init();
       await sut.refreshing;
-      // readable again by the time the server answers
+      while (sent.isEmpty) {
+        await pumpEventQueue();
+      }
+      // readable again by the time the server answers that the name is taken
       pending.numberedFails = false;
-
-      await sut.sendOwedCreates();
+      answered.complete(theirs);
       await sut.sending;
 
-      expect(sent, isNot(contains('Cable Fly (2) (2)')));
+      expect(sent, ['Cable Fly (2)', 'Cable Fly (3)'], reason: 'numbered from the name the user gave');
     });
 
     test('a unit owed with nothing else to carry it is sent on resume (#917)', () async {
@@ -5106,6 +5187,33 @@ void main() {
       expect(sut.unitFor(bench.id), MeasurementUnit.imperial);
     });
 
+    test('two moves asked for behind another job both happen, each answered with its own report (#917)', () async {
+      final custom = Exercise(name: 'My Bench', category: .barbell, target: .chest).copyWith(isMine: true);
+      final other = Exercise(name: 'My Row', category: .barbell, target: .back).copyWith(isMine: true);
+      final bench = ex('Bench Press');
+      final row = ex('Barbell Row');
+      when(local.getExercises(userId: anyNamed('userId'))).thenAnswer(
+        (_) async => (null, <Exercise>[custom, other, bench, row]),
+      );
+      when(local.getExerciseUnits('u1')).thenAnswer((_) async => {});
+      final sut = withMoves();
+      await sut.init();
+      // a preview out, slow: both moves queue behind it
+      final slow = moves.held = Completer<void>();
+      final previewing = sut.previewMove(custom, bench);
+      await pumpEventQueue();
+      final first = sut.moveHistory(custom, bench);
+      final second = sut.moveHistory(other, row);
+      await pumpEventQueue();
+
+      slow.complete();
+      final (one, two) = await (first, second).wait;
+      await previewing;
+
+      expect(moves.calls.where((each) => !each.$3).map((each) => each.$1), [custom.id, other.id]);
+      expect((one.sourceId, two.sourceId), (custom.id, other.id));
+    });
+
     test('a preview writes nowhere, on the server or in the mirror', () async {
       final custom = Exercise(name: 'My Bench', category: .barbell, target: .chest).copyWith(isMine: true);
       final bench = ex('Bench Press');
@@ -5641,6 +5749,24 @@ class _Renames implements RemoteExerciseRenameService {
 
   @override
   bool isNameTaken(Object error) => error is _NameTaken;
+}
+
+/// A server that keeps the id it is sent, whose first answer comes [late].
+class _LateReplays implements RemoteExerciseReplayService {
+  new(this.server, this.asked, this.late);
+
+  final Map<String, Exercise> server;
+  final List<String> asked;
+  final Future<void> late;
+
+  @override
+  Future<({Exercise row, bool created})> replayExercise(Exercise exercise) async {
+    asked.add(exercise.id);
+    if (asked.length == 1) await late;
+    final created = !server.containsKey(exercise.id);
+    server[exercise.id] ??= exercise;
+    return (row: server[exercise.id]!, created: created);
+  }
 }
 
 class _Replays implements RemoteExerciseReplayService {

@@ -82,9 +82,6 @@ class GoalRejected implements Exception {
   static GoalRejected? from(Object? error) {
     return switch (error) {
       ServerRefusal(:final isThrottle) when isThrottle => null,
-      // the exercise it names is one the server has yet to have (#917): the
-      // goal is owed, never refused for it
-      ServerRefusal(code: 'unknown_exercise') => null,
       ServerRefusal(:final code, :final reason) => GoalRejected(code, reason: reason),
       _ => null,
     };
@@ -567,26 +564,35 @@ class Goals with ChangeNotifier, Iterable<Goal> implements SignOutStateSentry {
     required Future<void> Function(Goal local) onRejected,
   }) async {
     if (!_remote.allowed) return local;
-    // what it names, an exercise made offline, goes first: until then the
-    // goal waits unsynced, and goes once that lands ([pushPending]) (#917)
-    if ((local.exerciseId, namedFirst) case (final String exerciseId, final first?)) {
-      try {
-        if (!await first([exerciseId])) return local;
-      } catch (error, stacktrace) {
-        onError?.call(error, stacktrace: stacktrace);
-        return local;
-      }
-    }
     final id = userId!;
     final localId = local.id!;
+    // in flight from here: a pass asked for meanwhile (a reauth's) never
+    // sends it a second time while it waits on what it names
     _inFlight.add(localId);
     try {
+      // what it names, an exercise made offline, goes first: until then the
+      // goal waits unsynced, and goes once that lands ([pushPending]) (#917)
+      if ((local.exerciseId, namedFirst) case (final String exerciseId, final first?)) {
+        try {
+          if (!await first([exerciseId])) return local;
+        } catch (error, stacktrace) {
+          onError?.call(error, stacktrace: stacktrace);
+          return local;
+        }
+      }
       final saved = await send();
       await _service.reconcileGoalId(localId, saved, id);
       _swap(localId, saved);
       notifyListeners();
       return saved;
     } catch (error, stacktrace) {
+      // what it names unknown to the server: owed while the exercise is one
+      // made offline the server has yet to have, a refusal once it isn't
+      if (error case ServerRefusal(code: 'unknown_exercise')) {
+        if ((local.exerciseId, namedFirst) case (final String exerciseId, final first?)) {
+          if (!await first([exerciseId])) return local;
+        }
+      }
       if (GoalRejected.from(error) case GoalRejected rejection) {
         await onRejected(local);
         Error.throwWithStackTrace(rejection, stacktrace);
