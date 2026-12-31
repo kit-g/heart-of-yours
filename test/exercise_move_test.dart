@@ -85,7 +85,8 @@ void main() {
       moveService: moves,
       remote: access,
       pendingService: pending,
-      worker: worker = SyncWorker(),
+      // no try of its own after an offline stop: no timer outlives the test
+      worker: worker = SyncWorker(offlineRetry: const []),
     )..userId = 'u1';
     exercises = build(_Pending({owed.id: .created, refused.id: .refused}));
     await exercises.init();
