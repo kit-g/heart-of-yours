@@ -163,6 +163,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   @override
   void dispose() {
+    // once: a screen, or a test, that lets go of it twice lets go once
+    if (_disposed) return;
     _disposed = true;
     _worker.dispose();
     stopwatch.removeListener(notifyListeners);

@@ -17,7 +17,23 @@ import 'package:provider/provider.dart';
 import 'mocks.mocks.dart';
 import 'test_utils.dart';
 
+/// Every [Workouts] a test builds, let go of as it ends: a worker left
+/// running would answer, and call the file's shared mocks, in a later test.
+final _alive = <Workouts>[];
+
+Workouts _built(Workouts workouts) {
+  _alive.add(workouts);
+  return workouts;
+}
+
 void main() {
+  tearDown(() {
+    for (final each in _alive) {
+      each.dispose();
+    }
+    _alive.clear();
+  });
+
   final local = MockWorkoutService();
   final remote = MockRemoteWorkoutService();
   late Workouts sut;
@@ -31,13 +47,15 @@ void main() {
   test('fresh exercises inherit pins; session edits and repeats stay independent', () async {
     final persisted = <(String, String?)>[];
     final notes = {'bench': 'Pause'};
-    final state = Workouts(
-      service: local,
-      remoteService: remote,
-      noteFor: (id) => notes[id],
-      persistNote: (id, note) async {
-        persisted.add((id, note));
-      },
+    final state = _built(
+      Workouts(
+        service: local,
+        remoteService: remote,
+        noteFor: (id) => notes[id],
+        persistNote: (id, note) async {
+          persisted.add((id, note));
+        },
+      ),
     )..userId = 'anon';
     final exercise = Exercise.fromJson({'id': 'bench', 'name': 'Bench', 'category': 'Barbell', 'target': 'Chest'});
     await state.startWorkout(source: .blank, name: 'Push');
@@ -59,12 +77,14 @@ void main() {
 
   test('the workout note is trimmed, blank clears it, and the device keeps it (#235)', () async {
     final persisted = <(String, String?)>[];
-    final state = Workouts(
-      service: local,
-      remoteService: remote,
-      persistWorkoutNote: (id, note) async {
-        persisted.add((id, note));
-      },
+    final state = _built(
+      Workouts(
+        service: local,
+        remoteService: remote,
+        persistWorkoutNote: (id, note) async {
+          persisted.add((id, note));
+        },
+      ),
     )..userId = 'anon';
     await state.setWorkoutNote('No workout to hold it');
     expect(persisted, isEmpty);
@@ -88,7 +108,7 @@ void main() {
   });
 
   test('an open slot takes another exercise in its place, with the plan and none of the typing (#349)', () async {
-    final state = Workouts(service: local, remoteService: remote)..userId = 'anon';
+    final state = _built(Workouts(service: local, remoteService: remote))..userId = 'anon';
     final target = SetTarget({.reps: const TargetRange(min: 10, max: 20)}, rir: 2);
     final slot = WorkoutExercise(starter: ExerciseSet(squat, reps: 12, target: target))
       ..rest = 90
@@ -129,7 +149,7 @@ void main() {
   });
 
   test('a workout cannot start over an active one (#228)', () async {
-    final state = Workouts(service: local, remoteService: remote)..userId = 'anon';
+    final state = _built(Workouts(service: local, remoteService: remote))..userId = 'anon';
     await state.startWorkout(source: .blank, name: 'Push');
     final first = state.activeWorkout!.id;
 
@@ -177,11 +197,13 @@ void main() {
 
     reported = ReportedAnalytics();
     sut =
-        Workouts(
-            service: local,
-            remoteService: remote,
-            analytics: Analytics(service: reported),
-            remote: testAccess(),
+        _built(
+            Workouts(
+              service: local,
+              remoteService: remote,
+              analytics: Analytics(service: reported),
+              remote: testAccess(),
+            ),
           )
           ..userId = 'u1'
           // as the app wires it: a refused workout is told of
@@ -296,10 +318,12 @@ void main() {
         final asked = <List<String>>[];
         final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
         final waiting =
-            Workouts(
-                service: local,
-                remoteService: remote,
-                onError: (e, {stacktrace}) => errors.add(e),
+            _built(
+                Workouts(
+                  service: local,
+                  remoteService: remote,
+                  onError: (e, {stacktrace}) => errors.add(e),
+                ),
               )
               ..userId = 'u1'
               ..namedFirst = (ids) async {
@@ -331,11 +355,13 @@ void main() {
       var owed = false;
       final errors = <Object?>[];
       final waiting =
-          Workouts(
-              service: local,
-              remoteService: remote,
-              remote: testAccess(),
-              onError: (e, {stacktrace}) => errors.add(e),
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(),
+                onError: (e, {stacktrace}) => errors.add(e),
+              ),
             )
             ..userId = 'u1'
             ..namedFirst = (ids) async => !(owed && (ids?.contains('own-fly') ?? false));
@@ -362,11 +388,13 @@ void main() {
       final tries = _LaunchCounts();
       final errors = <Object?>[];
       Workouts launch() =>
-          Workouts(
-              service: local,
-              remoteService: remote,
-              remote: testAccess(tries: tries),
-              onError: (e, {stacktrace}) => errors.add(e),
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(tries: tries),
+                onError: (e, {stacktrace}) => errors.add(e),
+              ),
             )
             ..userId = 'u1'
             ..hearsRefusals = true;
@@ -385,11 +413,13 @@ void main() {
 
     test('a count the store cannot keep is no failure of the send (#917)', () async {
       final errors = <Object?>[];
-      final broken = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: _BrokenCounts()),
-        onError: (e, {stacktrace}) => errors.add(e),
+      final broken = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: _BrokenCounts()),
+          onError: (e, {stacktrace}) => errors.add(e),
+        ),
       )..userId = 'u1';
       await broken.startWorkout(source: .blank, name: 'Legs');
       when(remote.saveWorkout(any)).thenAnswer((i) async {
@@ -405,7 +435,7 @@ void main() {
     });
 
     test('once gone, the workouts tell nobody (#917)', () async {
-      final gone = Workouts(service: local, remoteService: remote, remote: testAccess())..dispose();
+      final gone = _built(Workouts(service: local, remoteService: remote, remote: testAccess()))..dispose();
 
       expect(gone.notifyListeners, returnsNormally);
     });
@@ -437,11 +467,13 @@ void main() {
       final done = (await sut.finishActiveWorkout())!;
       await sut.sending;
       final errors = <Object?>[];
-      final sut2 = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        onError: (e, {stacktrace}) => errors.add(e),
+      final sut2 = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (e, {stacktrace}) => errors.add(e),
+        ),
       )..userId = 'u1';
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [done]);
       await sut2.syncPendingWorkouts();
@@ -487,11 +519,13 @@ void main() {
       final tries = _LaunchCounts();
       final errors = <Object?>[];
       Workouts launch() =>
-          Workouts(
-              service: local,
-              remoteService: remote,
-              remote: testAccess(tries: tries),
-              onError: (e, {stacktrace}) => errors.add(e),
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(tries: tries),
+                onError: (e, {stacktrace}) => errors.add(e),
+              ),
             )
             ..userId = 'u1'
             ..hearsRefusals = true;
@@ -514,11 +548,13 @@ void main() {
       final errors = <Object?>[];
       final tries = _LaunchCounts();
       final sut =
-          Workouts(
-              service: local,
-              remoteService: remote,
-              remote: testAccess(tries: tries),
-              onError: (e, {stacktrace}) => errors.add(e),
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(tries: tries),
+                onError: (e, {stacktrace}) => errors.add(e),
+              ),
             )
             ..userId = 'u1'
             ..hearsRefusals = true;
@@ -543,10 +579,12 @@ void main() {
 
     test('a resend answered after a newer write forgets its count (#917)', () async {
       final tries = _LaunchCounts();
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: tries),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        ),
       )..userId = 'u1';
       await sut.startWorkout(source: .blank, name: 'Legs');
       when(remote.saveWorkout(any)).thenThrow(TypeError());
@@ -580,11 +618,13 @@ void main() {
       final b = Workout(name: 'B')
         ..start = DateTime.utc(2026, 1, 2)
         ..end = DateTime.utc(2026, 1, 2, 1);
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: tries),
-        onError: (e, {stacktrace}) => errors.add(e),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+          onError: (e, {stacktrace}) => errors.add(e),
+        ),
       )..userId = 'u1';
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
       final sent = <String?>[];
@@ -641,10 +681,12 @@ void main() {
 
     test('an edit answered after a newer one forgets its count all the same (#917)', () async {
       final tries = _LaunchCounts();
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: tries),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        ),
       )..userId = 'u1';
       await sut.startWorkout(source: .blank, name: 'Legs');
       when(remote.saveWorkout(any)).thenThrow(TypeError());
@@ -700,7 +742,8 @@ void main() {
       final a = Workout(name: 'A')
         ..start = DateTime.utc(2026, 1, 1)
         ..end = DateTime.utc(2026, 1, 1, 1);
-      final sut = Workouts(service: local, remoteService: remote, owed: owed, remote: testAccess())..userId = 'u1';
+      final sut = _built(Workouts(service: local, remoteService: remote, owed: owed, remote: testAccess()))
+        ..userId = 'u1';
       owed.deletes.add('02');
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
       when(remote.saveWorkout(any)).thenAnswer((i) async {
@@ -722,7 +765,8 @@ void main() {
       final a = Workout(name: 'A')
         ..start = DateTime.utc(2026, 1, 1)
         ..end = DateTime.utc(2026, 1, 1, 1);
-      final sut = Workouts(service: local, remoteService: remote, owed: owed, remote: testAccess())..userId = 'u1';
+      final sut = _built(Workouts(service: local, remoteService: remote, owed: owed, remote: testAccess()))
+        ..userId = 'u1';
       owed.deletes.add('02');
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
       when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
@@ -886,10 +930,12 @@ void main() {
 
     test("an edit made as a landed send forgets its counts is the mirror's last word (#917)", () async {
       final counts = _HeldCounts();
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: counts),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: counts),
+        ),
       )..userId = 'u1';
       final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -946,11 +992,13 @@ void main() {
 
     test('a refusal with nobody to tell is reported once, and held till the next launch (#917)', () async {
       final errors = <Object?>[];
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        onError: (error, {stacktrace}) => errors.add(error),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (error, {stacktrace}) => errors.add(error),
+        ),
       )..userId = 'u1';
       final a = two('A', 1)..add(ex('Bench Press'));
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -965,7 +1013,7 @@ void main() {
 
     test('a send the remote leg closed on while it waited is held, and goes once it opens (#917)', () async {
       final access = testAccess();
-      final sut = Workouts(service: local, remoteService: remote, remote: access)..userId = 'u1';
+      final sut = _built(Workouts(service: local, remoteService: remote, remote: access))..userId = 'u1';
       final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
       await sut.syncPendingWorkouts();
@@ -1076,10 +1124,12 @@ void main() {
       when(remote.saveWorkout(any)).thenThrow(const ServerFailed(200));
 
       for (final _ in Iterable<void>.generate(4)) {
-        await (Workouts(
-          service: local,
-          remoteService: remote,
-          remote: testAccess(tries: tries),
+        await (_built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            remote: testAccess(tries: tries),
+          ),
         )..userId = 'u1').syncPendingWorkouts();
       }
 
@@ -1089,10 +1139,12 @@ void main() {
 
     test('a workout written here again forgets what was counted of it (#917)', () async {
       final tries = _LaunchCounts();
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: tries),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        ),
       )..userId = 'u1';
       await sut.startWorkout(source: .blank, name: 'Legs');
       when(remote.saveWorkout(any)).thenThrow(TypeError());
@@ -1110,10 +1162,12 @@ void main() {
     test('a refused workout is the device\'s: no pass sends it until it is written again (#917)', () async {
       final tries = _LaunchCounts();
       Workouts launch() =>
-          Workouts(
-              service: local,
-              remoteService: remote,
-              remote: testAccess(tries: tries),
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(tries: tries),
+              ),
             )
             ..userId = 'u1'
             ..hearsRefusals = true;
@@ -1168,12 +1222,14 @@ void main() {
       final a = two('A', 1);
       final b = two('B', 2);
       final plans = _Plans();
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        localPlans: plans,
-        remotePlans: plans,
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          localPlans: plans,
+          remotePlans: plans,
+        ),
       )..userId = 'u1';
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
       when(remote.saveWorkout(any)).thenAnswer((i) async {
@@ -1190,11 +1246,13 @@ void main() {
 
     test("an edit through the editor's copy of a workout never sent is owed, not refused, on a 404 (#917)", () async {
       final errors = <Object?>[];
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        onError: (e, {stacktrace}) => errors.add(e),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (e, {stacktrace}) => errors.add(e),
+        ),
       )..userId = 'u1';
       await sut.startWorkout(source: .blank, name: 'Legs');
       when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
@@ -1220,10 +1278,12 @@ void main() {
 
     test('a refusal of a copy written over since is no refusal of the workout (#917)', () async {
       final tries = _LaunchCounts();
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: tries),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        ),
       )..userId = 'u1';
       final a = two('A', 1);
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -1252,10 +1312,12 @@ void main() {
       when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'route_not_found'}, status: 404));
 
       for (final _ in Iterable<void>.generate(4)) {
-        await (Workouts(
-          service: local,
-          remoteService: remote,
-          remote: testAccess(tries: tries),
+        await (_built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            remote: testAccess(tries: tries),
+          ),
         )..userId = 'u1').syncPendingWorkouts();
       }
 
@@ -1268,10 +1330,12 @@ void main() {
       when(remote.saveWorkout(any)).thenThrow(const ServerFailed(403));
 
       for (final _ in Iterable<void>.generate(6)) {
-        await (Workouts(
-          service: local,
-          remoteService: remote,
-          remote: testAccess(tries: tries),
+        await (_built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            remote: testAccess(tries: tries),
+          ),
         )..userId = 'u1').syncPendingWorkouts();
       }
 
@@ -1386,11 +1450,13 @@ void main() {
 
     test("an answer this build can't read is said once, as it lands (#917)", () async {
       final errors = <Object?>[];
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        onError: (e, {stacktrace}) => errors.add(e),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (e, {stacktrace}) => errors.add(e),
+        ),
       )..userId = 'u1';
       final a = two('A', 1);
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -1425,10 +1491,12 @@ void main() {
 
     test('a refusal with nobody to tell of it is never kept: owed, and sent again at the next launch (#917)', () async {
       final tries = _LaunchCounts();
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: tries),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        ),
       )..userId = 'u1';
       final a = two('A', 1);
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -1439,10 +1507,12 @@ void main() {
       await sut.syncPendingWorkouts();
       verifyNever(remote.saveWorkout(any));
       // the next launch
-      final next = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: tries),
+      final next = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        ),
       )..userId = 'u1';
       await next.syncPendingWorkouts();
 
@@ -1453,10 +1523,12 @@ void main() {
     test('an exercise it names unknown, with nothing to say whether it is owed, is no refusal (#917)', () async {
       final tries = _LaunchCounts();
       final sut =
-          Workouts(
-              service: local,
-              remoteService: remote,
-              remote: testAccess(tries: tries),
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(tries: tries),
+              ),
             )
             ..userId = 'u1'
             ..hearsRefusals = true;
@@ -1471,10 +1543,12 @@ void main() {
     test("a refusal for this build's skips is kept apart from the server's own (#917)", () async {
       final tries = _LaunchCounts();
       Workouts launch() =>
-          Workouts(
-              service: local,
-              remoteService: remote,
-              remote: testAccess(tries: tries),
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(tries: tries),
+              ),
             )
             ..userId = 'u1'
             ..hearsRefusals = true;
@@ -1492,12 +1566,14 @@ void main() {
 
     test('a failure said, then landed, is said again when the next write fails (#917)', () async {
       final errors = <Object?>[];
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        onError: (e, {stacktrace}) => errors.add(e),
-        backoff: const [Duration(milliseconds: 10)],
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (e, {stacktrace}) => errors.add(e),
+          backoff: const [Duration(milliseconds: 10)],
+        ),
       )..userId = 'u1';
       final a = two('A', 1)..add(ex('Bench Press'));
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -1557,11 +1633,13 @@ void main() {
 
     test('a resend with no answer is said once a launch, not at every pass (#917)', () async {
       final errors = <Object?>[];
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        onError: (e, {stacktrace}) => errors.add(e),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (e, {stacktrace}) => errors.add(e),
+        ),
       )..userId = 'u1';
       final a = two('A', 1);
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -1575,10 +1653,12 @@ void main() {
 
     test('a refusal answered after the session changed is not counted against the next (#917)', () async {
       final tries = _LaunchCounts();
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(tries: tries),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        ),
       )..userId = 'u1';
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [two('A', 1)]);
       when(remote.saveWorkout(any)).thenAnswer((_) async {
@@ -2677,10 +2757,12 @@ void main() {
     test('a patch that reaches nothing keeps the move, owed and held, no fault reported (#916)', () async {
       final boom = Exception('boom');
       Object? reported;
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        onError: (error, {stacktrace}) => reported = error,
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          onError: (error, {stacktrace}) => reported = error,
+        ),
       )..userId = 'u1';
       final workout = await held(sut);
       when(
@@ -2722,7 +2804,9 @@ void main() {
 
     test('a move answered 404 for a workout the server has yet to have is kept and owed (#917)', () async {
       // the copy, as another session's mirror would hold it, unsent
-      final workout = await held(Workouts(service: local, remoteService: remote, remote: testAccess())..userId = 'u1');
+      final workout = await held(
+        _built(Workouts(service: local, remoteService: remote, remote: testAccess()))..userId = 'u1',
+      );
       final unsynced = models.Workout.fromJson({...workout.toMap(), 'synced': false});
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [unsynced]);
       // its create can't land yet
@@ -2741,11 +2825,13 @@ void main() {
     test('a move answered 404 for a workout the server has yet to have is not reported (#917)', () async {
       final workout = await held(sut);
       final errors = <Object?>[];
-      final quiet = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        onError: (e, {stacktrace}) => errors.add(e),
+      final quiet = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (e, {stacktrace}) => errors.add(e),
+        ),
       )..userId = 'u1';
       final unsynced = models.Workout.fromJson({...workout.toMap(), 'synced': false});
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [unsynced]);
@@ -2879,11 +2965,13 @@ void main() {
 
     test("a move's failure said in one session is said again in the next (#917)", () async {
       final errors = <Object?>[];
-      final sut = Workouts(
-        service: local,
-        remoteService: remote,
-        remote: testAccess(),
-        onError: (error, {stacktrace}) => errors.add(error),
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (error, {stacktrace}) => errors.add(error),
+        ),
       )..userId = 'u1';
       await held(sut);
       when(
@@ -3020,7 +3108,7 @@ void main() {
 
     test('a fetch queued before the remote leg closed asks the server nothing (#917)', () async {
       final access = testAccess();
-      final sut = Workouts(service: local, remoteService: remote, remote: access)..userId = 'u1';
+      final sut = _built(Workouts(service: local, remoteService: remote, remote: access))..userId = 'u1';
       await sut.initHistory();
       // the worker busy with a send while the next page is asked for
       final sending = Completer<Workout>();
@@ -3098,12 +3186,14 @@ void main() {
         // the mocks are the file's: counted from here
         clearInteractions(local);
         clearInteractions(remote);
-        sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: owed,
-          remote: testAccess(),
-          onError: (error, {stacktrace}) => errors.add(error),
+        sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            remote: testAccess(),
+            onError: (error, {stacktrace}) => errors.add(error),
+          ),
         )..userId = 'u1';
       });
 
@@ -3211,12 +3301,14 @@ void main() {
       test('a delete the server refuses is never let go: owed, and said once (#917)', () async {
         final tries = _LaunchCounts();
         final errors = <Object?>[];
-        final sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: owed,
-          remote: testAccess(tries: tries),
-          onError: (e, {stacktrace}) => errors.add(e),
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            remote: testAccess(tries: tries),
+            onError: (e, {stacktrace}) => errors.add(e),
+          ),
         )..userId = 'u1';
         when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_yours'}, status: 403));
 
@@ -3260,7 +3352,7 @@ void main() {
 
       test('a delete made while the server is closed to the account for now is owed (#917)', () async {
         final access = testAccess();
-        final sut = Workouts(service: local, remoteService: remote, owed: owed, remote: access)..userId = 'u1';
+        final sut = _built(Workouts(service: local, remoteService: remote, owed: owed, remote: access))..userId = 'u1';
         access.replaying = true;
 
         await sut.deleteWorkout('02');
@@ -3284,11 +3376,13 @@ void main() {
 
       test("an owed delete answered with a 2xx this build can't read forgets every count of it (#917)", () async {
         final tries = _LaunchCounts();
-        final sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: owed,
-          remote: testAccess(tries: tries),
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            remote: testAccess(tries: tries),
+          ),
         )..userId = 'u1';
         owed.deletes.add('03');
         tries.counts[('workout delete spent', '03', 'u1')] = 1;
@@ -3346,13 +3440,15 @@ void main() {
 
       test("a delete the API answers 404 is done, silently; a gateway's is owed (#917)", () async {
         // the gateway's answers back off: a short wait, waited out below
-        final sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: owed,
-          remote: testAccess(),
-          onError: (error, {stacktrace}) => errors.add(error),
-          backoff: const [Duration(milliseconds: 10)],
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            remote: testAccess(),
+            onError: (error, {stacktrace}) => errors.add(error),
+            backoff: const [Duration(milliseconds: 10)],
+          ),
         )..userId = 'u1';
         // the next try, once the backoff is waited out: a resume waits it
         // out too
@@ -3388,12 +3484,14 @@ void main() {
         // this build's own failure: counted, and never given up for a delete
         when(remote.deleteWorkout('02')).thenThrow(TypeError());
         for (final _ in Iterable<void>.generate(5)) {
-          await (Workouts(
-            service: local,
-            remoteService: remote,
-            owed: owed,
-            remote: testAccess(tries: tries),
-            onError: (e, {stacktrace}) => errors.add(e),
+          await (_built(
+            Workouts(
+              service: local,
+              remoteService: remote,
+              owed: owed,
+              remote: testAccess(tries: tries),
+              onError: (e, {stacktrace}) => errors.add(e),
+            ),
           )..userId = 'u1').syncPendingWorkouts();
         }
 
@@ -3415,12 +3513,14 @@ void main() {
         'an owed delete this build cannot send is skipped, the next goes, and it is never let go (#917)',
         () async {
           final tries = _LaunchCounts();
-          Workouts launch() => Workouts(
-            service: local,
-            remoteService: remote,
-            owed: owed,
-            remote: testAccess(tries: tries),
-            onError: (error, {stacktrace}) => errors.add(error),
+          Workouts launch() => _built(
+            Workouts(
+              service: local,
+              remoteService: remote,
+              owed: owed,
+              remote: testAccess(tries: tries),
+              onError: (error, {stacktrace}) => errors.add(error),
+            ),
           )..userId = 'u1';
           owed.deletes.addAll({'01', '02'});
           when(remote.deleteWorkout('01')).thenThrow(TypeError());
@@ -3448,17 +3548,19 @@ void main() {
         final edited = on('02', name: 'edited here', synced: false);
         when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [edited]);
         final replayed = <Workout>[];
-        final sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: owed,
-          // the server has 02 already: the create changes nothing and answers
-          // its old copy
-          replay: (workout) async {
-            replayed.add(workout);
-            return (row: on('02'), created: false);
-          },
-          remote: testAccess(),
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            // the server has 02 already: the create changes nothing and answers
+            // its old copy
+            replay: (workout) async {
+              replayed.add(workout);
+              return (row: on('02'), created: false);
+            },
+            remote: testAccess(),
+          ),
         )..userId = 'u1';
         when(remote.editWorkout(any)).thenAnswer((invocation) async {
           final sent = invocation.positionalArguments.single as Workout;
@@ -3477,13 +3579,15 @@ void main() {
       test("an edit resent, answered with a 2xx this build can't read, still goes as the edit (#917)", () async {
         final edited = on('02', name: 'edited here', synced: false);
         when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [edited]);
-        final sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: owed,
-          // the server had 02 already, and its answer couldn't be read
-          replay: (workout) async => throw const UnreadAnswer(),
-          remote: testAccess(),
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            // the server had 02 already, and its answer couldn't be read
+            replay: (workout) async => throw const UnreadAnswer(),
+            remote: testAccess(),
+          ),
         )..userId = 'u1';
         when(remote.editWorkout(any))
             .thenAnswer((invocation) async => invocation.positionalArguments.single as Workout);
@@ -3496,12 +3600,14 @@ void main() {
       test('a finish that could not be sent is created once, and not edited after', () async {
         final finished = on('02', name: 'finished offline', synced: false);
         when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [finished]);
-        final sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: owed,
-          replay: (workout) async => (row: on('02', name: workout.name ?? ''), created: true),
-          remote: testAccess(),
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            replay: (workout) async => (row: on('02', name: workout.name ?? ''), created: true),
+            remote: testAccess(),
+          ),
         )..userId = 'u1';
 
         await sut.syncPendingWorkouts();
@@ -3599,13 +3705,15 @@ void main() {
         when(local.getWorkoutHistory('u1')).thenAnswer((_) async => []);
         when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
         when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) async => <Workout>[]);
-        sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: owed,
-          feed: feed,
-          remote: testAccess(),
-          onError: (error, {stacktrace}) => errors.add(error),
+        sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            feed: feed,
+            remote: testAccess(),
+            onError: (error, {stacktrace}) => errors.add(error),
+          ),
         )..userId = 'u1';
       });
 
@@ -3921,11 +4029,13 @@ void main() {
       });
 
       test('nothing is read without an account to read it for', () async {
-        final sut = Workouts(
-          service: local,
-          remoteService: remote,
-          feed: feed,
-          remote: RemoteAccess(allowed: false),
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            feed: feed,
+            remote: RemoteAccess(allowed: false),
+          ),
         )..userId = 'u1';
 
         expect(await sut.refreshHistory(now: later(1)), isFalse);
@@ -4102,7 +4212,7 @@ void main() {
 
       test('a re-read of the out-of-date copies reads the gate before each batch (#917)', () async {
         final access = testAccess();
-        final sut = Workouts(service: local, remoteService: remote, owed: owed, feed: feed, remote: access)
+        final sut = _built(Workouts(service: local, remoteService: remote, owed: owed, feed: feed, remote: access))
           ..userId = 'u1';
         await sut.initHistory();
         await sut.historyFollowed;
@@ -4260,12 +4370,14 @@ void main() {
         whenChanges(null, () => changes(workouts: [on('03')], cursor: 'c1'));
         final asked = Completer<Set<String>>();
         final slow = _Owed(unsentAnswer: asked.future);
-        final sut = Workouts(
-          service: local,
-          remoteService: remote,
-          owed: slow,
-          feed: feed,
-          remote: testAccess(),
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            owed: slow,
+            feed: feed,
+            remote: testAccess(),
+          ),
         )..userId = 'u1';
 
         final refreshed = sut.refreshHistory(now: later(1));
@@ -5065,10 +5177,12 @@ void main() {
 
     setUp(() {
       stored = {};
-      state = Workouts(
-        service: local,
-        remoteService: remote,
-        persistPlan: (exercise) async => stored[exercise.id] = exercise.superset,
+      state = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          persistPlan: (exercise) async => stored[exercise.id] = exercise.superset,
+        ),
       )..userId = 'anon';
     });
 
