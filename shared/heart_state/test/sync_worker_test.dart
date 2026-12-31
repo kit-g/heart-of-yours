@@ -166,22 +166,25 @@ void main() {
     expect(answered, isTrue);
   });
 
-  test("later goes to the back, after its row's backoff; the rest go on", () async {
-    var tries = 0;
-    unawaited(
-      worker.enqueue('send:a', (_) async {
-        tries++;
-        ran.add('a$tries');
-        return tries == 1 ? .later : .done;
-      }, row: 'a'),
-    );
-    unawaited(worker.enqueue('send:b', does('b'), row: 'b'));
-    await worker.settled;
-    expect(ran, ['a1', 'b'], reason: 'a waits out its backoff');
+  test("later goes to the back, after its row's backoff; the rest go on", () {
+    fakeAsync((async) {
+      final worker = SyncWorker(backoff: const [Duration(seconds: 1)], clock: () => async.elapsed);
+      var tries = 0;
+      unawaited(
+        worker.enqueue('send:a', (_) async {
+          tries++;
+          ran.add('a$tries');
+          return tries == 1 ? .later : .done;
+        }, row: 'a'),
+      );
+      unawaited(worker.enqueue('send:b', does('b'), row: 'b'));
+      async.elapse(const Duration(milliseconds: 500));
+      expect(ran, ['a1', 'b'], reason: 'a waits out its backoff');
 
-    await Future<void>.delayed(const Duration(milliseconds: 60));
-    await worker.settled;
-    expect(ran, ['a1', 'b', 'a2']);
+      async.elapse(const Duration(seconds: 1));
+      expect(ran, ['a1', 'b', 'a2']);
+      worker.dispose();
+    });
   });
 
   test("the row written again doesn't wait out an old backoff", () async {
@@ -314,40 +317,55 @@ void main() {
     expect(tries, 2);
   });
 
-  test('a job queued with no row backs off on its key, further each time', () async {
-    var tries = 0;
-    unawaited(
-      worker.enqueue('share', (_) async {
-        tries++;
-        return .later;
-      }),
-    );
-    // at once, then after 20ms; the next wait is 40ms, and then 40ms again
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-
-    expect(tries, 2);
+  test('a job queued with no row backs off on its key, further each time', () {
+    fakeAsync((async) {
+      final worker = SyncWorker(
+        backoff: const [Duration(seconds: 1), Duration(seconds: 2)],
+        clock: () => async.elapsed,
+      );
+      var tries = 0;
+      unawaited(
+        worker.enqueue('share', (_) async {
+          tries++;
+          return .later;
+        }),
+      );
+      // at once, then after 1 s; the next wait is 2 s, and then 2 s again
+      async.elapse(const Duration(milliseconds: 2500));
+      expect(tries, 2);
+      async.elapse(const Duration(seconds: 1));
+      expect(tries, 3);
+      worker.dispose();
+    });
   });
 
-  test("a wake leaves a row's backoff standing; a write of the row starts it over", () async {
-    var tries = 0;
-    Future<JobOutcome> failing(SyncSession _) async {
-      tries++;
-      return .later;
-    }
+  test("a wake leaves a row's backoff standing; a write of the row starts it over", () {
+    // on the worker's own clock: the backoff never runs out under a loaded
+    // machine's real time while the test looks
+    fakeAsync((async) {
+      final worker = SyncWorker(backoff: const [Duration(seconds: 1)], clock: () => async.elapsed);
+      var tries = 0;
+      Future<JobOutcome> failing(SyncSession _) async {
+        tries++;
+        return .later;
+      }
 
-    unawaited(worker.enqueue('send:a', failing, row: 'a'));
-    await pumpEventQueue();
-    expect(tries, 1);
+      unawaited(worker.enqueue('send:a', failing, row: 'a'));
+      async.flushMicrotasks();
+      expect(tries, 1);
 
-    // something says the server may be back: the row waits out its backoff
-    worker.wake();
-    await pumpEventQueue();
-    expect(tries, 1);
+      // something says the server may be back: the row waits out its backoff
+      async.elapse(const Duration(milliseconds: 500));
+      worker.wake();
+      async.flushMicrotasks();
+      expect(tries, 1);
 
-    // written again: it goes at once
-    unawaited(worker.enqueue('send:a', failing, row: 'a', fresh: true));
-    await pumpEventQueue();
-    expect(tries, 2);
+      // written again: it goes at once
+      unawaited(worker.enqueue('send:a', failing, row: 'a', fresh: true));
+      async.flushMicrotasks();
+      expect(tries, 2);
+      worker.dispose();
+    });
   });
 
   test("a backed-off job runs once its due passes on the worker's own clock, the wall clock set back or not", () {
