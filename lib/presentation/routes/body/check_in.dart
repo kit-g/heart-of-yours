@@ -269,7 +269,7 @@ class _CheckInFormState extends State<_CheckInForm> {
   Map<BodyField, double> _values(Preferences preferences, String locale) {
     return {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (_parseBodyNumber(controller.text, locale) case final double shown)
+        if (_parseBodyNumber(controller.text, locale, field) case final double shown)
           field: switch (widget.starts[field]) {
             (start: (value: final double value, source: _, onDay: _), :final text, hint: _)
                 when text == controller.text =>
@@ -377,12 +377,12 @@ class _CheckInFormState extends State<_CheckInForm> {
             ListenableBuilder(
               listenable: Listenable.merge([_sending, _note, ..._controllers.values]),
               builder: (context, _) {
-                final texts = [for (final each in _controllers.values) each.text];
+                final typed = _controllers.entries;
                 // something to send, and nothing that isn't a number
                 final ready =
-                    (texts.any((text) => _parseBodyNumber(text, l.localeName) != null) ||
+                    (typed.any((each) => _parseBodyNumber(each.value.text, l.localeName, each.key) != null) ||
                         _note.text.trim().isNotEmpty) &&
-                    !texts.any((text) => _bodyNumberInvalid(text, l.localeName));
+                    !typed.any((each) => _bodyNumberInvalid(each.value.text, l.localeName, each.key));
                 return PrimaryButton.wide(
                   key: AppKeys.checkInSend,
                   onPressed: !_sending.value && ready ? _send : null,
