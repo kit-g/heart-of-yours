@@ -546,6 +546,24 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// A key for each read job: two reads are never the one job.
   int _readJobs = 0;
 
+  /// [body], a read (or a request a screen waits on) as a job of the worker:
+  /// answers what it answered, or null when the worker let it go (stopped,
+  /// or the session over). What it throws is thrown here.
+  Future<T?> _ask<T>(String kind, Future<T?> Function(SyncSession session) body) async {
+    T? result;
+    (Object, StackTrace)? failed;
+    await _worker.enqueue('$kind:${_readJobs++}', (session) async {
+      try {
+        result = await body(session);
+      } catch (error, stacktrace) {
+        failed = (error, stacktrace);
+      }
+      return .done;
+    }, read: true);
+    if (failed case (final Object error, final StackTrace stacktrace)) Error.throwWithStackTrace(error, stacktrace);
+    return result;
+  }
+
   /// [workoutId]'s workout, when what is held is the whole of it: null for a
   /// mirror row that lost its detail (#85), which only a fetch can fill.
   Workout? lookupWhole(String workoutId) {
@@ -2463,19 +2481,21 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _historyPageError = false;
       notifyListeners();
 
-      final asked = _writtenAt();
-      final workouts = await _getRemoteHistory(id, since: _historyCursor);
-      // the last session's page (#671)
-      if (userId != id) return;
-      // A null return means the fetch threw (a valid page is a possibly-empty
-      // list) — surface it so the tail can offer a retry.
-      if (workouts != null) {
+      // a read of the worker's. A null page means the fetch threw, or the
+      // worker is stopped (a valid page is a possibly-empty list) — surfaced
+      // so the tail can offer a retry
+      final taken = await _ask('page', (session) async {
+        final asked = _writtenAt();
+        final workouts = await _getRemoteHistory(id, since: _historyCursor);
+        if (workouts == null || !session.current) return null;
         await _take(workouts, id, writtenAt: asked);
         _advanceHistory(workouts);
         _historyRevision++;
-      } else {
-        _historyPageError = true;
-      }
+        return true;
+      });
+      // the last session's page (#671)
+      if (userId != id) return;
+      if (taken == null) _historyPageError = true;
 
       _loadingMoreHistory = false;
       notifyListeners();
@@ -2497,16 +2517,20 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (!_hasMoreHistory || !_remote.allowed) return (stored: 0, more: false);
 
     if (userId case String id) {
-      final asked = _writtenAt();
-      final page = await _getRemoteHistory(id, since: _historyCursor);
+      // a read of the worker's
+      final stored = await _ask('page', (session) async {
+        final asked = _writtenAt();
+        final page = await _getRemoteHistory(id, since: _historyCursor);
+        if (page == null || !session.current) return null;
+        await _take(page, id, writtenAt: asked);
+        _advanceHistory(page);
+        _historyWritten();
+        return page.length;
+      });
       // the last session's page (#671); Backfill stops on its own uid check
       if (userId != id) return (stored: 0, more: false);
-      if (page == null) throw const HistoryUnavailable();
-
-      await _take(page, id, writtenAt: asked);
-      _advanceHistory(page);
-      _historyWritten();
-      return (stored: page.length, more: _hasMoreHistory);
+      if (stored == null) throw const HistoryUnavailable();
+      return (stored: stored, more: _hasMoreHistory);
     }
 
     return (stored: 0, more: false);
@@ -2823,7 +2847,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     // destinationUrl is where the image will be available once saved
     final (PreSignedUrl?, String?) link;
     try {
-      link = await _remoteService.getWorkoutUploadLink(workout.id);
+      link = await _ask('link', (_) => _remoteService.getWorkoutUploadLink(workout.id)) ?? (null, null);
     } catch (error, stacktrace) {
       // no link: the photo stays off the workout, and the failure is reported
       onError?.call(error, stacktrace: stacktrace);
@@ -2833,7 +2857,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (cred != null) {
       // upload file
       final upload = ('file', image.$1, contentType: image.mimeType, filename: image.name);
-      final uploaded = await _remoteService.uploadFile(cred, upload);
+      final uploaded = await _ask('upload', (_) => _remoteService.uploadFile(cred, upload)) ?? false;
       if (uploaded && destinationUrl != null) {
         // we'll continue working with the local image for now, by parsing the URL for the data we need
         final local = WorkoutImage.local(destinationUrl, workout.id, image.$1);
@@ -2854,7 +2878,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<WorkoutImage?> attachImageToActiveWorkout((Uint8List, {String? mimeType, String? name}) image) async {
     if (!_remote.allowed) return null;
     if (activeWorkout case Workout workout) {
-      final saved = await _remoteService.saveWorkout(workout);
+      final saved = await _ask('save', (_) => _remoteService.saveWorkout(workout));
+      if (saved == null) return null;
       return attachImageToWorkout(saved, image);
     }
     return null;
@@ -2864,7 +2889,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) return;
     final bool detached;
     try {
-      detached = await _remoteService.deleteWorkoutImage(workout.id, image.key);
+      detached = await _ask('detach', (_) => _remoteService.deleteWorkoutImage(workout.id, image.key)) ?? false;
     } catch (error, stacktrace) {
       // still on the server, so still on the workout: reported, not thrown
       onError?.call(error, stacktrace: stacktrace);
