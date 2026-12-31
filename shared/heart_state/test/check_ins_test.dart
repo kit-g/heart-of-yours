@@ -450,6 +450,24 @@ void main() {
     expect(checkIns.takeScheduleRefusal(connection), isFalse, reason: 'said once');
   });
 
+  test('#910 a schedule set again while its stop is on the wire goes after it', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    server.holdStop = Completer();
+    final hold = server.holdStop!;
+    await checkIns.stopSchedule(connection);
+    await pumpEventQueue();
+    // an Undo, while the stop is out, a minute later
+    minutes = 1;
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    hold.complete();
+    // no flush asked for: the worker takes it from here
+    await pumpEventQueue(times: 50);
+    expect(server.schedules.keys, [connection], reason: 'the Undo went after the stop');
+    expect(checkIns.scheduleOwed(connection), isFalse);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();
@@ -1416,8 +1434,15 @@ class _Server implements RemoteCheckInService {
   /// When each schedule was stopped, as the server keeps it.
   final stoppedAt = <String, DateTime>{};
 
+  /// The next stop waits here.
+  Completer<void>? holdStop;
+
   @override
   Future<CheckInSchedule?> deleteCheckInSchedule(String connectionId, {required DateTime at}) async {
+    if (holdStop case final Completer<void> hold) {
+      holdStop = null;
+      await hold.future;
+    }
     schedules.remove(connectionId);
     stoppedAt[connectionId] = at;
     return null;
