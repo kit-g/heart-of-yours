@@ -143,6 +143,19 @@ mixin _CheckIns on _LocalDatabase {
 
   static String _openedKey(String userId) => 'check_in_opened:$userId';
 
+  static String _allowedKey(String userId) => 'check_in_allowed:$userId';
+
+  /// Whether this device last let the server remind: null where it never did.
+  Future<bool?> getRemindersAllowed(String userId) async {
+    return switch (await _blob(_allowedKey(userId))) {
+      final bool allowed => allowed,
+      _ => null,
+    };
+  }
+
+  Future<void> storeRemindersAllowed(String userId, bool allowed) =>
+      _keepBlob(_allowedKey(userId), allowed, empty: false);
+
   /// What each schedule asked for, as last opened on this device: field names
   /// and the content they came from, by connection. No values.
   Future<Map<String, Map<String, dynamic>>> getOpenedSchedules(String userId) async {
