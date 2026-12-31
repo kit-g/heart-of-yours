@@ -868,7 +868,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await Future.wait([
         for (final request in [..._requests.values.where((each) => (each.asCoach ?? false) && coachesAllowed)])
           if (!_feedsFailed.contains(request.connectionId))
-            _job('reseal:${request.connectionId}', (job) => _resealJob(job, request.connectionId)),
+            // the schedule's own row: never on the wire beside a change of it
+            _job(
+              'reseal:${request.connectionId}',
+              (job) => _resealJob(job, request.connectionId),
+              row: 'schedule:${request.connectionId}',
+            ),
       ]);
     }
   }
