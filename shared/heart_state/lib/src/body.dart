@@ -6,7 +6,6 @@ import 'package:provider/provider.dart';
 
 import 'coaching.dart' show CoachingStatus;
 import 'device_keys.dart';
-import 'refusals.dart';
 import 'remote.dart';
 import 'sync_worker.dart';
 
@@ -324,8 +323,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
           if (!_disposed) return _show();
         }),
       );
-      // and what was parked for them goes
+      // and what was parked for them goes, the keys' handing over first
       _worker.wake();
+      _queueShare();
       _owe();
     }
   }
@@ -483,7 +483,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     await _show();
     // the account's other devices get the note keys once a load, a job of its
     // own for one with nothing to send
-    unawaited(_worker.enqueue('share', _shareJob));
+    _queueShare();
   }
 
   /// Queues a send for every entry that waits here.
@@ -739,9 +739,12 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _stored[id] = stored;
     _refused.remove(id);
     if (opened != null) _opened[id] = opened;
+    _keeping.add(id);
     try {
       await _local.storeSealedEntries(userId, [stored]);
+      if (identical(_stored[id], stored)) _keeping.remove(id);
     } catch (_) {
+      if (identical(_stored[id], stored)) _keeping.remove(id);
       // taken back, unless something newer was held meanwhile
       if (identical(_stored[id], stored)) {
         switch (before) {
@@ -765,6 +768,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _written(id);
   }
 
+  /// The entries whose keeping is on its way: not yet kept, so not yet sent.
+  final _keeping = <String>{};
+
   /// [id] written here: its send queued afresh, and a worker stopped offline
   /// woken, as a write is news the person is about.
   void _written(String id) {
@@ -786,23 +792,32 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     final userId = _userId;
     if (userId == null) return .done;
     if (!_remote.allowed) return .offline;
-    final held = _stored[id];
-    if (held == null || !held.pending || _refused.contains(id)) return .done;
-    final entry = held.entry;
+    final first = _stored[id];
+    if (first == null || !first.pending || _refused.contains(id)) return .done;
+    // its keeping on its way: what was written isn't kept yet, and its
+    // keeping queues it again
+    if (_keeping.contains(id)) return .done;
+    var sent = first.entry;
     try {
-      if (held.deleted) {
-        await _sendRemoval(session, userId, entry);
-      } else {
+      if (!first.deleted) {
         // the account's other devices read what goes up only with the key
         if (!_cipher.keysRunning) return .parked;
         // once a load, before the first change goes: one sent before the
         // other devices hold the key would show them locked
         if (!_shared) {
-          _shared = await _shareKeys();
+          if (await _shareKeys(session) case final JobOutcome failed) return failed;
           if (!session.current) return .done;
-          if (!_shared) return .later;
         }
-        await _send(session, userId, entry);
+      }
+      // as it is now, after the keys' await
+      final held = _stored[id];
+      if (held == null || !held.pending || _refused.contains(id) || _keeping.contains(id)) return .done;
+      sent = held.entry;
+      switch (held.deleted) {
+        case true:
+          await _sendRemoval(session, userId, sent);
+        case false:
+          await _send(session, userId, sent);
       }
       return .done;
     } catch (error, stacktrace) {
@@ -810,17 +825,18 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       if (error is ServerRefusal && error.code == 'entry_removed') {
         // removed on another device after this change was made: gone, unless
         // it was changed here again while this one travelled
-        await _drop(userId, entry);
+        await _drop(userId, sent);
         return .done;
       }
-      if (error is! ServerRefusal || !error.isThrottle) onError?.call(error, stacktrace: stacktrace);
       switch (_remote.failureOf(error)) {
+        // out of reach, or later: no news, the worker tries again
         case .unanswered:
           return .offline;
         case .transient:
           return .later;
         case .gone || .answered:
-          // refused for good: it waits here until changed again
+          // refused for good: said, and it waits here until changed again
+          onError?.call(error, stacktrace: stacktrace);
           _refused.add(id);
           return .done;
       }
@@ -886,23 +902,35 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-  /// The note keys' handing over, as a job: once a load until it goes.
+  /// The note keys' handing over, as a job: once a load until it goes; it
+  /// waits for the keys to run, and the keys' start queues it again.
   Future<JobOutcome> _shareJob(SyncSession session) async {
-    if (_shared || _userId == null || !_remote.allowed) return .done;
-    final shared = await _shareKeys();
-    if (!session.current) return .done;
-    _shared = shared;
-    return shared ? .done : .later;
+    if (_shared || _userId == null) return .done;
+    if (!_remote.allowed) return .offline;
+    if (!_cipher.keysRunning) return .parked;
+    return await _shareKeys(session) ?? .done;
   }
 
-  /// Hands the note keys to the account's other devices: whether it went.
-  Future<bool> _shareKeys() async {
+  void _queueShare() => unawaited(_worker.enqueue('share', _shareJob, row: 'share'));
+
+  /// Hands the note keys to the account's other devices: null once it went,
+  /// else what its failure comes to, out of reach no news and only a refusal
+  /// said.
+  Future<JobOutcome?> _shareKeys(SyncSession session) async {
     try {
       await _cipher.shareNoteKeys();
-      return true;
+      if (session.current) _shared = true;
+      return null;
     } catch (error, stacktrace) {
-      onError?.call(error, stacktrace: stacktrace);
-      return false;
+      if (!session.current) return .done;
+      return switch (_remote.failureOf(error)) {
+        .unanswered => .offline,
+        .transient => .later,
+        .gone || .answered => () {
+          onError?.call(error, stacktrace: stacktrace);
+          return JobOutcome.later;
+        }(),
+      };
     }
   }
 
