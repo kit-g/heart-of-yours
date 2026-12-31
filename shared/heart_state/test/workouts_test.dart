@@ -883,6 +883,45 @@ void main() {
       verifyNever(remote.editWorkout(any));
     });
 
+    test('an edit made while its send waits on what it names is the copy that goes (#917)', () async {
+      final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      await sut.syncPendingWorkouts();
+      final gate = Completer<bool>();
+      sut.namedFirst = (_) => gate.future;
+      when(remote.editWorkout(any)).thenAnswer((i) async => i.positionalArguments.first as Workout);
+      clearInteractions(remote);
+      await sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'first'}));
+      await pumpEventQueue();
+      // edited again while the first send waits on its exercises
+      await sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'second'}));
+      gate.complete(true);
+      await sut.sending;
+
+      final sent = verify(remote.editWorkout(captureAny)).captured.cast<Workout>();
+      expect(sent.first.name, 'second', reason: 'the row as the device holds it when it goes');
+      expect(sut.lookup(a.id)?.name, 'second');
+    });
+
+    test('a refusal with nobody to tell is reported once, and the workout stays owed (#917)', () async {
+      final errors = <Object?>[];
+      final sut = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(),
+        onError: (error, {stacktrace}) => errors.add(error),
+      )..userId = 'u1';
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
+
+      await sut.syncPendingWorkouts();
+      await sut.syncPendingWorkouts();
+
+      expect(errors, hasLength(1));
+      verify(remote.saveWorkout(any)).called(2);
+    });
+
     test('a resend waiting on what it names is never sent under the next session (#917)', () async {
       final a = two('A', 1)..add(ex('Bench Press'));
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -2687,6 +2726,63 @@ void main() {
       verify(local.storeWorkoutHistory([result], 'u1')).called(1);
     });
 
+    test('two moves made before the PATCH goes go in it together (#917)', () async {
+      final workout = await held(sut);
+      final first = Completer<Workout>();
+      var calls = 0;
+      Workout echo(Invocation i) => models.Workout.fromJson({
+        ...patched().toMap(),
+        'start': ((i.namedArguments[#start] as DateTime?) ?? workout.start).toIso8601String(),
+        'end': ((i.namedArguments[#end] as DateTime?) ?? workout.end!).toIso8601String(),
+      });
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((i) {
+        calls++;
+        return switch (calls) {
+          1 => first.future,
+          _ => Future.value(echo(i)),
+        };
+      });
+      await sut.editWorkoutTimes('w1', start: start);
+      await pumpEventQueue();
+      final laterStart = start.add(const Duration(minutes: 5));
+      final laterEnd = end.add(const Duration(minutes: 5));
+
+      // both while the first PATCH is out
+      await sut.editWorkoutTimes('w1', start: laterStart);
+      await sut.editWorkoutTimes('w1', end: laterEnd);
+      first.complete(patched());
+      await sut.sending;
+
+      final sent = verify(
+        remote.patchWorkout(any, start: captureAnyNamed('start'), end: captureAnyNamed('end'), name: anyNamed('name')),
+      ).captured;
+      expect(sent.sublist(sent.length - 2), [laterStart, laterEnd]);
+      expect((sut.lookup('w1')?.start, sut.lookup('w1')?.end), (laterStart, laterEnd));
+    });
+
+    test("a stripped copy's move is answered with the worker stopped offline (#917)", () async {
+      final stripped = patched();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [stripped]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      await sut.initHistory();
+      // a send out of reach stops the worker
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      sut.activeWorkout!.add(ex('Bench Press'));
+      await sut.finishActiveWorkout();
+      await sut.sending;
+      final result = patched();
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((_) async => result);
+
+      final returned = await sut.editWorkoutTimes('w1', end: end);
+
+      expect(returned, isNotNull);
+    });
+
     test('nothing held by that id is nothing to move', () async {
       clearInteractions(remote);
       expect(await sut.editWorkoutTimes('elsewhere', end: end), isNull);
@@ -2724,6 +2820,36 @@ void main() {
         ),
       ).thenAnswer((_) async => models.Page(items: items, hasMore: more));
     }
+
+    test('a fetch queued before the remote leg closed asks the server nothing (#917)', () async {
+      final access = testAccess();
+      final sut = Workouts(service: local, remoteService: remote, remote: access)..userId = 'u1';
+      await sut.initHistory();
+      // the worker busy with a send while the next page is asked for
+      final sending = Completer<Workout>();
+      when(remote.saveWorkout(any)).thenAnswer((_) => sending.future);
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      sut.activeWorkout!.add(ex('Bench Press'));
+      await sut.finishActiveWorkout();
+      await pumpEventQueue();
+      clearInteractions(remote);
+      final fetching = sut.fetchWorkout('elsewhere');
+      // queued behind the send
+      await pumpEventQueue();
+
+      // closed before the fetch's turn: the account gone, or a replay opened
+      access.account = false;
+      sending.complete(Workout(name: 'Legs'));
+      await fetching;
+
+      verifyNever(
+        remote.getTargetWorkout(
+          requesterId: anyNamed('requesterId'),
+          targetUserId: anyNamed('targetUserId'),
+          workoutId: anyNamed('workoutId'),
+        ),
+      );
+    });
 
     test('initHistory keeps paging when the backend reports more', () async {
       final w1 = Workout(name: 'w1');
@@ -2799,6 +2925,30 @@ void main() {
 
         verify(local.storeWorkoutHistory([other], 'u1')).called(1);
         verifyNever(local.storeWorkoutHistory(argThat(contains(stale)), any));
+        expect(sut.lookup('02')?.name, 'edited here');
+      });
+
+      test('an edit made while a page is being stored is the device\'s still (#917)', () async {
+        final held = on('02', name: 'held');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.initHistory();
+        // the mirror's own read, after: nothing of its own to bring
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => []);
+        final storing = Completer<void>();
+        final listed = on('02', name: 'as the server lists it');
+        when(local.storeWorkoutHistory(argThat(contains(listed)), 'u1')).thenAnswer((_) => storing.future);
+        when(
+          remote.getWorkouts(any, pageSize: anyNamed('pageSize'), since: anyNamed('since')),
+        ).thenAnswer((_) async => models.Page(items: [listed], hasMore: false));
+        final paging = sut.initHistory();
+        await pumpEventQueue();
+
+        // edited here while the page's copy is being stored
+        final editing = sut.editWorkout(on('02', name: 'edited here', synced: false));
+        storing.complete();
+        await editing;
+        await paging;
+
         expect(sut.lookup('02')?.name, 'edited here');
       });
 
@@ -3569,6 +3719,77 @@ void main() {
         expect(errors, hasLength(1));
       });
 
+      test('a page the user scrolled to goes before the next page of a walk of the feed (#917)', () async {
+        final older = on('09', name: 'older');
+        when(
+          remote.getWorkouts(
+            any,
+            pageSize: anyNamed('pageSize'),
+            since: argThat(isNull, named: 'since'),
+          ),
+        ).thenAnswer((_) async => models.Page(items: [on('10')], hasMore: true));
+        when(
+          remote.getWorkouts(
+            any,
+            pageSize: anyNamed('pageSize'),
+            since: argThat(equals('10'), named: 'since'),
+          ),
+        ).thenAnswer((_) async => models.Page(items: [older], hasMore: false));
+        final first = Completer<WorkoutChangesPage>();
+        when(
+          remote.getWorkoutChanges(
+            since: argThat(isNull, named: 'since'),
+            limit: anyNamed('limit'),
+          ),
+        ).thenAnswer((_) => first.future);
+        whenChanges('c1', () => changes(cursor: 'c2'));
+        await sut.initHistory();
+        await pumpEventQueue();
+
+        // the walk's first page out, and the user scrolls to an older page
+        final paging = sut.loadMoreHistory();
+        await pumpEventQueue();
+        first.complete(changes(cursor: 'c1', more: true));
+        await paging;
+        await sut.historyFollowed;
+
+        verifyInOrder([
+          remote.getWorkoutChanges(
+            since: argThat(isNull, named: 'since'),
+            limit: anyNamed('limit'),
+          ),
+          remote.getWorkouts(
+            any,
+            pageSize: anyNamed('pageSize'),
+            since: argThat(equals('10'), named: 'since'),
+          ),
+          remote.getWorkoutChanges(
+            since: argThat(equals('c1'), named: 'since'),
+            limit: anyNamed('limit'),
+          ),
+        ]);
+      });
+
+      test("an edit made while the feed's copy is being stored is the device's still (#917)", () async {
+        final held = on('01', name: 'held');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final storing = Completer<void>();
+        final elsewhere = on('01', name: 'edited elsewhere');
+        when(local.storeWorkoutHistory(argThat(contains(elsewhere)), 'u1')).thenAnswer((_) => storing.future);
+        whenChanges(null, () => changes(workouts: [elsewhere], cursor: 'c1'));
+        final reading = sut.refreshHistory(now: later(1));
+        await pumpEventQueue();
+
+        final editing = sut.editWorkout(on('01', name: 'edited here', synced: false));
+        storing.complete();
+        await editing;
+        await reading;
+
+        expect(sut.lookup('01')?.name, 'edited here');
+      });
+
       test('a page the store keeps refusing is taken a workout at a time, and said once', () async {
         final refused = on('01', name: 'refused');
         final fine = on('02', name: 'fine');
@@ -3584,7 +3805,9 @@ void main() {
 
         expect(feed.cursor, 'c1', reason: 'past it, the rest of the feed reaches the device');
         expect(sut.lookup('02')?.name, 'fine');
-        expect(sut.lookup('01'), isNull);
+        // memory decides, the mirror follows (docs/owed-writes.md, rule 1):
+        // the store refusing the copy costs the mirror it, not the screen
+        expect(sut.lookup('01')?.name, 'refused');
         expect(feed.outdated, {'01'});
         expect(feed.due, {'01'}, reason: 'asked for again at the next read, whatever the build');
         expect(errors, hasLength(1));
@@ -3895,6 +4118,23 @@ void main() {
       verify(local.storeWorkoutHistory([full], 'u1')).called(1);
       expect(sut.lookup('w1'), full);
       expect(sut.lookup('w1')!.single.sets, hasLength(1));
+    });
+
+    test("an edit made while a healed copy is being stored is the device's still (#917)", () async {
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [stripped('w1')]);
+      final full = detailed('w1');
+      whenServerHas(full);
+      final storing = Completer<void>();
+      when(local.storeWorkoutHistory([full], 'u1')).thenAnswer((_) => storing.future);
+      final launching = sut.initHistory();
+      await pumpEventQueue();
+
+      final editing = sut.editWorkout(Workout.fromJson({...detailed('w1').toMap(), 'name': 'edited here'}));
+      storing.complete();
+      await editing;
+      await launching;
+
+      expect(sut.lookup('w1')?.name, 'edited here');
     });
 
     test('leaves healthy and unsynced workouts alone', () async {

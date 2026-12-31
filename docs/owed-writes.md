@@ -119,18 +119,18 @@ review finding.
 
 The worker strands nothing: a job backing off has a timer for its due, and
 one whose due has passed while it could go runs at once; a stopped worker
-arms none, as only a wake runs what it holds. The wakes promised here are
-wired: a resume, a sign-in, the replay closing, connectivity coming back,
-and a local write.
+arms none, as only a wake runs what it holds. The wakes: a resume (the
+feed's read, a resend), a launch or sign-in and the replay closing (History
+read again), and a local write.
 
 ### What an answer does to the queue
 
 The classifier is the same (below), and its readings move the queue:
 
 - **offline**: the job goes back to the front, and the worker stops until
-  something wakes it: a resume, connectivity, a sign-in, the replay opening
-  the remote leg, or a new local write (the user acting is a good moment to
-  try once). No write behind it is tried: it would fare the same. A read
+  something wakes it: a resume, a launch or sign-in, the replay opening the
+  remote leg, or a new local write (the user acting is a good moment to try
+  once). No write behind it is tried: it would fare the same. A read
   still goes (a page, the feed, a fetch): a screen is waiting on it, and a
   server truly out of reach answers it with its own failure.
 - **later**: the job goes to the back, with a backoff before that row's job
@@ -175,11 +175,11 @@ pages) are its first.
 ### At launch
 
 The launch reads the mirror (memory and the owed marks), then queues, in
-order: a `send` or `delete` for each row owed, then the reads (the feed,
-History's first page, the account's list and preferences for exercises).
-Owed writes go first so the reads that follow find them on the server. A
-launch never waits on the worker: the catalog and History show what the
-device holds, and fill in as jobs land.
+order: the reads a screen waits on (History's first page; the account's list
+and preferences for exercises), a `send` or `delete` for each row owed, then
+the background walks (the heal, the feed), each a page at a time behind
+whatever else is queued. A launch never waits on the worker: the catalog and
+History show what the device holds, and fill in as jobs land.
 
 ### What this replaces
 
