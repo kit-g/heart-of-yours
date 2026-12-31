@@ -189,14 +189,15 @@ void main() {
     expect(server.entries, hasLength(1));
   });
 
-  test("#937w1-3 the note keys' handing over, once it failed, is tried again on the next send", () async {
+  test("#937w1-3 the note keys' handing over, once it failed, is tried again before the change goes", () async {
     cipher.shareFails = StateError('no devices read');
     await body.log(weight, monday, 64);
-    await body.flush();
+    await pumpEventQueue(times: 50);
     final shares = cipher.shares;
-    await body.log(waist, monday, 71);
+    expect(server.entries, isEmpty);
     await body.flush();
-    expect(cipher.shares, shares + 1);
+    expect(cipher.shares, shares + 1, reason: 'tried again');
+    expect(server.entries, hasLength(1));
   });
 
   test('#937w2-4 the note keys are handed over once a load, on the worker, not again beside the first send', () async {
@@ -212,7 +213,7 @@ void main() {
   test("#937w2-5 a change waits while the keys can't reach the other devices: never sent ahead of them", () async {
     cipher.shareFails = StateError('no devices read');
     await body.log(weight, monday, 64);
-    await body.flush();
+    await pumpEventQueue(times: 50);
     expect(server.entries, isEmpty);
     expect(body.latest(weight)?.pending, isTrue);
     await body.flush();
@@ -275,6 +276,54 @@ void main() {
     hold.complete();
     await loading;
     expect(server.calls.where((each) => each.startsWith('get')).length, reads);
+  });
+
+  test("#937w3-2 the keys' handing over waits for the keys, and says nothing meanwhile", () async {
+    final started = _Running();
+    body.dispose();
+    cipher.running = false;
+    body = Body(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      keys: started,
+      onError: (error, {stacktrace}) => errors.add(error),
+      newId: () => 'e${ids++}',
+      now: () => DateTime.utc(2026, 12, 29, 9, minute++),
+    )..userId = me;
+    await body.load();
+    await pumpEventQueue(times: 50);
+    expect(errors, isEmpty, reason: 'keys not yet running is no failure');
+    cipher.running = true;
+    started.ping();
+    await pumpEventQueue(times: 50);
+    expect(cipher.shares, 1, reason: 'handed over once they run');
+  });
+
+  test("#937w3-3 the keys' handing over out of reach stops the worker and says nothing", () async {
+    cipher.shareFails = Exception('no route to host');
+    await body.log(weight, monday, 64);
+    await pumpEventQueue(times: 50);
+    expect(errors, isEmpty);
+    expect(body.latest(weight)?.pending, isTrue);
+    expect(server.entries, isEmpty);
+  });
+
+  test("#937w3-4 a change whose keeping is on its way isn't sent ahead of it", () async {
+    store.holdStore = Completer();
+    final keeping = store.holdStore!;
+    store.storeFails = StateError('disk full');
+    final logging = body.log(weight, monday, 64);
+    await pumpEventQueue();
+    // anything that sends, meanwhile
+    unawaited(body.flush());
+    await pumpEventQueue(times: 50);
+    keeping.complete();
+    await expectLater(logging, throwsStateError);
+    store.storeFails = null;
+    await body.flush();
+    expect(server.entries, isEmpty, reason: "never sent: it wasn't kept");
   });
 
   test('a removal hides it at once, and goes when it can', () async {
@@ -676,8 +725,15 @@ class _Store implements LocalEntryService {
   /// What keeping entries throws, when a test says.
   Object? storeFails;
 
+  /// The next keeping of entries waits here.
+  Completer<void>? holdStore;
+
   @override
   Future<void> storeSealedEntries(String userId, Iterable<StoredEntry> stored) async {
+    if (holdStore case final Completer<void> hold) {
+      holdStore = null;
+      await hold.future;
+    }
     if (storeFails case final Object failure) throw failure;
     final mine = entries[userId] ??= {};
     for (final each in stored) {
@@ -794,6 +850,8 @@ class _Cipher implements EntryCipher {
 
   @override
   Future<void> shareNoteKeys() async {
+    // as the real keys do: nothing to hand over while they don't run
+    if (!running) throw StateError('device keys are off');
     shares++;
     if (shareFails case final Object failure) {
       shareFails = null;
