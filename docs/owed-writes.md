@@ -138,7 +138,9 @@ The classifier is the same (below), and its readings move the queue:
   once). Or until it tries again on its own (`offlineRetry`: 15 s, a minute,
   then every 5 min while still offline): the network coming back with the
   app open says nothing else, and the app takes on no connectivity plugin
-  for it. A wake starts those waits over. No write behind it is tried: it would fare the same. A read
+  for it. A wake starts those waits over. And one area's worker hearing
+  the server again tells every other (`NetworkSignal.shared`): each stopped
+  offline goes at once. An area without a `SyncWorker` listens on it too. No write behind it is tried: it would fare the same. A read
   still goes (a page, the feed, a fetch): a screen is waiting on it, and a
   server truly out of reach answers it with its own failure.
 - **later**: the job goes to the back, with a backoff before that row's job
