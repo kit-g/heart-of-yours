@@ -775,6 +775,27 @@ void main() {
       expect(at(), '/coaching/clients');
     });
 
+    testWidgets('#940w1-17 a check-in push tapped at a cold launch, before the account is read, opens the client', (
+      tester,
+    ) async {
+      // the server's copy of the account not here yet; last time, a coach
+      when(api.registerAccount(any)).thenAnswer((_) => Completer<User>().future);
+      when(api.getConnections()).thenAnswer((_) async => [connection('sam', role: .coach, name: 'Sam')]);
+      // a coach with a coach of their own: pushes run before the account is read
+      await pump(tester, {
+        'feature-coachPeople': 'on',
+        'feature-yourCoach': 'on',
+        'coachingSpace': true,
+        'mayCoach-muffin': true,
+      });
+      HeartRouter.of(app(tester)).goToHistory();
+      await tester.pumpTimes();
+      String at() => GoRouter.of(app(tester)).routerDelegate.currentConfiguration.uri.path;
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      expect(at(), '/coaching/clients/c-sam');
+    });
+
     testWidgets("#940r9-11 a check-in push tapped where keys don't run still opens the client", (tester) async {
       coach();
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, keys: false);

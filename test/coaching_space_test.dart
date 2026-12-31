@@ -5,6 +5,7 @@ import 'dart:async';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/core/env/push.dart' show PushClient;
 import 'package:heart/presentation/routes/coaching/coaching.dart';
 import 'package:heart/presentation/routes/history/history.dart' show WorkoutEditor;
@@ -1699,6 +1700,34 @@ void main() {
       ],
     };
   }
+
+  testWidgets("#940w1-18 a push's way to a client, or to Body, asks before a template being changed goes", (
+    tester,
+  ) async {
+    account(coach: true);
+    withTemplate(Exercise(name: 'Bench Press', category: .barbell, target: .chest));
+    await pump(tester, {'feature-coachPeople': 'on'}, wide: true);
+    await readTemplates(tester);
+    await tester.tapByKey(AppKeys.workoutStack);
+    await tester.pumpTimes();
+    final card = find.ancestor(of: find.text('Push'), matching: find.byType(Card)).first;
+    await tester.tap(find.descendant(of: card, matching: find.byIcon(Icons.more_horiz)));
+    await tester.pumpTimes();
+    await tester.tap(find.text('Edit'));
+    await tester.pumpTimes();
+    final l = L.of(tester.element(find.byType(TemplateEditor)));
+    await tester.enterText(find.byType(AppBarTextField), 'Push, heavier');
+    await tester.pumpTimes();
+    final router = HeartRouter.of(tester.element(find.byType(TemplateEditor)));
+    for (final go in [() => router.goToCoachingClient('c-sam'), router.goToBody]) {
+      go();
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+    }
+  });
 
   testWidgets("the own rail's Coaching asks before a template being changed goes (#812)", (tester) async {
     account(coach: true);

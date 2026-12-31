@@ -472,22 +472,29 @@ final class HeartRouter {
   }
 
   /// The Coaching space's clients, from a push about one (#567).
-  void goToCoachingClients() => config.goNamed(_coachingClientsName);
+  void goToCoachingClients() => _leavingWork(() => config.goNamed(_coachingClientsName));
 
   /// One client's page, from a push about their check-in (#910).
   void goToCoachingClient(String connectionId) {
-    config.goNamed(_coachingClientName, pathParameters: {'connectionId': connectionId});
+    _leavingWork(() => config.goNamed(_coachingClientName, pathParameters: {'connectionId': connectionId}));
   }
 
   /// Body numbers and a coach's check-ins (#910), from a push that one is due.
-  void goToBody() => config.goNamed(_bodyName);
+  void goToBody() => _leavingWork(() => config.goNamed(_bodyName));
+
+  /// Runs [go], a push's way somewhere that may take a log or a template
+  /// being written off the screen, in either space: at once, or after asking
+  /// about each (#812), as a tap crossing the spaces does.
+  void _leavingWork(VoidCallback go) {
+    leavingUnsavedLog(reveal: _revealTab, () => leavingUnsavedTemplate(go, reveal: _revealTab));
+  }
 
   /// The Coaching space's messages, from a push saying one arrived (#567).
   void goToCoachingMessages() => config.goNamed(_coachingMessagesName);
 
   /// One conversation of the coach's, in Coaching (#556).
   void goToCoachingThread(String connectionId) {
-    config.goNamed(_coachingThreadName, pathParameters: {'connectionId': connectionId});
+    _leavingWork(() => config.goNamed(_coachingThreadName, pathParameters: {'connectionId': connectionId}));
   }
 
   /// A student's conversation with their coach, over the app (#556).

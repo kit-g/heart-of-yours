@@ -676,7 +676,10 @@ class _PushPresenterState extends State<PushPresenter> {
 
   /// Whether this person has the Coaching space: Coach people on, and an
   /// account that may coach.
-  bool _space() => Preferences.of(context).isOn(.coachPeople) && (Auth.of(context).user?.mayCoach ?? false);
+  /// Whether the Coaching space is there: as [coachingSpaceRuns] says, so a
+  /// cold launch, before the server's copy of the account, goes by what it
+  /// said last time.
+  bool _space() => coachingSpaceRuns(Preferences.of(context), Auth.of(context));
 
   /// Whether [connectionId] is one where this person coaches: its thread
   /// lives in Coaching.
