@@ -651,7 +651,8 @@ class _PushPresenterState extends State<PushPresenter> {
         }
       // and filled in on Body, which is the client's to have on
       case .checkInDue when _reminds():
-        unawaited(CheckIns.of(context).load());
+        // read again after one already on its way, which may predate the push
+        unawaited(CheckIns.of(context).load(again: true));
         router.goToBody();
       // a reaction is read on its workout, in History, with Your coach on
       case .reactionCreated when preferences.isOn(.yourCoach):

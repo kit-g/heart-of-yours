@@ -622,6 +622,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   Future<void> _load() async {
     final userId = _userId;
+    final session = _session;
     if (userId == null) return;
     await _loadHeld(userId);
     if (userId != _userId || !_remote.allowed) {
@@ -645,8 +646,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         read = await _service.getCheckInSchedules();
       } catch (_) {
         // the schedules themselves not read: what was read of them before
-        // says nothing of now
-        _hasRead = false;
+        // says nothing of now; of this session's, never another's
+        if (session == _session) _hasRead = false;
         rethrow;
       }
       await _inTurn(userId, () async {
@@ -1587,6 +1588,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           schedule: schedule,
           fields: switch (_openedSchedules[schedule.connectionId]) {
             (final String content, final Sealed<List<BodyField>> opened) when content == schedule.content => opened,
+            // changed elsewhere, and the read that brought it still on its way
+            // to opening it: shown as last opened, never as unopened, until then
+            (_, final OpenedTo<List<BodyField>> opened) when _status == .loading => opened,
             _ => const StillLocked(),
           },
           asCoach: switch (_sideFor(schedule.connectionId)) {

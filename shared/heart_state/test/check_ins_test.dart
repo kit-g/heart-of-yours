@@ -1156,6 +1156,24 @@ void main() {
     expect(server.reads, reads + 1);
   });
 
+  test("#940r10-3 a schedules read failing for a session that ended leaves the next one's read standing", () async {
+    await given(due: const ['2027-01-04']);
+    // a read on its way, to fail, when the account signs out
+    server.holdRead = Completer();
+    final hold = server.holdRead!;
+    server.readFails = const ServerFailed(503);
+    final old = checkIns.load();
+    await pumpEventQueue();
+    checkIns.onSignOut();
+    checkIns.userId = client;
+    await checkIns.load();
+    expect(checkIns.hasRead, isTrue);
+    hold.complete();
+    await old;
+    await pumpEventQueue();
+    expect(checkIns.hasRead, isTrue, reason: "the old session's failure is its own");
+  });
+
   test("#940r9-10 an again from a session that ended, the same account's, reads nothing for the next", () async {
     await given(due: const ['2027-01-04']);
     // a load and an again on their way when the account signs out
@@ -1240,14 +1258,20 @@ class _Server implements RemoteCheckInService {
 
   var reads = 0;
 
+  /// What the next read of the schedules throws, once it is let go.
+  Object? readFails;
+
   @override
   Future<CheckInSchedules> getCheckInSchedules() async {
     reads++;
     final read = CheckInSchedules(schedules: [...schedules.values]);
+    final fails = readFails;
+    readFails = null;
     if (holdRead case final Completer<void> hold) {
       holdRead = null;
       await hold.future;
     }
+    if (fails != null) throw fails;
     return read;
   }
 

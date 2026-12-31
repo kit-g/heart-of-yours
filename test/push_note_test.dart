@@ -746,6 +746,23 @@ void main() {
       verify(api.getCheckInSchedules()).called(greaterThan(1));
     });
 
+    testWidgets('#940r10-4 a due reminder tapped while a read is on its way is read again after it', (tester) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'on'});
+      reading = Completer();
+      final running = CheckIns.of(app(tester)).load();
+      await tester.pump();
+      clearInteractions(api);
+      client.taps.add(Push.of(due)!);
+      await tester.pumpTimes();
+      reading!.complete();
+      reading = null;
+      await tester.pumpTimes();
+      await running;
+      await tester.pumpTimes();
+      verify(api.getCheckInSchedules()).called(greaterThan(0));
+    });
+
     testWidgets('#940r5-3 a check-in push that names no client opens the clients', (tester) async {
       coach();
       await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});

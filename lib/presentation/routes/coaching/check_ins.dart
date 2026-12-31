@@ -124,7 +124,13 @@ class _CheckInsSection extends StatelessWidget {
             if (request != null && sent.isEmpty)
               Padding(
                 padding: const .fromLTRB(56, 0, 16, 8),
-                child: switch ((checkIns.feedFailed(connectionId), checkIns.feedRead(connectionId))) {
+                // a read that failed, its own or the schedules' before it, offers
+                // Retry; one that can't reach the server says so; only one still
+                // on its way spins
+                child: switch ((
+                  checkIns.feedFailed(connectionId) || (checkIns.status == .failed && !checkIns.feedRead(connectionId)),
+                  checkIns.feedRead(connectionId),
+                )) {
                   (true, _) => Align(
                     alignment: .centerLeft,
                     child: QuietButton(
@@ -135,6 +141,7 @@ class _CheckInsSection extends StatelessWidget {
                     ),
                   ),
                   (false, true) => Text(l.bodyCheckInNoneYet, style: quiet),
+                  _ when checkIns.offline => Text(l.bodyCheckInCoachOffline, style: quiet),
                   (false, false) => const Align(
                     alignment: .centerLeft,
                     child: CircularProgressIndicator.adaptive(),
@@ -445,14 +452,21 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     if (named == null || !mounted) return;
     // the coach's own, kept with the coaching: in the schedule it is saved
     // in, where the coach's other devices open it too
+    // a name Heart knows is that number, its history Body's own
+    final typed = named.name.trim().toLowerCase();
+    final known = [
+      for (final metric in BodyMetric.values) KnownField(metric),
+    ].where((each) => each.label(l).toLowerCase() == typed).firstOrNull;
+    if (known != null) {
+      _toggle(known, true);
+      _kept.value = null;
+      return;
+    }
     // a name already asked for here, or kept before, is that field again
     final field = checkIns.newField(named.name, unit: named.unit, among: _fields.value.whereType<CustomField>());
     _toggle(field, true);
     // kept as it was: its unit stays, or its having none, and that is said
-    _kept.value = switch (field.unit == named.unit) {
-      true => null,
-      false => (name: field.name, unit: field.unit),
-    };
+    _kept.value = field.unit == named.unit ? null : (name: field.name, unit: field.unit);
   }
 
   /// Runs [step], one at a time: a failure is reported as health data and

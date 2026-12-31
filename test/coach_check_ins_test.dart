@@ -860,6 +860,92 @@ void main() {
     expect(find.text('Nothing sent yet'), findsNothing);
     expect(find.byKey(AppKeys.coachingCheckInFeedRetry), findsOneWidget);
   });
+
+  testWidgets('#940r10-1 a schedule held here, its read failing, offers Retry for its check-ins, not a spinner', (
+    tester,
+  ) async {
+    // held from an earlier launch; the server out of reach now
+    when(db.getCheckInSchedules(any)).thenAnswer(
+      (_) async => [
+        CheckInSchedule.fromJson({
+          'connectionId': 'c-sam',
+          'every': 'week',
+          'startsOn': '2026-12-28',
+          'content': 'sealed elsewhere',
+          'updatedAt': '2026-12-01T00:00:00Z',
+        }),
+      ],
+    );
+    when(api.getCheckInSchedules()).thenThrow(Exception('offline'));
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInSchedule), findsOneWidget);
+    expect(find.text('Nothing sent yet'), findsNothing);
+    expect(find.byKey(AppKeys.coachingCheckInFeedRetry), findsOneWidget);
+  });
+
+  testWidgets('#940r10-2 a schedule changed elsewhere stays as it was opened while the read that brings it runs', (
+    tester,
+  ) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    expect(find.byKey(AppKeys.coachingCheckInEdit), findsOneWidget);
+    // changed on the coach's other device; the read that brings it holds at
+    // the client's check-ins
+    final context = contextOf(tester);
+    final changed = await run(
+      tester,
+      () => DeviceKeys.of(context).sealForTwo(
+        't1',
+        itemId: 'c-sam',
+        connectionId: 'c-sam',
+        kind: CheckIns.scheduleKind,
+        fields: {
+          'f': [const KnownField(.waist).toFields()],
+        },
+        lengths: CheckInSchedule.lengths,
+      ),
+    );
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            'connectionId': 'c-sam',
+            'every': 'week',
+            'startsOn': '2026-12-28',
+            'content': changed,
+            'updatedAt': '2026-12-02T00:00:00Z',
+          }),
+        ],
+      ),
+    );
+    final feed = Completer<CheckInChanges>();
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer((_) => feed.future);
+    unawaited(CheckIns.of(context).load(again: true));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Not opened on this device yet'), findsNothing);
+      expect(find.byKey(AppKeys.coachingCheckInEdit), findsOneWidget);
+    }
+    feed.complete(const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false));
+    await settle(tester);
+  });
+
+  testWidgets("#940r10-6 a coach's own field named as one Heart knows is that one", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'waist ');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    final editor = find.byKey(AppKeys.coachingCheckInEditor);
+    expect(find.descendant(of: editor, matching: find.text('Waist'), skipOffstage: false), findsOneWidget);
+    expect(find.descendant(of: editor, matching: find.text('waist'), skipOffstage: false), findsNothing);
+  });
 }
 
 /// Sam's phone's server, as far as their keys start: what they publish, kept.
