@@ -79,6 +79,25 @@ void main() {
     expect((save() as PrimaryButton).onPressed, isNotNull);
   });
 
+  testWidgets('a name another own exercise has is said on a create too, and not saved (#917)', (tester) async {
+    await pumpToNewExerciseDialog(tester);
+    final context = tester.element(find.byType(MaterialApp));
+    await Exercises.of(context).makeExercise(
+      Exercise(name: 'Push Press', category: .barbell, target: .chest, isMine: true),
+    );
+
+    await tester.enterTextAndWait(nameField(), 'push press');
+    await tester.tap(find.text('Chest'));
+    await tester.pumpTimes();
+    await tester.ensureVisible(find.text('Barbell'));
+    await tester.pumpTimes();
+    await tester.tap(find.text('Barbell'));
+    await tester.pumpTimes();
+
+    expect(find.text('You already have an exercise with this name'), findsOneWidget);
+    expect((tester.widget(find.widgetWithText(PrimaryButton, 'Save')) as PrimaryButton).onPressed, isNull);
+  });
+
   testWidgets('saving stores the new exercise locally and closes the dialog', (tester) async {
     await pumpToNewExerciseDialog(tester);
 
@@ -247,9 +266,7 @@ void main() {
       expect((save(tester) as PrimaryButton).onPressed, isNull);
     });
 
-    testWidgets("a name the server refuses after Save is said once, and the account's copy is back (#917)", (
-      tester,
-    ) async {
+    testWidgets('a name the server refuses after Save costs the name only, and says so (#917)', (tester) async {
       await harness.pumpHeartApp(
         tester,
         db: db,
@@ -263,6 +280,7 @@ void main() {
       );
       await tester.pumpTimes();
       when(api.renameExercise(any)).thenThrow(const ExerciseNameTaken());
+      when(api.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       // the account's copy, under its own name
       when(api.getOwnExercises()).thenAnswer((_) async => [own]);
       final context = tester.element(find.byType(Scaffold).first);
@@ -270,18 +288,19 @@ void main() {
       await tester.pumpTimes();
 
       await tester.enterTextAndWait(nameField(), 'Taken Elsewhere');
+      await tester.tap(find.text('Chest'));
+      await tester.pumpTimes();
       await tester.tap(find.widgetWithText(PrimaryButton, 'Save'));
       await tester.pumpTimes();
 
       // an edit never waits on the server: the dialog is gone at once, and
-      // the name taken elsewhere meanwhile comes back as a refused edit
+      // the name taken elsewhere meanwhile costs only the name
       expect(find.text('Edit exercise'), findsNothing);
-      // tried as saved, then once more with the account's copy read: the
-      // refusal is settled only with that copy in hand
-      verify(api.renameExercise(any)).called(2);
-      verifyNever(api.editExercise(any));
+      final sent = verify(api.editExercise(captureAny)).captured.last as Exercise;
+      expect((sent.name, sent.target), (own.name, Target.chest));
       expect(Exercises.of(context).lookup(own.id)?.name, own.name);
-      expect(find.textContaining("so the account's is back"), findsOneWidget);
+      expect(Exercises.of(context).lookup(own.id)?.target, Target.chest);
+      expect(find.textContaining('so ${own.name} keeps its name'), findsOneWidget);
     });
 
     testWidgets('with the server out of reach the rename still saves, marked to send later', (tester) async {

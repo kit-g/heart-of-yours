@@ -4687,6 +4687,8 @@
   "@pinnedNoteRefused": {"description": "Snack when the server refused a pinned note changed on the device: the account's note replaces it", "type": "text", "placeholders": {"exerciseName": {}}},
   "exerciseEditRefused": "Your change to {exerciseName} couldn't be saved to your account, so the account's is back.",
   "@exerciseEditRefused": {"description": "Snack when the server refused an edit of a custom exercise made on the device: the account's version replaces it", "type": "text", "placeholders": {"exerciseName": {}}},
+  "exerciseRenameRefused": "You already have an exercise called {takenName}, so {exerciseName} keeps its name. The rest of your change is saved.",
+  "@exerciseRenameRefused": {"description": "Snack when the server refused a rename of a custom exercise because the account already has one by that name: the rest of the edit is saved under the old name", "type": "text", "placeholders": {"takenName": {}, "exerciseName": {}}},
   "workoutRefused": "{workoutName} couldn't be saved to your account. It stays on this device.",
   "@workoutRefused": {"description": "Snack when the server refused a finished workout: it stays on the device only, until it is edited", "type": "text", "placeholders": {"workoutName": {}}},
   "exerciseCreateRefused": "{exerciseName} couldn't be saved to your account. It stays on this device.",

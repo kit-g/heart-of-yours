@@ -31,6 +31,7 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
   late final bool Function(Exercise, {required String from}) _onRenamed = _renamed;
   late final bool Function(ExerciseId) _onNoteRefused = _noteRefused;
   late final bool Function(Exercise) _onEditRefused = _editRefused;
+  late final bool Function(Exercise, {required String taken}) _onRenameRefused = _renameRefused;
   late final bool Function(Workout) _onWorkoutRefused = _workoutRefused;
 
   @override
@@ -51,7 +52,8 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
         ?..onCreateRefused = _onRefused
         ..onCreateRenamed = _onRenamed
         ..onNoteRefused = _onNoteRefused
-        ..onEditRefused = _onEditRefused;
+        ..onEditRefused = _onEditRefused
+        ..onRenameRefused = _onRenameRefused;
       _workouts?.onWorkoutRefused = _onWorkoutRefused;
     });
   }
@@ -65,6 +67,7 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
       if (identical(exercises.onCreateRenamed, _onRenamed)) exercises.onCreateRenamed = null;
       if (identical(exercises.onNoteRefused, _onNoteRefused)) exercises.onNoteRefused = null;
       if (identical(exercises.onEditRefused, _onEditRefused)) exercises.onEditRefused = null;
+      if (identical(exercises.onRenameRefused, _onRenameRefused)) exercises.onRenameRefused = null;
     }
     if (_workouts case final workouts? when identical(workouts.onWorkoutRefused, _onWorkoutRefused)) {
       workouts.onWorkoutRefused = null;
@@ -91,6 +94,10 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
   }
 
   bool _editRefused(Exercise exercise) => _say((copy) => copy.exerciseEditRefused(exercise.name));
+
+  bool _renameRefused(Exercise exercise, {required String taken}) {
+    return _say((copy) => copy.exerciseRenameRefused(taken, exercise.name));
+  }
 
   bool _workoutRefused(Workout workout) => _say((copy) => copy.workoutRefused(workout.name ?? copy.workout));
 

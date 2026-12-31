@@ -258,14 +258,26 @@ screen waits on the server: an edit lands on the device, owed, and its job
 tells the server behind it, first as the user just saw it; tried again, it
 goes with the resend, under the account's name as its list has it (an edit
 that kept the name never undoes a rename made elsewhere). A name the account
-already has is the editor's to say before it saves, against the account's
-own names on the device; one that slips through (taken from another device
-meanwhile) is a refused edit: the account's copy comes back, said once. A
-unit's or a pin's send is never waited on by the screen that set it. A
-refusal of a copy the user has since edited is no refusal: the edit goes.
-What the user waits on by its nature (a move of history, a send with nowhere
-on the device to owe it) runs as a read does: never held, or let go, by a
-stop over what is owed.
+already has is the editor's to say before it saves, a rename's or a
+create's, against the account's own names on the device; one that slips
+through (taken on another device meanwhile) costs the rename only: the rest
+of the edit goes under the account's name, and the user is told once that
+the name wasn't kept (`onRenameRefused`). A unit's or a pin's send is never
+waited on by the screen that set it, and a pass over the owed pins or units
+stops where nothing answers. A refusal of a copy the user has since edited
+is no refusal: the edit goes. What the user waits on by its nature (a move
+of history, a send with nowhere on the device to owe it) runs as a read
+does: never held, or let go, by a stop over what is owed; one the session
+ended before says so (`MoveNotAsked`).
+
+Each row's local writes, a user's or a job's, take that row's turn
+(`_inRow`): the row checked, changed in memory and written to the mirror
+with no other write of it between (rules 1 and 2). A turn holds local I/O
+only, never a call of the server. What a job tells the app (a listener, a
+notice, `onOwnRenamed`) runs outside the job, so what the app asks then is
+queued as anything it asks, never taken for a step of that job; and
+`onCreatesLanded` is told once for the creates that land before the worker
+has nothing left to run.
 
 | State | Means | Mirror |
 |---|---|---|
@@ -287,7 +299,8 @@ stop over what is owed.
 | owed create → refused | *refused*, or *skip* on a third launch | kept, and so is what names it: owed, never sent to be refused for it (`namedFirst` answers false); told once | "a refusal of another kind keeps it on the device… and holds what names it" |
 | refused → owed create | user | an edit asks again; landed, what names it goes (`onCreatesLanded`) | "an exercise the server refuses stays on the device, what names it stays owed, and both go once it is fixed" (`owed_scenarios_test.dart`) |
 | owed edit → landed | server answer | in a turn: settled unless edited again since | "an edit owed when the create lands that gets no answer stays owed" |
-| owed edit → server's copy | *refused*, a name taken among them | the account's copy is back, and the user told once (`onEditRefused`) | "an edit the server refuses is told once: the account's copy is back", "a name taken that slips past the editor is said once…", "a rename refused later for a name taken is the account's copy back…" |
+| owed edit → server's copy | *refused* | the account's copy is back, and the user told once (`onEditRefused`) | "an edit the server refuses is told once: the account's copy is back" |
+| owed rename → landed, the name not kept | a name taken | the rest of the edit sent under the account's name; the user told once (`onRenameRefused`) | "a rename refused for a name taken costs the name only…", "a rename refused later for a name taken goes under the name the account has…" |
 | owed edit → owed | *skip* on a third launch | never given up: owed still, reported once | "an edit skipped three launches is never given up…" |
 
 A launch that can't read the marks (`pending_edit`) can't tell an own
@@ -298,7 +311,11 @@ or a resume, which asks whatever is owed or not) has them. Move history is
 offered for the library meanwhile. The numbers (`numbered_from`) are a read of their own: one
 unread costs no marks. A mark written or settled while a read is out is
 newer than the read, which leaves it be. A mark changing tells listeners:
-an open page's Move history comes up as its create lands.
+an open page's Move history comes up as its create lands. A launch that
+can't read its own exercises keeps the account's list off a row it holds a
+mark for. What a launch couldn't read is that session's: a session that
+ended mid-launch marks nothing of the next one unread, and a sign-out
+forgets it.
 
 A notice the app couldn't show waits, and is tried again after each pass, on
 a resume and when a teller is set; one no longer so (the exercise fixed, or
