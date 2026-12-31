@@ -42,6 +42,39 @@ void main() {
   for (final seed in seeds) {
     test('seed $seed', () => _Run(seed).play());
   }
+
+  test('a workout made offline is posted once when the network is back, however the app asks', () {
+    fakeAsync((async) {
+      final server = _Server(Random(0), [])..calm = true;
+      final mirror = _Mirror();
+      final workouts = Workouts(
+        service: mirror,
+        remoteService: server,
+        owed: mirror,
+        remote: testAccess(),
+        onError: (_, {stacktrace}) {},
+        worker: SyncWorker(clock: () => async.elapsed),
+      )..userId = 'u1';
+      unawaited(workouts.initHistory());
+      async.elapse(const Duration(seconds: 1));
+      server.offline = true;
+      final start = DateTime.utc(2026, 12, 1, 9);
+      unawaited(
+        workouts.logWorkout(_workout('w0', name: 'w0 v1', start: start, end: start.add(const Duration(hours: 1)))),
+      );
+      async.elapse(const Duration(seconds: 1));
+
+      // back: every way the app asks, at once and again
+      server.offline = false;
+      unawaited(workouts.syncPendingWorkouts());
+      unawaited(workouts.initHistory());
+      unawaited(workouts.syncPendingWorkouts());
+      async.elapse(const Duration(minutes: 5));
+
+      expect(server.events.where((each) => each.startsWith('save')), hasLength(1));
+      workouts.dispose();
+    });
+  });
 }
 
 /// How the network answers one request.

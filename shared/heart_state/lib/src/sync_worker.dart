@@ -75,8 +75,42 @@ final class SyncSession {
 /// Jobs are queued by key: one queued under a key is the one job however
 /// many ask, and runs once. One asked for while its key is out goes after it.
 class SyncWorker {
-  new({this.backoff = defaultBackoff, this.deadline = defaultDeadline, this.onError, Duration Function()? clock})
-    : _now = clock ?? _monotonic();
+  new({
+    this.backoff = defaultBackoff,
+    this.deadline = defaultDeadline,
+    this.offlineRetry = defaultOfflineRetry,
+    this.onError,
+    Duration Function()? clock,
+  }) : _now = clock ?? _monotonic();
+
+  /// How long a worker stopped offline waits before it tries again on its
+  /// own, each time it is still offline (#917).
+  static const defaultOfflineRetry = [Duration(seconds: 15), Duration(minutes: 1), Duration(minutes: 5)];
+
+  /// A worker stopped offline tries again after each of these, the last
+  /// over and over, until something answers: the network back with the app
+  /// open says nothing else. Nothing for none: it waits for a [wake].
+  final List<Duration> offlineRetry;
+
+  /// The offline stops in a row, for [offlineRetry].
+  int _offlineStops = 0;
+  Timer? _offlineTimer;
+
+  /// Stopped offline with writes owed: tried again after the next wait.
+  void _retryOffline() {
+    _offlineTimer?.cancel();
+    _offlineTimer = null;
+    if (offlineRetry.isEmpty || _disposed || !_queue.values.any((each) => !each.read)) return;
+    final wait = offlineRetry[_offlineStops.clamp(0, offlineRetry.length - 1)];
+    _offlineStops++;
+    _offlineTimer = Timer(wait, () {
+      _offlineTimer = null;
+      if (_disposed || !_stopped) return;
+      _wakes++;
+      _stopped = false;
+      _pump();
+    });
+  }
 
   /// How long a job may take before the worker goes on without it.
   static const defaultDeadline = Duration(seconds: 30);
@@ -221,6 +255,10 @@ class SyncWorker {
     // back offline was asked before the server was back
     _wakes++;
     _stopped = false;
+    // asked by someone: the waits after an offline stop start over
+    _offlineStops = 0;
+    _offlineTimer?.cancel();
+    _offlineTimer = null;
     _pump();
   }
 
@@ -229,6 +267,9 @@ class SyncWorker {
   void drain() {
     _generation++;
     _stopped = false;
+    _offlineStops = 0;
+    _offlineTimer?.cancel();
+    _offlineTimer = null;
     _tries.clear();
     _timer?.cancel();
     _timer = null;
@@ -479,6 +520,8 @@ class SyncWorker {
       return _pump();
     }
     final row = job.row;
+    // an answer: the network is there
+    if (outcome != .offline) _offlineStops = 0;
     switch (outcome) {
       case .parked when job.joined:
         // asked for again while it was out (what it waited on may have
@@ -498,10 +541,12 @@ class SyncWorker {
         _stopped = true;
         if (!job.read) _requeue(job, front: true);
         // the writes queued behind it would fare the same: their attempt is
-        // had (whoever waits on it goes on); they stay queued for the wake
+        // had (whoever waits on it goes on); they stay queued for the wake,
+        // or for the worker's own try after its wait
         for (final each in _queue.values.where((each) => !each.read)) {
           _answer(each);
         }
+        _retryOffline();
       case .later:
         final tries = _tries[row] = (_tries[row] ?? 0) + 1;
         final wait = switch (backoff) {

@@ -135,7 +135,10 @@ The classifier is the same (below), and its readings move the queue:
 - **offline**: the job goes back to the front, and the worker stops until
   something wakes it: a resume, a launch or sign-in, the replay opening the
   remote leg, or a new local write (the user acting is a good moment to try
-  once). No write behind it is tried: it would fare the same. A read
+  once). Or until it tries again on its own (`offlineRetry`: 15 s, a minute,
+  then every 5 min while still offline): the network coming back with the
+  app open says nothing else, and the app takes on no connectivity plugin
+  for it. A wake starts those waits over. No write behind it is tried: it would fare the same. A read
   still goes (a page, the feed, a fetch): a screen is waiting on it, and a
   server truly out of reach answers it with its own failure.
 - **later**: the job goes to the back, with a backoff before that row's job
@@ -166,7 +169,9 @@ The classifier is the same (below), and its readings move the queue:
 ### The deadline
 
 Every request ends: network_utils aborts one at `requestTimeout` (60 s),
-closing its connection, and throws `TimeoutException` (*later*, below). A
+closing its connection, and throws `TimeoutException` (*later*, below). So
+does the fresh sign-in token a 401 asks for (`reauthenticate`, 60 s), which
+no request timeout covers. A
 body may still outlast the worker's own deadline (30 s), and what the worker
 does then frees the queue, never the row:
 
