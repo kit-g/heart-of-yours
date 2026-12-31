@@ -460,6 +460,56 @@ void main() {
     expect(checkIns.scheduleOwed(connection), isFalse);
   });
 
+  test('#939w1-10 out of reach with a check-in owed, a load still ends, its reads tried', () async {
+    await given(due: const ['2027-01-04']);
+    server.putFails = Exception('no route to host');
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    final reads = server.reads;
+    await checkIns.load(again: true).timeout(const Duration(seconds: 2));
+    expect(server.reads, greaterThan(reads), reason: 'the schedules were read');
+    expect(checkIns.status, isNot(CoachingStatus.loading));
+  });
+
+  test("#939w1-7 a check-in the server refused, taken back, goes: it isn't left refused", () async {
+    await given(due: const ['2027-01-04']);
+    server.putFails = refusedAs({'code': 'bad_request'}, status: 400);
+    final id = await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    expect(checkIns.sentOn(connection).single.refused, isTrue);
+    server.putFails = null;
+    await checkIns.takeBack(id);
+    await checkIns.flush();
+    expect(checkIns.sentOn(connection), isEmpty);
+  });
+
+  test('#939w1-9 a write before this session read its stores never wipes what they hold', () async {
+    // another connection's choice, kept on this device from before
+    store.choices[client] = {'c2': (on: true, at: DateTime.utc(2027))};
+    checkIns = build(client);
+    // a choice made before anything was read
+    await checkIns.setReminders(connection, on: true);
+    expect(store.choices[client]?.keys.toSet(), {connection, 'c2'});
+  });
+
+  test("#939w1-11 a check-in waiting on its coach's keys is said once, not with every pass", () async {
+    await given(due: const ['2027-01-04']);
+    cipher.shareFails[coach] = const KeyMismatch(coach);
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    await checkIns.flush();
+    await checkIns.load(again: true);
+    expect(errors.whereType<KeyMismatch>(), hasLength(1));
+  });
+
+  test("#939w1-12 the server out of reach is no news: a send that can't go says nothing", () async {
+    await given(due: const ['2027-01-04']);
+    server.putFails = Exception('no route to host');
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    expect(errors, isEmpty);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();
@@ -1217,8 +1267,11 @@ class _Server implements RemoteCheckInService {
   /// Holds the next read of the schedules, as it was when asked, until let go.
   Completer<void>? holdRead;
 
+  var reads = 0;
+
   @override
   Future<CheckInSchedules> getCheckInSchedules() async {
+    reads++;
     final read = CheckInSchedules(schedules: [...schedules.values]);
     if (holdRead case final Completer<void> hold) {
       holdRead = null;

@@ -92,6 +92,29 @@ void main() {
     expect(await local.getCheckInsCursor('mu_fin', 'c1'), isNull);
   });
 
+  test('#939w1-8 erasing an account takes every store of its check-ins, the owed schedules too', () async {
+    final at = DateTime.utc(2027);
+    await local.storeOwedReminders(user, {'c1': (on: true, at: at)});
+    await local.storeReminderChoices(user, {'c1': (on: true, at: at)});
+    await local.storeCheckInDrafts(user, [
+      {'id': 'd1'},
+    ]);
+    await local.storeOpenedSchedules(user, {
+      'c1': {'content': 'x', 'f': []},
+    });
+    await local.storeRemindersAllowed(user, true);
+    await local.storeOwedSchedules(user, {
+      'c1': {'at': '2027-01-01T00:00:00Z'},
+    });
+    await local.eraseUser(user);
+    expect(await local.getOwedReminders(user), isEmpty);
+    expect(await local.getReminderChoices(user), isEmpty);
+    expect(await local.getCheckInDrafts(user), isEmpty);
+    expect(await local.getOpenedSchedules(user), isEmpty);
+    expect(await local.getRemindersAllowed(user), isNull);
+    expect(await local.getOwedSchedules(user), isEmpty);
+  });
+
   test('#939r2-5 a check-in not yet sealed is kept here, and a reminder choice beside it', () async {
     await local.storeCheckInDrafts(user, [
       {'id': 'd1', 'v': 63},

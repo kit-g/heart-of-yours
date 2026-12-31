@@ -70,14 +70,8 @@ mixin _Erase on _LocalDatabase {
           where: 'substr(table_name, 1, length(?)) = ?',
           whereArgs: ['check_ins:$userId:', 'check_ins:$userId:'],
         );
-        for (final key in [
-          'check_in_reminders',
-          'check_in_choices',
-          'check_in_drafts',
-          'check_in_opened',
-          'check_in_allowed',
-        ]) {
-          batch.delete(_syncs, where: 'table_name = ?', whereArgs: ['$key:$userId']);
+        for (final key in _CheckIns.blobKeys(userId)) {
+          batch.delete(_syncs, where: 'table_name = ?', whereArgs: [key]);
         }
         batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_SealedEntries._cursorKey(userId)]);
         batch.delete(_templateFolders, where: 'user_id = ?', whereArgs: [userId]);

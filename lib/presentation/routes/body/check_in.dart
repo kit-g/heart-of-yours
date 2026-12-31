@@ -405,6 +405,9 @@ class _NoteFits extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     if (CheckIns.noteFits(newValue.text)) return newValue;
+    // at its limit already: what was written stays as it was, its end too,
+    // rather than an insert in its middle pushing the end off
+    if (CheckIns.noteFits(oldValue.text) && oldValue.text.isNotEmpty) return oldValue;
     // the longest run of whole characters from the start that fits
     final characters = newValue.text.characters.toList();
     final fitting = Iterable<int>.generate(

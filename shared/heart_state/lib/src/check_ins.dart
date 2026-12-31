@@ -8,7 +8,6 @@ import 'package:provider/provider.dart';
 import 'body.dart';
 import 'coaching.dart' show CoachingStatus;
 import 'device_keys.dart';
-import 'refusals.dart';
 import 'remote.dart';
 import 'sync_worker.dart';
 
@@ -353,7 +352,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _forget();
     _userId = value;
     _session++;
+    // nothing of the new session's stores is known yet: a write before
+    // they are read reads each first, and writes over nothing it doesn't know
+    if (value != null) _unread.addAll(_stores);
   }
+
+  /// The stores written whole: each read before this session writes it.
+  static const _stores = ['schedules', 'owed', 'choices', 'drafts', 'allowed', 'owedSchedules'];
 
   /// Which session this is: a new one with every sign-in and sign-out, the
   /// same account's again among them.
@@ -726,7 +731,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     // read never lands under a write of its own rows
     _worker.wake();
     _oweJobs();
-    await _job('schedules', _readSchedulesJob, fresh: again);
+    await _job('schedules', _readSchedulesJob, fresh: again, read: true);
     if (session != _session) return;
     // and every connection something is held for: one that ended answers
     // 403, and what this device holds of it goes
@@ -739,7 +744,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       for (final connectionId in connections)
         // a client's own numbers, with Body off: neither read nor opened
         if (!_ownWaiting(connectionId, userId))
-          (connectionId, _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: again)),
+          (
+            connectionId,
+            _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: again, read: true),
+          ),
     ];
     await Future.wait([for (final (_, read) in reading) read]);
     if (session != _session) return;
@@ -758,7 +766,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             _job('thread:$connectionId', (job) async {
               await _threadFor(connectionId);
               return .done;
-            }),
+            }, read: true),
       ]);
       if (session != _session) return;
     }
@@ -781,8 +789,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Queues [body] under [key], for [row]'s backoff (the key's own, unless
   /// said).
-  Future<void> _job(String key, Future<JobOutcome> Function(SyncSession job) body, {String? row, bool fresh = false}) {
-    return _worker.enqueue(key, body, row: row ?? key, fresh: fresh);
+  Future<void> _job(
+    String key,
+    Future<JobOutcome> Function(SyncSession job) body, {
+    String? row,
+    bool fresh = false,
+    bool read = false,
+  }) {
+    return _worker.enqueue(key, body, row: row ?? key, fresh: fresh, read: read);
   }
 
   /// Something was written here, or let go: a worker stopped offline goes
@@ -814,6 +828,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     for (final connectionId in _reminders.keys) {
       unawaited(_job('remind:$connectionId', (job) => _remindJob(job, connectionId), fresh: true));
     }
+  }
+
+  /// The items whose parking was said this session: once each, not with
+  /// every time they are queued again.
+  final _saidParked = <String>{};
+
+  void _parkedSaid(String item, Object error, StackTrace stacktrace) {
+    if (_saidParked.add(item)) onError?.call(error, stacktrace: stacktrace);
   }
 
   /// What a failure of a job's request comes to: out of reach stops the
@@ -969,15 +991,20 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   Future<void> _readHeld(String userId) async {
     // each store on its own: one that fails to read leaves the others, and
     // is never written over this session with what it doesn't know
+    final failed = <String>{};
     Future<T?> read<T>(String store, Future<T> Function() reading) async {
       try {
         return await reading();
       } catch (error, stacktrace) {
+        failed.add(store);
         _unread.add(store);
         onError?.call(error, stacktrace: stacktrace);
         return null;
       }
     }
+
+    // what this session removed stays removed, whatever the store still held
+    bool gone(String store, String key) => _gone[store]?.contains(key) ?? false;
 
     final schedules = await read('schedules', () => _local.getCheckInSchedules(userId)) ?? const [];
     final checkIns = await read('checkIns', () => _local.getCheckIns(userId)) ?? const [];
@@ -990,7 +1017,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (userId != _userId) return;
     _owedSchedules = {
       for (final MapEntry(:key, :value) in owedSchedules.entries)
-        if (_OwedSchedule.parse(value) case final _OwedSchedule owed) key: owed,
+        if (_OwedSchedule.parse(value) case final _OwedSchedule owed when !gone('owedSchedules', key)) key: owed,
       ..._owedSchedules,
     };
     _allowedHere ??= allowedHere;
@@ -999,10 +1026,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         _openedSchedules.putIfAbsent(connectionId, () => (content, OpenedTo(_fieldsOf(asked))));
       }
     }
-    _reminders = {...reminders, ..._reminders};
+    _reminders = {
+      for (final MapEntry(:key, :value) in reminders.entries)
+        if (!gone('owed', key)) key: value,
+      ..._reminders,
+    };
     _choices = {...choices, ..._choices};
     _drafts = {
-      for (final each in drafts.map(_Draft.parse).nonNulls) each.id: each,
+      for (final each in drafts.map(_Draft.parse).nonNulls)
+        if (!gone('drafts', each.id)) each.id: each,
       ..._drafts,
     };
     _schedules = {
@@ -1012,6 +1044,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     for (final each in checkIns) {
       _stored.putIfAbsent(each.checkIn.id, () => each);
     }
+    // read, and so known: written from here on as memory holds them
+    _unread.removeAll(_stores.where((each) => !failed.contains(each)));
     try {
       await _show();
     } catch (error, stacktrace) {
@@ -1366,6 +1400,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await _local.storeCheckIns(userId, [removing]);
       if (userId != _userId) return;
       _stored[id] = removing;
+      // a take-back is news of its own: what the server refused before
+      // doesn't hold it back
+      _refused.remove(id);
       // the date it answered is open again
       if (_schedules[stored.checkIn.connectionId] case final CheckInSchedule schedule) {
         _schedules[schedule.connectionId] = _unanswered(schedule, id);
@@ -1427,7 +1464,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             // the keys can't go to that coach's devices (a changed device,
             // no device, keys off): it waits until a key or a load comes
             if (error is! KeyFailure && error is! KeyMismatch && error is! StateError) rethrow;
-            onError?.call(error, stacktrace: stacktrace);
+            _parkedSaid(id, error, stacktrace);
             return .parked;
           }
           if (!job.current) return .done;
@@ -1440,9 +1477,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         await _drop(userId, checkIn.id);
         return .done;
       }
-      if (error is! ServerRefusal || !error.isThrottle) onError?.call(error, stacktrace: stacktrace);
+      // out of reach, or a later answer: no news, the worker tries again
       if (_passing(error) case final JobOutcome passing) return passing;
-      // refused: it waits, said, for a try again or a take-back
+      // refused: said, and it waits for a try again or a take-back
+      onError?.call(error, stacktrace: stacktrace);
       _refused.add(checkIn.id);
       return .done;
     } finally {
@@ -1735,7 +1773,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       if (!job.current) return .done;
       if (error is KeyFailure || error is KeyMismatch || error is StateError) {
         // the keys can't go to the client's devices yet: it waits
-        onError?.call(error, stacktrace: stacktrace);
+        _parkedSaid('schedule:$connectionId', error, stacktrace);
         return .parked;
       }
       if (_passing(error) case final JobOutcome passing) return passing;
@@ -2005,6 +2043,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _requests = {};
     _sent = {};
     _refused.clear();
+    _saidParked.clear();
     _feedsRead.clear();
     _feedsFailed.clear();
     _askedFor.clear();
@@ -2036,6 +2075,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _sides?.removeListener(_sidesChanged);
     _keys.cancel();
     _forget();
+    // a job's answer on its way is for no one
+    _session++;
+    _worker.dispose();
     super.dispose();
   }
 }
