@@ -103,9 +103,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     this._feed,
     this.analytics,
     RemoteAccess? remote,
-    @visibleForTesting this._backoff = SyncWorker.defaultBackoff,
-    @visibleForTesting this._deadline = SyncWorker.defaultDeadline,
+    SyncWorker? worker,
   }) : _localService = service,
+       _injectedWorker = worker,
        _remote = remote ?? RemoteAccess(),
        stopwatch = stopwatch ?? SetStopwatch() {
     this.stopwatch.addListener(notifyListeners);
@@ -199,6 +199,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _worker.drain();
       _attempts.clear();
       _timesBefore.clear();
+      _movedEnds.clear();
       _stripMoves.clear();
       _stripAnswers.clear();
       // the next session heals its own rows, never waiting on the last's
@@ -213,7 +214,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// exercises made offline, which the server refuses a row to name before
   /// it has them, and the folders a row is filed in. Answers whether what
   /// names the exercises given (any, for null) may go now; false leaves the
-  /// row owed, for the next send ([NamedNotYetSent]). Set by the app; it
+  /// row owed, for the next send. Set by the app; it
   /// never throws.
   Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
 
@@ -514,51 +515,76 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       if (!_remote.allowed) return fallback();
 
       // the server's copy, a read of the worker's: nothing of the area lands
-      // while it is out
-      bool? resolved;
-      // one read of a workout however many ask while it is queued or out:
-      // the joined fall back on what the first read put in memory
-      await _worker.enqueue('fetch:${ownerId ?? id}:$workoutId', (session) async {
-        // the gate as it runs (rule 4)
-        if (!_remote.allowed) return .done;
-        // what is held as the request goes: a write here since is newer
-        final changedAt = _touches[workoutId] ?? 0;
-        final Workout remote;
-        try {
-          remote = await _remoteService.getTargetWorkout(
-            requesterId: id,
-            targetUserId: ownerId ?? id,
-            workoutId: workoutId,
-          );
-        } catch (error, stacktrace) {
-          onError?.call(error, stacktrace: stacktrace);
-          return .done;
-        }
-        if (!session.current) return .done;
-        // cached only when it is the user's own — the mirror is theirs, and
-        // storing a connection's session in it would leak into their history,
-        // their aggregation and every goal measured against it
-        if ((ownerId ?? id) == id) {
-          // written here since, or owed: the device's copy stands
-          final touched = (_touches[workoutId] ?? 0) != changedAt;
-          if (touched || (_workouts.containsKey(workoutId) && _owedHere.contains(workoutId))) {
-            resolved = _workouts.containsKey(workoutId);
-            return .done;
-          }
-          // checked and taken in one step, the mirror after (rule 1)
-          resolved = adopt(remote, changedAt: changedAt);
-          if (resolved != true) return .done;
-          _historyRevision++;
-          await _mirrorFromJob([workoutId], () => _localService.storeWorkoutHistory([remote], id));
-          return .done;
-        }
-        resolved = adopt(remote, changedAt: changedAt);
-        return .done;
-      }, read: true);
+      // while it is out. One read of a workout however many ask while it is
+      // out: each hears the one answer
+      final key = 'fetch:${ownerId ?? id}:$workoutId';
+      final resolved = await (_fetches[key] ??= _fetched(key, () => _fetchRemote(key, id, workoutId, ownerId, adopt)));
       return resolved ?? fallback();
     }
 
     return false;
+  }
+
+  /// The fetches out, by key, each the one answer for all who ask.
+  final _fetches = <String, Future<bool?>>{};
+
+  /// [fetch], let go of under [key] once it has answered.
+  Future<bool?> _fetched(String key, Future<bool?> Function() fetch) async {
+    try {
+      return await fetch();
+    } finally {
+      _fetches.remove(key);
+    }
+  }
+
+  /// [workoutId] read from the server, as a job of the worker: answers
+  /// whether it is held now, or null when nothing came of the read.
+  Future<bool?> _fetchRemote(
+    String key,
+    String id,
+    String workoutId,
+    String? ownerId,
+    bool Function(Workout workout, {required int changedAt}) adopt,
+  ) async {
+    bool? resolved;
+    await _worker.enqueue(key, (session) async {
+      // the gate as it runs (rule 4)
+      if (!_remote.allowed) return .done;
+      // what is held as the request goes: a write here since is newer
+      final changedAt = _touches[workoutId] ?? 0;
+      final Workout remote;
+      try {
+        remote = await _remoteService.getTargetWorkout(
+          requesterId: id,
+          targetUserId: ownerId ?? id,
+          workoutId: workoutId,
+        );
+      } catch (error, stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+        return .done;
+      }
+      if (!session.current) return .done;
+      // cached only when it is the user's own — the mirror is theirs, and
+      // storing a connection's session in it would leak into their history,
+      // their aggregation and every goal measured against it
+      if ((ownerId ?? id) == id) {
+        // written here since, or owed: the device's copy stands
+        final touched = (_touches[workoutId] ?? 0) != changedAt;
+        if (touched || (_workouts.containsKey(workoutId) && _owedHere.contains(workoutId))) {
+          resolved = _workouts.containsKey(workoutId);
+          return .done;
+        }
+        // checked and taken in one step, the mirror after (rule 1)
+        resolved = adopt(remote, changedAt: changedAt);
+        if (resolved != true) return .done;
+        _historyRevision++;
+        await _mirrorFromJob([workoutId], () => _localService.storeWorkoutHistory([remote], id));
+        return .done;
+      }
+      resolved = adopt(remote, changedAt: changedAt);
+      return .done;
+    }, read: true);
+    return resolved;
   }
 
   /// A key for each read job: two reads are never the one job.
@@ -905,17 +931,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   /// This area's one worker (docs/owed-writes.md): every server call of the
   /// workouts goes through it, one at a time.
-  late final _worker = SyncWorker(
-    backoff: _backoff,
-    deadline: _deadline,
-    onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace),
-  );
+  late final SyncWorker _worker =
+      _injectedWorker ?? SyncWorker(onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace));
 
-  /// The worker's waits after each failure that may pass ([SyncWorker.backoff]).
-  final List<Duration> _backoff;
-
-  /// How long each job of the worker may take ([SyncWorker.deadline]).
-  final Duration _deadline;
+  /// The worker given ([SyncWorker]'s backoff and deadline a test's own).
+  final SyncWorker? _injectedWorker;
 
   /// Each row's mirror writes still going, the last of them
   /// (docs/owed-writes.md, rule 2).
@@ -1006,7 +1026,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     _worker
       ..remove('send:$workoutId')
       ..remove('times:$workoutId');
-    _timesBefore.remove(workoutId);
+    _forgetTimes(workoutId);
     return _attempt(
       workoutId,
       _worker.enqueue('delete:$workoutId', (session) => _sendDelete(workoutId, session), row: workoutId),
@@ -1108,7 +1128,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _absorb([saved]);
       if (saved.id != workoutId) _workouts.remove(workoutId);
       // its times with it: what the server had before them is past
-      _timesBefore.remove(workoutId);
+      _forgetTimes(workoutId);
       _historyWritten();
     }
     await _forgetCounts(workoutId, uid);
@@ -1361,17 +1381,31 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       // is owed, and the user acting is a moment to try. Fresh: after one of
       // it out, never joined to it
       _worker.wake();
-      await _worker.enqueue(
-        'patch:$workoutId',
-        (session) async {
-          if (_stripMoves.remove(workoutId) case final move?) {
-            _stripAnswers[workoutId] = await _patchStripped(workoutId, uid, session, start: move.start, end: move.end);
-          }
-          return .done;
-        },
-        read: true,
-        fresh: true,
-      );
+      try {
+        await _worker.enqueue(
+          'patch:$workoutId',
+          (session) async {
+            if (_stripMoves.remove(workoutId) case final move?) {
+              _stripAnswers[workoutId] = await _patchStripped(
+                workoutId,
+                uid,
+                session,
+                start: move.start,
+                end: move.end,
+              );
+            }
+            return .done;
+          },
+          read: true,
+          fresh: true,
+          // the editor waits on it: told it is still going at the deadline,
+          // its answer applied as it lands, never sent twice
+          onDeadline: .carriesOn,
+        );
+      } on JobStillGoing {
+        // still out: what the device holds now, the server's times to come
+        return _workouts[workoutId];
+      }
       return _stripAnswers[workoutId];
     }
     final workout = _workouts[workoutId];
@@ -1384,6 +1418,13 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       end: workout.end,
       pauses: workout.pauses,
       owedBefore: _owedHere.contains(workoutId),
+    );
+    // the ends moved, kept with the row: the PATCH sends those alone, never
+    // an end moved elsewhere put back
+    final moved = _movedEnds[workoutId];
+    _movedEnds[workoutId] = (
+      start: start != null || (moved?.start ?? false),
+      end: end != null || (moved?.end ?? false),
     );
     if (start != null) workout.start = start;
     if (end != null) workout.end = end;
@@ -1412,6 +1453,16 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     return workout;
   }
 
+  /// Which ends of each workout's times were moved here and not yet sent
+  /// ([editWorkoutTimes]).
+  final _movedEnds = <String, ({bool start, bool end})>{};
+
+  /// [workoutId]'s time move let go: landed, refused, or gone with it.
+  void _forgetTimes(String workoutId) {
+    _timesBefore.remove(workoutId);
+    _movedEnds.remove(workoutId);
+  }
+
   /// The time moves of stripped copies not yet sent ([editWorkoutTimes]),
   /// read by their job when it runs.
   final _stripMoves = <String, ({DateTime? start, DateTime? end})>{};
@@ -1434,7 +1485,16 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (!session.current || workout == null || before == null) return .done;
     // read and counted as it goes, nothing awaited between
     final written = _writes[workoutId] ?? 0;
-    final (start, end) = (workout.start, workout.end);
+    // the ends moved here, as the device holds them now; none other
+    final moved = _movedEnds[workoutId];
+    final start = switch (moved?.start) {
+      true => workout.start,
+      _ => null,
+    };
+    final end = switch (moved?.end) {
+      true => workout.end,
+      _ => null,
+    };
     Workout patched;
     try {
       patched = await _remoteService.patchWorkout(workoutId, start: start, end: end);
@@ -1462,7 +1522,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     // a 404 of one the server has yet to have is expected: owed, and the
     // next sync sends the whole workout, its times with it, unreported
     if (_remote.isGone(error) && !_onServer.contains(workoutId)) {
-      _timesBefore.remove(workoutId);
+      _forgetTimes(workoutId);
       return .done;
     }
     // nothing reached the server, or it may pass: held, the server's times
@@ -1487,7 +1547,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     // back in one step, the mirror after
     final now = _workouts[workoutId];
     if (!_isLast(workoutId, written) || now == null) return .done;
-    _timesBefore.remove(workoutId);
+    _forgetTimes(workoutId);
     now
       ..start = before.start
       ..end = before.end
@@ -1521,7 +1581,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       );
       return;
     }
-    _timesBefore.remove(workoutId);
+    _forgetTimes(workoutId);
     // the times are the server's now, but an edit of the sets owed before
     // them is not: only the times are taken from the echo, the row stays
     // owed, and the next sync sends it whole
@@ -3148,7 +3208,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     // next launch's sync, unless written again ([hearsRefusals]). Reported
     // once
     if (!hearsRefusals || (unknownNamed && namedFirst == null)) {
-      if (_reported.add(workout.id)) onError?.call(error, stacktrace: stacktrace);
+      // said once while it stands, across launches, as a refusal heard is
+      if (await _remote.firstTime(kind: RemoteAccess.workoutUnheardKind, rowId: workout.id, userId: uid)) {
+        onError?.call(error, stacktrace: stacktrace);
+      }
       _unheard.add(workout.id);
       return null;
     }
@@ -3199,6 +3262,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     await _remote.answered(kind: _owedKind, rowId: workoutId, userId: uid);
     await _remote.answered(kind: _refusedKind, rowId: workoutId, userId: uid);
     await _remote.answered(kind: _skipRefusedKind, rowId: workoutId, userId: uid);
+    await _remote.answered(kind: RemoteAccess.workoutUnheardKind, rowId: workoutId, userId: uid);
     // what it says next is said anew
     _reported.remove(workoutId);
   }
