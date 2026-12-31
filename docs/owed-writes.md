@@ -83,6 +83,43 @@ nothing else ran between the request and its answer, there is no window in
 which a write here or another answer could have landed: the only thing to
 compare is what is owed, never a counter or a snapshot.
 
+### Four rules a job keeps
+
+The worker leaves no race between two calls of the server. What is left is
+the gap between a job's awaits and the local writes, which are not jobs and
+never wait for one. These four close it; a change that breaks one is a
+review finding.
+
+1. **Check, then change, with no await between.** A job never carries a
+   copy of a row across an await, nor the change it was asked for: it reads
+   the row as the device holds it when it runs. After its last await on the
+   network it reads the row and its write counter again, and changes memory
+   in the same synchronous step. A read that stores what it brought does the
+   same per row: the mirror written first, then, right before memory
+   changes, the check that nothing was written here since
+   (`_writtenHereSince`, the counter), and the change, with nothing awaited
+   in between.
+2. **A row's mirror writes go in order.** Every mirror write for a row, a
+   user's or a job's, goes through one local queue per row, so the mirror
+   ends as memory did. It holds local I/O only, never a call of the server,
+   and is the one per-row lock left: it never waits on the network.
+3. **Lanes.** Owed writes, and the reads a screen waits on (a page the user
+   scrolled to, a fetch, a photo, Move history's preview and move), go ahead
+   of background reads. A background walk (the feed, the heal, the backfill)
+   is one job per page, queued again behind what waits, so nothing the user
+   waits on sits behind a walk of fifty pages.
+4. **The gate is checked as a job runs.** Whether the server may be called
+   (`RemoteAccess.allowed`: an account, the build not outdated, no replay
+   open) is read when the job starts, not only when it was queued. A job
+   whose body throws is reported (`SyncWorker`'s `onError`), never let go
+   silently.
+
+The worker strands nothing: a job backing off has a timer for its due, and
+one whose due has passed while it could go runs at once; a stopped worker
+arms none, as only a wake runs what it holds. The wakes promised here are
+wired: a resume, a sign-in, the replay closing, connectivity coming back,
+and a local write.
+
 ### What an answer does to the queue
 
 The classifier is the same (below), and its readings move the queue:
