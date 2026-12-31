@@ -108,4 +108,22 @@ void main() {
     await reopened.setExerciseUnitOwed(mine.id, 'u1', owed: false);
     expect(await reopened.getOwedExerciseUnits('u1'), isEmpty);
   });
+
+  test('an exercise made here is kept with its mark in one write, and its numbering read back (#917)', () async {
+    final db = await openTestDatabase();
+    addTearDown(db.close);
+    final local = await LocalDatabase.init(other: db);
+    final mine = own('Landmine press');
+
+    await local.storeMadeExercise(mine, 'u1');
+    expect(await local.getPendingExerciseEdits('u1'), {mine.id: OwedExercise.created});
+    final (_, stored) = await local.getExercises(userId: 'u1');
+    expect(stored.where((each) => each.id == mine.id), hasLength(1));
+
+    await local.setExerciseNumberedFrom(mine.id, 'u1', 'Landmine press');
+    final reopened = await LocalDatabase.init(other: db);
+    expect(await reopened.getNumberedExercises('u1'), {mine.id: 'Landmine press'});
+    await reopened.setExerciseNumberedFrom(mine.id, 'u1', null);
+    expect(await reopened.getNumberedExercises('u1'), isEmpty);
+  });
 }

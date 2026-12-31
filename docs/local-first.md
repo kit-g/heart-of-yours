@@ -97,12 +97,13 @@ Look for these, and treat each as a finding:
   stays owed and goes when the create lands (`onCreatesLanded`). An edit
   made while the create was out goes as soon as it lands. A unit set on it
   meanwhile is owed until it lands (`exercise_details.unit_owed`), across
-  launches.
+  launches. The row and its mark are kept in one write. What the user is to
+  be told waits in the model until the app can show it.
 - **Never held for good.** A create the server won't take as it is never
   keeps itself, or what names it, off the server. An exercise whose name the
   account already has (made on another device meanwhile) takes the next free
   number of the name the user last gave it, never of a number already put
-  on it, and goes again; the user is told once, as soon as the pass is done
+  on it (kept with the row, `exercises.numbered_from`), and goes again; the user is told once, as soon as the pass is done
   with it, that "Move history" can merge the two (`onCreateRenamed`). An
   exercise refused for anything else stays on the device, marked `refused`,
   and what names it is let go, to be refused in turn the way each of those

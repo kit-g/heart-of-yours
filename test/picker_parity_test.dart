@@ -350,6 +350,8 @@ void main() {
       unawaited(answer.then((_) => answered = true));
       // the device is where it is saved first (#917): only its own write can fail the dialog
       when(db.storeExercises(any, userId: anyNamed('userId'))).thenThrow(ArgumentError('No such category'));
+      // for an account, kept with its mark in one write
+      when(db.storeMadeExercise(any, any)).thenThrow(ArgumentError('No such category'));
 
       await create(tester, saves: false);
 
@@ -359,6 +361,7 @@ void main() {
       expect(answered, isFalse);
 
       when(db.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {});
+      when(db.storeMadeExercise(any, any)).thenAnswer((_) async {});
       await tester.tap(find.widgetWithText(PrimaryButton, 'Save').last);
       await tester.pumpTimes();
       expect(find.text('Create new exercise'), findsNothing);

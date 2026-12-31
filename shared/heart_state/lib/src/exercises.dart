@@ -1816,7 +1816,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       // that just found the server out of reach answers for it
       if (_creating case final running?) {
         await running;
-      } else if (asked == null || !(_unreachable || asked.every((each) => !_owedCreates.contains(each) || _later.contains(each)))) {
+      } else if (asked == null ||
+          !(_unreachable || asked.every((each) => !_owedCreates.contains(each) || _later.contains(each)))) {
         await _queueCreates(owner);
       }
     }
