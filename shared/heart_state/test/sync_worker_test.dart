@@ -183,7 +183,7 @@ void main() {
     expect(ran, ['a1', 'b', 'a2']);
   });
 
-  test("a wake, or the row written again, doesn't wait out an old backoff", () async {
+  test("the row written again doesn't wait out an old backoff", () async {
     var tries = 0;
     Future<JobOutcome> body(SyncSession _) async {
       tries++;
@@ -324,6 +324,28 @@ void main() {
     // at once, then after 20ms; the next wait is 40ms, and then 40ms again
     await Future<void>.delayed(const Duration(milliseconds: 50));
 
+    expect(tries, 2);
+  });
+
+  test("a wake leaves a row's backoff standing; a write of the row starts it over", () async {
+    var tries = 0;
+    Future<JobOutcome> failing(SyncSession _) async {
+      tries++;
+      return .later;
+    }
+
+    unawaited(worker.enqueue('send:a', failing, row: 'a'));
+    await pumpEventQueue();
+    expect(tries, 1);
+
+    // something says the server may be back: the row waits out its backoff
+    worker.wake();
+    await pumpEventQueue();
+    expect(tries, 1);
+
+    // written again: it goes at once
+    unawaited(worker.enqueue('send:a', failing, row: 'a', fresh: true));
+    await pumpEventQueue();
     expect(tries, 2);
   });
 
