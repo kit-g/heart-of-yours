@@ -313,6 +313,20 @@ void main() {
     expect(tries, 2);
   });
 
+  test('a job queued with no row backs off on its key, further each time', () async {
+    var tries = 0;
+    unawaited(
+      worker.enqueue('share', (_) async {
+        tries++;
+        return .later;
+      }),
+    );
+    // at once, then after 20ms; the next wait is 40ms, and then 40ms again
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(tries, 2);
+  });
+
   test('a job whose body throws is reported, and the worker goes on', () async {
     final reported = <Object>[];
     final told = SyncWorker(onError: (error, {stacktrace}) => reported.add(error as Object));
