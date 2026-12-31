@@ -1778,11 +1778,15 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         // a unit set while the server lacked it waited for it (#917): owed
         // until it lands, kept across launches
         if (_units.containsKey(id)) await _oweUnit(id, owner, owed: true);
-        if (owed == null && _unitsOwed.contains(id)) owed = .named;
         await _markPending(id, owner, owed);
         return owed;
       });
       tell();
+      // a unit owed with nothing else: it goes now, and failing, is owed with
+      // the exercise as an edit, which carries it
+      if (owed == null && _unitsOwed.contains(id) && userId == owner && !await _sendUnit(id, owner)) {
+        await _turns.run(id, () => _markPending(id, owner, .named));
+      }
       // what is owed after it goes now, not at the next resume, outside the
       // turn: its answer is applied in one of its own
       if (owed != null && userId == owner) {

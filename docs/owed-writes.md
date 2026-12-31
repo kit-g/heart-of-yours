@@ -2,7 +2,7 @@
 
 What the device owes the account, row by row: the states a row can be in,
 what moves it between them, and who may. `docs/local-first.md` says why; this
-says how. Workouts are below; #943 adds own exercises, pins and units.
+says how: workouts, then own exercises, pins and units.
 
 ## The one rule
 
@@ -60,3 +60,59 @@ server's copy back over something the user did here, the row never gives up:
 it stays owed and is reported once (a delete). Where letting go keeps the
 device's copy (a create the server never took, kept as the device's), the user
 is told once.
+
+## Own exercises
+
+Every write of an own exercise runs in its turn (`Exercises._turns`): made,
+edited, renamed, archived, numbered, its create's answer applied, its edit's
+mark settled. Its unit and its pin write in the same turn.
+
+| State | Means | Mirror |
+|---|---|---|
+| local-only | no account | the row |
+| owed create | made here, the server not told | the row and `pending_edit = created`, one write |
+| numbered | the account had its name: the device's takes the next free number of the user's name | the numbered row and `numbered_from`, one write |
+| landed | the server has it | no mark |
+| owed edit | edited, renamed or archived here, not sent | `pending_edit` edited / renamed |
+| refused | the server refused its create | `pending_edit = refused`: kept, shown, never sent until edited |
+
+| From → to | Who | How | Test (`exercises_test.dart`) |
+|---|---|---|---|
+| — → owed create | user | the row and its mark in one write | "made for an account, the row and its mark are one write" |
+| owed create → landed | server answer | applied in a new turn; an edit made while it was out is owed after it, and sent | "a create the server already had answers its older copy, and the edit goes after it" |
+| owed create → numbered | server answer (name taken) | in a turn: the row read there, numbered from the name the user last gave it, written with `numbered_from`; an edit saved meanwhile is the copy numbered | "an edit saved while the number is written is kept…", "renamed while the server has yet to have it, the next number goes on the new name" |
+| numbered → told | the pass | once it is done with the row, landed or not; never for a number the user's rename replaced | "renamed by the user mid-pass, no number is told that was never kept" |
+| owed create → refused | *refused*, or *skip* on a third launch | kept; what names it is let go; told once | "a refusal of another kind keeps it on the device…" |
+| owed edit → landed | server answer | in a turn: settled unless edited again since | "an edit owed when the create lands that gets no answer stays owed" |
+| owed edit → server's copy | *refused* | the account's copy is back, and the user told once (`onEditRefused`) | "an edit the server refuses is told once: the account's copy is back" |
+| owed edit → owed | *skip* on a third launch | never given up: owed still, reported once | "an edit skipped three launches is never given up…" |
+
+*offline* stops a pass; *later* and *skip* wait that row alone, and what names
+it is answered from that pass rather than starting one of its own. One
+create's mirror failing never stops the next, and what waited still hears of
+those that landed.
+
+## Units
+
+A unit set on an exercise made here is owed (`exercise_details.unit_owed`)
+until it reaches the account, across launches, and sent with whatever edit is
+owed, or alone. A unit is never given up: let go, the account's would come
+back over the user's with the next read. Refused, or skipped three launches,
+it is reported once and stays owed. A read of the account's list asked for
+before a unit was set here never takes it back.
+
+## Pins
+
+A pin is owed once the mirror has it (`exercise_details.note_owed`), sent as
+the device last wrote it, and a read of the account's preferences keeps every
+pin owed or set while it was out. A pin on an exercise the server never took
+is never sent. A pin the server refuses is told once (`onNoteRefused`), and
+the account's copy read back over it: given up, the user knows.
+
+## Notices
+
+What the user is to be told waits in the model until the app can show it: a
+listener answers whether it could, and one that couldn't leaves the notice
+waiting for the next. The app sets its listeners after the frame, so a notice
+is never shown during a build (`refused_creates_test.dart`).
+

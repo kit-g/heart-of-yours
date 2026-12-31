@@ -1240,6 +1240,41 @@ void main() {
   });
 
   group('create', () {
+    test("a flush of the account that left is not the next one's (#917)", () async {
+      remote.replaying = Completer();
+      remote.failing = true;
+      await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      remote.failing = false;
+      final old = programs.sendOwed();
+      await pumpEventQueue();
+
+      programs
+        ..onSignOut()
+        ..userId = 'u2';
+      remote.calls.clear();
+      final next = programs.sendOwed();
+
+      expect(identical(old, next), isFalse);
+      remote.replaying!.complete();
+      await Future.wait([old, next]);
+    });
+
+    test('a join of a program whose create is held waits behind the create (#917)', () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);
+      final created = await programs.create(
+        Program(name: 'Split'),
+        sessions: [
+          tmpl(id: 's1', name: 'Day 1', exercises: [wEx(fly)]),
+        ],
+      );
+      remote.calls.clear();
+
+      await programs.join(programs.lookup(created.id!)!, session('s2', order: 1));
+
+      expect(remote.calls.where((each) => each.startsWith('setTemplateProgram')), isEmpty);
+    });
+
     test('asked for twice while it runs, what is owed goes once (#917)', () async {
       remote.failing = true;
       await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
@@ -3158,9 +3193,13 @@ class _Remote implements RemoteProgramService {
     return programs.firstWhere((each) => each.id == programId);
   }
 
+  /// Holds a program's create open until it completes (#917).
+  Completer<void>? replaying;
+
   @override
   Future<Replayed<Program>> replayProgram(Program program, {required Iterable<Template> sessions}) async {
     _call('replayProgram ${program.id} ${sessions.map((each) => each.id).join(',')}');
+    await replaying?.future;
     final row = programAnswer?.call(program) ?? program;
     programs = [...programs.where((each) => each.id != program.id), row];
     return (row: row, created: true);

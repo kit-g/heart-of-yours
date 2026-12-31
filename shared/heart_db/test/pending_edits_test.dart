@@ -126,4 +126,23 @@ void main() {
     await reopened.setExerciseNumberedFrom(mine.id, 'u1', null);
     expect(await reopened.getNumberedExercises('u1'), isEmpty);
   });
+
+  test('a numbered exercise is kept with the name it was numbered from in one write (#917)', () async {
+    final db = await openTestDatabase();
+    addTearDown(db.close);
+    final local = await LocalDatabase.init(other: db);
+    final mine = own('Landmine press');
+    await local.storeMadeExercise(mine, 'u1');
+
+    await local.storeNumberedExercise(
+      Exercise.fromJson({...mine.toMap(), 'name': 'Landmine press (2)'}),
+      'u1',
+      'Landmine press',
+    );
+
+    final (_, stored) = await local.getExercises(userId: 'u1');
+    expect(stored.singleWhere((each) => each.id == mine.id).name, 'Landmine press (2)');
+    expect(await local.getNumberedExercises('u1'), {mine.id: 'Landmine press'});
+    expect(await local.getPendingExerciseEdits('u1'), {mine.id: OwedExercise.created}, reason: 'its mark kept');
+  });
 }

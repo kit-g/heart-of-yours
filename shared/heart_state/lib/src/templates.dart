@@ -801,10 +801,11 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     Template template, {
     void Function(Object error)? onFailure,
     bool settling = false,
+    Template? before,
   }) async {
     // the copy held before this change: what it is owed from when the
     // mirror's copy of the server's can't be read (#917)
-    final held = _own(template.id);
+    final held = before ?? _own(template.id);
     // over the copy held, whichever object that is: a read of the server may
     // have swapped it since the editor opened this one
     _templates
@@ -915,8 +916,9 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
   /// Sends [template] as it is, over the one held: the user's version of a
   /// shared session, chosen over the coach's (#558).
   Future<Template> keep(Template template) async {
+    final before = _own(template.id);
     _templates.removeWhere((each) => each.id == template.id);
-    final saved = await _save(template);
+    final saved = await _save(template, before: before);
     notifyListeners();
     return saved;
   }

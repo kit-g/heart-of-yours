@@ -44,14 +44,14 @@ void main() {
     );
     await tester.runAsync(() async {
       await exercises.makeExercise(mine);
-      await exercises.creating;
+      await exercises.sendOwedCreates();
     });
   }
 
-  Widget app({required bool messenger}) {
+  Widget app({required bool messenger, Key? key}) {
     final child = ChangeNotifierProvider<Exercises>.value(
       value: exercises,
-      child: const RefusedCreatesPresenter(child: SizedBox.shrink()),
+      child: RefusedCreatesPresenter(key: key, child: const SizedBox.shrink()),
     );
     return switch (messenger) {
       true => MaterialApp(
@@ -91,6 +91,18 @@ void main() {
 
     expect(find.text("Cable Fly couldn't be saved to your account. It stays on this device."), findsOneWidget);
   });
+
+  testWidgets("one presenter gone after another came leaves the newer one's in place", (tester) async {
+    await tester.pumpWidget(app(messenger: true, key: const ValueKey('first')));
+    await tester.pump();
+
+    // the next one comes up before the first is gone
+    await tester.pumpWidget(app(messenger: true, key: const ValueKey('second')));
+    await tester.pump();
+
+    expect(exercises.numbered, isNotNull);
+    expect(exercises.onCreateRefused, isNotNull);
+  });
 }
 
 /// Marks kept in memory.
@@ -118,4 +130,7 @@ class _Pending implements PendingExerciseEditService {
 
   @override
   Future<void> numberedFrom(String exerciseId, String userId, String? base) async {}
+
+  @override
+  Future<void> numberedAs(Exercise exercise, String userId, String base) async {}
 }

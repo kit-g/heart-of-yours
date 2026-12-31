@@ -592,6 +592,30 @@ void main() {
         expect(owed.owed.values.whereType<Template>().where((base) => base.name == 'Push 2'), isEmpty);
       });
 
+      test("a change held for an exercise, the server's copy unreadable, is owed from the copy held (#917)", () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        final theirs = Template.fromJson({'id': 't1', 'name': 'Push', 'order': 0});
+        when(local.getTemplates('u1')).thenAnswer((_) async => [theirs]);
+        when(remote.getTemplates()).thenAnswer((_) async => [theirs]);
+        await templates.init();
+        templates.namedFirst = (_) async => false;
+        when(local.getTemplates('u1')).thenThrow(StateError('locked'));
+        when(local.updateTemplate(any)).thenAnswer((_) async {});
+
+        await templates.keep(Template.fromJson({...theirs.toMap(), 'name': 'Push 2'}));
+
+        expect(owed.owed.keys, ['t1'], reason: 'neither sent nor owed, it would be lost unseen');
+      });
+
       test('discardEditable deletes the draft row a discarded editor left behind', () async {
         // the row exists from the first dropped exercise, so walking away
         // without saving used to leave a nameless card in the list forever

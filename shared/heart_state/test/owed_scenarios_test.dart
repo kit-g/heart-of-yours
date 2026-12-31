@@ -219,7 +219,7 @@ class _World {
   /// Every send behind the device's writes, done.
   Future<void> settle() async {
     for (final _ in Iterable<void>.generate(5)) {
-      await exercises.creating;
+      await exercises.sendOwedCreates();
       await workouts.sending;
       await pumpEventQueue();
     }
@@ -255,6 +255,15 @@ class _Pending implements PendingExerciseEditService {
 
   @override
   Future<Map<String, String>> numbered(String userId) async => {...?numberedAt[userId]};
+
+  /// The numbered rows, as kept with the name they were numbered from.
+  final numberedRows = <Exercise>[];
+
+  @override
+  Future<void> numberedAs(Exercise exercise, String userId, String base) async {
+    numberedRows.add(exercise);
+    await numberedFrom(exercise.id, userId, base);
+  }
 
   @override
   Future<void> numberedFrom(String exerciseId, String userId, String? base) async {
