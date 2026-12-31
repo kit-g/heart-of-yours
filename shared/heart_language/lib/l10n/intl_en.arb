@@ -6994,5 +6994,7 @@
   "bodyCheckInWaiting": "Waiting to send",
   "@bodyCheckInWaiting": {"description": "A check-in written here that the coach hasn't got yet (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInNotSent": "Not sent",
-  "@bodyCheckInNotSent": {"description": "A check-in the server refused: it waits for a try again or a take back (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInNotSent": {"description": "A check-in the server refused: it waits for a try again or a take back (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInNotTakenBack": "Not taken back",
+  "@bodyCheckInNotTakenBack": {"description": "A check-in the client took back that the server refused to remove: the coach still has it, with a try again beside it (#910)", "type": "text", "placeholders": {}}
 }

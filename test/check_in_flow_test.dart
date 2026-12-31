@@ -8,13 +8,15 @@ import 'package:heart/presentation/routes/body/body.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/redacted.dart';
-import 'package:heart_models/heart_models.dart';
+import 'package:heart_health/heart_health.dart';
+import 'package:heart_models/heart_models.dart' hide Health;
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
 
 import 'mocks.mocks.dart';
 import 'support/harness.dart';
+import 'support/health_fakes.dart';
 
 /// Check-ins on the client's side (#910), on the whole app: the form, and
 /// where check-ins show.
@@ -148,6 +150,7 @@ void main() {
     MemoryKeyVault? vault,
     bool bodyAsked = true,
     CheckIns Function(BuildContext context)? checkIns,
+    HealthService? health,
   }) async {
     SharedPreferences.setMockInitialValues({
       ...pastOnboarding(),
@@ -171,6 +174,7 @@ void main() {
         false => null,
       },
       checkIns: checkIns,
+      healthDevice: health,
       settle: false,
     );
     await tester.pumpTimes();
@@ -205,7 +209,7 @@ void main() {
 
   String day(DateTime date) => date.toIso8601String().substring(0, 10);
 
-  CheckInRequest request({required List<DateTime> due}) {
+  CheckInRequest request({required List<DateTime> due, List<BodyField> fields = const [weight]}) {
     return CheckInRequest(
       schedule: CheckInSchedule.fromJson({
         'connectionId': 'c1',
@@ -217,14 +221,14 @@ void main() {
           for (final each in due) {'dueOn': day(each)},
         ],
       }),
-      fields: const OpenedTo([weight]),
+      fields: OpenedTo(fields),
       asCoach: false,
     );
   }
 
-  Future<void> form(WidgetTester tester, CheckInRequest request) async {
+  Future<void> form(WidgetTester tester, CheckInRequest request, {List<BodyField> fields = const [weight]}) async {
     await open(tester, '/profile/body');
-    unawaited(showCheckInForm(contextOf(tester), request: request, fields: const [weight]));
+    unawaited(showCheckInForm(contextOf(tester), request: request, fields: fields));
     await settle(tester);
   }
 
@@ -377,7 +381,8 @@ void main() {
     serves([
       request(due: [today()]).schedule,
     ]);
-    await pump(tester);
+    // the recovery key offered before: nothing over the list
+    await pump(tester, prefs: {'recoveryKeyOffered': true});
     await form(tester, request(due: [today()]));
     await tester.enterText(field(weight), '63');
     await send(tester);
@@ -527,6 +532,145 @@ void main() {
       await tester.pump();
     }
     expect(checkIns.loads, asked, reason: 'the read already asked for is the one');
+  });
+
+  testWidgets("#939r9-1 today's calories spent so far, sent to the coach, aren't frozen as the client's own", (
+    tester,
+  ) async {
+    const spent = KnownField(.activeEnergy);
+    when(
+      db.getDailyHealth(
+        userId: anyNamed('userId'),
+        metric: anyNamed('metric'),
+        from: anyNamed('from'),
+        to: anyNamed('to'),
+      ),
+    ).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#metric]) {
+        HealthMetric.activeEnergy => [(day: today(), value: 300.0)],
+        _ => const <HealthDailyValue>[],
+      },
+    );
+    await pump(tester, health: FakeHealthDevice());
+    var done = false;
+    unawaited(Health.of(contextOf(tester)).init().whenComplete(() => done = true));
+    for (var i = 0; i < 20 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await form(
+      tester,
+      request(due: [today()], fields: const [spent]),
+      fields: const [spent],
+    );
+    await tester.enterText(find.byKey(AppKeys.checkInNote), 'tired');
+    await send(tester);
+    expect(sent, hasLength(1), reason: 'sent to the coach');
+    expect(body(tester).on(spent, today()), isNull, reason: 'a total so far stays Health\'s');
+  });
+
+  testWidgets('#939r9-2 a check-in sent as a dialog stands over its sheet closes the sheet, not the dialog', (
+    tester,
+  ) async {
+    await pump(tester);
+    // what sending waits on, here: the device's own copy first
+    final landing = Completer<void>();
+    when(db.storeCheckIns(any, any)).thenAnswer((invocation) async {
+      await landing.future;
+      for (final StoredCheckInItem each in invocation.positionalArguments[1] as Iterable) {
+        sent[each.checkIn.id] = each;
+      }
+    });
+    await form(tester, request(due: [today()]));
+    await tester.enterText(field(weight), '63');
+    await tester.testTextInput.receiveAction(.done);
+    await tester.pump();
+    await tester.ensureVisible(find.byKey(AppKeys.checkInSend));
+    await tester.pumpTimes(3);
+    await tester.tap(find.byKey(AppKeys.checkInSend));
+    await tester.pump();
+    unawaited(
+      showDialog<void>(
+        context: contextOf(tester),
+        useRootNavigator: true,
+        builder: (_) => const AlertDialog(key: Key('over'), content: Text('over')),
+      ),
+    );
+    await tester.pump();
+    landing.complete();
+    await settle(tester, 20);
+    expect(find.byKey(const Key('over')), findsOneWidget, reason: 'what stood over it stays');
+    expect(find.byKey(AppKeys.checkInForm), findsNothing, reason: 'the sheet closed');
+  });
+
+  testWidgets('#939r9-6 a check-in that logs the first number offers the recovery key', (tester) async {
+    when(api.getKeyBackup()).thenAnswer((_) async => null);
+    await pump(tester);
+    await form(tester, request(due: [today()]));
+    await tester.enterText(field(weight), '63');
+    await send(tester);
+    expect(body(tester).on(weight, today())?.value, 63);
+    expect(find.byKey(AppKeys.recoveryOffer), findsOneWidget);
+  });
+
+  testWidgets('#939r9-4 signed out and back into the same account, Profile asks for the read again', (tester) async {
+    late _CountedCheckIns checkIns;
+    await pump(
+      tester,
+      checkIns: (context) => checkIns = _CountedCheckIns(
+        service: RemoteCheckIns(api),
+        local: LocalCheckIns(db),
+        cipher: DeviceKeys.of(context),
+        sideOf: (_, _) => null,
+        threadOf: (_) async => throw StateError('no thread here'),
+        connections: () => const [],
+      ),
+    );
+    await open(tester, '/profile');
+    await settle(tester);
+    final asked = checkIns.loads;
+    // out and in again, with nothing built between
+    checkIns
+      ..onSignOut()
+      ..userId = 'muffin';
+    final section = find.byWidgetPredicate((widget) => widget.runtimeType.toString() == '_BodySection');
+    tester.element(section).markNeedsBuild();
+    await tester.pump();
+    await tester.pump();
+    expect(checkIns.loads, asked + 1, reason: 'a new session reads for itself');
+  });
+
+  testWidgets("#939r9-5 a note as long as the form takes always fits what's sealed", (tester) async {
+    await pump(tester);
+    await form(tester, request(due: [today()]));
+    await tester.enterText(field(weight), '63');
+    // a thousand characters, each many bytes
+    await tester.enterText(find.byKey(AppKeys.checkInNote), List.filled(1000, '👨‍👩‍👧‍👦').join());
+    await send(tester);
+    expect(find.byKey(AppKeys.checkInForm), findsNothing, reason: 'sent');
+    expect(sent, hasLength(1));
+  });
+
+  testWidgets('#939r9-3 a take-back the server refuses shows as not taken back, with a try again', (tester) async {
+    serves([
+      request(due: [today()]).schedule,
+    ]);
+    when(api.deleteCheckIn(any, at: anyNamed('at'))).thenThrow(
+      const ServerRefusal(status: 409, code: 'conflict', method: 'DELETE', route: '/v1/check-ins/{id}'),
+    );
+    await pump(tester, prefs: {'recoveryKeyOffered': true});
+    await form(tester, request(due: [today()]));
+    await tester.enterText(field(weight), '63');
+    await send(tester);
+    await settle(tester);
+    final id = sent.keys.single;
+    final undo = find.byTooltip('Take back');
+    await tester.scrollUntilVisible(undo.first, 200, scrollable: find.byType(Scrollable).first);
+    await tester.pumpTimes(3);
+    await tester.tap(undo.first);
+    await settle(tester, 20);
+    final row = find.byKey(AppKeys.checkInSent(id), skipOffstage: false);
+    expect(find.descendant(of: row, matching: find.text('Not taken back')), findsOneWidget);
+    expect(find.byKey(AppKeys.checkInRetry(id), skipOffstage: false), findsOneWidget);
   });
 }
 

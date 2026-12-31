@@ -195,6 +195,19 @@ Map<BodyField, ({_BodyStart start, String text, String? hint})> _bodyFormStarts(
   };
 }
 
+/// Whether a Body form keeps [field] as the person's own, [text] as it now
+/// reads: written or changed there; or that day's own health reading kept as
+/// it started, a weight or a measurement. A day's total so far, like today's
+/// calories spent, is never frozen by an untouched form. One rule for the log
+/// sheet and the check-in form.
+bool _bodyKeeps(BodyField field, ({_BodyStart start, String text, String? hint})? start, String text) {
+  if (text != start?.text) return true;
+  return switch (start?.start) {
+    (value: _, source: String _, onDay: true) => !_dailyField(field),
+    _ => false,
+  };
+}
+
 /// Logs [fields] for a day, today unless [day] says otherwise. Each starts
 /// where [_bodyStarts] says; Save keeps only what the person wrote or changed,
 /// and a starting value from the health store they kept, so an untouched
@@ -281,15 +294,7 @@ class _BodyLogState extends State<_BodyLog> {
   /// Whether [field] is written or changed here.
   bool _changed(BodyField field) => _controllers[field]!.text != _starts.value[field]?.text;
 
-  /// Whether [field] is saved: written or changed here; or that day's own
-  /// health reading kept as it started, a weight or a measurement. A day's
-  /// total so far, like today's calories spent, is never frozen by an
-  /// untouched Save.
-  bool _saves(BodyField field) {
-    if (_changed(field)) return true;
-    final start = _starts.value[field]?.start;
-    return start?.source != null && (start?.onDay ?? false) && !_dailyField(field);
-  }
+  bool _saves(BodyField field) => _bodyKeeps(field, _starts.value[field], _controllers[field]!.text);
 
   Future<void> _pickDay() async {
     final now = clock.now();

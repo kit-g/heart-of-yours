@@ -107,6 +107,8 @@ class CheckInCard extends StatelessWidget {
                   // sent only once the coach has it: before, it waits, or it was
                   // refused and waits for a try again
                   title: Text(switch ((each.pending, each.refused)) {
+                    // taken back here, and the server said no: the coach has it
+                    _ when each.removing => l.bodyCheckInNotTakenBack,
                     (true, true) => l.bodyCheckInNotSent,
                     (true, false) => l.bodyCheckInWaiting,
                     (false, _) => l.bodyCheckInSent(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
@@ -132,11 +134,12 @@ class CheckInCard extends StatelessWidget {
                           onPressed: () => unawaited(checkIns.retry(each.id)),
                           icon: const Icon(Icons.refresh_rounded),
                         ),
-                      IconButton(
-                        tooltip: l.bodyCheckInTakeBack,
-                        onPressed: () => _takeBack(context, each.id),
-                        icon: const Icon(Icons.undo_rounded),
-                      ),
+                      if (!each.removing)
+                        IconButton(
+                          tooltip: l.bodyCheckInTakeBack,
+                          onPressed: () => _takeBack(context, each.id),
+                          icon: const Icon(Icons.undo_rounded),
+                        ),
                     ],
                   ),
                 ),
@@ -265,12 +268,13 @@ class _CheckInFormState extends State<_CheckInForm> {
     // changed, and a health reading they kept as it started
     final own = {
       for (final MapEntry(key: field, value: value) in values.entries)
-        if (_controllers[field]!.text != widget.starts[field]?.text ||
-            (widget.starts[field]?.start.source != null && (widget.starts[field]?.start.onDay ?? false)))
-          field: value,
+        if (_bodyKeeps(field, widget.starts[field], _controllers[field]!.text)) field: value,
     };
     final body = Body.of(context);
     final checkIns = CheckIns.of(context);
+    // this sheet, and where to offer the recovery key from once it's gone
+    final route = ModalRoute.of(context);
+    final host = Navigator.of(context, rootNavigator: true).context;
     _sending.value = true;
     _failed.value = false;
     try {
@@ -289,10 +293,13 @@ class _CheckInFormState extends State<_CheckInForm> {
       return;
     }
     // sent: the form closes, if it is still open, whatever logging the
-    // numbers as the client's own comes to, which is no reason to send again
-    if (mounted) Navigator.of(context).pop();
+    // numbers as the client's own comes to, which is no reason to send again;
+    // this sheet, whatever is over it, never what is under it
+    if (mounted && route != null && route.isActive) Navigator.of(context).removeRoute(route);
     try {
       await body.logAll(widget.today, own);
+      // what the device holds is worth a way back, as after Body's own save
+      if (host.mounted && own.isNotEmpty) unawaited(offerRecoveryKey(host, onError: reportHealthFailure));
     } catch (error, stacktrace) {
       reportHealthFailure(error, stacktrace: stacktrace);
     }
@@ -338,6 +345,8 @@ class _CheckInFormState extends State<_CheckInForm> {
               minLines: 2,
               maxLines: 5,
               maxLength: 1000,
+              // and never more than sealing takes, however many bytes each is
+              inputFormatters: const [_NoteFits()],
               decoration: InputDecoration(labelText: l.bodyCheckInNote, border: const OutlineInputBorder()),
             ),
             ValueListenableBuilder<bool>(
@@ -366,6 +375,26 @@ class _CheckInFormState extends State<_CheckInForm> {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// Keeps a check-in's note to what sealing takes ([CheckIns.noteFits]): what
+/// goes past it is cut at the last whole character that fits.
+class _NoteFits extends TextInputFormatter {
+  const new();
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    if (CheckIns.noteFits(newValue.text)) return newValue;
+    var kept = '';
+    for (final each in newValue.text.characters) {
+      if (!CheckIns.noteFits('$kept$each')) break;
+      kept += each;
+    }
+    return TextEditingValue(
+      text: kept,
+      selection: .collapsed(offset: kept.length),
     );
   }
 }

@@ -2155,3 +2155,4 @@ invitationNeverListCheckIns,Under invitationNever with Body on (#910): health da
 bodyCheckInOffline,"A coach's check-in not yet read on this device, which is offline (#910)",Opens once you're online,Opens once you're online,"Откроется, когда появится интернет",Se abrirá cuando tengas conexión,S’ouvrira une fois en ligne
 bodyCheckInWaiting,A check-in written here that the coach hasn't got yet (#910),Waiting to send,Waiting to send,Ждёт отправки,Esperando para enviarse,En attente d’envoi
 bodyCheckInNotSent,A check-in the server refused: it waits for a try again or a take back (#910),Not sent,Not sent,Не отправлено,No enviado,Non envoyé
+bodyCheckInNotTakenBack,"A check-in the client took back that the server refused to remove: the coach still has it, with a try again beside it (#910)",Not taken back,Not taken back,Не отозвано,No se retiró,Non retiré
