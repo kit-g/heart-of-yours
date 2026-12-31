@@ -3722,6 +3722,23 @@ void main() {
       expect(probe.notifications, 1);
     });
 
+    test("an edit made while it reads the mirror isn't taken back by the mirror's older copy (#917)", () async {
+      final holding = Workout(name: 'holding')..add(bench);
+      when(local.getWorkout('u1', holding.id)).thenAnswer((_) async => holding);
+      await sut.fetchWorkout(holding.id);
+      final read = Completer<Workout?>();
+      when(local.getWorkout('u1', holding.id)).thenAnswer((_) => read.future);
+      when(remote.editWorkout(any)).thenThrow(Exception('offline'));
+
+      final rereading = sut.reread(bench.id);
+      await pumpEventQueue();
+      await sut.editWorkout(Workout.fromJson({...sut.lookup(holding.id)!.toMap(), 'name': 'edited'}));
+      read.complete(Workout.fromJson(holding.toMap()));
+      await rereading;
+
+      expect(sut.lookup(holding.id)?.name, 'edited');
+    });
+
     test('leaves the workout in progress alone', () async {
       await sut.startWorkout(source: .blank, name: 'Now');
       sut.activeWorkout!.add(bench);
