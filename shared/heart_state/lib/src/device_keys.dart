@@ -332,8 +332,14 @@ class DeviceKeys
   bool sameKey(String a, String b) => _ForTwo.sameKey(a, b);
 
   @override
-  Future<bool> sealsAnew(String threadId, String content, {required String userId, String? fingerprint}) {
-    return _sealsAnew(threadId, content, userId, fingerprint);
+  Future<bool> sealsAnew(
+    String threadId,
+    String content, {
+    required String userId,
+    String? fingerprint,
+    DateTime? sealedAt,
+  }) {
+    return _sealsAnew(threadId, content, userId, fingerprint, sealedAt);
   }
 
   @override

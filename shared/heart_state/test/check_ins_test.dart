@@ -45,6 +45,9 @@ void main() {
   /// to come after another.
   var minutes = 0;
 
+  /// The connections paused, as the device holds them.
+  final paused = <String>{};
+
   CheckIns build(String me) {
     return CheckIns(
         service: server,
@@ -66,6 +69,7 @@ void main() {
         },
         heldThreadOf: (id) => threadHeld ? 't1' : null,
         connections: () => [...known],
+        pausedOf: paused.contains,
         onError: (error, {stacktrace}) => errors.add(error),
         newId: () => 'k${ids++}',
         now: () => DateTime.utc(2027, 1, 4, 18, minutes),
@@ -693,6 +697,60 @@ void main() {
     expect((server.reads, server.feedReads), reads);
   });
 
+  test('#939w3-6 news read while a read of its feed is out waits for a page after it, and shows what came', () async {
+    await given(due: const ['2027-01-04']);
+    server.holdFeed = Completer();
+    final page = server.holdFeed!;
+    final loading = checkIns.load(again: true);
+    await pumpEventQueue(times: 50);
+    // a check-in that came after the page out was read
+    server.checkIns['k-new'] = CheckIn(
+      id: 'k-new',
+      connectionId: connection,
+      clientId: client,
+      content: 'sealed:1:check_in:k-new:',
+      sentAt: DateTime.utc(2027, 1, 4),
+      updatedAt: DateTime.utc(2027, 1, 4),
+    );
+    var read = false;
+    unawaited(checkIns.readFeed(connection).then((_) => read = true));
+    final calls = server.feedCalls.length;
+    page.complete();
+    await loading;
+    await pumpEventQueue(times: 50);
+    expect(read, isTrue);
+    expect(server.feedCalls.length, greaterThan(calls), reason: 'a page read after it was asked');
+    expect(checkIns.sentOn(connection).map((each) => each.id), contains('k-new'));
+  });
+
+  test('#939w3-9 a schedule stopped before its store could be read stays stopped when it is', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    checkIns.dispose();
+    // a launch offline whose read of the schedules fails once
+    access.account = false;
+    store.schedulesFail = StateError('disk busy');
+    checkIns = build(coach);
+    await checkIns.load();
+    await checkIns.stopSchedule(connection);
+    await pumpEventQueue();
+    expect(checkIns.requests, isEmpty, reason: 'stopped here, whatever the store held');
+  });
+
+  test('#939w3-10 a load out of reach says the schedule is out of reach, not that a key is missing', () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    // the schedule as this device last read it, never opened here
+    final held = [...?store.schedules[client]];
+    store = _Store()..schedules[client] = held;
+    threadHeld = false;
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    expect(checkIns.requestOf(connection)?.unreached, isTrue);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();
@@ -796,7 +854,11 @@ void main() {
     expect(errors, contains(isA<StateError>()));
   });
 
-  CheckInRequest asked({required List<Map<String, dynamic>> due, Set<DateTime> answered = const {}}) {
+  CheckInRequest asked({
+    required List<Map<String, dynamic>> due,
+    Set<DateTime> answered = const {},
+    DateTime? readOn,
+  }) {
     return CheckInRequest(
       schedule: CheckInSchedule.fromJson({
         'connectionId': connection,
@@ -809,6 +871,7 @@ void main() {
       fields: const OpenedTo([weight]),
       asCoach: false,
       answered: answered,
+      readOn: readOn,
     );
   }
 
@@ -832,6 +895,31 @@ void main() {
       ],
     );
     expect(request.openDue(DateTime(2027, 1, 11)), DateTime(2027, 1, 11));
+  });
+
+  test('#939w3-8 nothing comes due while the connection is paused', () async {
+    await given(due: const ['2027-01-04']);
+    expect(checkIns.requestOf(connection)?.openDue(DateTime(2027, 1, 4)), isNotNull);
+    paused.add(connection);
+    checkIns.dispose();
+    checkIns = build(client);
+    await checkIns.load();
+    expect(checkIns.requestOf(connection)?.openDue(DateTime(2027, 1, 4)), isNull);
+    expect(checkIns.requestOf(connection)?.nextDue(DateTime(2027, 1, 4)), isNull);
+  });
+
+  test('#939w3-8 dates that came by the last read and are not on its list fell in a pause', () {
+    checkIns = build(client);
+    // paused since the 4th: the read on the 18th lists nothing after it
+    final request = asked(
+      due: [
+        {'dueOn': '2027-01-04', 'checkInId': 'k1'},
+      ],
+      readOn: DateTime(2027, 1, 18),
+    );
+    expect(request.openDue(DateTime(2027, 1, 19)), isNull);
+    // one that came since the read is open
+    expect(request.openDue(DateTime(2027, 1, 25)), DateTime(2027, 1, 25));
   });
 
   test('#939r11-8 a date the server says fell in a pause is never open', () {
@@ -1743,13 +1831,14 @@ class _Server implements RemoteCheckInService {
     feedReads++;
     feedCalls.add(since ?? '');
     order.add('feed ${since ?? ''}');
+    // as the server had them when asked
+    final all = [...checkIns.values];
     if (holdFeed case final Completer<void> hold) {
       holdFeed = null;
       await hold.future;
     }
     if (ended) throw refusedAs({'code': 'forbidden'}, status: 403);
     if (feedFails[connectionId] case final Object failure) throw failure;
-    final all = [...checkIns.values];
     final size = feedPageSize;
     if (size == null) return CheckInChanges(checkIns: all, deleted: const [], cursor: 'c', hasMore: false);
     final start = int.tryParse(since ?? '') ?? 0;
@@ -1821,7 +1910,7 @@ class _Store implements LocalCheckInService {
     String connectionId, {
     required Iterable<CheckIn> checkIns,
     required Iterable<String> removed,
-    required String? cursor,
+    String? cursor,
     Set<String> keep = const {},
   }) async {
     final mine = this.checkIns[userId] ??= {};
@@ -1984,7 +2073,13 @@ class _Cipher implements CheckInCipher {
   var seals = 0;
 
   @override
-  Future<bool> sealsAnew(String threadId, String content, {required String userId, String? fingerprint}) async {
+  Future<bool> sealsAnew(
+    String threadId,
+    String content, {
+    required String userId,
+    String? fingerprint,
+    DateTime? sealedAt,
+  }) async {
     if (asking case final Completer<void> waiting) {
       asking = null;
       await waiting.future;

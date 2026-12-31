@@ -19,12 +19,17 @@ class _BodySection extends StatelessWidget {
     final auth = Auth.watch(context);
     final weighed = bodyWeighed(context);
     // a coach who set a schedule is the other moment it is offered at: read
-    // for a client with a coach, whatever Body says
+    // for a client with a coach while Body can still be offered, or is on
     final coached = preferences.isOn(.yourCoach);
+    final offerable = preferences.shouldOffer(.body) || preferences.isOn(.body);
     final asked = context.select<CheckIns, bool>((checkIns) => coached && checkIns.given.isNotEmpty);
     // started once, however often this builds while it is idle
     final checkIns = CheckIns.of(context);
-    if (!auth.isAnonymous && coached && checkIns.status == .idle && _offerRead[checkIns] != checkIns.session) {
+    if (!auth.isAnonymous &&
+        coached &&
+        offerable &&
+        checkIns.status == .idle &&
+        _offerRead[checkIns] != checkIns.session) {
       _offerRead[checkIns] = checkIns.session;
       scheduleMicrotask(() {
         if (context.mounted) checkIns.load();

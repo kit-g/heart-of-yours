@@ -48,7 +48,7 @@ abstract interface class LocalCheckInService {
     String connectionId, {
     required Iterable<CheckIn> checkIns,
     required Iterable<String> removed,
-    required String? cursor,
+    String? cursor,
     Set<String> keep,
   });
 
@@ -146,13 +146,22 @@ class CheckInRequest {
   /// old fields would go back over the change.
   final bool stale;
 
+  /// Whether the connection is paused now: nothing is due meanwhile.
+  final bool paused;
+
+  /// The day the server's list of [schedule]'s dates was last read: a date
+  /// that came by then and is not on it fell in a pause.
+  final DateTime? readOn;
+
   const new({
     required this.schedule,
     required this.fields,
-    required this.asCoach,
+    this.asCoach,
     this.answered = const {},
     this.unreached = false,
     this.stale = false,
+    this.readOn,
+    this.paused = false,
   });
 
   String get connectionId => schedule.connectionId;
@@ -175,6 +184,7 @@ class CheckInRequest {
   /// only which were answered, and, by leaving it out, which fell in a pause.
   /// Null when nothing is open.
   DateTime? openDue(DateTime today) {
+    if (paused) return null;
     final day = DateTime(today.year, today.month, today.day);
     final answeredDays = _answeredDays;
     final known = {for (final each in schedule.due) DateTime(each.dueOn.year, each.dueOn.month, each.dueOn.day)};
@@ -185,14 +195,24 @@ class CheckInRequest {
       final DateTime last => last.add(const Duration(days: 1)),
       null => schedule.startsOn,
     };
-    bool paused(DateTime due) => switch ((oldest, newest)) {
-      (final DateTime oldest, final DateTime newest) =>
-        !due.isBefore(oldest) && !due.isAfter(newest) && !known.contains(due),
-      _ => false,
+    final read = switch (readOn) {
+      final DateTime on => DateTime(on.year, on.month, on.day),
+      null => null,
     };
+    // a date the list leaves out, inside its span or up to the day it was
+    // read, fell in a pause: only one that came since is open
+    bool inPause(DateTime due) {
+      if (known.contains(due)) return false;
+      final inSpan = switch ((oldest, newest)) {
+        (final DateTime oldest, final DateTime newest) => !due.isBefore(oldest) && !due.isAfter(newest),
+        _ => false,
+      };
+      return inSpan || (read != null && !due.isAfter(read));
+    }
+
     return schedule
         .dueDates(from: from, to: day)
-        .where((due) => !answeredDays.contains(due) && !paused(due))
+        .where((due) => !answeredDays.contains(due) && !inPause(due))
         .lastOrNull;
   }
 
@@ -202,6 +222,7 @@ class CheckInRequest {
 
   /// The next date one is due, today or after, that nothing answers yet.
   DateTime? nextDue(DateTime today) {
+    if (paused) return null;
     final day = DateTime(today.year, today.month, today.day);
     // one already answered, early or today, is not next
     bool answered(DateTime due) =>
@@ -285,6 +306,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// a schedule stands, since one sent before a schedule stopped is still
   /// there.
   final Iterable<String> Function() _connections;
+
+  /// Whether a connection is paused now, as the device holds it: no date
+  /// comes due meanwhile.
+  final bool Function(String connectionId)? _pausedOf;
   final void Function(dynamic error, {dynamic stacktrace})? onError;
   final String Function() _newId;
   final DateTime Function() _now;
@@ -303,6 +328,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     required this._threadOf,
     this._heldThreadOf,
     required this._connections,
+    this._pausedOf,
     RemoteAccess? remote,
     this.onError,
     String Function()? newId,
@@ -452,6 +478,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         _drafts.remove(key);
       case 'owedSchedules':
         _owedSchedules.remove(key);
+      case 'schedules':
+        _schedules.remove(key);
     }
     (_gone[store] ??= {}).add(key);
   }
@@ -558,7 +586,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           };
         case 'schedules':
           _schedules = {
-            for (final each in await _local.getCheckInSchedules(userId)) each.connectionId: each,
+            for (final each in await _local.getCheckInSchedules(userId))
+              if (!(_gone['schedules']?.contains(each.connectionId) ?? false)) each.connectionId: each,
             ..._schedules,
           };
         case 'allowed':
@@ -659,6 +688,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// Whether the last read of the schedules failed.
   var _schedulesFailed = false;
 
+  /// When the schedules were last read from the server, this session.
+  DateTime? _readOn;
+
   /// Every schedule this account set or was given, by connection.
   Iterable<CheckInRequest> get requests => _requests.values;
 
@@ -718,7 +750,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         _status = .loaded;
         _offline = true;
         _outOfReach();
-        notifyListeners();
+        // shown as out of reach, not as a key missing
+        _publish(userId);
       }
       return;
     }
@@ -851,6 +884,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) {
       _schedulesFailed = true;
       _outOfReach();
+      _publish(userId);
       return .done;
     }
     final CheckInSchedules read;
@@ -863,12 +897,17 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       // says nothing of now
       _hasRead = false;
       // the server out of reach: what has no thread here can't be opened yet
-      if (_remote.failureOf(error) case .unanswered || .transient) _outOfReach();
+      if (_remote.failureOf(error) case .unanswered || .transient) {
+        _outOfReach();
+        _publish(userId);
+      }
       onError?.call(error, stacktrace: stacktrace);
       return .done;
     }
     if (!job.current) return .done;
     _schedulesFailed = false;
+    // what the server's lists of dates say holds up to today
+    _readOn = _now();
     await _inTurn(userId, () async {
       // a reminder choice made here and not yet sent stays the one shown; a
       // schedule set or stopped here and not yet on the server stands as it
@@ -927,6 +966,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         schedule.content,
         userId: peers.clientId,
         fingerprint: peers.fingerprint,
+        sealedAt: schedule.updatedAt,
       )) {
         return .done;
       }
@@ -1045,7 +1085,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       ..._drafts,
     };
     _schedules = {
-      for (final each in schedules) each.connectionId: each,
+      for (final each in schedules)
+        if (!gone('schedules', each.connectionId)) each.connectionId: each,
       ..._schedules,
     };
     for (final each in checkIns) {
@@ -1070,7 +1111,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// reported, and the other connections still read.
   Future<JobOutcome> _readFeedJob(SyncSession job, String connectionId) async {
     final userId = _userId;
-    if (userId == null || !job.current) return _walked(connectionId);
+    if (userId == null || !job.current) return _walked(connectionId, all: true);
+    _pagesBegun[connectionId] = (_pagesBegun[connectionId] ?? 0) + 1;
     // the gate as the job runs, not as it was queued
     if (!_remote.allowed) return _walked(connectionId);
     try {
@@ -1125,6 +1167,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           ..addAll({for (final each in waiting) each.checkIn.id: each});
       });
       if (!job.current) return _walked(connectionId);
+      // what the page brought, shown as it lands
+      await _show();
+      if (!job.current) return _walked(connectionId, all: true);
       // the next page behind what a person waits on
       if (page.hasMore && page.cursor != null) return _nextPage(job, connectionId);
       _feedRead(connectionId);
@@ -1137,15 +1182,21 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-  /// Each connection's walk of its feed on its way: what a read of it waits
-  /// on, page after page.
-  final _walks = <String, Completer<void>>{};
+  /// Who waits on each connection's feed: each with how many of its pages
+  /// had begun when it asked, so only a page begun after it answers it.
+  final _walks = <String, List<({int after, Completer<void> done})>>{};
 
-  /// Reads [connectionId]'s feed, one page a job, to its end; [fresh], after
-  /// a read of it already out.
+  /// How many pages of each connection's feed began this session.
+  final _pagesBegun = <String, int>{};
+
+  /// Reads [connectionId]'s feed, one page a job, to its end. [fresh]: news
+  /// since a read of it already out, which answers only once a page begun
+  /// after the ask reaches the end; otherwise a read on its way answers.
   Future<void> _readFeedOf(String connectionId, {bool fresh = false}) {
-    if (_walks[connectionId] case final Completer<void> walk when !fresh) return walk.future;
-    final walk = _walks[connectionId] ??= Completer<void>();
+    final waiting = _walks[connectionId] ??= [];
+    if (!fresh && waiting.isNotEmpty) return waiting.last.done.future;
+    final done = Completer<void>();
+    waiting.add((after: _pagesBegun[connectionId] ?? 0, done: done));
     unawaited(
       _job(
         'feed:$connectionId',
@@ -1154,11 +1205,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         read: true,
         background: true,
       ).then((_) {
-        // let go without running, as a drain does: the walk is over
-        if (identical(_walks[connectionId], walk) && !_worker.has('feed:$connectionId')) _walked(connectionId);
+        // let go without running, as a drain does: nothing will answer it
+        if (!done.isCompleted && !_worker.has('feed:$connectionId')) _walked(connectionId, all: true);
       }),
     );
-    return walk.future;
+    return done.future;
   }
 
   JobOutcome _nextPage(SyncSession job, String connectionId) {
@@ -1170,9 +1221,18 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     return .done;
   }
 
-  JobOutcome _walked(String connectionId) {
-    final walk = _walks.remove(connectionId);
-    if (walk != null && !walk.isCompleted) walk.complete();
+  /// The walk reached its end, or gave up: who asked before its last page
+  /// began has their answer; [all], everyone does.
+  JobOutcome _walked(String connectionId, {bool all = false}) {
+    final begun = _pagesBegun[connectionId] ?? 0;
+    final waiting = _walks[connectionId] ?? [];
+    for (final each in [...waiting]) {
+      if (all || each.after < begun) {
+        waiting.remove(each);
+        if (!each.done.isCompleted) each.done.complete();
+      }
+    }
+    if (waiting.isEmpty) _walks.remove(connectionId);
     return .done;
   }
 
@@ -1306,9 +1366,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     String userId,
     String connectionId,
     String id, {
-    required DateTime? dueOn,
+    DateTime? dueOn,
     required Map<BodyField, double> values,
-    required String? note,
+    String? note,
     DateTime? sentAt,
     bool held = false,
   }) async {
@@ -1816,7 +1876,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     await _inTurn(userId, () async {
       final previous = _owedSchedules[connectionId]?.previous ?? _schedules[connectionId];
       _owedSchedules[connectionId] = _OwedSchedule(put: null, fields: null, previous: previous, at: _now().toUtc());
-      _schedules.remove(connectionId);
+      _forgetHere('schedules', connectionId);
       await _saveOwedSchedules(userId);
       await _saveSchedules(userId);
     });
@@ -1890,7 +1950,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           case (null, final CheckInSchedule later):
             _schedules[connectionId] = later;
           case (_, null):
-            _schedules.remove(connectionId);
+            _forgetHere('schedules', connectionId);
         }
         await _saveSchedules(userId);
       });
@@ -1911,7 +1971,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           case final CheckInSchedule previous when !removed:
             _schedules[connectionId] = previous;
           case _:
-            _schedules.remove(connectionId);
+            _forgetHere('schedules', connectionId);
         }
         await _saveSchedules(userId);
         if (!_scheduleRefusals.isClosed) _scheduleRefusals.add(connectionId);
@@ -2031,6 +2091,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             (_, final OpenedTo<List<BodyField>> opened) when _reading => opened,
             _ => const StillLocked(),
           },
+          readOn: _readOn,
+          paused: _pausedOf?.call(schedule.connectionId) ?? false,
           stale: switch (_openedSchedules[schedule.connectionId]) {
             (final String content, OpenedTo()) => content != schedule.content && _reading,
             _ => false,
@@ -2170,8 +2232,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _feedsRead.clear();
     _feedsFailed.clear();
     for (final connectionId in [..._walks.keys]) {
-      _walked(connectionId);
+      _walked(connectionId, all: true);
     }
+    _pagesBegun.clear();
+    _readOn = null;
     _askedFor.clear();
     _loading = null;
     _status = .idle;
@@ -2223,7 +2287,7 @@ final class _OwedSchedule {
   final CheckInSchedule? previous;
   final DateTime at;
 
-  const new({required this.put, required this.fields, required this.previous, required this.at});
+  const new({this.put, this.fields, this.previous, required this.at});
 
   static _OwedSchedule? parse(Map<String, dynamic> fields) {
     try {

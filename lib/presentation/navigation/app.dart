@@ -538,6 +538,9 @@ class HeartApp extends StatelessWidget {
                   for (final each in Coaching.of(context).all)
                     if ((each.status == .active || each.status == .paused) && each.role != .peer) ?each.connectionId,
                 ],
+                pausedOf: (connectionId) => Coaching.of(
+                  context,
+                ).all.any((each) => each.connectionId == connectionId && each.status == .paused),
                 // from the connections the device holds: no thread, no network
                 sides: Coaching.of(context),
                 sideOf: (connectionId, me) {

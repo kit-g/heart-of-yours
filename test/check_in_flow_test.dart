@@ -242,6 +242,13 @@ void main() {
     await settle(tester, 20);
   }
 
+  testWidgets("#939w3-11 with Body declined, Profile reads no coach's schedules: no offer can show", (tester) async {
+    await pump(tester, prefs: {'feature-body': 'off'});
+    await open(tester, '/profile');
+    await settle(tester);
+    verifyNever(api.getCheckInSchedules());
+  });
+
   testWidgets("#939-5 with Your coach off, Body reads no coach's schedules", (tester) async {
     await pump(tester, prefs: {'feature-yourCoach': 'off'});
     await open(tester, '/profile/body');

@@ -124,7 +124,7 @@ class LocalCheckIns implements LocalCheckInService {
     String connectionId, {
     required Iterable<CheckIn> checkIns,
     required Iterable<String> removed,
-    required String? cursor,
+    String? cursor,
     Set<String> keep = const {},
   }) {
     return _db.takeCheckIns(userId, connectionId, checkIns: checkIns, removed: removed, cursor: cursor, keep: keep);

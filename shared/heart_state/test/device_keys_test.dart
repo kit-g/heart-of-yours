@@ -2762,6 +2762,30 @@ void main() {
       expect(await coach.sealsAnew(thread, 'not sealed for two', userId: 'sam'), isTrue);
     });
 
+    test("#939w3-7 a schedule another of the coach's devices sealed isn't sealed again for who sealed it", () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      final student = device('sam');
+      await phone.start('dana');
+      await tablet.start('dana');
+      await student.start('sam');
+      final content = await phone.sealForTwo(
+        thread,
+        itemId: 'c1',
+        connectionId: connection,
+        kind: 'check_in_schedule',
+        fields: const {'f': []},
+        lengths: CheckInSchedule.lengths,
+      );
+      final sealedAt = DateTime.now().toUtc().add(const Duration(minutes: 1));
+      expect(await tablet.sealsAnew(thread, content, userId: 'sam', sealedAt: sealedAt), isFalse);
+      // a device of the client's that joined after: it may not reach that one
+      expect(
+        await tablet.sealsAnew(thread, content, userId: 'sam', sealedAt: DateTime.utc(2000)),
+        isTrue,
+      );
+    });
+
     test("a client's check-in opens on the coach's devices and the client's, at a length the server takes", () async {
       final coach = device('dana');
       final student = device('sam');
