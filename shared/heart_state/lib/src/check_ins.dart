@@ -673,31 +673,20 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   ///
   /// Never throws: what fails is reported, through [onError], as health data.
   Future<void> load({bool again = false}) {
-    if (_loading case final Future<void> running) {
-      if (!again) return running;
-      return _loadAgain ??= _loadAfter(running);
-    }
+    // a load on its way answers one asked for now; an again's reads queue
+    // fresh on the worker, after the ones already out
+    if (_loading case final Future<void> running when !again) return running;
     late final Future<void> loading;
-    loading = _loadReported().whenComplete(() {
+    loading = _loadReported(again: again).whenComplete(() {
       if (identical(_loading, loading)) _loading = null;
     });
     return _loading = loading;
   }
 
-  /// Another read, after [running], however it ends.
-  Future<void> _loadAfter(Future<void> running) async {
-    final session = _session;
-    await running;
-    // another session's own again is its own, the same account's too
-    if (session != _session) return;
-    _loadAgain = null;
-    await load();
-  }
-
-  Future<void> _loadReported() async {
+  Future<void> _loadReported({bool again = false}) async {
     final session = _session;
     try {
-      await _load();
+      await _load(again: again);
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
     } finally {
@@ -706,7 +695,6 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-  Future<void>? _loadAgain;
 
   Future<void> resume() async {
     if (_status != .idle) await load(again: true);
@@ -2022,7 +2010,6 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _feedsFailed.clear();
     _askedFor.clear();
     _loading = null;
-    _loadAgain = null;
     _status = .idle;
     _reading = false;
     _offline = false;
