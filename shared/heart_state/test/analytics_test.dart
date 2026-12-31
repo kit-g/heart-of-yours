@@ -112,6 +112,15 @@ void main() {
         expect(parametersOf('feature_switched'), {'feature': 'coachPeople', 'on': 'true', 'source': 'settings'});
       });
 
+      test("#937w6-3 Body's in-context answers send nothing: the offer reaches people with a weighing in Health", () {
+        sut.featureSwitched(feature: .body, on: true, source: .ask);
+        sut.featureSwitched(feature: .body, on: false, source: .lapsed);
+        verifyNever(service.logEvent('feature_switched', any));
+        // the Settings switch's own word stays
+        sut.featureSwitched(feature: .body, on: true, source: .settings);
+        expect(parametersOf('feature_switched'), {'feature': 'body', 'on': 'true', 'source': 'settings'});
+      });
+
       test('an invitation says whether it carried a program, and an answer whether it was a yes', () {
         sut.invitationCreated(withProgram: false);
         expect(parametersOf('invitation_created'), {'with_program': 'false'});

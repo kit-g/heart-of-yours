@@ -40,7 +40,7 @@ class SamPhone {
       threadId,
       itemId: id,
       connectionId: connectionId,
-      kind: CheckIns.checkInKind,
+      kind: 'check_in',
       fields: {
         'v': [
           for (final MapEntry(key: field, :value) in values.entries) {...field.toFields(), 'v': value},

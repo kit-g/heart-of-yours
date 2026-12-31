@@ -59,7 +59,7 @@ void main() {
     cipher.dispose();
   });
 
-  test('#937w5-0 a change whose send ran out of time and landed late is sent again by its own id: one entry', () {
+  test('#937w5-0 a change whose send ran past its deadline holds its row until it lands, and that answer applies: one entry', () {
     fakeAsync((async) {
       body.dispose();
       body = build(deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
@@ -72,11 +72,11 @@ void main() {
       hold.complete();
       async.elapse(const Duration(seconds: 10));
       expect(server.entries, hasLength(1));
-      expect(body.latest(weight)?.pending, isFalse, reason: 'sent again, and that answer applied');
+      expect(body.latest(weight)?.pending, isFalse, reason: 'its late answer applied');
     });
   });
 
-  test('#937w5-0 a removal that ran out of time and landed late, sent again, finds it gone: done', () {
+  test('#937w5-0 a removal that ran past its deadline and landed late is done', () {
     fakeAsync((async) {
       unawaited(body.log(weight, monday, 64));
       async.flushMicrotasks();
@@ -98,13 +98,50 @@ void main() {
     });
   });
 
-  test("#937w5-1 a change is sent only after the account's devices were handed the keys again", () async {
+  test('#937w6-0 a read of the feed past its deadline gives up: the load ends, what is held still shown', () {
+    fakeAsync((async) {
+      unawaited(body.log(weight, monday, 64));
+      async.elapse(const Duration(seconds: 1));
+      body.dispose();
+      body = build(deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
+      server.holdPage = Completer();
+      var loaded = false;
+      unawaited(body.load().whenComplete(() => loaded = true));
+      async.elapse(const Duration(seconds: 3));
+      expect(loaded, isTrue, reason: 'not waited on past its deadline');
+      expect(body.latest(weight)?.value, 64);
+    });
+  });
+
+  test('#937w6-1 a goal moved past where it stands starts again from there: its way is the new one', () async {
+    await body.log(weight, DateTime.utc(2026, 12, 1), 80);
+    await body.setGoal(weight, 95);
+    await body.log(weight, monday, 90);
+    // now to lose: from 90, not from the 80 the old one started at
+    await body.setGoal(weight, 85);
+    expect(body.startOf(body.goalOf(weight)!), 90);
+  });
+
+  test('#937w6-1 a goal moved on the same side keeps where it started', () async {
+    await body.log(weight, DateTime.utc(2026, 12, 1), 90);
+    await body.setGoal(weight, 85);
+    await body.log(weight, monday, 88);
+    await body.setGoal(weight, 84);
+    expect(body.startOf(body.goalOf(weight)!), 90);
+  });
+
+  test('#937w6-4 the keys are handed over again only after a seal made a new one, once a load otherwise', () async {
     await body.load();
     await body.flush();
     final shares = cipher.shares;
+    // the first entry makes the account's note key: handed over before it goes
     await body.log(weight, monday, 64);
     await body.flush();
-    expect(cipher.shares, greaterThan(shares), reason: 'its key may be new: handed over again');
+    expect(cipher.shares, shares + 1);
+    // the next is under the same key: nothing more to hand over
+    await body.log(weight, DateTime.utc(2026, 12, 22), 65);
+    await body.flush();
+    expect(cipher.shares, shares + 1);
   });
 
   test("#937w5-2 a change sent while a whole read walks stays, whatever the walk's last page lists", () async {
@@ -997,7 +1034,20 @@ class _Cipher implements EntryCipher {
   Stream<void> get noteKeys => _arrivals.stream;
 
   @override
-  Future<String> sealEntry(String entryId, Map<String, dynamic> fields) async => sealed(entryId, fields);
+  Future<String> sealEntry(String entryId, Map<String, dynamic> fields) async {
+    // the account's first entry makes its note key, as the real keys do
+    if (!madeKey) {
+      madeKey = true;
+      noteKeysMade++;
+    }
+    return sealed(entryId, fields);
+  }
+
+  /// Whether a note key was made yet.
+  var madeKey = false;
+
+  @override
+  var noteKeysMade = 0;
 
   /// The next opening waits here; the ones after it don't.
   Completer<void>? hold;

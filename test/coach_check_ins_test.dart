@@ -265,7 +265,7 @@ void main() {
         't1',
         itemId: 'c-sam',
         connectionId: 'c-sam',
-        kind: CheckIns.scheduleKind,
+        kind: 'check_in_schedule',
         fields: {
           'f': [for (final field in fields) field.toFields()],
         },
@@ -1394,7 +1394,7 @@ void main() {
           't1',
           itemId: 'c-sam',
           connectionId: 'c-sam',
-          kind: CheckIns.scheduleKind,
+          kind: 'check_in_schedule',
           fields: {
             'f': [const KnownField(.waist).toFields()],
           },

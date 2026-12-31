@@ -195,9 +195,10 @@ enum Feature {
   /// End to end encrypted; the server stores what it can't open. Asked once,
   /// in context, on Profile: once Apple Health or Health Connect holds a
   /// weighing, or once a coach's check-in schedule arrives (`docs/opt-in.md`
-  /// says why, and what is open). Off, the card,
-  /// the page and the check-ins are gone, and the entries stay, synced and
-  /// inert.
+  /// says why, and what is open). Off, the card, the page and the check-ins
+  /// are gone, and nothing of Body loads or sends: the entries stay on the
+  /// device and the server as they were, what is owed stays owed, all inert
+  /// until it is on again.
   body('body');
 
   final String value;

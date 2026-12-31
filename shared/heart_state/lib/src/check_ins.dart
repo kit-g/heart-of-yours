@@ -321,8 +321,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   final DateTime Function() _now;
 
   /// The kinds sealed for two, so a check-in never opens as a schedule.
-  static const scheduleKind = 'check_in_schedule';
-  static const checkInKind = 'check_in';
+  static const _scheduleKind = 'check_in_schedule';
+  static const _checkInKind = 'check_in';
 
   static const _page = 200;
 
@@ -396,6 +396,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     // nothing of the new session's stores is known yet: a write before
     // they are read reads each first, and writes over nothing it doesn't know
     if (value != null) _unread.addAll(_stores);
+    // told whether the server may remind before the account was: settled now
+    if (value != null && _allowed != null) _settleHeld(value);
   }
 
   /// The stores written whole: each read before this session writes it.
@@ -521,6 +523,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   bool get valuesAllowed => _valuesAllowed;
   var _valuesAllowed = true;
 
+  /// Whether a coach's side runs here: Coach people on. Off, no client's
+  /// feed is read and no schedule sealed again; what is held stays.
+  var coachesAllowed = true;
+
   set valuesAllowed(bool value) {
     if (value == _valuesAllowed) return;
     _valuesAllowed = value;
@@ -537,8 +543,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _allowed = value;
     final userId = _userId;
     if (userId == null) return;
-    // every schedule held here, whether or not anything read them this launch
-    // what may be reminded of changed: every reminder owed starts over
+    _settleHeld(userId);
+  }
+
+  /// What may be reminded of is known for [userId]: every schedule held
+  /// here, whether or not anything read them this launch, settled against
+  /// it, and every reminder owed starting over.
+  void _settleHeld(String userId) {
     _guarded(
       _loadHeld(userId)
           .then((_) => _show())
@@ -855,7 +866,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     // other
     if (!_schedulesFailed && session == _session) {
       await Future.wait([
-        for (final request in [..._requests.values.where((each) => each.asCoach ?? false)])
+        for (final request in [..._requests.values.where((each) => (each.asCoach ?? false) && coachesAllowed)])
           if (!_feedsFailed.contains(request.connectionId))
             _job('reseal:${request.connectionId}', (job) => _resealJob(job, request.connectionId)),
       ]);
@@ -950,11 +961,20 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       // says nothing of now
       _hasRead = false;
       // the server out of reach: what has no thread here can't be opened yet
-      if (_remote.failureOf(error) case .unanswered || .transient) {
-        _outOfReach();
-        _publish(userId);
+      switch (_remote.failureOf(error)) {
+        // out of reach: no news, read again on the next load
+        case .unanswered:
+          _outOfReach();
+          _publish(userId);
+        // a later answer, never asked again by itself: said, and out of reach
+        // till then
+        case .transient:
+          _outOfReach();
+          _publish(userId);
+          onError?.call(error, stacktrace: stacktrace);
+        case .answered || .gone:
+          onError?.call(error, stacktrace: stacktrace);
       }
-      onError?.call(error, stacktrace: stacktrace);
       return .done;
     }
     if (!job.current) return .done;
@@ -1100,7 +1120,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       peers.threadId,
       itemId: connectionId,
       connectionId: connectionId,
-      kind: scheduleKind,
+      kind: _scheduleKind,
       fields: {
         'f': [for (final field in fields) field.toFields()],
       },
@@ -1190,7 +1210,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Whether [connectionId] is one where [userId] is the client, while Body,
   /// their own numbers, is off: what is there waits for it.
-  bool _ownWaiting(String connectionId, String userId) => !valuesAllowed && _sideFor(connectionId)?.clientId == userId;
+  bool _ownWaiting(String connectionId, String userId) => switch (_sideFor(connectionId)) {
+    (:final clientId, coachId: _, fingerprint: _) when clientId == userId => !valuesAllowed,
+    (:final coachId, clientId: _, fingerprint: _) when coachId == userId => !coachesAllowed,
+    _ => false,
+  };
 
   /// One page of [connectionId]'s check-ins from the server, applied before
   /// the next job runs; the next page, if any, a job of its own queued behind
@@ -1264,7 +1288,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     } catch (error, stacktrace) {
       if (!job.current) return _walked(connectionId);
       _feedsFailed.add(connectionId);
-      onError?.call(error, stacktrace: stacktrace);
+      // out of reach: no news, read again on the next load
+      if (_remote.failureOf(error) != .unanswered) onError?.call(error, stacktrace: stacktrace);
       return _walked(connectionId);
     }
   }
@@ -1284,6 +1309,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (!fresh && waiting.isNotEmpty) return waiting.last.done.future;
     final done = Completer<void>();
     waiting.add((after: _pagesBegun[connectionId] ?? 0, done: done));
+    _queueFeedPage(connectionId, fresh: fresh);
+    return done.future;
+  }
+
+  /// A page of [connectionId]'s feed queued: a read, behind what waits; out
+  /// of time it gives up ([OnDeadline.gives]), and who waited on the walk
+  /// falls back on what is held.
+  void _queueFeedPage(String connectionId, {bool fresh = false}) {
+    final session = _session;
+    _feedPagesOut[connectionId] = (_feedPagesOut[connectionId] ?? 0) + 1;
     unawaited(
       _job(
         'feed:$connectionId',
@@ -1291,20 +1326,22 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         fresh: fresh,
         read: true,
         background: true,
-      ).then((_) {
-        // let go without running, as a drain does: nothing will answer it
-        if (!done.isCompleted && !_worker.has('feed:$connectionId')) _walked(connectionId, all: true);
+      ).whenComplete(() {
+        if (session != _session) return;
+        final left = (_feedPagesOut[connectionId] ?? 1) - 1;
+        _feedPagesOut[connectionId] = left;
+        // none of it left to run, as a drain or a deadline lets it go:
+        // nothing will answer who waits
+        if (left == 0) _walked(connectionId, all: true);
       }),
     );
-    return done.future;
   }
 
+  /// Each connection's feed pages queued or out, this session.
+  final _feedPagesOut = <String, int>{};
+
   JobOutcome _nextPage(SyncSession job, String connectionId) {
-    if (job.current) {
-      unawaited(
-        _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true, background: true),
-      );
-    }
+    if (job.current) _queueFeedPage(connectionId, fresh: true);
     return .done;
   }
 
@@ -1511,7 +1548,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         peers.threadId,
         itemId: id,
         connectionId: connectionId,
-        kind: checkInKind,
+        kind: _checkInKind,
         fields: _checkInFields(values, note),
         lengths: SealedEntry.lengths,
       );
@@ -2169,7 +2206,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       final peers = _heldPeersFor(schedule.connectionId);
       if (peers == null) continue;
       try {
-        final [opened] = await _cipher.openForTwo(peers.threadId, scheduleKind, [
+        final [opened] = await _cipher.openForTwo(peers.threadId, _scheduleKind, [
           (
             id: schedule.connectionId,
             connectionId: schedule.connectionId,
@@ -2201,7 +2238,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       // a client's own numbers open only with Body on
       if (!valuesAllowed && peers.coachId != userId) continue;
       try {
-        final [opened] = await _cipher.openForTwo(peers.threadId, checkInKind, [
+        final [opened] = await _cipher.openForTwo(peers.threadId, _checkInKind, [
           (id: checkIn.id, connectionId: checkIn.connectionId, senderId: checkIn.clientId, content: checkIn.content),
         ]);
         if (userId != _userId) return;
@@ -2409,6 +2446,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       _walked(connectionId, all: true);
     }
     _pagesBegun.clear();
+    _feedPagesOut.clear();
     _readOn = null;
     _elsewhere.clear();
     _fieldsBefore.clear();

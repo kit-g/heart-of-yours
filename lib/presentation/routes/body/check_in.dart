@@ -49,6 +49,8 @@ class _CheckInCard extends StatelessWidget {
     final checkIns = CheckIns.watch(context);
     final sent = checkIns.sentOn(request.connectionId);
     final quiet = textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
+    final standing = checkInStanding(l, request);
+    final every = _checkInEvery(l, request.schedule.every);
 
     return Padding(
       padding: const .fromLTRB(16, 16, 16, 0),
@@ -73,7 +75,7 @@ class _CheckInCard extends StatelessWidget {
                       crossAxisAlignment: .start,
                       children: [
                         Semantics(header: true, child: Text(l.bodyCheckInTitle, style: textTheme.titleMedium)),
-                        Text(checkInStanding(l, request), style: textTheme.bodyMedium),
+                        Text(standing, style: textTheme.bodyMedium),
                       ],
                     ),
                   ),
@@ -87,10 +89,12 @@ class _CheckInCard extends StatelessWidget {
                   },
                 ],
               ),
-              Padding(
-                padding: const .only(left: 36),
-                child: Text(_checkInEvery(l, request.schedule.every), style: quiet),
-              ),
+              // how often, said once: where it stands may say it already
+              if (standing != every)
+                Padding(
+                  padding: const .only(left: 36),
+                  child: Text(every, style: quiet),
+                ),
               if (request.fields case StillLocked())
                 Padding(
                   padding: const .only(left: 36),
@@ -107,6 +111,8 @@ class _CheckInCard extends StatelessWidget {
               SwitchListTile.adaptive(
                 key: AppKeys.checkInReminders,
                 contentPadding: const .only(left: 36, right: 8),
+                // its ink inside the card: rounded, as the card is, not cut square
+                shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
                 title: Text(l.bodyCheckInReminders, style: textTheme.bodyMedium),
                 // the client's choice, whatever Body and Your coach let the
                 // server do with it
@@ -411,24 +417,37 @@ class _NoteFits extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     if (CheckIns.noteFits(newValue.text)) return newValue;
-    // at its limit already: what was written stays as it was, its end too,
-    // rather than an insert in its middle pushing the end off
-    if (CheckIns.noteFits(oldValue.text) && oldValue.text.isNotEmpty) return oldValue;
-    // the longest run of whole characters from the start that fits, in one
-    // pass: each character's bytes as sealed, the quotes around them once
-    final characters = newValue.text.characters.toList();
-    final (_, fitting, _) = characters.fold((2, 0, false), (fit, each) {
+    // what was there stays, before and after where it changed; of what went
+    // in, as much as fits: a paste cut to fit, an insert that never pushes
+    // the end off
+    final (before, after) = (oldValue.text.characters.toList(), newValue.text.characters.toList());
+    final head = Iterable<int>.generate(
+      before.length < after.length ? before.length : after.length,
+    ).takeWhile((index) => before[index] == after[index]).length;
+    final tail = Iterable<int>.generate(
+      (before.length < after.length ? before.length : after.length) - head,
+    ).takeWhile((index) => before[before.length - 1 - index] == after[after.length - 1 - index]).length;
+    final (prefix, inserted, suffix) = (
+      after.take(head).toList(),
+      after.sublist(head, after.length - tail),
+      after.sublist(after.length - tail),
+    );
+    int cost(String each) => utf8.encode(jsonEncode(each)).length - 2;
+    // the quotes around it once, and what stays either side
+    final kept = 2 + [...prefix, ...suffix].fold(0, (sum, each) => sum + cost(each));
+    final (_, fitting, _) = inserted.fold((kept, 0, false), (fit, each) {
       final (used, count, full) = fit;
-      final cost = utf8.encode(jsonEncode(each)).length - 2;
-      return switch (full || used + cost > CheckIns.noteMostBytes) {
+      return switch (full || used + cost(each) > CheckIns.noteMostBytes) {
         true => (used, count, true),
-        false => (used + cost, count + 1, false),
+        false => (used + cost(each), count + 1, false),
       };
     });
-    final kept = characters.take(fitting).join();
+    final text = [...prefix, ...inserted.take(fitting), ...suffix].join();
+    // what stood didn't fit either (a change that only took away): as it is
+    if (!CheckIns.noteFits(text)) return oldValue;
     return TextEditingValue(
-      text: kept,
-      selection: .collapsed(offset: kept.length),
+      text: text,
+      selection: .collapsed(offset: [...prefix, ...inserted.take(fitting)].join().length),
     );
   }
 }
