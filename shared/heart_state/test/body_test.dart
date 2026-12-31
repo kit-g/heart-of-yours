@@ -153,6 +153,22 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test('#937w1-1 out of reach with an entry owed, a load still ends, its read tried', () async {
+    access.account = false;
+    await body.log(weight, monday, 64);
+    access.account = true;
+    // the send finds the server out of reach: the worker stops
+    server.refuse[body.latest(weight)!.id] = Exception('no route to host');
+    await body.flush();
+    expect(body.latest(weight)?.pending, isTrue);
+    final reads = server.calls.where((each) => each.startsWith('get')).length;
+    // and still is when the app loads again
+    server.refuse[body.latest(weight)!.id] = Exception('no route to host');
+    await body.load().timeout(const Duration(seconds: 2));
+    expect(body.status, isNot(CoachingStatus.loading));
+    expect(server.calls.where((each) => each.startsWith('get')).length, greaterThan(reads), reason: 'the read went');
+  });
+
   test('a removal hides it at once, and goes when it can', () async {
     await body.log(weight, monday, 64);
     await body.flush();

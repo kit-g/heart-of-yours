@@ -480,7 +480,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _worker.wake();
     _owe();
     _readFailed = true;
-    await _worker.enqueue('feed', _readFeedJob);
+    await _worker.enqueue('feed', _readFeedJob, read: true);
     if (userId != _userId) return;
     _status = _readFailed ? .failed : .loaded;
     await _show();
