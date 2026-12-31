@@ -269,14 +269,23 @@ class _BodyLogState extends State<_BodyLog> {
     final body = Body.of(context);
     final starts = _starts.value;
     final day = _day.value;
+    bool changed(BodyField field) => _controllers[field]!.text != starts[field]?.text;
+    // nothing changed: Save is the same number again, for this day
+    final same = !_controllers.keys.any(changed);
     final values = {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
         if (_parseBodyNumber(controller.text, locale) case final double shown)
-          // written or changed here, or that day's own health reading kept as
-          // it started: an older one is only where the field started
-          if (controller.text != starts[field]?.text ||
-              (starts[field]?.start.source != null && (starts[field]?.start.onDay ?? false)))
-            field: field.stored(shown, preferences),
+          // written or changed here; that day's own health reading kept as it
+          // started; or, on a Save that changed nothing, a number logged
+          // before this day, logged for it too. That day's own value, and an
+          // older health reading, unchanged, stay as they are
+          if (changed(field) ||
+              (starts[field]?.start.source != null && (starts[field]?.start.onDay ?? false)) ||
+              (same && starts[field]?.start.source == null && !(starts[field]?.start.onDay ?? false)))
+            field: switch (starts[field]) {
+              (start: (value: final double value, source: _, onDay: _), text: _) when !changed(field) => value,
+              _ => field.stored(shown, preferences),
+            },
     };
     // a field emptied of what that day said: the value goes
     final emptied = [
@@ -341,7 +350,11 @@ class _BodyLogState extends State<_BodyLog> {
                     _BodyFieldInput(
                       field: field,
                       controller: _controllers[field]!,
-                      before: body.before(field, day)?.value,
+                      // a day's total says nothing of another day's
+                      before: switch (field) {
+                        KnownField(:final metric) when _bodyDaily(metric) => null,
+                        _ => body.before(field, day)?.value,
+                      },
                       source: _starts.value[field]?.start.source,
                       autofocus: index == 0 && widget.fields.length == 1,
                     ),

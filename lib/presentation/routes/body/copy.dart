@@ -201,7 +201,10 @@ bool bodyWeighed(BuildContext context) => context.select<Health, bool>((health) 
 /// (down for a weight to lose, up for one to gain): null once reached or
 /// passed.
 double? _bodyGoalLeft(BodyGoal goal, double current, {double? start}) {
-  final down = (start ?? current) > goal.target;
+  // the way from where it started; from where it stands, when it started on
+  // the target itself
+  final from = start ?? current;
+  final down = from == goal.target ? current > goal.target : from > goal.target;
   final left = down ? current - goal.target : goal.target - current;
   return switch (left) {
     < .05 => null,

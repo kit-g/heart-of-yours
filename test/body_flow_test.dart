@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart_health/heart_health.dart';
+import 'package:heart/presentation/routes/body/body.dart' show BodyFieldPage;
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/redacted.dart';
@@ -587,6 +588,63 @@ void main() {
     keeping.complete();
     await settle(tester, 20);
     expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
+  });
+
+  testWidgets('#937r6-10 the same weight as yesterday, saved today, is today\'s', (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today().subtract(const Duration(days: 1)), 63);
+    await logGroup(tester, 'weight');
+    expect(textOf(tester, weight), '63');
+    await save(tester);
+    expect(body(tester).on(weight, today())?.value, 63);
+  });
+
+  testWidgets("#937r6-11 a goal reached stays reached when only its date changes", (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today().subtract(const Duration(days: 10)), 65);
+    unawaited(body(tester).setGoal(weight, 60));
+    await settle(tester);
+    await logged(tester, weight, today().subtract(const Duration(days: 2)), 59.5);
+    // the goal edited today, its date alone
+    unawaited(body(tester).setGoal(weight, 60, by: today().add(const Duration(days: 30))));
+    await settle(tester);
+    await open(tester, '/profile/body/bodyWeight');
+    expect(find.text('Reached'), findsOneWidget);
+  });
+
+  testWidgets("#937r6-12 a coach's own field's page stays while its entries are still locked", (tester) async {
+    const own = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    await pump(tester);
+    await logged(tester, own, today(), 40);
+    await tester.pumpWidget(const SizedBox());
+
+    // another device of the account's, its key not here yet: the entry is
+    // there, locked
+    await pump(tester, vault: MemoryKeyVault());
+    await open(tester, '/profile/body');
+    GoRouter.of(contextOf(tester)).push('/profile/body/${own.key}');
+    await settle(tester, 20);
+    expect(body(tester).locked, greaterThan(0));
+    expect(find.byType(BodyFieldPage), findsOneWidget, reason: 'still locked: not known to be gone');
+  });
+
+  testWidgets("#937r6-13 a day's food says nothing of how another day's moved", (tester) async {
+    await pump(tester);
+    await logged(tester, calories, today().subtract(const Duration(days: 1)), 2000);
+    await logGroup(tester, 'food');
+    await tester.enterText(field(calories), '1800');
+    await tester.pump();
+    expect(find.textContaining('→'), findsNothing);
+  });
+
+  testWidgets('#937r6-15 coming back to the app reads Body only where Body runs', (tester) async {
+    await pump(tester, keys: false);
+    clearInteractions(db);
+    for (final AppLifecycleState state in [.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester);
+    verifyNever(db.getSealedEntries(any));
   });
 }
 

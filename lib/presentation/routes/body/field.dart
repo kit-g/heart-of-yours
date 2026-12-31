@@ -39,7 +39,7 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
     // so does the page
     if (field == null) {
       // known only once Body has read what it holds
-      if (!_closing && body.status == .loaded) {
+      if (!_closing && body.settled) {
         _closing = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) Navigator.of(context).maybePop();
@@ -147,6 +147,8 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
 /// set, so a value logged that day or after never moves it; the first one when
 /// none is older.
 double? _bodyGoalStart(List<BodyValue> values, BodyGoal goal) {
+  // kept with the goal when it was first set, through every edit after
+  if (goal.start case final double start) return start;
   final set = goal.updatedAt.toLocal();
   final day = DateTime(set.year, set.month, set.day);
   return (values.where((each) => each.day.isBefore(day)).lastOrNull ?? values.firstOrNull)?.value;
