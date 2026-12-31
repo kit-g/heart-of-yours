@@ -195,6 +195,7 @@ const _schema = [
   // v42 (#917)
   addExerciseNoteOwed,
   addExerciseUnitOwed,
+  addExerciseNumberedFrom,
   createOwedTries,
 ];
 

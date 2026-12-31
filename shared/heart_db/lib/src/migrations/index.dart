@@ -238,6 +238,7 @@ const _migrations = <int, List<String>>{
   42: [
     addExerciseNoteOwed,
     addExerciseUnitOwed,
+    addExerciseNumberedFrom,
     createOwedTries,
   ],
 };

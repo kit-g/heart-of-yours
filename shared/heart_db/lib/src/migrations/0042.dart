@@ -9,9 +9,14 @@ part of '../../heart_db.dart';
 ///   back.
 /// - `exercise_details.unit_owed`: a unit set on an exercise made offline,
 ///   owed until it reaches the account with the exercise.
+/// - `exercises.numbered_from`: the name an exercise made offline was
+///   numbered from, the account having one by it already: what a resend
+///   numbers again, never a number this device put on it.
 const addExerciseNoteOwed = 'ALTER TABLE exercise_details ADD COLUMN note_owed INTEGER NOT NULL DEFAULT 0';
 
 const addExerciseUnitOwed = 'ALTER TABLE exercise_details ADD COLUMN unit_owed INTEGER NOT NULL DEFAULT 0';
+
+const addExerciseNumberedFrom = 'ALTER TABLE exercises ADD COLUMN numbered_from TEXT';
 
 /// The launches each owed row went unsent on for a reason on this build: a
 /// body it could not build, an answer it could not read. Three, and the row

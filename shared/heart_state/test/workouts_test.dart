@@ -611,7 +611,9 @@ void main() {
       await syncing;
       await sut.sending;
 
-      expect(sent, ['A', 'edit B edited'], reason: "the pass leaves B to the edit, and doesn't send its old copy");
+      // the pass sends B as it is now, through the create an edit can't
+      // make; the edit follows it
+      expect(sent, ['A', 'B edited', 'edit B edited'], reason: 'never the old copy of B');
       expect(sut.lookup(b.id)?.name, 'B edited');
     });
 
@@ -646,6 +648,102 @@ void main() {
       await sut.sending;
 
       expect(tries.counts.keys.where((key) => key.$1 == 'workout'), isEmpty);
+    });
+
+    test('a store failing after one resend leaves nothing after it waiting for good (#917)', () async {
+      final a = Workout(name: 'A')
+        ..start = DateTime.utc(2026, 1, 1)
+        ..end = DateTime.utc(2026, 1, 1, 1);
+      final b = Workout(name: 'B')
+        ..start = DateTime.utc(2026, 1, 2)
+        ..end = DateTime.utc(2026, 1, 2, 1);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      var stores = 0;
+      when(local.storeWorkoutHistory(any, any)).thenAnswer((_) async {
+        if (stores++ == 0) throw StateError('locked');
+      });
+      addTearDown(() => when(local.storeWorkoutHistory(any, any)).thenAnswer((_) async {}));
+      clearInteractions(remote);
+
+      await sut.syncPendingWorkouts();
+
+      await sut.landed(b.id).timeout(const Duration(seconds: 1));
+      verify(remote.saveWorkout(any)).called(2);
+    });
+
+    test("a pass that outlives its session sends none of the old account's deletes (#917)", () async {
+      final owed = _Owed();
+      final a = Workout(name: 'A')
+        ..start = DateTime.utc(2026, 1, 1)
+        ..end = DateTime.utc(2026, 1, 1, 1);
+      final sut = Workouts(service: local, remoteService: remote, owed: owed, remote: testAccess())..userId = 'u1';
+      owed.deletes.add('02');
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        // signed out while the resend was out
+        sut.userId = 'u2';
+        final each = i.positionalArguments.first as Workout;
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      clearInteractions(remote);
+
+      await sut.syncPendingWorkouts();
+
+      verifyNever(remote.deleteWorkout(any));
+      expect(owed.deletes, {'02'});
+    });
+
+    test('nothing reaching the server, the pass sends no deletes or plans after it (#917)', () async {
+      final owed = _Owed();
+      final a = Workout(name: 'A')
+        ..start = DateTime.utc(2026, 1, 1)
+        ..end = DateTime.utc(2026, 1, 1, 1);
+      final sut = Workouts(service: local, remoteService: remote, owed: owed, remote: testAccess())..userId = 'u1';
+      owed.deletes.add('02');
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      clearInteractions(remote);
+
+      await sut.syncPendingWorkouts();
+
+      verifyNever(remote.deleteWorkout(any));
+    });
+
+    test('a workout written again by a move before its resend goes through the create, as it is now (#917)', () async {
+      final a = Workout(name: 'A')
+        ..start = DateTime.utc(2026, 1, 1)
+        ..end = DateTime.utc(2026, 1, 1, 1);
+      final b = Workout(name: 'B')
+        ..start = DateTime.utc(2026, 1, 2)
+        ..end = DateTime.utc(2026, 1, 2, 1);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      final gate = Completer<void>();
+      final sent = <String>[];
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        if (each.name == 'A') await gate.future;
+        sent.add('${each.name} ${each.end}');
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      // a move alone can't make a workout the server lacks
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenThrow(refusedAs({'code': 'not_found'}));
+      final moved = DateTime.utc(2026, 1, 2, 2);
+
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      // B, listed by the pass and not sent yet, moved
+      await sut.editWorkoutTimes(b.id, end: moved);
+      gate.complete();
+      await syncing;
+      await sut.sending;
+
+      expect(sent, contains('B $moved'), reason: 'the create carries the move, which a PATCH alone could not make');
     });
 
     test('a resend with no answer stops the pass: the rest would fare the same (#917)', () async {
@@ -2004,18 +2102,23 @@ void main() {
         expect(errors, isEmpty);
       });
 
-      test('a delete answered 404 in any shape is done, and nothing is said (#917)', () async {
-        when(remote.deleteWorkout('02')).thenThrow(const ServerFailed(404));
+      test("a delete the API answers 404 is done, silently; a gateway's is owed (#917)", () async {
+        when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_found'}));
         await sut.deleteWorkout('02');
         expect(owed.deletes, isEmpty);
-
-        // owed from before: a 404 with no code settles it too
-        owed.deletes.add('03');
-        when(remote.deleteWorkout('03')).thenThrow(const ServerFailed(404));
-        await sut.syncPendingWorkouts();
-
-        expect(owed.deletes, isEmpty);
         expect(errors, isEmpty);
+
+        when(remote.deleteWorkout('03')).thenThrow(const ServerFailed(404));
+        await sut.deleteWorkout('03');
+        expect(owed.deletes, {'03'}, reason: 'a 404 with no code is the gateway: nothing said of the row');
+
+        when(remote.deleteWorkout('03')).thenThrow(refusedAs({'code': 'route_not_found'}, status: 404));
+        await sut.syncPendingWorkouts();
+        expect(owed.deletes, {'03'});
+
+        when(remote.deleteWorkout('03')).thenThrow(refusedAs({'code': 'not_found'}));
+        await sut.syncPendingWorkouts();
+        expect(owed.deletes, isEmpty);
       });
 
       test('an owed delete the server keeps failing waits alone: the next still goes (#917)', () async {
