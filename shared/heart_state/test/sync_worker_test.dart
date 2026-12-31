@@ -1,6 +1,7 @@
 // One worker per area (#917): see docs/owed-writes.md.
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_state/src/sync_worker.dart';
 
@@ -347,6 +348,31 @@ void main() {
     unawaited(worker.enqueue('send:a', failing, row: 'a', fresh: true));
     await pumpEventQueue();
     expect(tries, 2);
+  });
+
+  test("a backed-off job runs once its due passes on the worker's own clock, the wall clock set back or not", () {
+    fakeAsync((async) {
+      // the worker's clock goes forward with time; the wall clock would be
+      // set back a day after the first try, which a due on it never reaches
+      final worker = SyncWorker(backoff: const [Duration(minutes: 1)], clock: () => async.elapsed);
+      var tries = 0;
+      unawaited(
+        worker.enqueue('send:a', (_) async {
+          tries++;
+          return switch (tries) {
+            1 => JobOutcome.later,
+            _ => JobOutcome.done,
+          };
+        }, row: 'a'),
+      );
+      async.flushMicrotasks();
+      expect(tries, 1);
+
+      async.elapse(const Duration(minutes: 1, seconds: 1));
+
+      expect(tries, 2);
+      worker.dispose();
+    });
   });
 
   test('a job whose body throws is reported, and the worker goes on', () async {
