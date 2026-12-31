@@ -328,9 +328,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// A field of a coach's own, such as "steps a day": asked for once a
   /// schedule that has it is saved. A name the coach already has is that
   /// field again, so its history stays one.
-  CustomField newField(String name, {String? unit}) {
+  ///
+  /// [among] are the fields an editor holds that no schedule has yet.
+  CustomField newField(String name, {String? unit, Iterable<CustomField> among = const []}) {
     final named = name.trim().toLowerCase();
-    return ownFields.where((each) => each.name.trim().toLowerCase() == named).firstOrNull ??
+    return [...among, ...ownFields].where((each) => each.name.trim().toLowerCase() == named).firstOrNull ??
         CustomField(id: _newId(), name: name, unit: unit);
   }
 
@@ -572,7 +574,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Another read, after [running], however it ends.
   Future<void> _loadAfter(Future<void> running) async {
+    final userId = _userId;
     await running;
+    // another session's own again is its own
+    if (userId != _userId) return;
     _loadAgain = null;
     await load();
   }
@@ -616,7 +621,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     notifyListeners();
     try {
       await flush();
-      final read = await _service.getCheckInSchedules();
+      final CheckInSchedules read;
+      try {
+        read = await _service.getCheckInSchedules();
+      } catch (_) {
+        // the schedules themselves not read: what was read of them before
+        // says nothing of now
+        _hasRead = false;
+        rethrow;
+      }
       await _inTurn(userId, () async {
         // a reminder choice made here and not yet sent stays the one shown;
         // one set or stopped here meanwhile stands as it is here
@@ -635,10 +648,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         await _local.replaceCheckInSchedules(userId, schedules);
         // the server's word on them: what failed to read is read now
         _unread.remove('schedules');
-        // what the server holds of the schedules is known: a feed failing
-        // later says nothing of whether there is one to ask for
-        _hasRead = true;
-        if (userId == _userId) _schedules = {for (final each in schedules) each.connectionId: each};
+        if (userId == _userId) {
+          _schedules = {for (final each in schedules) each.connectionId: each};
+          // shown at once, then known read: never a moment when there is a
+          // read and no schedule shown for one that is there
+          _publish(userId);
+          // what the server holds of the schedules is known: a feed failing
+          // later says nothing of whether there is one to ask for
+          _hasRead = true;
+          notifyListeners();
+        }
       });
       // and every connection something is held for: one that ended answers
       // 403, and what this device holds of it goes

@@ -7038,5 +7038,7 @@
   "bodyCheckInWaiting": "Waiting to send",
   "@bodyCheckInWaiting": {"description": "A check-in written here that the coach hasn't got yet (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInNotSent": "Not sent",
-  "@bodyCheckInNotSent": {"description": "A check-in the server refused: it waits for a try again or a take back (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInNotSent": {"description": "A check-in the server refused: it waits for a try again or a take back (#910)", "type": "text", "placeholders": {}},
+  "bodyCustomFieldKept": "{name} is already asked for, in {unit}",
+  "@bodyCustomFieldKept": {"description": "A coach adds a field whose name they have already: that field is kept, its unit as it was (#910)", "type": "text", "placeholders": {"name": {"type": "String"}, "unit": {"type": "String"}}}
 }

@@ -62,10 +62,11 @@ class _CheckInsSection extends StatelessWidget {
                   ),
                 },
               ),
-              // none, as far as the last whole read says: ask, while another reads
-              // only a read of the server says there is none: one of this
-              // device's alone may not know of one set elsewhere
-              (null, .loaded || .loading, true) => Padding(
+              // none, as far as the schedules' last read from the server says:
+              // ask, while another reads or a feed failed after it. Only a read
+              // of the server says there is none: this device's alone may not
+              // know of one set elsewhere
+              (null, .loaded || .loading || .failed, true) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
                   alignment: .centerLeft,
@@ -82,22 +83,22 @@ class _CheckInsSection extends StatelessWidget {
               // read again when asked
               (null, .loaded, false) when checkIns.offline => Padding(
                 padding: const .symmetric(horizontal: 16),
-                child: Row(
-                  spacing: 8,
-                  children: [
-                    Expanded(child: Text(l.bodyCheckInCoachOffline, style: quiet)),
-                    QuietButton(
+                child: InfoPlaque(
+                  words: l.bodyCheckInCoachOffline,
+                  icon: Icons.cloud_off_rounded,
+                  actions: [
+                    PlaqueAction(
                       key: AppKeys.coachingCheckInRetry,
+                      label: l.retry,
                       icon: Icons.refresh_rounded,
                       onPressed: () => unawaited(CheckIns.of(context).load(again: true)),
-                      child: Text(l.retry),
                     ),
                   ],
                 ),
               ),
-              // a read that failed says nothing of whether there is one: never
-              // Ask over what the server may hold
-              (null, .failed, _) => Padding(
+              // the schedules' read failed: that says nothing of whether there
+              // is one, so never Ask over what the server may hold
+              (null, .failed, false) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
                   alignment: .centerLeft,
@@ -234,12 +235,13 @@ class _Cadence extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final changes = onChanged;
+    final enabled = changes != null;
     return Semantics(
-      enabled: changes != null,
+      enabled: enabled,
       child: Opacity(
-        opacity: changes == null ? .5 : 1,
+        opacity: enabled ? 1 : .5,
         child: IgnorePointer(
-          ignoring: changes == null,
+          ignoring: !enabled,
           child: FixedLengthSettingPicker<CheckInCadence>(
             key: AppKeys.coachingCheckInCadence,
             title: l.bodyCheckInHowOften,
@@ -328,9 +330,9 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn checkIn, List<SentCh
       ),
     ),
     actions: [
-      PrimaryButton.wide(
+      QuietButton(
         onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
-        child: Center(child: Text(l.close)),
+        child: Text(l.close),
       ),
     ],
   );
@@ -408,7 +410,13 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     if (named == null || !mounted) return;
     // the coach's own, kept with the coaching: in the schedule it is saved
     // in, where the coach's other devices open it too
-    _toggle(checkIns.newField(named.name, unit: named.unit), true);
+    // a name already asked for here, or kept before, is that field again
+    final field = checkIns.newField(named.name, unit: named.unit, among: _fields.value.whereType<CustomField>());
+    _toggle(field, true);
+    // kept as it was: its unit stays, and that is said
+    if (field.unit != named.unit && field.unit != null) {
+      ScaffoldMessenger.of(context).snack(l.bodyCustomFieldKept(field.name, field.unit!));
+    }
   }
 
   /// Runs [step], one at a time: a failure is reported as health data and

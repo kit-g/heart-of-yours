@@ -664,6 +664,59 @@ void main() {
     await settle(tester);
     expect(find.byKey(AppKeys.coachingCheckIn('k1'), skipOffstage: false), findsOneWidget);
   });
+
+  testWidgets("#940r8-1 a client's feed failing still shows Ask where there is no schedule", (tester) async {
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenThrow(Exception('offline'));
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsOneWidget);
+    expect(find.byKey(AppKeys.coachingCheckInRetry), findsNothing);
+  });
+
+  testWidgets('#940r8-2 while the schedules just read are being shown, Ask never stands over one', (tester) async {
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            'connectionId': 'c-sam',
+            'every': 'week',
+            'startsOn': '2026-12-28',
+            'content': 'sealed elsewhere',
+            'updatedAt': '2026-12-01T00:00:00Z',
+          }),
+        ],
+      ),
+    );
+    // the feed on its way, the schedule read
+    final feed = Completer<CheckInChanges>();
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer((_) => feed.future);
+    await pump(tester);
+    await open(tester, '/coaching/clients/c-sam');
+    for (var i = 0; i < 10; i++) {
+      // whatever else rebuilds the page meanwhile
+      if (find.byType(ClientPage).evaluate().isNotEmpty) tester.element(find.byType(ClientPage)).markNeedsBuild();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byKey(AppKeys.coachingCheckInAsk), findsNothing, reason: 'a schedule is there');
+    }
+    feed.complete(const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false));
+    await settle(tester);
+  });
+
+  testWidgets("#940r8-3 a coach's own field added twice in the editor is one field", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    for (final unit in ['kg', 'lb']) {
+      await tapIn(tester, AppKeys.coachingCheckInAddField);
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldUnit), unit);
+      await tester.pump();
+      await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+      await settle(tester);
+    }
+    expect(find.text('Grip'), findsOneWidget);
+  });
 }
 
 /// Sam's phone's server, as far as their keys start: what they publish, kept.

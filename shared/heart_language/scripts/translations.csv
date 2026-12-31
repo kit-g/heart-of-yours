@@ -2177,3 +2177,4 @@ bodyCheckInAll,Row on a client's page past the newest check-ins: opens every one
 bodyCheckInHowOften,Schedule editor: the row choosing how often a coach asks (#910),How often,How often,Как часто,Con qué frecuencia,À quelle fréquence
 bodyCheckInWaiting,A check-in written here that the coach hasn't got yet (#910),Waiting to send,Waiting to send,Ждёт отправки,Esperando para enviarse,En attente d’envoi
 bodyCheckInNotSent,A check-in the server refused: it waits for a try again or a take back (#910),Not sent,Not sent,Не отправлено,No enviado,Non envoyé
+bodyCustomFieldKept,"A coach adds a field whose name they have already: that field is kept, its unit as it was (#910)","{name} is already asked for, in {unit}","{name} is already asked for, in {unit}","{name} уже запрашивается, в {unit}","{name} ya se pide, en {unit}","{name} est déjà demandé, en {unit}"
