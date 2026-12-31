@@ -145,6 +145,24 @@ mixin _CheckIns on _LocalDatabase {
 
   static String _allowedKey(String userId) => 'check_in_allowed:$userId';
 
+  static String _owedSchedulesKey(String userId) => 'check_in_owed_schedules:$userId';
+
+  /// A coach's schedule changes made here and not yet on the server, by
+  /// connection: ciphertext and dates only.
+  Future<Map<String, Map<String, dynamic>>> getOwedSchedules(String userId) async {
+    return switch (await _blob(_owedSchedulesKey(userId))) {
+      final Map map => {
+        for (final MapEntry(:key, :value) in map.entries)
+          if (value is Map) '$key': value.cast<String, dynamic>(),
+      },
+      _ => {},
+    };
+  }
+
+  Future<void> storeOwedSchedules(String userId, Map<String, Map<String, dynamic>> owed) {
+    return _keepBlob(_owedSchedulesKey(userId), owed, empty: owed.isEmpty);
+  }
+
   /// Whether this device last let the server remind: null where it never did.
   Future<bool?> getRemindersAllowed(String userId) async {
     return switch (await _blob(_allowedKey(userId))) {
