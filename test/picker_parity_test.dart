@@ -175,7 +175,7 @@ void main() {
     expect(find.text(l(tester).exerciseUnarchiveFailed(curl.name)), findsNothing);
   });
 
-  testWidgets('one on its way out is not sent twice', (tester) async {
+  testWidgets('one taken out leaves the archive at once, and is sent once (#917)', (tester) async {
     await launch(tester);
     await openWorkoutPicker(tester);
     await showArchived(tester, WorkoutDetailKeys.libraryOptions);
@@ -183,16 +183,14 @@ void main() {
     when(api.editExercise(any)).thenAnswer((_) => answer.future);
 
     await tester.tapByKey(AppKeys.unarchiveExercise(curl.id));
-    await tester.tap(find.byKey(AppKeys.unarchiveExercise(curl.id)), warnIfMissed: false);
     await tester.pump();
-    expect(tester.widget<IconButton>(find.byKey(AppKeys.unarchiveExercise(curl.id))).onPressed, isNull);
-    // the other row is its own
+    // the device's first: gone before the server answers, the other row its own
+    expect(find.byKey(AppKeys.unarchiveExercise(curl.id)), findsNothing);
     expect(tester.widget<IconButton>(find.byKey(AppKeys.unarchiveExercise(row.id))).onPressed, isNotNull);
 
     answer.complete(curl.copyWith(isArchived: false));
     await tester.pumpTimes();
     verify(api.editExercise(any)).called(1);
-    expect(find.byKey(AppKeys.unarchiveExercise(curl.id)), findsNothing);
   });
 
   testWidgets('an archive emptied from elsewhere closes the dialog over the picker', (tester) async {

@@ -247,7 +247,9 @@ void main() {
       expect((save(tester) as PrimaryButton).onPressed, isNull);
     });
 
-    testWidgets('a name the server refuses keeps the dialog open, saying why', (tester) async {
+    testWidgets("a name the server refuses after Save is said once, and the account's copy is back (#917)", (
+      tester,
+    ) async {
       await harness.pumpHeartApp(
         tester,
         db: db,
@@ -261,6 +263,8 @@ void main() {
       );
       await tester.pumpTimes();
       when(api.renameExercise(any)).thenThrow(const ExerciseNameTaken());
+      // the account's copy, under its own name
+      when(api.getOwnExercises()).thenAnswer((_) async => [own]);
       final context = tester.element(find.byType(Scaffold).first);
       unawaited(showNewExerciseDialog(context, editable: own));
       await tester.pumpTimes();
@@ -269,13 +273,15 @@ void main() {
       await tester.tap(find.widgetWithText(PrimaryButton, 'Save'));
       await tester.pumpTimes();
 
-      expect(find.text('Edit exercise'), findsOneWidget);
-      expect(find.text('You already have an exercise with this name'), findsOneWidget);
-      verify(api.renameExercise(any)).called(1);
+      // an edit never waits on the server: the dialog is gone at once, and
+      // the name taken elsewhere meanwhile comes back as a refused edit
+      expect(find.text('Edit exercise'), findsNothing);
+      // tried as saved, then once more with the account's copy read: the
+      // refusal is settled only with that copy in hand
+      verify(api.renameExercise(any)).called(2);
       verifyNever(api.editExercise(any));
-
-      await tester.enterTextAndWait(nameField(), 'Taken Elsewhere 2');
-      expect(find.text('You already have an exercise with this name'), findsNothing);
+      expect(Exercises.of(context).lookup(own.id)?.name, own.name);
+      expect(find.textContaining("so the account's is back"), findsOneWidget);
     });
 
     testWidgets('with the server out of reach the rename still saves, marked to send later', (tester) async {

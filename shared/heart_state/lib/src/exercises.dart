@@ -2373,8 +2373,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
   /// [exerciseId]'s edit, told the server as it is saved (#917), the
   /// device's copy as the user just saw it. Not reached, it stays owed. A
-  /// refusal, a name taken among them, is the server's word: the edit is
-  /// dropped, the account's copy read back and the user told, once.
+  /// refusal, a name taken among them, is the server's word: the resend
+  /// reads the account's copy back, drops the edit for it and tells the
+  /// user, once.
   Future<JobOutcome> _sendEdit(ExerciseId exerciseId, String owner) async {
     final mine = _exercises[exerciseId];
     final edit = _pending[exerciseId];
@@ -2401,16 +2402,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         }
         return .later;
       }
-      if (!nameTaken) onError?.call(error, stacktrace: stacktrace);
-      await _remote.answered(kind: _editKind, rowId: exerciseId, userId: owner);
-      if (_unitsOwed.contains(exerciseId)) await _sendUnit(exerciseId, owner);
-      await _settlePending(mine, owner);
-      // the account's copy back, unmarked now, and the user told
-      await _step(() async => _renamed(await _serial('list', _syncOwn, read: true) ?? const {}));
-      if (_exercises[exerciseId] case final back? when userId == owner && !_disposed) {
-        _say(back.id, () => _onEditRefused?.call(back) ?? false);
-      }
-      return .done;
+      // refused: the resend's to settle, here and now, as a step of this
+      // job. It reads the account's copy first, and only with it in hand
+      // drops the edit for it and tells the user, once; a list that fails
+      // leaves the edit owed rather than a copy the account refused
+      return _resendJob();
     }
     await _remote.answered(kind: _editKind, rowId: exerciseId, userId: owner);
     if (_unitsOwed.contains(exerciseId)) await _sendUnit(exerciseId, owner);
