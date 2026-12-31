@@ -516,6 +516,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (userId != _userId || !_remote.allowed) {
       if (userId == _userId) {
         _status = .loaded;
+        _outOfReach();
         notifyListeners();
       }
       return;
@@ -565,11 +566,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         }
         if (userId != _userId) return;
       }
-      if (failed) throw const _FeedsFailed();
-      _status = .loaded;
+      // each was said as it failed: failed, said no more
+      _status = failed ? .failed : .loaded;
     } catch (error, stacktrace) {
       if (userId != _userId) return;
       _status = .failed;
+      // the server out of reach: what has no thread here can't be opened yet
+      if (_remote.failureOf(error) case .unanswered || .transient) _outOfReach();
       onError?.call(error, stacktrace: stacktrace);
     } finally {
       if (identical(_touched, touched)) _touched = null;
@@ -604,7 +607,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       final peers = await _peersFor(schedule.connectionId);
       if (peers == null) continue;
       try {
-        // the devices read first: one added since is what changes the key
+        // whether a seal now would go under another key: asked without
+        // sealing, so a load moves no key on and shares nothing needlessly
+        if (!await _cipher.sealsAnew(
+          peers.threadId,
+          schedule.content,
+          userId: peers.clientId,
+          fingerprint: peers.fingerprint,
+        )) {
+          continue;
+        }
         await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
         final content = await _sealSchedule(peers, schedule.connectionId, opened.value);
         if (_cipher.sameKey(content, schedule.content)) continue;
@@ -779,10 +791,25 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     return (threadId: threadId, coachId: side.coachId, clientId: side.clientId, fingerprint: side.fingerprint);
   }
 
+  /// The connections whose thread a read failed to reach: what is out of
+  /// reach, not merely not opened yet.
+  final _unreachable = <String>{};
+
+  /// Marks every schedule with no thread held as out of reach: the server
+  /// can't be asked for one now.
+  void _outOfReach() {
+    for (final connectionId in _schedules.keys) {
+      if (_heldPeersFor(connectionId) == null) _unreachable.add(connectionId);
+    }
+  }
+
   Future<String?> _threadFor(String connectionId) async {
     try {
-      return _threads[connectionId] = await _threadOf(connectionId);
+      final threadId = _threads[connectionId] = await _threadOf(connectionId);
+      _unreachable.remove(connectionId);
+      return threadId;
     } catch (error, stacktrace) {
+      _unreachable.add(connectionId);
       if (_remote.failureOf(error) case .answered || .gone) onError?.call(error, stacktrace: stacktrace);
       return null;
     }
@@ -802,7 +829,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (userId == null) throw StateError('no account');
     final checkInId = id ?? _newId();
     final dated = dueOn ?? _stored[checkInId]?.checkIn.dueOn;
-    final sealed = await _sealed(userId, connectionId, checkInId, dueOn: dated, values: values, note: note);
+    // with the thread the device holds alone: none, it is kept as written at
+    // once, and a flush finds the thread
+    final sealed = await _sealed(userId, connectionId, checkInId, dueOn: dated, values: values, note: note, held: true);
     // nothing to seal it with yet: kept as written, and sealed once there is
     if (sealed == null) {
       final draft = _Draft(
@@ -837,8 +866,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     required Map<BodyField, double> values,
     required String? note,
     DateTime? sentAt,
+    bool held = false,
   }) async {
-    final peers = await _peersFor(connectionId);
+    final peers = held ? _heldPeersFor(connectionId) : await _peersFor(connectionId);
     if (peers == null) return null;
     final String content;
     try {
@@ -1243,7 +1273,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     await _inTurn(userId, () async {
       _choices[connectionId] = (on: on, at: _now().toUtc());
       await _saveChoices(userId);
-      _owe(connectionId, fresh: true, offToo: true);
+      // owed only while the server may remind: before, settling owes it
+      if (_allowed ?? false) _owe(connectionId, fresh: true, offToo: true);
       // a choice made now supersedes whatever was owed of an older one
       if (_reminders[connectionId] == null) _forgetHere('owed', connectionId);
       await _saveOwed(userId);
@@ -1342,7 +1373,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             (:final coachId, clientId: _, fingerprint: _) => coachId == userId,
             null => null,
           },
-          unreached: _threads[schedule.connectionId] == null && _openedSchedules[schedule.connectionId] == null,
+          unreached: _unreachable.contains(schedule.connectionId) && _openedSchedules[schedule.connectionId] == null,
           answered: {
             for (final (:checkIn, pending: _, deleted: _) in kept)
               if ((checkIn.connectionId, checkIn.dueOn) case (final id, final DateTime due)
@@ -1445,6 +1476,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _openedSchedules.clear();
     _openedCheckIns.clear();
     _threads.clear();
+    _unreachable.clear();
     _reminders = {};
     _choices = {};
     _drafts = {};
@@ -1544,9 +1576,4 @@ class _Draft {
       _ => null,
     };
   }
-}
-
-/// Some feeds failed to read; each was reported as it failed.
-class _FeedsFailed implements Exception {
-  const new();
 }

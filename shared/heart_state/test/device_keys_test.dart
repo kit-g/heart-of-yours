@@ -2745,6 +2745,23 @@ void main() {
       expect(student.sameKey(one, 'not sealed'), isFalse);
     });
 
+    test("#939r7-5 whether a seal now goes under another key, asked without sealing", () async {
+      final coach = device('dana');
+      final student = device('sam');
+      await coach.start('dana');
+      await student.start('sam');
+      final content = await coach.sealForTwo(
+        thread,
+        itemId: 'c1',
+        connectionId: connection,
+        kind: 'check_in_schedule',
+        fields: const {'f': []},
+        lengths: CheckInSchedule.lengths,
+      );
+      expect(await coach.sealsAnew(thread, content, userId: 'sam'), isFalse);
+      expect(await coach.sealsAnew(thread, 'not sealed for two', userId: 'sam'), isTrue);
+    });
+
     test("a client's check-in opens on the coach's devices and the client's, at a length the server takes", () async {
       final coach = device('dana');
       final student = device('sam');

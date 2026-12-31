@@ -92,12 +92,17 @@ class _BodyFieldInput extends StatelessWidget {
 
   final bool autofocus;
 
+  /// A number shown as a hint in the empty field: what it was before, not
+  /// written into it.
+  final String? hint;
+
   const new({
     required this.field,
     required this.controller,
     this.before,
     this.source,
     this.autofocus = false,
+    this.hint,
   });
 
   @override
@@ -135,6 +140,7 @@ class _BodyFieldInput extends StatelessWidget {
               textInputAction: .next,
               decoration: InputDecoration(
                 labelText: field.label(l),
+                hintText: hint,
                 errorText: _bodyNumberInvalid(value.text, l.localeName) ? l.bodyNotANumber : null,
                 suffixText: switch (unit) {
                   '' => null,

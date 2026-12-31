@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:heart/presentation/routes/body/body.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
 import 'package:heart/presentation/widgets/keys.dart';
+import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
@@ -401,5 +402,34 @@ void main() {
     await settle(tester);
     expect(find.text("Waiting for a key from your coach's device"), findsNothing);
     expect(find.text("Opens once you're online"), findsOneWidget);
+  });
+
+  testWidgets('#939r7-1 the check-in form is hidden from a screenshot of the app', (tester) async {
+    await pump(tester);
+    await form(tester, request(due: [today()]));
+    expect(
+      find.ancestor(of: find.byKey(AppKeys.checkInForm), matching: find.byType(RedactedInCapture)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets("#939r7-3 a number from days ago isn't sent to the coach as today's", (tester) async {
+    await pump(tester);
+    await logged(tester, weight, today().subtract(const Duration(days: 12)), 63);
+    await open(tester, '/profile/body');
+    unawaited(
+      showCheckInForm(
+        contextOf(tester),
+        request: request(due: [today()]),
+        fields: const [weight, waist],
+      ),
+    );
+    await settle(tester);
+    await tester.enterText(field(waist), '71');
+    await send(tester);
+    final opened = sent.values.single;
+    final values = CheckIns.of(contextOf(tester)).sentOn('c1').single.opened as OpenedTo<CheckInValues>;
+    expect(opened, isNotNull);
+    expect(values.value.values.keys, [waist], reason: 'the weight was twelve days old');
   });
 }
