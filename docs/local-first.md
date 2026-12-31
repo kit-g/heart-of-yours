@@ -72,15 +72,15 @@ Look for these, and treat each as a finding:
 - **One reading of an answer.** Every write the device owes reads a failed
   answer through `RemoteAccess.owedAnswerOf`, one of four; the model, row by
   row, is `docs/owed-writes.md`.
-  - *offline*: nothing reaches the server, or nothing past the gateway (no
-    answer, a timeout, a socket, a 401 a reauth couldn't mend, an anonymous
-    session's 403, a build the server no longer serves, the gateway's own
-    `route_not_found` or `gateway_rejected`, a 4xx with no code but 400, 409,
-    413, 422). It stays owed, uncounted, and the pass stops: an outage
-    refuses nothing.
-  - *later*: an answer that may differ next time (5xx, 408, 425, 429), or a
-    2xx this build couldn't read, which is the server having it. That row
-    stays owed, uncounted, and the pass goes on.
+  - *offline*: nothing reaches the server (no answer, a timeout, a socket,
+    a 401 a reauth couldn't mend, an anonymous session's 403, a build the
+    server no longer serves). It stays owed and the pass stops.
+  - *later*: an answer that may differ next time (5xx, 408, 425, 429), the
+    gateway's own (`route_not_found`, `gateway_rejected`, a 4xx with no code
+    but 400, 409, 413, 422), or a 2xx this build couldn't read, which is the
+    server having it. That row stays owed, uncounted, and the pass goes on:
+    an outage refuses nothing, and one row the gateway always answers holds
+    none behind it.
   - *skip*: this build's own failure: a body it couldn't build, an answer
     it couldn't parse. It stays owed, the pass goes on, and it is counted once a launch (`owed_tries`):
     on the third it is refused, unless giving up would put the account's
@@ -108,7 +108,8 @@ Look for these, and treat each as a finding:
   number of the name the user last gave it, never of a number already put
   on it (kept with the row, `exercises.numbered_from`), and goes again; the user is told once, when it lands, that "Move
   history" can merge the two (`onCreateRenamed`), and Move history is
-  offered for no exercise the server has yet to have. An exercise refused for
+  offered for no exercise the server has yet to have, and its picker greys
+  one as a target. An exercise refused for
   anything else stays on the device, marked `refused`, and what names it
   stays owed, never sent to be refused for it: the user is told once
   (`onCreateRefused`), and once they fix it and it lands, what names it goes.
