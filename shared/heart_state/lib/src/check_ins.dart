@@ -673,9 +673,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         if (_ownWaiting(connectionId, userId)) continue;
         try {
           await _readFeed(userId, connectionId, touched);
+          if (userId == _userId) {
+            _feedsRead.add(connectionId);
+            _feedsFailed.remove(connectionId);
+          }
         } catch (error, stacktrace) {
           failed = true;
-          if (userId == _userId) onError?.call(error, stacktrace: stacktrace);
+          if (userId == _userId) {
+            _feedsFailed.add(connectionId);
+            onError?.call(error, stacktrace: stacktrace);
+          }
         }
         if (userId != _userId) return;
       }
@@ -1092,6 +1099,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       if (note case final String note when note.trim().isNotEmpty) 'n': note.trim(),
     };
   }
+
+  /// Whether [connectionId]'s check-ins were read from the server this
+  /// session: only then does none held mean none sent.
+  bool feedRead(String connectionId) => _feedsRead.contains(connectionId);
+  final _feedsRead = <String>{};
+
+  /// Whether the last read of [connectionId]'s check-ins failed.
+  bool feedFailed(String connectionId) => _feedsFailed.contains(connectionId);
+  final _feedsFailed = <String>{};
 
   /// Tries [id] again, one the server refused: owed as it was.
   Future<void> retry(String id) {
@@ -1631,6 +1647,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _requests = {};
     _sent = {};
     _refused.clear();
+    _feedsRead.clear();
+    _feedsFailed.clear();
     _askedFor.clear();
     _loading = null;
     _loadAgain = null;

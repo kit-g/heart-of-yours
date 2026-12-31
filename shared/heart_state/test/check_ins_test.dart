@@ -1046,6 +1046,37 @@ void main() {
     expect(server.reads, reads + 1);
   });
 
+  test("#940r9-10 an again from a session that ended, the same account's, reads nothing for the next", () async {
+    await given(due: const ['2027-01-04']);
+    // a load and an again on their way when the account signs out
+    server.holdRead = Completer();
+    final oldHold = server.holdRead!;
+    final old = checkIns.load();
+    final oldAgain = checkIns.load(again: true);
+    await pumpEventQueue();
+    checkIns.onSignOut();
+    // another account signs in, and asks for a load and an again
+    checkIns.userId = client;
+    server.holdRead = Completer();
+    final newHold = server.holdRead!;
+    final fresh = checkIns.load();
+    final freshAgain = checkIns.load(again: true);
+    await pumpEventQueue();
+    newHold.complete();
+    await fresh;
+    await freshAgain;
+    final reads = server.reads;
+    // the old session's read ends now
+    oldHold.complete();
+    await old;
+    await oldAgain;
+    await pumpEventQueue();
+    expect(server.reads, reads, reason: "the old session's again reads nothing for the new one");
+    // and the new one's again still works as one
+    await checkIns.load(again: true);
+    expect(server.reads, reads + 1);
+  });
+
   test("#940r7-1 one client's feed failing still leaves the schedules read", () async {
     await schedule(connection, by: coach);
     await schedule('c2', by: 'dana');

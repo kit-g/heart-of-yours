@@ -754,6 +754,7 @@ abstract final class AppKeys {
   static const coachingCheckInEdit = Key('Coaching.checkIn.edit');
   static const coachingCheckInAsk = Key('Coaching.checkIn.ask');
   static const coachingCheckInRetry = Key('Coaching.checkIn.retry');
+  static const coachingCheckInFeedRetry = Key('Coaching.checkIn.feedRetry');
   static const coachingCheckInAll = Key('Coaching.checkIn.all');
   static const coachingCheckInDetail = Key('Coaching.checkIn.detail');
   static const coachingCheckInEditor = Key('Coaching.checkIn.editor');

@@ -665,6 +665,67 @@ void main() {
     expect(find.byKey(AppKeys.coachingCheckIn('k1'), skipOffstage: false), findsOneWidget);
   });
 
+  testWidgets('#940r9-9 all of a client\'s check-ins follow what arrives while they are open', (tester) async {
+    var days = 7;
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => CheckInChanges(
+        checkIns: [
+          for (var day = 1; day <= days; day++)
+            CheckIn(
+              id: 'k$day',
+              connectionId: 'c-sam',
+              clientId: 'sam',
+              content: 'sealed',
+              sentAt: DateTime.utc(2026, 12, day),
+              updatedAt: DateTime.utc(2026, 12, day),
+            ),
+        ],
+        deleted: const [],
+        cursor: 'c',
+        hasMore: false,
+      ),
+    );
+    final held = <String, StoredCheckInItem>{};
+    when(db.storeCheckIns(any, any)).thenAnswer((invocation) async {
+      for (final StoredCheckInItem each in invocation.positionalArguments[1] as Iterable) {
+        held[each.checkIn.id] = each;
+      }
+    });
+    when(
+      db.takeCheckIns(
+        any,
+        any,
+        checkIns: anyNamed('checkIns'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+        keep: anyNamed('keep'),
+      ),
+    ).thenAnswer((invocation) async {
+      for (final CheckIn each in invocation.namedArguments[#checkIns] as Iterable) {
+        held[each.id] = (checkIn: each, pending: false, deleted: false);
+      }
+    });
+    when(db.getCheckIns(any)).thenAnswer((_) async => [...held.values]);
+    await pump(tester);
+    await client(tester);
+    // the row past the newest six, as a tap on it would
+    tester.widget<ListTile>(find.byKey(AppKeys.coachingCheckInAll)).onTap!();
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckIn('k8'), skipOffstage: false), findsNothing);
+    // another arrives while the list is open
+    days = 8;
+    await run(tester, () => CheckIns.of(contextOf(tester)).load(again: true));
+    await settle(tester);
+    expect(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byKey(AppKeys.coachingCheckIn('k8'), skipOffstage: false),
+        skipOffstage: false,
+      ),
+      findsOneWidget,
+    );
+  });
+
   testWidgets("#940r8-1 a client's feed failing still shows Ask where there is no schedule", (tester) async {
     when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenThrow(Exception('offline'));
     await pump(tester);
@@ -716,6 +777,88 @@ void main() {
       await settle(tester);
     }
     expect(find.text('Grip'), findsOneWidget);
+  });
+
+  testWidgets("#940r9-5 a schedule this device hasn't opened yet waits, with no Stop that can't be undone", (
+    tester,
+  ) async {
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            'connectionId': 'c-sam',
+            'every': 'week',
+            'startsOn': '2026-12-28',
+            'content': 'sealed elsewhere',
+            'updatedAt': '2026-12-01T00:00:00Z',
+          }),
+        ],
+      ),
+    );
+    // no thread here yet, and none to be had: nothing to open it with
+    when(api.getThreads()).thenAnswer((_) async => []);
+    when(api.openThread('c-sam')).thenThrow(Exception('offline'));
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInSchedule), findsOneWidget);
+    expect(find.byKey(AppKeys.coachingCheckInStop), findsNothing);
+    expect(find.text('Not opened on this device yet'), findsOneWidget);
+  });
+
+  testWidgets("#940r9-6 a coach's field kept with its own unit says so in the editor", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    for (final unit in ['kg', 'lb']) {
+      await tapIn(tester, AppKeys.coachingCheckInAddField);
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldUnit), unit);
+      await tester.pump();
+      await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+      await settle(tester);
+    }
+    expect(
+      find.descendant(
+        of: find.byKey(AppKeys.coachingCheckInEditor),
+        matching: find.textContaining('already asked for'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets("#940r9-8 a coach's field kept without a unit says the one typed isn't used", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    for (final unit in ['', 'cm']) {
+      await tapIn(tester, AppKeys.coachingCheckInAddField);
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldUnit), unit);
+      await tester.pump();
+      await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+      await settle(tester);
+    }
+    expect(
+      find.descendant(
+        of: find.byKey(AppKeys.coachingCheckInEditor),
+        matching: find.textContaining('already asked for'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets("#940r9-7 a client's check-ins not read says so, never that nothing was sent", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenThrow(Exception('offline'));
+    await run(tester, () => CheckIns.of(contextOf(tester)).load(again: true));
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckInSchedule), findsOneWidget);
+    expect(find.text('Nothing sent yet'), findsNothing);
+    expect(find.byKey(AppKeys.coachingCheckInFeedRetry), findsOneWidget);
   });
 }
 

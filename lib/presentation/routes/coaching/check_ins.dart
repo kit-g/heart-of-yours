@@ -43,10 +43,14 @@ class _CheckInsSection extends StatelessWidget {
                     maxLines: 2,
                     overflow: .ellipsis,
                   ),
-                  StillLocked() || NeverOpens() => null,
+                  // not opened here yet: no thread, no key, or offline; it
+                  // opens once it can
+                  StillLocked() => Text(l.bodyCheckInScheduleNotOpened, style: quiet),
+                  NeverOpens() => null,
                 },
-                // fields this device can't read can't be changed into others,
-                // but the schedule can still be stopped
+                // fields this device can never read can't be changed into
+                // others, but the schedule can still be stopped; one that
+                // simply hasn't opened yet waits for it
                 trailing: switch (request.fields) {
                   OpenedTo() => IconButton(
                     key: AppKeys.coachingCheckInEdit,
@@ -54,7 +58,8 @@ class _CheckInsSection extends StatelessWidget {
                     onPressed: () => _showScheduleEditor(context, connectionId: connectionId, request: request),
                     icon: const Icon(Icons.edit_outlined),
                   ),
-                  StillLocked() || NeverOpens() => IconButton(
+                  StillLocked() => null,
+                  NeverOpens() => IconButton(
                     key: AppKeys.coachingCheckInStop,
                     tooltip: l.bodyCheckInStop,
                     onPressed: () => _stopUnread(context, connectionId),
@@ -115,19 +120,35 @@ class _CheckInsSection extends StatelessWidget {
                 child: Align(alignment: .centerLeft, child: CircularProgressIndicator.adaptive()),
               ),
             },
+            // none held means none sent only once the server said so
             if (request != null && sent.isEmpty)
               Padding(
                 padding: const .fromLTRB(56, 0, 16, 8),
-                child: Text(l.bodyCheckInNoneYet, style: quiet),
+                child: switch ((checkIns.feedFailed(connectionId), checkIns.feedRead(connectionId))) {
+                  (true, _) => Align(
+                    alignment: .centerLeft,
+                    child: QuietButton(
+                      key: AppKeys.coachingCheckInFeedRetry,
+                      icon: Icons.refresh_rounded,
+                      onPressed: () => unawaited(CheckIns.of(context).load(again: true)),
+                      child: Text(l.retry),
+                    ),
+                  ),
+                  (false, true) => Text(l.bodyCheckInNoneYet, style: quiet),
+                  (false, false) => const Align(
+                    alignment: .centerLeft,
+                    child: CircularProgressIndicator.adaptive(),
+                  ),
+                },
               ),
-            for (final each in sent.take(_checkInsListed)) _SentRow(sent: each, all: sent),
+            for (final each in sent.take(_checkInsListed)) _SentRow(sent: each),
             // every one reachable: the rest in a list of its own
             if (sent.length > _checkInsListed)
               ListTile(
                 key: AppKeys.coachingCheckInAll,
                 leading: const Icon(Icons.list_rounded),
                 title: Text(l.bodyCheckInAll(sent.length)),
-                onTap: () => _showAll(context, sent),
+                onTap: () => _showAll(context, connectionId),
               ),
           ],
         ),
@@ -141,19 +162,20 @@ const _checkInsListed = 6;
 
 /// Every check-in [sent] holds, newest first, each opening as on the page:
 /// hidden from screenshots, as the page is.
-Future<void> _showAll(BuildContext context, List<SentCheckIn> sent) {
+Future<void> _showAll(BuildContext context, String connectionId) {
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
     isScrollControlled: true,
     useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: dialogWidth),
-    builder: (_) => RedactedInCapture(
+    builder: (context) => RedactedInCapture(
       child: SingleChildScrollView(
         padding: const .symmetric(vertical: 16),
         child: Column(
           mainAxisSize: .min,
-          children: [for (final each in sent) _SentRow(sent: each, all: sent)],
+          // as they are now, whatever arrives while it is open
+          children: [for (final each in CheckIns.watch(context).sentOn(connectionId)) _SentRow(sent: each)],
         ),
       ),
     ),
@@ -163,9 +185,8 @@ Future<void> _showAll(BuildContext context, List<SentCheckIn> sent) {
 /// One check-in a client sent: when, and what, once it opens here.
 class _SentRow extends StatelessWidget {
   final SentCheckIn sent;
-  final List<SentCheckIn> all;
 
-  const new({required this.sent, required this.all});
+  const new({required this.sent});
 
   @override
   Widget build(BuildContext context) {
@@ -193,7 +214,7 @@ class _SentRow extends StatelessWidget {
         StillLocked() || NeverOpens() => null,
       },
       onTap: switch (each.opened) {
-        OpenedTo() => () => _showCheckIn(context, each, all),
+        OpenedTo() => () => _showCheckIn(context, each),
         StillLocked() || NeverOpens() => null,
       },
     );
@@ -270,62 +291,71 @@ String _coachEvery(L l, CheckInCadence every) {
 /// One check-in: every number with how it moved since the one before, the
 /// note, and each number's history across what the client sent, drawn on
 /// this device.
-Future<void> _showCheckIn(BuildContext context, SentCheckIn checkIn, List<SentCheckIn> all) {
+Future<void> _showCheckIn(BuildContext context, SentCheckIn shown) {
   final l = L.of(context);
   final preferences = Preferences.of(context);
-  final opened = switch (checkIn.opened) {
-    OpenedTo(:final value) => value,
-    StillLocked() || NeverOpens() => null,
-  };
-  if (opened == null) return Future.value();
-  // oldest first, as a chart reads
-  final history = [
-    for (final each in all.reversed)
-      if (each.opened case OpenedTo(:final value)) (at: each.checkIn.sentAt.toLocal(), values: value.values),
-  ];
-  final checkIns = CheckIns.of(context);
+  if (shown.opened is! OpenedTo) return Future.value();
+  final connectionId = shown.checkIn.connectionId;
   return showBrandedDialog(
     context,
-    title: Text(l.bodyCheckInFrom(bodyDayLabel(l, checkIn.checkIn.sentAt.toLocal()))),
+    title: Text(l.bodyCheckInFrom(bodyDayLabel(l, shown.checkIn.sentAt.toLocal()))),
     scrollable: true,
     content: RedactedInCapture(
       // as wide as a dialog gets, which the dialog narrows on a phone
       child: SizedBox(
         width: dialogWidth,
-        child: Column(
-          key: AppKeys.coachingCheckInDetail,
-          mainAxisSize: .min,
-          crossAxisAlignment: .stretch,
-          spacing: 8,
-          children: [
-            for (final MapEntry(key: field, value: number) in opened.values.entries) ...[
-              Text(field.label(l), style: Theme.of(context).textTheme.titleSmall),
-              // from the nearest earlier check-in that has it
-              Text(switch (checkIns.movedFrom(checkIn.checkIn.connectionId, checkIn.id, field)) {
-                final double earlier => l.bodyChange(
-                  field.number(earlier, preferences, l),
-                  field.format(number, preferences, l),
-                ),
-                null => field.format(number, preferences, l),
-              }),
-              if (history.where((each) => each.values.containsKey(field)).length > 1)
-                TimelineChart(
-                  height: 140,
-                  firstWeekday: preferences.firstWeekday,
-                  semanticName: field.label(l),
-                  getTooltip: (y) => field.format(field.stored(y, preferences), preferences, l),
-                  series: [
-                    for (final each in history)
-                      if (each.values[field] case final double value)
-                        (at: each.at, value: field.shown(value, preferences)),
-                  ],
-                ),
-            ],
-            if (opened.note case final String note) ...[
-              const Divider(),
-              Text(note),
-            ],
-          ],
+        // as it is now, and what came before it: whatever arrives while open
+        child: Builder(
+          builder: (context) {
+            final checkIns = CheckIns.watch(context);
+            final all = checkIns.sentOn(connectionId);
+            final checkIn = all.where((each) => each.id == shown.id).firstOrNull ?? shown;
+            final opened = switch (checkIn.opened) {
+              OpenedTo(:final value) => value,
+              StillLocked() || NeverOpens() => null,
+            };
+            if (opened == null) return const SizedBox.shrink();
+            // oldest first, as a chart reads
+            final history = [
+              for (final each in all.reversed)
+                if (each.opened case OpenedTo(:final value)) (at: each.checkIn.sentAt.toLocal(), values: value.values),
+            ];
+            return Column(
+              key: AppKeys.coachingCheckInDetail,
+              mainAxisSize: .min,
+              crossAxisAlignment: .stretch,
+              spacing: 8,
+              children: [
+                for (final MapEntry(key: field, value: number) in opened.values.entries) ...[
+                  Text(field.label(l), style: Theme.of(context).textTheme.titleSmall),
+                  // from the nearest earlier check-in that has it
+                  Text(switch (checkIns.movedFrom(checkIn.checkIn.connectionId, checkIn.id, field)) {
+                    final double earlier => l.bodyChange(
+                      field.number(earlier, preferences, l),
+                      field.format(number, preferences, l),
+                    ),
+                    null => field.format(number, preferences, l),
+                  }),
+                  if (history.where((each) => each.values.containsKey(field)).length > 1)
+                    TimelineChart(
+                      height: 140,
+                      firstWeekday: preferences.firstWeekday,
+                      semanticName: field.label(l),
+                      getTooltip: (y) => field.format(field.stored(y, preferences), preferences, l),
+                      series: [
+                        for (final each in history)
+                          if (each.values[field] case final double value)
+                            (at: each.at, value: field.shown(value, preferences)),
+                      ],
+                    ),
+                ],
+                if (opened.note case final String note) ...[
+                  const Divider(),
+                  Text(note),
+                ],
+              ],
+            );
+          },
         ),
       ),
     ),
@@ -372,6 +402,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   /// What failed last, said in the sheet: a snack would go under it.
   final _failed = ValueNotifier(false);
 
+  /// A field added again under a name already asked for, kept as it was:
+  /// said in the sheet, which a snack would go under.
+  final _kept = ValueNotifier<({String name, String? unit})?>(null);
+
   @override
   void initState() {
     super.initState();
@@ -391,6 +425,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     _fields.dispose();
     _busy.dispose();
     _failed.dispose();
+    _kept.dispose();
     super.dispose();
   }
 
@@ -413,10 +448,11 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     // a name already asked for here, or kept before, is that field again
     final field = checkIns.newField(named.name, unit: named.unit, among: _fields.value.whereType<CustomField>());
     _toggle(field, true);
-    // kept as it was: its unit stays, and that is said
-    if (field.unit != named.unit && field.unit != null) {
-      ScaffoldMessenger.of(context).snack(l.bodyCustomFieldKept(field.name, field.unit!));
-    }
+    // kept as it was: its unit stays, or its having none, and that is said
+    _kept.value = switch (field.unit == named.unit) {
+      true => null,
+      false => (name: field.name, unit: field.unit),
+    };
   }
 
   /// Runs [step], one at a time: a failure is reported as health data and
@@ -575,7 +611,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
           ),
           // the controls and what failed, read together: one change runs at a time
           ListenableBuilder(
-            listenable: Listenable.merge([_fields, _busy, _failed]),
+            listenable: Listenable.merge([_fields, _busy, _failed, _kept]),
             builder: (context, _) {
               final busy = _busy.value;
               return Column(
@@ -590,6 +626,14 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                       child: Text(l.bodyCustomFieldAdd),
                     ),
                   ),
+                  if (_kept.value case (:final name, :final unit))
+                    Padding(
+                      padding: const .only(top: 8),
+                      child: Text(switch (unit) {
+                        final String unit => l.bodyCustomFieldKept(name, unit),
+                        null => l.bodyCustomFieldKeptNoUnit(name),
+                      }, style: textTheme.bodyMedium),
+                    ),
                   const SizedBox(height: 16),
                   if (_failed.value)
                     Padding(

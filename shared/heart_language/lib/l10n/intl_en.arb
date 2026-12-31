@@ -7040,5 +7040,9 @@
   "bodyCheckInNotSent": "Not sent",
   "@bodyCheckInNotSent": {"description": "A check-in the server refused: it waits for a try again or a take back (#910)", "type": "text", "placeholders": {}},
   "bodyCustomFieldKept": "{name} is already asked for, in {unit}",
-  "@bodyCustomFieldKept": {"description": "A coach adds a field whose name they have already: that field is kept, its unit as it was (#910)", "type": "text", "placeholders": {"name": {"type": "String"}, "unit": {"type": "String"}}}
+  "@bodyCustomFieldKept": {"description": "A coach adds a field whose name they have already: that field is kept, its unit as it was (#910)", "type": "text", "placeholders": {"name": {"type": "String"}, "unit": {"type": "String"}}},
+  "bodyCheckInScheduleNotOpened": "Not opened on this device yet",
+  "@bodyCheckInScheduleNotOpened": {"description": "A coach's check-in schedule this device hasn't opened yet (no key or offline): it opens once it can (#910)", "type": "text", "placeholders": {}},
+  "bodyCustomFieldKeptNoUnit": "{name} is already asked for, with no unit",
+  "@bodyCustomFieldKeptNoUnit": {"description": "A coach adds a field whose name they have already, which has no unit: that field is kept, with no unit (#910)", "type": "text", "placeholders": {"name": {"type": "String"}}}
 }
