@@ -4,27 +4,172 @@ What the device owes the account, row by row: the states a row can be in,
 what moves it between them, and who may. `docs/local-first.md` says why; this
 says how: workouts, then own exercises, pins and units.
 
-## The one rule
+This is the model #942 and #943 are rebuilt on (one worker per area). The
+tests named in the tables are today's; the rebuild keeps them as its net, and
+renames those whose words still speak of passes.
 
-**Every read-modify-write of a row runs in that row's turn.** A turn is one
-slot in a queue kept per row id: a user's write, a delete, a pass applying a
-server's answer. Inside a turn the row is read from memory at the start; no
-copy is carried from one turn into the next. A send to the server happens
-outside any turn, from a copy read in a turn, with the row's write counter as
-it stood then. Its answer is applied in a new turn that reads the row again
-and compares the counter: a write made in between wins, and stays owed. A
-delete runs in a turn too, and cancels a send of the row still queued rather
-than waiting for it. Mirror writes that must agree are one transaction.
+## One worker per area
+
+Every server call of an area goes through that area's one `SyncWorker`, and
+the worker runs one job at a time. Nothing else in the area calls the
+server: not the write's own send, not a pass, not a screen.
+
+The areas:
+
+- **workouts**: finished and logged workouts, their edits, time moves and
+  deletes, the change feed, History's pages, a workout fetched by id, the
+  stripped-copy heal.
+- **own exercises**: creates, edits, archives, pins and units (#943), the
+  account's list, the preferences read.
+- **check-ins**, when they come.
+
+### Local writes stay where they are
+
+A write lands on the device at once, in the caller, as it does now: memory,
+then the mirror, the row marked owed. It bumps the row's write counter. It
+never talks to the server. Its last step is to enqueue the job that tells
+the server (`send(id)`, `delete(id)`), and return. The screen shows the write
+before any of this is heard of.
+
+### Jobs
+
+A job is a small value naming what to do, never carrying a copy of a row:
+
+| Job | Does |
+|---|---|
+| `send(id)` | the row's create or edit, as the device holds it when the job starts |
+| `patch(id)` | a time move of a workout the mirror holds stripped |
+| `delete(id)` | the row's delete |
+| `readFeed` | one page of the change feed, from the cursor held |
+| `readPage(cursor)` | one page of History |
+| `fetch(id)` | one workout by id, for a screen that has none of it |
+| `heal(ids)` | a batch of stripped copies, read whole |
+| `readList` | the account's own exercises (#943) |
+| `readPrefs` | the account's pins and units (#943) |
+
+Enqueuing is idempotent per (kind, id): a `send(X)` already queued is the one
+job however many writes ask for it, and runs once, sending whatever X is by
+then. A `delete(X)` takes any queued `send(X)` off the queue, and goes in its
+place. A read already queued is not queued twice.
+
+### The loop
+
+The worker takes the job at the front, and:
+
+1. reads what the device holds of the row now, and its write counter;
+2. checks its preconditions (below); a job that can't go yet is parked;
+3. makes the one request;
+4. reads the answer through the classifier;
+5. applies it: memory and the mirror, in one step, before the next job
+   starts.
+
+No answer is ever applied while another job of the area is out, so a read
+can never land between a send and its answer, and a send never goes while a
+read of the same rows is out. Screens keep showing what the device holds
+meanwhile: local first is unchanged.
+
+**A write made while its send is out** has bumped the counter. When the
+answer lands, the worker compares the counter it started with: unchanged,
+the row is landed; moved, the answer only says the older copy arrived, the
+row stays owed, and `send(X)` goes to the back of the queue, which sends the
+newer copy.
+
+**A read answer** (a feed page, a History page, a fetched copy, a heal, the
+account's list, the preferences) is applied row by row: a row the device
+still owes (owed, or a send of it queued or parked) keeps the device's copy,
+and the read's word on it is asked again later rather than lost (the feed
+marks it out of date). Every other row takes the server's copy. Because
+nothing else ran between the request and its answer, there is no window in
+which a write here or another answer could have landed: the only thing to
+compare is what is owed, never a counter or a snapshot.
+
+### What an answer does to the queue
+
+The classifier is the same (below), and its readings move the queue:
+
+- **offline**: the job goes back to the front, and the worker stops until
+  something wakes it: a resume, connectivity, a sign-in, the replay opening
+  the remote leg, or a new local write (the user acting is a good moment to
+  try once). No write behind it is tried: it would fare the same. A read
+  still goes (a page, the feed, a fetch): a screen is waiting on it, and a
+  server truly out of reach answers it with its own failure.
+- **later**: the job goes to the back, with a backoff before that row's job
+  runs again, and the worker goes on to the next. One row the server or the
+  gateway keeps answering holds none behind it. The backoff is the row's
+  own, and capped: 1 s, 5 s, 30 s, then 5 min each time after. It is reset
+  when the row is written again or the worker is woken, so a resume never
+  waits out an old backoff. Offline needs none: it waits for a wake.
+- **skip**: counted against the row once a launch on this build
+  (`owed_tries`); the job goes to the back. On the third launch the row is
+  refused (below), unless giving up would put the account's copy back over
+  the user's: then it stays owed and is reported once.
+- **refused**: the area's rule for a refusal, applied in step 5: a workout
+  is kept on the device, out of the queue until written again, and the user
+  told once; a delete is never let go (owed, said once); an exercise's
+  create is kept, marked refused, and holds what names it. A refusal counts
+  only where the app tells of it (`hearsRefusals`).
+- **landed**, or a 2xx naming the row that this build couldn't read: the row
+  is the server's, the job is done, and its counts are forgotten.
+
+### Dependencies between areas
+
+A workout, a template or a program's row can name an own exercise the
+server has yet to have. Its `send` checks that as a precondition, against
+the exercises area's state (made here and not landed, or refused). Not
+there yet, the job is **parked**: off the queue, nothing sent, no request
+made, and never counted as an attempt. When the exercises worker lands a create it signals the area that
+named it, and the parked jobs naming that exercise go back on the queue. No
+polling, and no job waits inside another. A refused exercise holds
+what names it parked until the user fixes it and it lands.
+
+### Sessions
+
+The worker belongs to one session: it carries the session's id, and so does
+every job. On sign-out or an account switch it **drains**: every queued and
+parked job is dropped (what is owed stays owed in the mirror, for that
+account's next session), and the answer to the job in flight is ignored when
+it comes, applied to nothing. The next session's worker starts empty, and
+the launch's own jobs (the owed rows read from the mirror, the feed, the
+pages) are its first.
+
+### At launch
+
+The launch reads the mirror (memory and the owed marks), then queues, in
+order: a `send` or `delete` for each row owed, then the reads (the feed,
+History's first page, the account's list and preferences for exercises).
+Owed writes go first so the reads that follow find them on the server. A
+launch never waits on the worker: the catalog and History show what the
+device holds, and fill in as jobs land.
+
+### What this replaces
+
+Before the worker, each path called the server itself and the paths guarded
+each other: a turn per row (`RowTurns`), write counters snapshotted before a
+read and compared after (`_writes`, `_touches`, `_heldHere`), a session
+check after every await, a write's own send joined to the pass
+(`_sendingOf`, `landed`), passes that joined or chained one another, and the
+feed's and pages' stand-back rules. The worker makes those interleavings
+impossible, so that machinery goes. What stays: the classifier, the state
+tables below, the write counter (between a send and its answer, and for a
+read of the server against a write made here meanwhile), `owed_tries`, and
+the rule that giving up never reverts silently.
+
+**A read of the device's own mirror** (a launch's, History's, a pass's, a
+reread after an exercise moved, a fetch's first look) is never a worker job:
+local first, it never waits behind a request on the network. It stands back,
+instead, for any row changed in memory since it was asked (a write here, an
+answer applied, a copy the feed brought, a delete the feed made): one change
+counter per row (`_touches`), compared as the rows are put in memory.
 
 The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 
 - *offline*: nothing reaches the server (no answer, a timeout, a socket, a
-  401 a reauth couldn't mend, 426). The row stays owed, uncounted; the pass
+  401 a reauth couldn't mend, 426). The row stays owed, uncounted; the worker
   stops.
 - *later*: an answer that may differ next time (5xx, 408, 425, 429), the
   gateway's own and the router's (`route_not_found`, `method_not_allowed`,
   `gateway_rejected`, or a 4xx with no code but 400, 409, 413, 422), or a
-  2xx that names no row. The row stays owed, uncounted; the pass goes on. A
+  2xx that names no row. The row stays owed, uncounted; the worker goes on. A
   gateway outage, or a deploy that drops a route, never refuses anything,
   and one row it always answers holds none behind it. A 2xx this build
   couldn't read, its body a JSON object naming the row (its `id`), reads so
@@ -33,7 +178,7 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
   a proxy's or the edge's page, another row) says nothing: heart_api throws
   `UnplacedAnswer`, and the write is sent again, the server keeping its id.
 - *skip*: this build's own failure: a body it couldn't build, an answer it
-  couldn't parse. The row stays owed and the pass goes on, but it is
+  couldn't parse. The row stays owed and the worker goes on, but it is
   counted, once a launch (`owed_tries`), and refused on the third.
 - *refused*: the server's word on the row (a 4xx naming it, or a code-less
   400, 409, 413, 422).
@@ -44,21 +189,24 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 |---|---|---|
 | local-only | no account, or refused: kept and shown, never sent | `synced = 0`; refused: `owed_tries` (`workout refused`) |
 | owed | finished or written here, the server not told | `synced = 0`; in memory, `_owedHere` |
-| sending | a send of it is out | `synced = 0`, in `_sendingOf` |
+| queued | its `send` or `delete` is on the worker's queue, or parked | `synced = 0` |
+| sending | its job is the one out | `synced = 0` |
 | landed | the server's copy is the device's | `synced = 1`; in memory, `_onServer` |
 | deleted | gone here, owed to the server until it answers | row gone, owed delete |
 
 | From → to | Who | How | Test (`workouts_test.dart`) |
 |---|---|---|---|
-| — → owed | user | finish, log, edit, move times: in the row's turn, counter + 1 | "finishActiveWorkout saves workout…" |
-| owed → sending | pass, or the write's own send | copy and counter read in a turn; send outside it | "what waits for a workout waits for its resend too" |
-| sending → landed | server answer | new turn: counter unchanged → absorb and store; counts forgotten | "a workout finished offline goes up…" (scenarios) |
-| sending → owed | server answer | new turn: counter moved → the newer write is owed, the answer only forgets counts | "an edit made while the resend pass runs is not overwritten…" |
-| sending → owed | *offline* / *later* / *skip* | stays owed; *offline* stops the pass (the plans of those that landed before still go), the others go on to the next row | "a resend with no answer stops the pass…", "a resend the server keeps failing waits alone…", "a row the gateway always answers holds none behind it" |
+| — → owed | user | finish, log, edit, move times: memory and the mirror, counter + 1, then `send(id)` queued | "finishActiveWorkout saves workout…" |
+| owed → queued | the write, or the launch | `send(id)`, once however many writes ask | "what waits for a workout waits for its resend too" |
+| queued → sending | worker | the job at the front: the row and its counter read now, preconditions met | |
+| queued → parked | worker | it names an exercise the server has yet to have: off the queue until that one lands | |
+| sending → landed | server answer | counter unchanged → the server's copy into memory and the mirror; counts forgotten | "a workout finished offline goes up…" (scenarios) |
+| sending → queued | server answer | counter moved → the newer write is owed, `send(id)` to the back; the answer only forgets counts | "an edit made while the resend pass runs is not overwritten…" |
+| sending → queued | *offline* / *later* / *skip* | stays owed; *offline* puts it back at the front and stops the worker until the server may be back; *later* and *skip* put it at the back, and the worker goes on | "a resend with no answer stops the pass…", "a resend the server keeps failing waits alone…", "a row the gateway always answers holds none behind it" |
 | sending → landed | a 2xx this build couldn't read | the device's copy, as sent, lands, reported once. A resend's replay can't say whether it created the row, so the edit goes after it | "a resend answered with a 2xx this build cannot read has landed…", "an edit resent, answered with a 2xx this build can't read, still goes as the edit", "an answer this build can't read is said once, as it lands" |
-| sending → local-only | *refused*, or *skip* on a third launch | kept and shown, out of every pass until written again; reported once, and the user told once (`onWorkoutRefused`) | "refused for its skips, a workout stays refused…", "a refused workout is told once, when the app can hear it" |
+| sending → local-only | *refused*, or *skip* on a third launch | kept and shown, never queued until written again; reported once, and the user told once (`onWorkoutRefused`) | "refused for its skips, a workout stays refused…", "a refused workout is told once, when the app can hear it" |
 | local-only → owed | user | any new write: its counts and its refusal are forgotten | "a refused workout is the device's: no pass sends it until it is written again", "a workout written here again forgets what was counted of it" |
-| any → deleted | user | in the row's turn: removed here, then a queued send cancelled, never waited on; one the pass has read is in flight, and the delete goes after it | "deleted while the pass ran, it is not brought back", "a workout deleted while queued for the pass is never sent…" |
+| any → deleted | user | removed here, then `delete(id)` queued in place of any queued `send(id)`; one out goes first, its answer applied to nothing | "deleted while the pass ran, it is not brought back", "a workout deleted while queued for the pass is never sent…" |
 | deleted → gone | server answer | done, or the API's 404 (one naming the row); any other refusal, and the gateway's 404 (`route_not_found`, or one with no code), is owed still, as is *skip*. A refusal is said once. A delete never gives up: let go, the workout would come back with the next read. Skipped three launches, it is reported once and stays owed | "a delete the API answers 404 is done, silently…", "an owed delete never gives up…" |
 
 Whether the server has a workout, or is owed it, is read from the mirror's
@@ -66,23 +214,11 @@ flag and kept in memory as `_onServer` and `_owedHere`, from the mirror's rows
 and the server's answers; never from a workout's own `synced`, which a copy
 made for an editor always says. A 2xx this build couldn't read, naming the
 row, is the server having it: the row lands as the device holds it, and the
-next read reconciles. A refusal counts against the row only in its turn, and
-only when the copy refused is the one there; only where the app tells of it
+next read reconciles. A refusal counts against the row only when the copy
+refused is the one there (the counter unchanged); only where the app tells of it
 (`hearsRefusals`), and an `unknown_exercise` only where something answers
 for what the workout names (`namedFirst`): otherwise it stays owed, and goes
 again.
-
-A read of the mirror taken in after it was asked for (the pass's and
-History's mirror reads, a reread, a fetch) is checked against the row's
-touches (`_touches`): a write here, an answer taken in, a copy from the feed,
-a feed delete. One touched since is newer than the read, which takes nothing
-of it. A read of the server (the feed, a page, a heal) stands back only for a
-write made here since (`_writes`): a server copy taken in meanwhile is no
-newer than what the server says now. What the feed said of a row it stood
-back for is not let go: marked out of date, it is asked again. Every turn's body checks the
-session first, and again after each await, before it writes: a session that
-changed takes nothing of the last one's. A PATCH's echo on a workout still
-owing a fuller edit takes only its times.
 
 A count of skipped launches (`owed_tries`) is forgotten when the row lands, is
 deleted, or is written again here; a count still being written is waited for
@@ -93,25 +229,10 @@ refusal (`workout refused`) is kept whatever the build
 (`RemoteAccess.lastingKinds`): an update never sends it again to be refused
 and announced again.
 
-Every send checks the session after each await before it goes: one that
-changed sends nothing under the next session's token, the pass drops the row,
-and a delete waiting on an earlier send is owed to its own session. A copy
-the server answered with counts as held here (`_heldHere`) as a write does: a
-page asked for before it never puts an older copy over it. A turn takes its
-place in its row's line before its body starts. A replay (upsync) answered
-with a 2xx naming no row leaves the row owed and goes on.
-
 A delete made while the server is closed to the account for now (a token on
 its way, a replay running) is owed, as one the server couldn't be reached
 for; a delete answered with a 2xx this build couldn't read is done, as a
 PATCH so answered has landed. Each is reported once.
-
-Every read-modify-write of a workout runs in its turn: saving (finish, log),
-an edit, a time move (and the stripped copy's), a delete, the pass's read and
-its answer, the write's own send's answer, a history page taken, the feed's
-copies taken and its deletes, a stripped copy healed, and a workout fetched.
-A server copy read while the row was written here never lands over it. A pass whose session ends stops, and moves
-nothing of the next session's.
 
 **Giving up never reverts silently.** Where letting a row go would put the
 server's copy back over something the user did here, the row never gives up:

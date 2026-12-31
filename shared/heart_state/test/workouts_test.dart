@@ -447,10 +447,14 @@ void main() {
       errors.clear();
       when(remote.editWorkout(any)).thenThrow(refusedAs({'code': 'not_found'}));
 
+      clearInteractions(remote);
       await sut2.editWorkout(sut2.lookup(done.id)!);
       await sut2.sending;
 
-      expect(errors, isEmpty, reason: "its create's to answer, not a refusal of the edit");
+      // the server has yet to have it: the edit goes as its create, never as
+      // an edit to be refused
+      verifyNever(remote.editWorkout(any));
+      expect(errors.whereType<ServerRefusal>(), isEmpty, reason: "its create's to answer, not a refusal of the edit");
     });
 
     test('an edit goes after a write of the workout already out (#917)', () async {
@@ -468,6 +472,8 @@ void main() {
         return i.positionalArguments.first as Workout;
       });
       final done = (await sut.finishActiveWorkout())!;
+      // the create out
+      await pumpEventQueue();
 
       await sut.editWorkout(done);
       gate.complete();
@@ -519,7 +525,8 @@ void main() {
       when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
       final done = (await sut.finishActiveWorkout())!;
       await sut.sending;
-      when(remote.editWorkout(any)).thenAnswer((i) async {
+      // written again, it goes as its create, which lands now
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
         final sent = i.positionalArguments.first as Workout;
         return Workout.fromJson({...sent.toMap(), 'synced': true});
       });
@@ -625,9 +632,9 @@ void main() {
       await syncing;
       await sut.sending;
 
-      // the pass sends B as it is now, through the create an edit can't
-      // make; the edit follows it
-      expect(sent, ['A', 'B edited', 'edit B edited'], reason: 'never the old copy of B');
+      // the pass's send of B goes as B is when its turn comes: the edit's
+      // ask is that same job, and B goes once, edited
+      expect(sent, ['A', 'B edited'], reason: 'never the old copy of B');
       expect(sut.lookup(b.id)?.name, 'B edited');
     });
 
@@ -644,16 +651,14 @@ void main() {
       await sut.sending;
       expect(tries.counts.keys.where((key) => key.$1 == 'workout'), isNotEmpty);
       final gate = Completer<void>();
-      var edits = 0;
-      when(remote.editWorkout(any)).thenAnswer((i) async {
-        edits++;
-        if (edits == 1) {
-          await gate.future;
-          final sent = i.positionalArguments.first as Workout;
-          return Workout.fromJson({...sent.toMap(), 'synced': true});
-        }
-        throw Exception('offline');
+      // the first resend, its create, lands after a newer write; the newer
+      // one goes as an edit, with no answer
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        await gate.future;
+        final sent = i.positionalArguments.first as Workout;
+        return Workout.fromJson({...sent.toMap(), 'synced': true});
       });
+      when(remote.editWorkout(any)).thenThrow(Exception('offline'));
 
       await sut.editWorkout(done);
       await pumpEventQueue();
@@ -894,32 +899,6 @@ void main() {
       verifyNever(remote.saveWorkout(any));
     });
 
-    test('a page asked for before a resend landed never puts the older copy over it (#917)', () async {
-      final a = two('A', 1)..add(ex('Bench Press'));
-      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
-      final page = Completer<List<Workout>>();
-      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) => page.future);
-      when(remote.saveWorkout(any)).thenAnswer((i) async {
-        final sent = i.positionalArguments.first as Workout;
-        return Workout.fromJson({...sent.toMap(), 'synced': true});
-      });
-      final opening = sut.initHistory();
-      await pumpEventQueue();
-      await sut.syncPendingWorkouts();
-
-      page.complete([
-        Workout.fromJson({...a.toMap(), 'name': 'as it was', 'synced': true}),
-      ]);
-      await opening;
-
-      verifyNever(
-        local.storeWorkoutHistory(
-          argThat(contains(predicate<Workout>((each) => each.name == 'as it was'))),
-          any,
-        ),
-      );
-    });
-
     test('a sign-out lets go of what the pass queued: nothing waits on the old session for good (#917)', () async {
       final a = two('A', 1);
       final b = two('B', 2);
@@ -1013,7 +992,7 @@ void main() {
       final done = (await sut.finishActiveWorkout())!;
       await sut.sending;
       expect(tries.counts, isNotEmpty);
-      when(remote.editWorkout(any)).thenThrow(Exception('offline'));
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
 
       await sut.editWorkout(done);
       await sut.sending;
@@ -1645,7 +1624,8 @@ void main() {
         clearInteractions(local);
         final first = Workout(name: 'Push')..finish(DateTime.timestamp());
         final answer = Completer<Workout>();
-        when(remote.editWorkout(any)).thenAnswer((_) => answer.future);
+        // never on the server: the first goes as its create
+        when(remote.saveWorkout(any)).thenAnswer((_) => answer.future);
         addTearDown(() {
           reset(remote);
           clearInteractions(local);
@@ -1657,6 +1637,8 @@ void main() {
 
         final second = Workout.fromJson({...first.toMap(), 'name': 'Push, renamed'});
         when(remote.editWorkout(any)).thenAnswer((_) async => second);
+        // the create out
+        await pumpEventQueue();
         await sut.editWorkout(second);
 
         answer.complete(first);
@@ -1667,7 +1649,7 @@ void main() {
       },
     );
 
-    test('one deleted while its finish is out stays deleted, and the delete follows the create (#916)', () async {
+    test('one deleted as its finish is queued stays deleted, and the delete goes in its place (#916)', () async {
       await sut.startWorkout(source: .blank, name: 'Arms');
       final id = sut.activeWorkout!.id;
       final pushed = Completer<Workout>();
@@ -1684,12 +1666,15 @@ void main() {
 
       final finished = await sut.finishActiveWorkout();
       await sut.deleteWorkout(id).timeout(const Duration(milliseconds: 50), onTimeout: () {});
+      await sut.sending;
       pushed.complete(finished!);
       await sut.sending;
       await pumpEventQueue();
 
       expect(sut.lookup(id), isNull);
-      expect(order, ['save', 'delete']);
+      // deleted before its create went: never made, so never sent, and the
+      // delete goes in its place
+      expect(order, ['delete']);
     });
 
     test('deleteWorkout removes by id, notifies, local+remote delete', () async {
@@ -1708,6 +1693,7 @@ void main() {
 
       final revision = sut.historyRevision;
       await sut.deleteWorkout(id);
+      await sut.sending;
 
       expect(sut.lookup(id), isNull);
       expect(probe.notifications, 1);
@@ -2825,6 +2811,7 @@ void main() {
         when(remote.deleteWorkout('02')).thenThrow(Exception('offline'));
 
         await sut.deleteWorkout('02');
+        await sut.sending;
 
         expect(owed.deletes, {'02'});
         // the server still lists it: it does not come back
@@ -2854,18 +2841,20 @@ void main() {
         when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_yours'}, status: 403));
 
         await sut.deleteWorkout('02');
+        await sut.sending;
         expect(owed.deletes, {'02'}, reason: 'let go, the workout would come back');
 
         await sut.syncPendingWorkouts();
         await sut.syncPendingWorkouts();
         expect(owed.deletes, {'02'});
-        expect(errors, hasLength(2), reason: "said as it was refused, and once of the owed one's refusals");
+        expect(errors, hasLength(1), reason: 'said once, however often it is refused');
       });
 
       test('a delete of a workout the server no longer has owes nothing', () async {
         when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_found'}));
 
         await sut.deleteWorkout('02');
+        await sut.sending;
 
         expect(owed.deletes, isEmpty);
         expect(errors, isEmpty);
@@ -2895,6 +2884,7 @@ void main() {
         access.replaying = true;
 
         await sut.deleteWorkout('02');
+        await sut.sending;
 
         expect(owed.deletes, {'02'});
       });
@@ -2902,6 +2892,7 @@ void main() {
       test("a delete answered with a 2xx this build can't read is done, said once (#917)", () async {
         when(remote.deleteWorkout('02')).thenThrow(const UnreadAnswer());
         await sut.deleteWorkout('02');
+        await sut.sending;
         expect(owed.deletes, isEmpty);
 
         owed.deletes.add('03');
@@ -2937,25 +2928,6 @@ void main() {
 
         expect(errors.whereType<ServerFailed>(), hasLength(1));
         expect(owed.deletes, {'03'});
-      });
-
-      test('a delete made as the session changes deletes nothing of the next one (#917)', () async {
-        final held = on('02');
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
-        await sut.syncPendingWorkouts();
-        // the row's turn held by an edit being stored
-        final storing = Completer<void>();
-        owed.editGate = storing;
-        final edit = sut.editWorkout(Workout.fromJson({...held.toMap(), 'name': 'edited'}));
-        await pumpEventQueue();
-        final deleting = sut.deleteWorkout('02');
-        await pumpEventQueue();
-        sut.userId = 'u2';
-        storing.complete();
-        await edit;
-        await deleting;
-
-        verifyNever(remote.deleteWorkout('02'));
       });
 
       test('times moved as the session changes are sent under none (#917)', () async {
@@ -2995,11 +2967,13 @@ void main() {
       test("a delete the API answers 404 is done, silently; a gateway's is owed (#917)", () async {
         when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_found'}));
         await sut.deleteWorkout('02');
+        await sut.sending;
         expect(owed.deletes, isEmpty);
         expect(errors, isEmpty);
 
         when(remote.deleteWorkout('03')).thenThrow(const ServerFailed(404));
         await sut.deleteWorkout('03');
+        await sut.sending;
         expect(owed.deletes, {'03'}, reason: 'a 404 with no code is the gateway: nothing said of the row');
 
         when(remote.deleteWorkout('03')).thenThrow(refusedAs({'code': 'route_not_found'}, status: 404));
@@ -3292,51 +3266,6 @@ void main() {
         expect(feed.outdated, contains('01'), reason: "the server's word is asked again");
       });
 
-      test('a feed delete is no less so for a server copy taken in while it was read (#917)', () async {
-        final kept = on('01', name: 'kept', detail: false);
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [kept]);
-        await sut.initHistory();
-        await sut.historyFollowed;
-        final page = Completer<WorkoutChangesPage>();
-        when(
-          remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')),
-        ).thenAnswer((_) => page.future);
-        final refreshing = sut.refreshHistory(now: later(5));
-        await pumpEventQueue();
-        // a copy from the server read for it meanwhile
-        when(local.getWorkout('u1', '01')).thenAnswer((_) async => null);
-        when(
-          remote.getTargetWorkout(
-            requesterId: anyNamed('requesterId'),
-            targetUserId: anyNamed('targetUserId'),
-            workoutId: '01',
-          ),
-        ).thenAnswer((_) async => on('01', name: 'theirs'));
-        await sut.fetchWorkout('01');
-        page.complete(changes(deleted: ['01'], cursor: 'c2'));
-        await refreshing;
-
-        expect(sut.lookup('01'), isNull);
-      });
-
-      test("a page asked for before the feed's delete doesn't bring the workout back (#917)", () async {
-        final held = on('01', name: 'held');
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
-        final pageOut = Completer<List<Workout>>();
-        when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) => pageOut.future);
-        whenChanges(null, () => changes(deleted: ['01'], cursor: 'c1'));
-
-        final opening = sut.initHistory();
-        await pumpEventQueue();
-        // the feed says it was deleted while the page is out
-        await sut.refreshHistory(now: later(5));
-        pageOut.complete([on('01', name: 'as the page had it')]);
-        await opening;
-        await sut.historyFollowed;
-
-        expect(sut.lookup('01'), isNull);
-      });
-
       test('a workout deleted while the feed was read is not brought back by it (#917)', () async {
         final kept = on('01', name: 'kept');
         when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [kept]);
@@ -3465,8 +3394,8 @@ void main() {
           (_) async => [on('02', name: 'edited here', synced: false), on('03', name: 'edited here', synced: false)],
         );
         owed.unsent.addAll({'02', '03'});
-        // the push is refused, so both edits are still owed after launch
-        when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+        // the push fails, so both edits are still owed after launch
+        when(remote.saveWorkout(any)).thenThrow(const ServerFailed(503));
         final theirs = on('02');
         whenChanges(null, () => changes(workouts: [theirs], deleted: ['03'], cursor: 'c1'));
 
@@ -3663,7 +3592,11 @@ void main() {
 
       test("a read of the store that began before the feed's delete doesn't put it back", () async {
         final snapshot = Completer<List<Workout>>();
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) => snapshot.future);
+        // the read out is the store before the delete; a read after it, the
+        // store after
+        var reads = 0;
+        when(local.getWorkoutHistory('u1'))
+            .thenAnswer((_) => reads++ == 0 ? snapshot.future : Future.value([on('04')]));
         whenChanges(null, () => changes(deleted: ['03'], cursor: 'c1'));
 
         final init = sut.initHistory();

@@ -52,6 +52,7 @@ export 'src/pushes.dart';
 export 'src/reactions.dart';
 export 'src/recaps.dart';
 export 'src/remote.dart';
+export 'src/sync_worker.dart';
 export 'src/rest_defaults.dart';
 export 'src/roster.dart';
 export 'src/screen_choices.dart';
