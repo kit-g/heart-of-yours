@@ -199,6 +199,44 @@ void main() {
     expect(cipher.shares, shares + 1);
   });
 
+  test('#937w2-4 the note keys are handed over once a load, on the worker, not again beside the first send', () async {
+    access.account = false;
+    await body.log(weight, monday, 64);
+    access.account = true;
+    final shares = cipher.shares;
+    await body.load();
+    await body.flush();
+    expect(cipher.shares, shares + 1);
+  });
+
+  test("#937w2-5 a change waits while the keys can't reach the other devices: never sent ahead of them", () async {
+    cipher.shareFails = StateError('no devices read');
+    await body.log(weight, monday, 64);
+    await body.flush();
+    expect(server.entries, isEmpty);
+    expect(body.latest(weight)?.pending, isTrue);
+    await body.flush();
+    expect(server.entries, hasLength(1), reason: 'the keys went, then the change');
+  });
+
+  test('#937w2-1 a page read for an account that signed out is never taken into the next one', () async {
+    server.entries['x1'] = _Cipher.entry('x1', {'k': 'value', 'f': 'waist', 'd': '2026-12-28', 'v': 72});
+    // the launch's own read goes; the one after the page waits
+    store.readsBeforeHold = 1;
+    store.hold = Completer();
+    final loading = body.load();
+    await pumpEventQueue(times: 50);
+    body.onSignOut();
+    body.userId = 'dana';
+    store.hold!.complete();
+    await loading;
+    await pumpEventQueue();
+    // dana writes something of their own, offline
+    access.account = false;
+    await body.log(weight, monday, 60);
+    expect(body.valuesOf(waist), isEmpty, reason: "whiskers' waist is never dana's");
+  });
+
   test('a removal hides it at once, and goes when it can', () async {
     await body.log(weight, monday, 64);
     await body.flush();
@@ -574,7 +612,19 @@ class _Store implements LocalEntryService {
   final cursors = <String, String>{};
 
   @override
-  Future<List<StoredEntry>> getSealedEntries(String userId) async => [...?entries[userId]?.values];
+  Future<List<StoredEntry>> getSealedEntries(String userId) async {
+    final read = [...?entries[userId]?.values];
+    // a disk takes its time, when a test says
+    if (readsBeforeHold case final int left) {
+      readsBeforeHold = left - 1;
+      if (left == 0) await hold?.future;
+    }
+    return read;
+  }
+
+  /// How many reads go before one waits on [hold].
+  int? readsBeforeHold;
+  Completer<void>? hold;
 
   /// What keeping entries throws, when a test says.
   Object? storeFails;
