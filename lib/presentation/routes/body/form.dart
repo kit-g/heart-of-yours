@@ -229,6 +229,9 @@ Future<void> _showBodyLog(
 }) {
   final now = clock.now();
   final start = day ?? DateTime(now.year, now.month, now.day);
+  // read once, from the page as it opens the sheet: never again from a page
+  // that may be gone while the sheet is up
+  final starts = _bodyFormStarts(context, fields, start);
   return showModalBottomSheet<void>(
     context: context,
     useRootNavigator: true,
@@ -237,7 +240,7 @@ Future<void> _showBodyLog(
     constraints: const BoxConstraints(maxWidth: dialogWidth),
     // health values, on the root navigator, outside the page's own redaction
     builder: (_) => RedactedInCapture(
-      child: _BodyLog(title: title, fields: fields, day: start, starts: _bodyFormStarts(context, fields, start)),
+      child: _BodyLog(title: title, fields: fields, day: start, starts: starts),
     ),
   );
 }
@@ -313,7 +316,8 @@ class _BodyLogState extends State<_BodyLog> {
       lastDate: DateTime(now.year, now.month, now.day),
       title: L.of(context).bodyDay,
     );
-    if (picked == null || !mounted) return;
+    // the same day again: what was typed stays
+    if (picked == null || !mounted || picked == _day.value) return;
     // what that day says, not what the first day did
     final starts = _bodyFormStarts(context, widget.fields, picked);
     for (final MapEntry(key: field, value: controller) in _controllers.entries) {
