@@ -1520,7 +1520,9 @@ void main() {
       await sut.sendPendingEdits();
 
       expect(pending.marked['u1'], isEmpty);
-      verify(remote.makeExercise(argThat(predicate<Exercise>((each) => each.id == mine.id)))).called(2);
+      // made, asked for again (a wake while its first try was out: tried
+      // again), then the resume's
+      verify(remote.makeExercise(argThat(predicate<Exercise>((each) => each.id == mine.id)))).called(3);
       expect(sut.lookup(mine.id), isNotNull);
     });
 
@@ -1529,6 +1531,7 @@ void main() {
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
       await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.sending;
       await sut.sendOwedCreates();
 
       expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created}, reason: 'still the create it was');
@@ -1744,6 +1747,7 @@ void main() {
       await sut.sendOwedCreates();
       await sut.setUnit(mine, .imperial);
       await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.sending;
       await sut.sendOwedCreates();
       when(remote.makeExercise(any)).thenAnswer((_) async => mine);
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
@@ -1896,6 +1900,7 @@ void main() {
         final renamed = launch();
         await renamed.init();
         await renamed.editExercise(mine.renamed('Low Cable Fly'));
+        await renamed.sending;
         await renamed.sendOwedCreates();
 
         expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created}, reason: 'skipped once, not refused');
@@ -1917,8 +1922,11 @@ void main() {
             )
             ..userId = 'u1'
             ..isInitialized = true;
-      when(remote.editExercise(any)).thenThrow(offline);
+      // the server failing for the edit (an answer, so the worker goes on)
+      final busy = refusedAs({'code': 'rate_limited'});
+      when(remote.editExercise(any)).thenThrow(busy);
       await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.sending;
       when(remote.getOwnExercises()).thenThrow(const FormatException('unreadable'));
 
       await sut.sendPendingEdits();
@@ -1926,13 +1934,16 @@ void main() {
       expect(errors.whereType<FormatException>(), isNotEmpty);
     });
 
-    test("an edit this build can't send says so: it is not kept as if saved (#917)", () async {
+    test("an edit this build can't send stays owed: it is never kept as if saved (#917)", () async {
       when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
       when(remote.editExercise(any)).thenThrow(TypeError());
 
-      await expectLater(sut.editExercise(mine.renamed('Low Cable Fly')), throwsA(isA<TypeError>()));
+      await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.sending;
+
+      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.renamed});
     });
 
     test("a unit this build cannot send is never given up, as the account's would come back over it (#917)", () async {
@@ -2053,7 +2064,10 @@ void main() {
       when(remote.makeExercise(any)).thenThrow(offline);
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
-      // it landed on an earlier pass, its answer lost; the resend now gets none
+      // it landed on an earlier pass, its answer lost; the resend now gets a
+      // failure, an answer, and the worker goes on to the list
+      final busy = refusedAs({'code': 'rate_limited'});
+      when(remote.makeExercise(any)).thenThrow(busy);
       when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
 
@@ -2084,6 +2098,8 @@ void main() {
       await sut.sendOwedCreates();
       await sut.setUnit(mine, .imperial);
       // landed, its answer lost: the list settles it, and the unit gets no answer
+      final busy = refusedAs({'code': 'rate_limited'});
+      when(remote.makeExercise(any)).thenThrow(busy);
       when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       when(remote.saveUnitPreference(any, any)).thenThrow(offline);
@@ -2164,8 +2180,17 @@ void main() {
       // an edit of the other owed: what sends the list for
       when(remote.editExercise(any)).thenThrow(offline);
       await sut.editExercise(other.copyWith(isArchived: true));
+      await sut.sending;
       final listed = Completer<List<Exercise>>();
-      when(remote.getOwnExercises()).thenAnswer((_) => listed.future);
+      // the list read as the archive is made says it is gone; the account's
+      // read after that, with the archive owed, still has it
+      var reads = 0;
+      when(remote.getOwnExercises()).thenAnswer(
+        (_) => switch (reads++) {
+          0 => listed.future,
+          _ => Future.value([other, mine]),
+        },
+      );
       final syncing = sut.sendPendingEdits();
       await pumpEventQueue();
       // archived while the list is out, the server out of reach
@@ -2185,6 +2210,7 @@ void main() {
       clearInteractions(local);
 
       await sut.editExercise(mine.renamed('Low Fly'));
+      await sut.sending;
 
       verifyNever(local.storeExercises(any, userId: anyNamed('userId')));
       expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created});
@@ -2328,8 +2354,11 @@ void main() {
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
       // an edit owed, so the list is asked for, and it fails; a pin owed too
-      when(remote.editExercise(any)).thenThrow(offline);
+      // the server failing for the edit: an answer, so the worker goes on
+      final busy = refusedAs({'code': 'rate_limited'});
+      when(remote.editExercise(any)).thenThrow(busy);
       await sut.archive(mine);
+      await sut.sending;
       notes.failure = offline;
       await sut.setNote('bench', 'Pause');
       await pumpEventQueue();
@@ -2366,6 +2395,7 @@ void main() {
       await sut.sendOwedCreates();
       when(remote.makeExercise(any)).thenThrow(offline);
       await sut.editExercise(mine.renamed('Low Fly'));
+      await sut.sending;
       await sut.sendOwedCreates();
 
       shown = true;
@@ -2412,8 +2442,10 @@ void main() {
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
       await sut.setUnit(mine, .imperial);
-      // landed on another pass, its answer lost: the account lists it
-      when(remote.makeExercise(any)).thenThrow(offline);
+      // landed on another pass, its answer lost: the account lists it, and
+      // the resend gets a failure, an answer, so the worker goes on to the list
+      final busy = refusedAs({'code': 'rate_limited'});
+      when(remote.makeExercise(any)).thenThrow(busy);
       when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
       when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
@@ -2468,6 +2500,7 @@ void main() {
       expect(sut.lookup(mine.id)?.name, 'Cable Fly (2)');
 
       await sut.editExercise(sut.lookup(mine.id)!.renamed('Low Fly'));
+      await sut.sending;
       round = 1;
       await sut.sendOwedCreates();
 
@@ -2603,6 +2636,7 @@ void main() {
       await sut.sendOwedCreates();
       when(remote.editExercise(any)).thenThrow(offline);
       await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.sending;
       final told = <String>[];
       sut.onEditRefused = (exercise) {
         told.add(exercise.name);
@@ -2638,6 +2672,7 @@ void main() {
       await first.sendOwedCreates();
       when(remote.editExercise(any)).thenThrow(offline);
       await first.editExercise(mine.renamed('Low Cable Fly'));
+      await first.sending;
       when(local.getExercises(userId: 'u1')).thenAnswer(
         (_) async => (null, [mine.renamed('Low Cable Fly'), ex('Bench Press')]),
       );
@@ -3052,6 +3087,7 @@ void main() {
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
       await sut.archive(mine);
+      await sut.sending;
       await sut.sendOwedCreates();
 
       when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
@@ -3093,6 +3129,7 @@ void main() {
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
       await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.sending;
       await sut.sendOwedCreates();
       // the first create landed, its answer lost: the server keeps the old name
       when(remote.makeExercise(any)).thenAnswer((_) async => mine);
@@ -3111,6 +3148,7 @@ void main() {
       await sut.makeExercise(mine);
       await sut.sendOwedCreates();
       await sut.editExercise(mine.renamed('Low Cable Fly'));
+      await sut.sending;
       await sut.sendOwedCreates();
       when(remote.makeExercise(any)).thenAnswer((_) async => mine);
       when(remote.editExercise(any)).thenThrow(offline);
@@ -3372,6 +3410,7 @@ void main() {
         pending.fails = false;
 
         await sut.editExercise(mine.renamed('Cable Flye'));
+        await sut.sending;
         await pumpEventQueue();
 
         verifyNever(remote.editExercise(any));
@@ -3629,6 +3668,7 @@ void main() {
 
     test('a new name goes through the rename', () async {
       await sut.editExercise(own.renamed('Half-kneeling Press'));
+      await sut.sending;
 
       expect(renames.sent.single.name, 'Half-kneeling Press');
       verifyNever(remote.editExercise(any));
@@ -3637,6 +3677,7 @@ void main() {
 
     test('an edit that keeps the name never sends one', () async {
       await sut.editExercise(own.copyWith(target: .chest));
+      await sut.sending;
 
       expect(renames.sent, isEmpty);
       verify(remote.editExercise(any)).called(1);
@@ -3644,8 +3685,10 @@ void main() {
 
     test('archiving acts on the current copy, not the one it was handed', () async {
       await sut.editExercise(own.renamed('Half-kneeling Press'));
+      await sut.sending;
 
       await sut.archive(own);
+      await sut.sending;
 
       final archived = verify(remote.editExercise(captureAny)).captured.single as Exercise;
       expect(archived.name, 'Half-kneeling Press');
@@ -3654,6 +3697,7 @@ void main() {
 
     test('an edit the device cannot store leaves the lists as they were (#840)', () async {
       await sut.archive(own);
+      await sut.sending;
       when(local.storeExercises(any, userId: anyNamed('userId'))).thenThrow(StateError('disk'));
       addTearDown(() => when(local.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {}));
 
@@ -3703,6 +3747,7 @@ void main() {
     test('a rename sticks, is marked, and reaches the server on the next sync', () async {
       renames.failure = offline;
       await sut.editExercise(own.renamed('Half-kneeling Press'));
+      await sut.sending;
 
       expect(sut.lookup(own.id)?.name, 'Half-kneeling Press');
       expect(pending.marked['u1'], {own.id: PendingExerciseEdit.renamed});
@@ -3727,6 +3772,7 @@ void main() {
     test('a relaunch reads the mark, and the sync sends the edit before it takes the list', () async {
       renames.failure = offline;
       await sut.editExercise(own.renamed('Half-kneeling Press'));
+      await sut.sending;
       renames.failure = null;
 
       final relaunched = Exercises(
@@ -3750,35 +3796,47 @@ void main() {
       expect(pending.marked['u1'], isEmpty);
     });
 
-    test('a refusal is thrown, and nothing changes', () async {
+    test("a name taken that slips past the editor is said once: the account's copy is back (#917)", () async {
+      final told = <String>[];
+      sut.onEditRefused = (exercise) {
+        told.add(exercise.name);
+        return true;
+      };
       renames.failure = const _NameTaken();
 
-      await expectLater(sut.editExercise(own.renamed('Sled Push')), throwsA(isA<_NameTaken>()));
+      await sut.editExercise(own.renamed('Sled Push'));
+      expect(sut.lookup(own.id)?.name, 'Sled Push', reason: 'an edit never waits on the server');
+      await sut.sending;
 
       expect(sut.lookup(own.id)?.name, 'Landmine Press');
+      expect(told, ['Landmine Press']);
       expect(pending.marked['u1'] ?? const {}, isEmpty);
     });
 
-    test('a rename refused later costs the name only: the rest of the edit goes up', () async {
+    test("a rename refused later for a name taken is the account's copy back, said once (#917)", () async {
       renames.failure = offline;
       await sut.editExercise(own.renamed('Sled Push').copyWith(target: .chest));
+      await sut.sending;
+      final told = <String>[];
+      sut.onEditRefused = (exercise) {
+        told.add(exercise.name);
+        return true;
+      };
       renames.failure = const _NameTaken();
 
       final renamed = await sut.sendPendingEdits();
 
       expect(renamed, {own.id}, reason: 'the holders of a copy read it again');
-
-      final sent = verify(remote.editExercise(captureAny)).captured.single as Exercise;
-      expect(sent.name, 'Landmine Press');
-      expect(sent.target, Target.chest);
       expect(sut.lookup(own.id)?.name, 'Landmine Press');
-      expect(sut.lookup(own.id)?.target, Target.chest);
+      expect(sut.lookup(own.id)?.target, own.target);
+      expect(told, ['Landmine Press']);
       expect(pending.marked['u1'], isEmpty);
     });
 
     test('an edit that kept the name never undoes a rename made elsewhere', () async {
       when(remote.editExercise(any)).thenThrow(offline);
       await sut.editExercise(own.copyWith(target: .chest));
+      await sut.sending;
       expect(pending.marked['u1'], {own.id: PendingExerciseEdit.named});
       when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       when(remote.getOwnExercises()).thenAnswer((_) async => [own.renamed('Half-kneeling Press')]);
@@ -3813,6 +3871,7 @@ void main() {
       sut.isInitialized = true;
       renames.failure = offline;
       await sut.editExercise(own.renamed('Sled Push'));
+      await sut.sending;
       // a refusal of the row: an unreadable reply is no word on it (#917)
       renames.failure = refusedAs({'code': 'invalid_name'});
       clearInteractions(remote);
@@ -3828,6 +3887,7 @@ void main() {
     test('a mark on an exercise the account no longer lists is dropped', () async {
       renames.failure = offline;
       await sut.editExercise(own.renamed('Half-kneeling Press'));
+      await sut.sending;
       when(remote.getOwnExercises()).thenAnswer((_) async => []);
 
       await sut.sendPendingEdits();
@@ -3865,6 +3925,7 @@ void main() {
       final imperial = Exercise.fromJson({...own.toMap(), 'unitSystem': 'imperial'});
       renames.failure = offline;
       await sut.editExercise(imperial.renamed('Half-kneeling Press'));
+      await sut.sending;
       renames.failure = null;
       clearInteractions(local);
 
@@ -3903,6 +3964,7 @@ void main() {
       when(remote.editExercise(any)).thenThrow(offline);
 
       await sut.archive(own);
+      await sut.sending;
 
       expect(sut.lookup(own.id)?.isArchived, isTrue);
       expect(pending.marked['u1'], {own.id: PendingExerciseEdit.named});
@@ -3973,6 +4035,7 @@ void main() {
       sut.isInitialized = true;
       renames.failure = offline;
       await sut.editExercise(own.renamed('Sled Push'));
+      await sut.sending;
 
       // out of reach still: nothing told, nothing reported
       when(remote.getOwnExercises()).thenThrow(offline);
@@ -3989,6 +4052,7 @@ void main() {
       // the mirror fails: the device's own failure, reported
       renames.failure = offline;
       await sut.editExercise(own.renamed('Prowler Push'));
+      await sut.sending;
       renames.failure = null;
       when(local.storeExercises(any, userId: anyNamed('userId'))).thenThrow(StateError('disk'));
       addTearDown(() => when(local.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {}));
@@ -4021,9 +4085,11 @@ void main() {
     test('archiving an unsent rename sends the name with it', () async {
       renames.failure = offline;
       await sut.editExercise(own.renamed('Half-kneeling Press'));
+      await sut.sending;
       renames.failure = null;
 
       await sut.archive(own);
+      await sut.sending;
 
       expect(renames.sent.single.name, 'Half-kneeling Press');
       expect(renames.sent.single.isArchived, isTrue);
@@ -4034,6 +4100,7 @@ void main() {
       access.account = false;
 
       await sut.editExercise(own.renamed('Half-kneeling Press'));
+      await sut.sending;
 
       expect(sut.lookup(own.id)?.name, 'Half-kneeling Press');
       expect(renames.sent, isEmpty);

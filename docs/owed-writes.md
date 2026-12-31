@@ -243,18 +243,29 @@ is told once.
 ## Own exercises
 
 Every server call of the own exercises is a job of their worker
-(`Exercises._worker`): the pass over the creates (`creates`), an edit sent at
-once (`edit:id`), a pin's send (`pin:id`), a unit's (`unit:id`), a resume's
+(`Exercises._worker`): each owed create (`create:id`), an edit
+(`edit:id`), a pin's send (`pin:id`), a unit's (`unit:id`), a resume's
 resend (`resend`), the account's list (`list`) and preferences (`prefs`), a
 move of history and its preview. A call made from inside a job is a step of
 that job, run there (a resend's list, the pins and units it sends, a create's
 unit); one made from elsewhere is queued. A launch queues its two reads at
 once, ahead of the creates the list's read asks for, so it never waits on what
-it owes. A write never waits on another job: an edit is sent at once only
-when the worker is idle (so the editor hears of a name taken); behind another
-job it is owed, and goes with the next resend. A unit's or a pin's send is
-never waited on by the screen that set it. A refusal of a copy the user has
-since edited is no refusal: the edit goes.
+it owes.
+
+The sends report their real outcome through the shared classifier: *offline*
+stops the worker, *later* backs that row off, as for workouts. Nothing on a
+screen waits on the server: an edit lands on the device, owed, and its job
+tells the server behind it, first as the user just saw it; tried again, it
+goes with the resend, under the account's name as its list has it (an edit
+that kept the name never undoes a rename made elsewhere). A name the account
+already has is the editor's to say before it saves, against the account's
+own names on the device; one that slips through (taken from another device
+meanwhile) is a refused edit: the account's copy comes back, said once. A
+unit's or a pin's send is never waited on by the screen that set it. A
+refusal of a copy the user has since edited is no refusal: the edit goes.
+What the user waits on by its nature (a move of history, a send with nowhere
+on the device to owe it) runs as a read does: never held, or let go, by a
+stop over what is owed.
 
 | State | Means | Mirror |
 |---|---|---|
@@ -276,7 +287,7 @@ since edited is no refusal: the edit goes.
 | owed create → refused | *refused*, or *skip* on a third launch | kept, and so is what names it: owed, never sent to be refused for it (`namedFirst` answers false); told once | "a refusal of another kind keeps it on the device… and holds what names it" |
 | refused → owed create | user | an edit asks again; landed, what names it goes (`onCreatesLanded`) | "an exercise the server refuses stays on the device, what names it stays owed, and both go once it is fixed" (`owed_scenarios_test.dart`) |
 | owed edit → landed | server answer | in a turn: settled unless edited again since | "an edit owed when the create lands that gets no answer stays owed" |
-| owed edit → server's copy | *refused* | the account's copy is back, and the user told once (`onEditRefused`) | "an edit the server refuses is told once: the account's copy is back" |
+| owed edit → server's copy | *refused*, a name taken among them | the account's copy is back, and the user told once (`onEditRefused`) | "an edit the server refuses is told once: the account's copy is back", "a name taken that slips past the editor is said once…", "a rename refused later for a name taken is the account's copy back…" |
 | owed edit → owed | *skip* on a third launch | never given up: owed still, reported once | "an edit skipped three launches is never given up…" |
 
 A launch that can't read the marks (`pending_edit`) can't tell an own
@@ -293,8 +304,9 @@ A notice the app couldn't show waits, and is tried again after each pass, on
 a resume and when a teller is set; one no longer so (the exercise fixed, or
 renamed since) is never said.
 
-*offline* stops a pass; *later* and *skip* wait that row alone, and what names
-it is answered from that pass rather than starting one of its own. One
+*offline* stops the worker; *later* and *skip* wait that row alone, and what
+names it is answered from its last attempt rather than starting one of its
+own. One
 create's mirror failing never stops the next, and what waited still hears of
 those that landed.
 
