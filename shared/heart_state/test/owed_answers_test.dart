@@ -104,6 +104,19 @@ void main() {
       expect(broken.counts.values.single, 1, reason: 'not kept from the failed count');
     });
 
+    test('a count still on its way when the row is answered is forgotten too (#917)', () async {
+      final slow = _Tries()..gate = Completer<void>();
+      final launch = testAccess(tries: slow);
+      final counting = answer(launch);
+
+      final answering = launch.answered(kind: kind, rowId: 'f1', userId: 'u1');
+      slow.gate!.complete();
+      await counting;
+      await answering;
+
+      expect(slow.counts, isEmpty);
+    });
+
     test('anything else is what it is, uncounted', () async {
       final kept = _Tries();
       final launch = testAccess(tries: kept);
@@ -121,9 +134,13 @@ class _Tries implements OwedTryService {
   final counts = <(String, String, String), int>{};
   bool fails = false;
 
+  /// Holds a count open until it completes.
+  Completer<void>? gate;
+
   @override
   Future<int> countTry(String kind, String rowId, String userId) async {
     if (fails) throw StateError('locked');
+    if (gate case final held?) await held.future;
     return counts[(kind, rowId, userId)] = (counts[(kind, rowId, userId)] ?? 0) + 1;
   }
 

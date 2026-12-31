@@ -46,13 +46,20 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 | sending → landed | server answer | new turn: counter unchanged → absorb and store; counts forgotten | "a workout finished offline goes up…" (scenarios) |
 | sending → owed | server answer | new turn: counter moved → the newer write is owed, the answer only forgets counts | "an edit made while the resend pass runs is not overwritten…" |
 | sending → owed | *offline* / *later* / *skip* | stays owed; *offline* stops the pass (the plans of those that landed before still go), the others go on to the next row | "a resend with no answer stops the pass…", "a resend the server keeps failing waits alone…", "a resend answered with a 2xx this build cannot read is owed still…" |
-| sending → local-only | *refused*, or *skip* on a third launch | kept and shown, out of every pass until written again; reported once | "refused for its skips, a workout stays refused…" |
+| sending → local-only | *refused*, or *skip* on a third launch | kept and shown, out of every pass until written again; reported once, and the user told once (`onWorkoutRefused`) | "refused for its skips, a workout stays refused…", "a refused workout is told once, when the app can hear it" |
 | local-only → owed | user | any new write: its counts and its refusal are forgotten | "a refused workout is the device's: no pass sends it until it is written again", "a workout written here again forgets what was counted of it" |
-| any → deleted | user | in the row's turn: removed here, a queued send cancelled, never waited on; an in-flight one goes first | "deleted while the pass ran, it is not brought back", "a workout deleted while queued for the pass is never sent…" |
+| any → deleted | user | in the row's turn: removed here, then a queued send cancelled, never waited on; one the pass has read is in flight, and the delete goes after it | "deleted while the pass ran, it is not brought back", "a workout deleted while queued for the pass is never sent…" |
 | deleted → gone | server answer | done, or the API's 404; *later* or *skip*: owed still. A delete never gives up: let go, the workout would come back with the next read. Skipped three launches, it is reported once and stays owed | "a delete the API answers 404 is done, silently…", "an owed delete never gives up…" |
 
 A count of skipped launches (`owed_tries`) is forgotten when the row lands, is
-deleted, or is written again here. A pass whose session ends stops, and moves
+deleted, or is written again here; a count still being written is waited for
+first.
+
+Every read-modify-write of a workout runs in its turn: saving (finish, log),
+an edit, a time move (and the stripped copy's), a delete, the pass's read and
+its answer, the write's own send's answer, a history page taken, the feed's
+copies taken and its deletes, a stripped copy healed, and a workout fetched.
+A server copy read while the row was written here never lands over it. A pass whose session ends stops, and moves
 nothing of the next session's.
 
 **Giving up never reverts silently.** Where letting a row go would put the

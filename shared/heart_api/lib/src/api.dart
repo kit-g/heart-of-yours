@@ -186,6 +186,20 @@ class Api
   };
 }
 
+/// [read] of an answer of [status] to [method] [from]: what this build
+/// fails to read of a 2xx is an [UnreadableAnswer] (heart-of-yours#917),
+/// the server having taken the write, never a cast error read as this
+/// build's own failure to send it.
+T _readAnswer<T>(T Function() read, {required int status, required String method, required String from}) {
+  try {
+    return read();
+  } on Error {
+    throw UnreadableAnswer(statusCode: status, method: method, path: '/$from');
+  } on FormatException {
+    throw UnreadableAnswer(statusCode: status, method: method, path: '/$from');
+  }
+}
+
 /// Whether [error] says the thing asked about is not there: a 404, with a
 /// code or without (a gateway's `{message: Not Found}`). For a read that has
 /// a meaning for none, none.

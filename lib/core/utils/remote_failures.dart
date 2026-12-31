@@ -1,5 +1,12 @@
 import 'package:heart_api/heart_api.dart'
-    show AnonymousSessionRejected, ExerciseMoveRefused, ExerciseNameTaken, ImportRejected, NetworkException, originOf;
+    show
+        AnonymousSessionRejected,
+        ExerciseMoveRefused,
+        ExerciseNameTaken,
+        ImportRejected,
+        NetworkException,
+        UnreadableAnswer,
+        originOf;
 import 'package:heart_db/heart_db.dart' show LocalDatabase;
 import 'package:heart_models/heart_models.dart' show AccountDeleted, UpgradeRequired;
 import 'package:heart_state/heart_state.dart' show OwedAnswer, OwedTryService, RemoteAccess, RemoteFailure;
@@ -33,6 +40,8 @@ OwedAnswer remoteOwedAnswer(Object error) {
     AnonymousSessionRejected() || UpgradeRequired() || AccountDeleted() => .offline,
     // the client's own names for a refusal of the row
     ExerciseNameTaken() || ExerciseMoveRefused() || ImportRejected() => .refused,
+    // a 2xx whose body this build couldn't read: the server has it
+    UnreadableAnswer() => .later,
     _ => switch (originOf(error)) {
       NetworkException(:final statusCode, :final body, :final isTransient) => RemoteAccess.owedAnswerOfStatus(
         statusCode,
