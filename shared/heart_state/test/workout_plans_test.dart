@@ -210,6 +210,25 @@ void main() {
     expect(store.sent, {'w1'});
   });
 
+  test("a plan the server took with an answer this build can't read is sent, and said once (#917)", () async {
+    store.plans['w1'] = plan.plan;
+    store.synced.add('w1');
+    workouts = Workouts(
+      service: local,
+      remoteService: remote,
+      localPlans: store,
+      remotePlans: server,
+      remote: testAccess(),
+      onError: (error, {stacktrace}) => errors.add(error),
+    )..userId = 'muffin';
+    server.refuse = const UnreadAnswer();
+
+    await workouts.sendWorkoutPlans();
+
+    expect(store.sent, {'w1'});
+    expect(errors, hasLength(1));
+  });
+
   test('a workout the server does not have yet keeps its plan for later', () async {
     store.plans['w1'] = plan.plan;
     store.synced.add('w1');

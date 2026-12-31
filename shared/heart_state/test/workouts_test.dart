@@ -883,6 +883,46 @@ void main() {
       verifyNever(remote.editWorkout(any));
     });
 
+    test("an edit made as a landed send forgets its counts is the mirror's last word (#917)", () async {
+      final counts = _HeldCounts();
+      final sut = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(tries: counts),
+      )..userId = 'u1';
+      final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      await sut.syncPendingWorkouts();
+      final written = <String>[];
+      when(local.storeWorkoutHistory(any, 'u1')).thenAnswer((i) async {
+        written.add('server: ${(i.positionalArguments.first as List<Workout>).single.name}');
+      });
+      when(local.finishWorkout(any, 'u1')).thenAnswer((i) async {
+        written.add('here: ${(i.positionalArguments.first as Workout).name}');
+      });
+      final answer = Completer<Workout>();
+      var sends = 0;
+      when(remote.editWorkout(any)).thenAnswer((i) {
+        if (sends++ > 0) throw Exception('offline');
+        return answer.future;
+      });
+      await sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'first'}));
+      await pumpEventQueue();
+      // the answer lands, and the send forgets the row's counts slowly
+      final forgetting = counts.gate = Completer<void>();
+      answer.complete(Workout.fromJson({...a.toMap(), 'name': 'first'}));
+      await pumpEventQueue();
+
+      // edited again as the first send's answer is being taken
+      final editing = sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'second'}));
+      forgetting.complete();
+      await editing;
+      await sut.sending;
+
+      expect(written.last, 'here: second');
+      expect(sut.lookup(a.id)?.name, 'second');
+    });
+
     test('an edit made while its send waits on what it names is the copy that goes (#917)', () async {
       final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -920,6 +960,33 @@ void main() {
 
       expect(errors, hasLength(1));
       verify(remote.saveWorkout(any)).called(2);
+    });
+
+    test('a send the remote leg closed on while it waited is held, and goes once it opens (#917)', () async {
+      final access = testAccess();
+      final sut = Workouts(service: local, remoteService: remote, remote: access)..userId = 'u1';
+      final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      await sut.syncPendingWorkouts();
+      final gate = Completer<bool>();
+      sut.namedFirst = (_) => gate.future;
+      clearInteractions(remote);
+      await sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'edited'}));
+      await pumpEventQueue();
+
+      // closed while it waits on what it names, then open again
+      access.account = false;
+      gate.complete(true);
+      await pumpEventQueue();
+      access.account = true;
+      sut.namedFirst = null;
+      // another workout written: a wake, which asks nothing of this one anew
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      sut.activeWorkout!.add(ex('Bench Press'));
+      await sut.finishActiveWorkout();
+      await sut.sending;
+
+      verify(remote.editWorkout(argThat(predicate<Workout>((each) => each.name == 'edited')))).called(1);
     });
 
     test('a resend waiting on what it names is never sent under the next session (#917)', () async {
@@ -2591,7 +2658,7 @@ void main() {
       verifyNever(local.storeWorkoutHistory(any, any));
     });
 
-    test('a patch that fails keeps the move, owed to the next sync, and reports it (#916)', () async {
+    test('a patch that reaches nothing keeps the move, owed and held, no fault reported (#916)', () async {
       final boom = Exception('boom');
       Object? reported;
       final sut = Workouts(
@@ -2609,7 +2676,9 @@ void main() {
 
       expect(returned?.end, end);
       expect(sut.lookup('w1')?.end, end);
-      expect(reported, same(boom));
+      // nothing reached the server: held for the wake, as out of reach is
+      // no fault
+      expect(reported, isNull);
       // the unsynced write a sync sends, and no synced one over it
       verify(local.finishWorkout(workout, 'u1')).called(1);
       verifyNever(local.storeWorkoutHistory(any, any));
@@ -2688,11 +2757,14 @@ void main() {
       });
 
       await sut.editWorkout(sut.lookup('w1')!);
+      // the write out, its copy sent, before the move
+      await pumpEventQueue();
       await sut.editWorkoutTimes('w1', end: end);
       gate.complete();
       await sut.sending;
 
-      expect(order, ['edit', 'patch']);
+      // and the row, moved since the edit was sent, goes again as it is now
+      expect(order, ['edit', 'patch', 'edit']);
     });
 
     test('a move the gateway answers, not the API, is kept and owed (#917)', () async {
@@ -2781,6 +2853,83 @@ void main() {
       final returned = await sut.editWorkoutTimes('w1', end: end);
 
       expect(returned, isNotNull);
+    });
+
+    test('two moves of a stripped copy made while its PATCH is out both reach the server (#917)', () async {
+      final stripped = patched();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [stripped]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      await sut.initHistory();
+      final first = Completer<Workout>();
+      var calls = 0;
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer(
+        (_) => switch (++calls) {
+          1 => first.future,
+          _ => Future.value(patched()),
+        },
+      );
+      final moving = sut.editWorkoutTimes('w1', end: end);
+      await pumpEventQueue();
+      final laterStart = start.add(const Duration(minutes: 5));
+      final laterEnd = end.add(const Duration(minutes: 5));
+
+      final second = sut.editWorkoutTimes('w1', start: laterStart);
+      final third = sut.editWorkoutTimes('w1', end: laterEnd);
+      first.complete(patched());
+      await (moving, second, third).wait;
+
+      final sent = verify(
+        remote.patchWorkout(any, start: captureAnyNamed('start'), end: captureAnyNamed('end'), name: anyNamed('name')),
+      ).captured;
+      expect(sent.sublist(sent.length - 2), [laterStart, laterEnd]);
+    });
+
+    test('a refused move goes back to what the server last had, never to before a move that landed (#917)', () async {
+      final workout = await held(sut);
+      final firstStart = start;
+      final refusedStart = start.add(const Duration(minutes: 30));
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((i) async {
+        if (i.namedArguments[#start] == refusedStart) throw refusedAs({'code': 'invalid_times'});
+        return models.Workout.fromJson({
+          ...workout.toMap(),
+          'start': (i.namedArguments[#start] as DateTime).toIso8601String(),
+          'end': (i.namedArguments[#end] as DateTime).toIso8601String(),
+        });
+      });
+      // the first move's PATCH fails, then lands with the whole workout
+      var first = true;
+      when(
+        remote.patchWorkout(
+          any,
+          start: argThat(equals(firstStart), named: 'start'),
+          end: anyNamed('end'),
+          name: anyNamed('name'),
+        ),
+      ).thenAnswer((i) async {
+        if (first) {
+          first = false;
+          throw refusedAs({'code': 'rate_limited'});
+        }
+        return models.Workout.fromJson({
+          ...workout.toMap(),
+          'start': firstStart.toIso8601String(),
+          'end': (i.namedArguments[#end] as DateTime).toIso8601String(),
+        });
+      });
+      when(remote.saveWorkout(any)).thenAnswer((i) async => i.positionalArguments.first as Workout);
+      await sut.editWorkoutTimes('w1', start: firstStart);
+      await sut.sending;
+      await sut.syncPendingWorkouts();
+      await sut.sending;
+
+      await sut.editWorkoutTimes('w1', start: refusedStart);
+      await sut.sending;
+
+      expect(sut.lookup('w1')?.start, firstStart);
     });
 
     test('nothing held by that id is nothing to move', () async {
@@ -2948,6 +3097,25 @@ void main() {
         storing.complete();
         await editing;
         await paging;
+
+        expect(sut.lookup('02')?.name, 'edited here');
+      });
+
+      test("a page never lands over an edit whose mirror write failed: memory's is owed still (#917)", () async {
+        final held = on('02', name: 'held');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.initHistory();
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => []);
+        when(remote.editWorkout(any)).thenThrow(Exception('offline'));
+        when(local.storeWorkoutHistory(any, 'u1')).thenAnswer((_) async {});
+        // the mirror refuses the edit: memory has it, owed, the mirror not
+        owed.editFails = true;
+        await expectLater(sut.editWorkout(on('02', name: 'edited here', synced: false)), throwsStateError);
+        when(
+          remote.getWorkouts(any, pageSize: anyNamed('pageSize'), since: anyNamed('since')),
+        ).thenAnswer((_) async => models.Page(items: [on('02', name: 'as the server lists it')], hasMore: false));
+
+        await sut.initHistory();
 
         expect(sut.lookup('02')?.name, 'edited here');
       });
@@ -3395,26 +3563,30 @@ void main() {
         },
       );
 
-      test('a feed delete of a workout written here since is asked again, never let go (#917)', () async {
-        final kept = on('01', name: 'kept');
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [kept]);
-        await sut.initHistory();
-        await sut.historyFollowed;
-        final page = Completer<WorkoutChangesPage>();
-        when(
-          remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')),
-        ).thenAnswer((_) => page.future);
-        final refreshing = sut.refreshHistory(now: later(5));
-        await pumpEventQueue();
-        // edited here, and the edit lands, while the feed is read
-        await sut.editWorkout(Workout.fromJson({...kept.toMap(), 'name': 'edited'}));
-        await pumpEventQueue();
-        page.complete(changes(deleted: ['01'], cursor: 'c2'));
-        await refreshing;
+      test(
+        'a feed delete of a workout the device owes an edit of keeps the edit: its send answers for it (#917)',
+        () async {
+          final kept = on('01', name: 'kept');
+          when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [kept]);
+          await sut.initHistory();
+          await sut.historyFollowed;
+          final page = Completer<WorkoutChangesPage>();
+          when(
+            remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')),
+          ).thenAnswer((_) => page.future);
+          final refreshing = sut.refreshHistory(now: later(5));
+          await pumpEventQueue();
+          // edited here, and the edit lands, while the feed is read
+          await sut.editWorkout(Workout.fromJson({...kept.toMap(), 'name': 'edited'}));
+          await pumpEventQueue();
+          page.complete(changes(deleted: ['01'], cursor: 'c2'));
+          await refreshing;
 
-        expect(sut.lookup('01')?.name, 'edited');
-        expect(feed.outdated, contains('01'), reason: "the server's word is asked again");
-      });
+          expect(sut.lookup('01')?.name, 'edited');
+          // not asked again: the edit's send hears the server's word on it
+          expect(feed.outdated, isNot(contains('01')));
+        },
+      );
 
       test('a workout deleted while the feed was read is not brought back by it (#917)', () async {
         final kept = on('01', name: 'kept');
@@ -3768,6 +3940,58 @@ void main() {
             limit: anyNamed('limit'),
           ),
         ]);
+      });
+
+      test('an out-of-date copy the server no longer has is dropped, and not asked for again (#917)', () async {
+        final held = on('05', name: 'held');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.initHistory();
+        await sut.historyFollowed;
+        feed
+          ..outdated.add('05')
+          ..due.add('05');
+        when(
+          remote.getTargetWorkout(
+            requesterId: anyNamed('requesterId'),
+            targetUserId: anyNamed('targetUserId'),
+            workoutId: '05',
+          ),
+        ).thenThrow(refusedAs({'code': 'workout_not_found'}, status: 404));
+        whenChanges(null, () => changes(cursor: 'c1'));
+
+        await sut.refreshHistory(now: later(1));
+        await sut.historyFollowed;
+
+        expect(sut.lookup('05'), isNull, reason: 'gone from the server, as a delete in the feed');
+        expect(feed.due, isEmpty);
+      });
+
+      test('a re-read of the out-of-date copies reads the gate before each batch (#917)', () async {
+        final access = testAccess();
+        final sut = Workouts(service: local, remoteService: remote, owed: owed, feed: feed, remote: access)
+          ..userId = 'u1';
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final due = [for (final n in Iterable<int>.generate(7)) '1$n'];
+        feed.due.addAll(due);
+        var reads = 0;
+        when(
+          remote.getTargetWorkout(
+            requesterId: anyNamed('requesterId'),
+            targetUserId: anyNamed('targetUserId'),
+            workoutId: anyNamed('workoutId'),
+          ),
+        ).thenAnswer((i) async {
+          // the account leaves as the first batch is read
+          if (++reads == 1) access.account = false;
+          return on(i.namedArguments[#workoutId] as String);
+        });
+        whenChanges(null, () => changes(cursor: 'c1'));
+
+        await sut.refreshHistory(now: later(1));
+        await sut.historyFollowed;
+
+        expect(reads, 5, reason: 'the first batch only');
       });
 
       test("an edit made while the feed's copy is being stored is the device's still (#917)", () async {
@@ -4790,11 +5014,18 @@ class _Owed implements LocalOwedWorkoutService {
   /// Edits written as owed, in order.
   final edits = <Workout>[];
 
+  /// The next edit's write fails, as a disk might.
+  bool editFails = false;
+
   @override
   Future<void> oweWorkoutEdit(Workout workout, String userId) async {
     if (editGate case final gate?) {
       editGate = null;
       await gate.future;
+    }
+    if (editFails) {
+      editFails = false;
+      throw StateError('disk I/O error');
     }
     edits.add(workout);
   }
@@ -4877,6 +5108,20 @@ class _LaunchCounts implements OwedTryService {
     for (final (k, row, user) in counts.keys)
       if (k == kind && user == userId) row,
   };
+}
+
+/// Counts whose next forgetting is held until [gate] completes.
+class _HeldCounts extends _LaunchCounts {
+  Completer<void>? gate;
+
+  @override
+  Future<void> forgetTries(String kind, String rowId, String userId) async {
+    if (gate case final held?) {
+      gate = null;
+      await held.future;
+    }
+    await super.forgetTries(kind, rowId, userId);
+  }
 }
 
 /// A store of counts that cannot write.

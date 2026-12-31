@@ -38,7 +38,9 @@ A job is a small value naming what to do, never carrying a copy of a row:
 | Job | Does |
 |---|---|
 | `send(id)` | the row's create or edit, as the device holds it when the job starts |
-| `patch(id)` | a time move of a workout the mirror holds stripped |
+| `times(id)` | a time move of a workout held whole, the times read as the job starts; out of reach or failing, it is held and tried again, the server's times before it kept for a refusal to go back to |
+| `patch(id)` | a time move of a workout the mirror holds stripped, read from the moves kept with the row; the editor waits on it, as on a read |
+| `plan(id)` | a workout's plan, once the server has the workout |
 | `delete(id)` | the row's delete |
 | `readFeed` | one page of the change feed, from the cursor held |
 | `readPage(cursor)` | one page of History |
