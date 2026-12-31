@@ -114,10 +114,10 @@ copy the user has since edited is no refusal: the edit goes.
 |---|---|---|---|
 | — → owed create | user | the row and its mark in one write | "made for an account, the row and its mark are one write" |
 | owed create → landed | server answer | applied in a new turn; an edit made while it was out is owed after it, and sent. Only a pass that landed something tells what waits (`onCreatesLanded`) | "a create the server already had answers its older copy, and the edit goes after it", "a pass that only refused tells nothing waiting…" |
-| owed create → landed | the account's list has it | its answer lost: sent as the edit it is, and landed as a create would, its counts forgotten and its number told | "one numbered, found landed on the account's list, is told its number…" |
+| owed create → landed | the account's list has it | its answer lost: sent as the edit it is, and landed as a create would, its counts forgotten, its number told, and what waited on it let go (`onCreatesLanded`); one refused there too. One a create pass is sending is that pass's | "one numbered is told its number once…", "one the account's list finds landed lets go of what waited on it…" |
 | owed create → numbered | server answer (name taken) | in a turn: the row read there, numbered from the name the user last gave it, written with `numbered_from`; an edit saved meanwhile is the copy numbered | "an edit saved while the number is written is kept…", "renamed while the server has yet to have it, the next number goes on the new name" |
 | numbered → read again | the pass | once it is done with the row, landed or not: what holds a copy reads the number | "numbered, then refused: what holds it reads the number…" |
-| numbered → told | server answer | once it lands, at whichever launch: only then is there a history to move; never for a number the user's rename replaced. Move history is offered for no exercise owed or refused (`canMoveHistoryOf`), and its picker greys one as a target | "numbered for a name taken, it is read again at once, and told once the resend lands…", "renamed by the user mid-pass, no number is told that was never kept" |
+| numbered → told | server answer | once it lands, at whichever launch, and once: `numbered_from` is forgotten as it is told; only then is there a history to move; never for a number the user's rename replaced. Move history is offered for no exercise owed or refused (`canMoveHistoryOf`), and its picker greys one as a target | "numbered for a name taken, it is read again at once, and told once the resend lands…", "renamed by the user mid-pass, no number is told that was never kept" |
 | owed create → refused | *refused*, or *skip* on a third launch | kept, and so is what names it: owed, never sent to be refused for it (`namedFirst` answers false); told once | "a refusal of another kind keeps it on the device… and holds what names it" |
 | refused → owed create | user | an edit asks again; landed, what names it goes (`onCreatesLanded`) | "an exercise the server refuses stays on the device, what names it stays owed, and both go once it is fixed" (`owed_scenarios_test.dart`) |
 | owed edit → landed | server answer | in a turn: settled unless edited again since | "an edit owed when the create lands that gets no answer stays owed" |
@@ -130,7 +130,9 @@ exercise made here from the account's: nothing of its own exercises goes up
 writes over none of them, until a later read (by a send, an account's edit
 or a resume, which asks whatever is owed or not) has them. Move history is
 offered for the library meanwhile. The numbers (`numbered_from`) are a read of their own: one
-unread costs no marks.
+unread costs no marks. A mark written or settled while a read is out is
+newer than the read, which leaves it be. A mark changing tells listeners:
+an open page's Move history comes up as its create lands.
 
 A notice the app couldn't show waits, and is tried again after each pass, on
 a resume and when a teller is set; one no longer so (the exercise fixed, or
@@ -144,9 +146,12 @@ those that landed.
 ## Units
 
 A unit saved straight to the account is owed no more. One owed with nothing
-else is sent on a resume (`hasPendingEdits` counts it). A rename made while
-it is out is the mark it leaves, never marked down by its failing. One owed with an edit
-the server refuses still goes, alone. A launch that can't read which units, or
+else is sent on a resume (`hasPendingEdits` counts it). A unit is owed on
+its own, never as an edit: marking one to carry it would send this device's
+whole copy over the account's. An edit that lands is settled whatever its
+unit fares. One owed with an edit the server refuses still goes, alone. One
+send of a unit at a time. One set while the marks are unread is owed until
+they are. A launch that can't read which units, or
 pins, it owes takes none of the account's over the device's.
 
 A unit set on an exercise made here is owed (`exercise_details.unit_owed`)

@@ -756,16 +756,34 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
   /// Reads the marks the device holds, once a launch: a read that failed is
   /// tried again by whatever would send. Throws what the read throws.
-  Future<void> _readMarks(String owner) async {
-    if (!_marksUnread) return;
+  Future<void> _readMarks(String owner) {
+    if (!_marksUnread) return Future.value();
+    // one read at a time: whoever asks meanwhile waits for it
+    if (_markRead case final reading?) return reading;
+    late final Future<void> reading;
+    reading = _readingMarks(owner).whenComplete(() {
+      if (identical(_markRead, reading)) _markRead = null;
+    });
+    return _markRead = reading;
+  }
+
+  /// The read of the marks under way.
+  Future<void>? _markRead;
+
+  Future<void> _readingMarks(String owner) async {
+    // a mark written or settled while the read is out is newer than it
+    final markedAsked = {..._markWrites};
     final pending = await _pendingService?.read(owner) ?? const <ExerciseId, PendingExerciseEdit>{};
     if (_disposed || userId != owner) return;
-    // a mark written since is in the mirror too, and the newer
     for (final MapEntry(:key, :value) in pending.entries) {
-      _pending.putIfAbsent(key, () => value);
+      if (_markWrites[key] == markedAsked[key]) _pending[key] = value;
     }
     _marksUnread = false;
   }
+
+  /// How many times each row's mark was written or settled here (#917): a
+  /// read of the marks asked for before is older than it.
+  final _markWrites = <ExerciseId, int>{};
 
   /// Whether [exerciseId] is the user's own, with the marks unread: whether
   /// the server has it is unknown, and nothing of it is sent.
@@ -992,17 +1010,21 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       }
       // side by side: a launch waits for these (the catalog settles after
       // them), and one after another they could each run to a timeout
+      var listLanded = false;
       final decided = await Future.wait([
         for (final theirs in list)
           switch ((_pending[theirs.id], _exercises[theirs.id], owner)) {
             // listed while still owed as made: it landed, its answer lost. Sent
             // as the edit it is now, and landed as a create would ([_landedByList])
-            (.created, final Exercise mine, final String id) => _sendPending(
-              mine,
-              theirs,
-              .created,
-              id,
-            ).then((back) => _landedByList(theirs.id, id, back)),
+            // one a create pass is sending now is that pass's to settle and tell
+            (.created, final Exercise mine, _) when _creatingNow.contains(theirs.id) => Future.value(mine),
+            // one refused there is on the account all the same: it landed
+            (final PendingExerciseEdit edit && (.created || .refused), final Exercise mine, final String id) =>
+              () async {
+                final back = await _sendPending(mine, theirs, edit, id);
+                if (await _landedByList(theirs.id, id, back)) listLanded = true;
+                return back;
+              }(),
             (final PendingExerciseEdit edit, final Exercise mine, final String id) => _sendPending(
               mine,
               theirs,
@@ -1014,6 +1036,12 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       ]);
       // the session ended while an edit was sent (#671)
       if (userId != owner) return {};
+      // what waited on one the list found landed goes now, as it would have
+      // had the create pass landed it
+      if (owner case final String id when listLanded && !_disposed) {
+        unawaited(_sendOwedNotes(id));
+        onCreatesLanded?.call();
+      }
       // a mark on an exercise the account no longer has, or the device no
       // longer holds, is nobody's to send
       // …but for one made offline, the server's to have yet, or refused
@@ -1317,9 +1345,14 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     });
 
     if (!_remote.allowed) return;
-    // one the server has yet to have takes its unit with it ([_sendCreate]);
-    // one that may be, the marks unread, waits for them
-    if (_pending[exercise.id] == .created || _isRefused(exercise.id) || _heldUnread(exercise.id)) return;
+    // one the server has yet to have takes its unit with it ([_sendCreate])
+    if (_pending[exercise.id] == .created || _isRefused(exercise.id)) return;
+    // one that may be, the marks unread, owes it until they are read: sent
+    // then ([_sendOwedUnits]), and never the account's written back over it
+    if (_heldUnread(exercise.id)) {
+      if (userId case final String id) await _oweUnit(exercise.id, id, owed: true);
+      return;
+    }
 
     // the device's choice stands either way: a failure to tell the server is
     // reported, not thrown at the screen that made it
@@ -1635,6 +1668,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       if (owner != null && _remote.account) {
         await _pendingService.made(exercise, owner);
         if (userId != owner) return false;
+        _markWrites[exercise.id] = (_markWrites[exercise.id] ?? 0) + 1;
         _pending[exercise.id] = .created;
       } else {
         await _storeLocalExercise(exercise);
@@ -1748,6 +1782,15 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// Answers whether the next create may go: false when this one got nothing
   /// said of it, as the rest would fare the same.
   Future<bool> _sendCreate(Exercise listed, String owner) async {
+    _creatingNow.add(listed.id);
+    try {
+      return await _sendCreating(listed, owner);
+    } finally {
+      _creatingNow.remove(listed.id);
+    }
+  }
+
+  Future<bool> _sendCreating(Exercise listed, String owner) async {
     final id = listed.id;
     // the row as it is now, read in its turn (docs/owed-writes.md): never a
     // copy carried from before
@@ -1776,16 +1819,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
     // the user hears of the number once it has landed, at whichever launch:
     // only then is there a history to move onto the other
-    void landed() {
+    Future<void> landed() async {
       tell();
-      if (_numberedFrom[id] case final String from when userId == owner && !_disposed) {
-        final renamed = sending;
-        _say(
-          id,
-          () => _onCreateRenamed?.call(renamed, from: from) ?? false,
-          stands: () => _exercises[id]?.name == renamed.name,
-        );
-      }
+      await _tellNumbered(id, owner, sending);
     }
 
     var number = 1;
@@ -1907,16 +1943,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         await _markPending(id, owner, owed);
         return owed;
       });
-      landed();
-      // a unit owed with nothing else: it goes now, and failing, is owed with
-      // the exercise as an edit, which carries it
-      if (owed == null && _unitsOwed.contains(id) && userId == owner && !await _sendUnit(id, owner)) {
-        // read again in the turn: a rename made meanwhile is the mark, and
-        // carries the unit too
-        await _turns.run(id, () async {
-          if (_pending[id] == null) await _markPending(id, owner, .named);
-        });
-      }
+      await landed();
+      // a unit owed with nothing else goes now; failing, it stays owed on its
+      // own ([_sendOwedUnits]), never as an edit, which would send this
+      // device's whole copy over the account's
+      if (owed == null && _unitsOwed.contains(id) && userId == owner) await _sendUnit(id, owner);
       // what is owed after it goes now, not at the next resume, outside the
       // turn: its answer is applied in one of its own
       if (owed != null && userId == owner) {
@@ -1950,7 +1981,20 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
   /// Sends [exerciseId]'s owed unit: answers whether nothing is owed of it
   /// now. It is never given up: refused or not, it stays owed until it lands.
-  Future<bool> _sendUnit(ExerciseId exerciseId, String owner) async {
+  Future<bool> _sendUnit(ExerciseId exerciseId, String owner) {
+    // one send of it at a time: a launch's and a resume's join
+    if (_unitsOut[exerciseId] case final out?) return out;
+    late final Future<bool> out;
+    out = _sendingUnit(exerciseId, owner).whenComplete(() {
+      if (identical(_unitsOut[exerciseId], out)) _unitsOut.remove(exerciseId);
+    });
+    return _unitsOut[exerciseId] = out;
+  }
+
+  /// The owed units being sent now (#917).
+  final _unitsOut = <ExerciseId, Future<bool>>{};
+
+  Future<bool> _sendingUnit(ExerciseId exerciseId, String owner) async {
     final unit = _units[exerciseId];
     if (unit != null) {
       try {
@@ -2188,12 +2232,15 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     if (userId == owner && _pending[exerciseId] == edit) return;
     await _pendingService?.mark(exerciseId, owner, edit);
     if (userId != owner) return;
+    _markWrites[exerciseId] = (_markWrites[exerciseId] ?? 0) + 1;
     switch (edit) {
       case final PendingExerciseEdit edit:
         _pending[exerciseId] = edit;
       case null:
         _pending.remove(exerciseId);
     }
+    // what reads the mark (Move history, a page's offer) reads it again
+    if (!_disposed) notifyListeners();
   }
 
   /// Sends [mine], an edit the account has not had, now that the server
@@ -2253,9 +2300,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     }
     await _remote.answered(kind: _editKind, rowId: mine.id, userId: owner);
     await _remote.answered(kind: _editStuckKind, rowId: mine.id, userId: owner);
-    // an edit owed carries the unit too, when it is owed since its create
-    // landed: any other is the account's, maybe set on another device
-    if (_unitsOwed.contains(mine.id) && !await _sendUnit(mine.id, owner)) return sent;
+    // the edit landed: settled whatever the unit fares, which is owed on its
+    // own if it fails, and goes alone ([_sendOwedUnits])
+    if (_unitsOwed.contains(mine.id)) await _sendUnit(mine.id, owner);
     await _settlePending(mine, owner);
     return sent;
   }
@@ -2274,19 +2321,32 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// [exerciseId], owed as made, found landed on the account's list (#917),
   /// its mark settled by the list: what its create would have done as it
   /// landed is done here, as the create pass now passes it over. Its counts
-  /// forgotten, and the number it took told once. Answers [back].
-  Future<Exercise> _landedByList(ExerciseId exerciseId, String owner, Exercise back) async {
-    if (userId != owner || _pending[exerciseId] != null) return back;
+  /// forgotten, and the number it took told once ([_tellNumbered]). Answers
+  /// whether it landed.
+  Future<bool> _landedByList(ExerciseId exerciseId, String owner, Exercise back) async {
+    if (userId != owner || _pending[exerciseId] != null) return false;
     await _remote.answered(kind: _createKind, rowId: exerciseId, userId: owner);
+    await _tellNumbered(exerciseId, owner, back);
+    return true;
+  }
+
+  /// Tells the number [exercise] took, landed, once: the name it was numbered
+  /// from is forgotten as it is told, here and in the mirror, so neither a
+  /// create pass nor the account's list tells it again (#917).
+  Future<void> _tellNumbered(ExerciseId exerciseId, String owner, Exercise exercise) async {
     if (_numberedFrom[exerciseId] case final String from when userId == owner && !_disposed) {
       _say(
         exerciseId,
-        () => _onCreateRenamed?.call(back, from: from) ?? false,
-        stands: () => _exercises[exerciseId]?.name == back.name,
+        () => _onCreateRenamed?.call(exercise, from: from) ?? false,
+        stands: () => _exercises[exerciseId]?.name == exercise.name,
       );
+      await _setNumberedFrom(exerciseId, owner, null);
     }
-    return back;
   }
+
+  /// The creates a pass is sending now (#917): the account's list leaves
+  /// them to it.
+  final _creatingNow = <ExerciseId>{};
 
   /// Whether an own exercise's edit is still waiting for the server.
   bool get hasPendingEdits =>

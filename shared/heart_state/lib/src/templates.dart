@@ -830,7 +830,7 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
       // an account whose server is closed to it for now (a replay running, a
       // token on its way): the change is owed. An anonymous session owes
       // nothing: its whole store goes up when an account arrives.
-      if (_remote.account) await _owe(template, base);
+      if (_remote.account) await _owe(template, base ?? _snapshot(template));
       return template;
     }
 
@@ -879,19 +879,29 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
         // from itself only when the server has never had it: one it has,
         // whose copy could not be read, owed from itself would come back as
         // a copy kept beside the server's
-        await _owe(template, template.local ? template : base ?? held);
+        await _owe(template, template.local ? template : base ?? held ?? _snapshot(template));
         return template;
       }
       // owed from the copy held when the server's could not be read: never
       // neither sent nor owed, and reverted unseen
       if (_remote.failureOf(error) case .unanswered || .transient || .answered) {
-        await _owe(template, base ?? (template.local ? null : held));
+        await _owe(template, base ?? (template.local ? null : held ?? _snapshot(template)));
       }
       onFailure?.call(error);
       onError?.call(error, stacktrace: stacktrace);
       return template;
     }
   }
+
+  /// What a change of [template] is owed from when no copy from before it
+  /// can be had (the editor's own object, edited in place, and the mirror's
+  /// copy unread): itself (#917). Never dropped: its next read finds the
+  /// server's copy other than it, and keeps the user's beside it rather than
+  /// lose it. None for one the server never had, which starts from nothing.
+  static Template? _snapshot(Template template) => switch (template.local) {
+    true => null,
+    false => Template.fromJson(template.toMap()),
+  };
 
   /// The server's copy of [template] as the mirror holds it, before a change
   /// to it lands there; null for one the server has never had, and where
@@ -907,7 +917,8 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     }
   }
 
-  /// Marks [template]'s change as owed to the server, from [base].
+  /// Marks [template]'s change as owed to the server, from [base]. None for
+  /// one the server never had: nothing it started from.
   Future<void> _owe(Template template, Template? base) async {
     if (base == null) return;
     try {
