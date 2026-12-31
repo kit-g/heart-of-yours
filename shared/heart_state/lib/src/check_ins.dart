@@ -134,12 +134,18 @@ class CheckInRequest {
   /// now: never read here, and offline. Not a key that is missing.
   final bool unreached;
 
+  /// Whether [fields] are an older copy, shown while a newer one, changed
+  /// elsewhere, is still being opened: to read, never to change from, or the
+  /// old fields would go back over the change.
+  final bool stale;
+
   const new({
     required this.schedule,
     required this.fields,
     required this.asCoach,
     this.answered = const {},
     this.unreached = false,
+    this.stale = false,
   });
 
   String get connectionId => schedule.connectionId;
@@ -346,6 +352,58 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   CoachingStatus get status => _status;
 
+  /// The fields of a coach's own that their schedules ask for, by name: kept
+  /// with the coaching, in each schedule, so every device of the coach's that
+  /// opens one has them to ask for again.
+  ///
+  /// And those what a client sent carries: a field outlives the schedule that
+  /// asked for it, and its history stays one.
+  List<CustomField> get ownFields {
+    final userId = _userId;
+    final own = <String, CustomField>{
+      for (final request in _requests.values)
+        if ((request.asCoach, request.fields) case (true, OpenedTo(value: final fields)))
+          for (final field in fields.whereType<CustomField>()) field.id: field,
+      for (final MapEntry(key: connectionId, value: sent) in _sent.entries)
+        if (_sideFor(connectionId)?.coachId == userId)
+          for (final each in sent)
+            if (each.opened case OpenedTo(value: (:final values, note: _)))
+              for (final field in values.keys.whereType<CustomField>()) field.id: field,
+    };
+    return [...own.values]..sort((a, b) => a.name.compareTo(b.name));
+  }
+
+  /// A field of a coach's own, such as "steps a day": asked for once a
+  /// schedule that has it is saved. A name the coach already has is that
+  /// field again, so its history stays one.
+  ///
+  /// [among] are the fields an editor holds that no schedule has yet.
+  CustomField newField(String name, {String? unit, Iterable<CustomField> among = const []}) {
+    final named = name.trim().toLowerCase();
+    return [...among, ...ownFields].where((each) => each.name.trim().toLowerCase() == named).firstOrNull ??
+        CustomField(id: _newId(), name: name, unit: unit);
+  }
+
+  /// Whether a read of the server ever ended here this session: a read again
+  /// shows what the last one said meanwhile, not a spinner.
+  bool get hasRead => _hasRead;
+  var _hasRead = false;
+
+  /// What [field] was in the check-in sent on [connectionId] before
+  /// [checkInId] that has it: how it moved, field by field.
+  double? movedFrom(String connectionId, String checkInId, BodyField field) {
+    final sent = sentOn(connectionId);
+    final index = sent.indexWhere((each) => each.id == checkInId);
+    if (index < 0) return null;
+    return sent
+        .skip(index + 1)
+        .map((each) => each.opened)
+        .whereType<OpenedTo<CheckInValues>>()
+        .map((each) => each.value.values[field])
+        .nonNulls
+        .firstOrNull;
+  }
+
   var _schedules = <String, CheckInSchedule>{};
   final _stored = <String, StoredCheckInItem>{};
   final _openedSchedules = <String, (String, Sealed<List<BodyField>>)>{};
@@ -525,6 +583,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _reminders[connectionId] = (on: on, at: at);
   }
 
+  /// Whether a read of the server is on its way and hasn't opened all it
+  /// brought yet: until it has, a schedule changed elsewhere shows as last
+  /// opened, never as unopened.
+  var _reading = false;
+
   var _requests = <String, CheckInRequest>{};
   var _sent = <String, List<SentCheckIn>>{};
 
@@ -547,39 +610,87 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// [connectionId]'s check-ins, newest first.
   List<SentCheckIn> sentOn(String connectionId) => _sent[connectionId] ?? const [];
 
-  /// Reads what this device holds, then sends what waits and reads the server.
-  Future<void> load() {
-    if (_loading case final Future<void> running) return running;
+  /// Reads what this device holds, then sends what waits and reads the
+  /// server. [again] when there is news since a read already on its way may
+  /// have passed it: another read follows that one.
+  ///
+  /// Never throws: what fails is reported, through [onError], as health data.
+  Future<void> load({bool again = false}) {
+    if (_loading case final Future<void> running) {
+      if (!again) return running;
+      return _loadAgain ??= _loadAfter(running);
+    }
     late final Future<void> loading;
-    loading = _load().whenComplete(() {
+    loading = _loadReported().whenComplete(() {
       if (identical(_loading, loading)) _loading = null;
     });
     return _loading = loading;
   }
 
-  Future<void> resume() async {
-    if (_status != .idle) await load();
+  /// Another read, after [running], however it ends.
+  Future<void> _loadAfter(Future<void> running) async {
+    final session = _session;
+    await running;
+    // another session's own again is its own, the same account's too
+    if (session != _session) return;
+    _loadAgain = null;
+    await load();
   }
+
+  Future<void> _loadReported() async {
+    final session = _session;
+    try {
+      await _load();
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    } finally {
+      // however it ended
+      if (session == _session) _reading = false;
+    }
+  }
+
+  Future<void>? _loadAgain;
+
+  Future<void> resume() async {
+    if (_status != .idle) await load(again: true);
+  }
+
+  /// Whether the last load read only this device, the server out of reach:
+  /// what it says of the server is nothing yet.
+  bool get offline => _offline;
+  var _offline = false;
 
   Future<void> _load() async {
     final userId = _userId;
+    final session = _session;
     if (userId == null) return;
     await _loadHeld(userId);
     if (userId != _userId || !_remote.allowed) {
       if (userId == _userId) {
         _status = .loaded;
+        _offline = true;
         _outOfReach();
         notifyListeners();
       }
       return;
     }
+    _offline = false;
     _status = .loading;
+    _reading = true;
     final touched = _touched = {};
     final scheduleTouched = _scheduleTouched = {};
     notifyListeners();
     try {
       await flush();
-      final read = await _service.getCheckInSchedules();
+      final CheckInSchedules read;
+      try {
+        read = await _service.getCheckInSchedules();
+      } catch (_) {
+        // the schedules themselves not read: what was read of them before
+        // says nothing of now; of this session's, never another's
+        if (session == _session) _hasRead = false;
+        rethrow;
+      }
       await _inTurn(userId, () async {
         // a reminder choice made here and not yet sent stays the one shown;
         // one set or stopped here meanwhile stands as it is here
@@ -598,7 +709,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         await _local.replaceCheckInSchedules(userId, schedules);
         // the server's word on them: what failed to read is read now
         _unread.remove('schedules');
-        if (userId == _userId) _schedules = {for (final each in schedules) each.connectionId: each};
+        if (userId == _userId) {
+          _schedules = {for (final each in schedules) each.connectionId: each};
+          // shown at once, then known read: never a moment when there is a
+          // read and no schedule shown for one that is there
+          _publish(userId);
+          // what the server holds of the schedules is known: a feed failing
+          // later says nothing of whether there is one to ask for
+          _hasRead = true;
+          notifyListeners();
+        }
       });
       // and every connection something is held for: one that ended answers
       // 403, and what this device holds of it goes
@@ -614,9 +734,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         if (_ownWaiting(connectionId, userId)) continue;
         try {
           await _readFeed(userId, connectionId, touched);
+          if (userId == _userId) {
+            _feedsRead.add(connectionId);
+            _feedsFailed.remove(connectionId);
+          }
         } catch (error, stacktrace) {
           failed = true;
-          if (userId == _userId) onError?.call(error, stacktrace: stacktrace);
+          if (userId == _userId) {
+            _feedsFailed.add(connectionId);
+            onError?.call(error, stacktrace: stacktrace);
+          }
         }
         if (userId != _userId) return;
       }
@@ -641,6 +768,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       }
     }
     await _show();
+    // opened what it read: a changed schedule shows as itself from here on
+    if (session == _session) _reading = false;
     // what Body and Your coach let the server remind of, now the schedules
     // are known
     if (_allowed != null && userId == _userId) {
@@ -1042,6 +1171,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     };
   }
 
+  /// Whether [connectionId]'s check-ins were read from the server this
+  /// session: only then does none held mean none sent.
+  bool feedRead(String connectionId) => _feedsRead.contains(connectionId);
+  final _feedsRead = <String>{};
+
+  /// Whether the last read of [connectionId]'s check-ins failed.
+  bool feedFailed(String connectionId) => _feedsFailed.contains(connectionId);
+  final _feedsFailed = <String>{};
+
   /// Tries [id] again, one the server refused: owed as it was.
   Future<void> retry(String id) {
     _refused.remove(id);
@@ -1360,13 +1498,25 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         updatedAt: _now().toUtc(),
       ),
     );
+    var asked = false;
     await _inTurn(userId, () async {
+      asked = !_schedules.containsKey(connectionId);
       _schedules[connectionId] = saved;
       _openedSchedules[connectionId] = (saved.content, OpenedTo(fields));
       await _keepOpened(userId, saved, fields);
       _scheduleTouched?.add(connectionId);
       await _saveSchedules(userId);
     });
+    // asked for the first time, of a client whose check-ins weren't read:
+    // with nothing held of them, nothing came, as none could come unasked;
+    // with some held, from a schedule before, they're read again
+    if (asked && !_feedsRead.contains(connectionId) && userId == _userId) {
+      if (_stored.values.any((each) => each.checkIn.connectionId == connectionId)) {
+        unawaited(load(again: true));
+      } else {
+        _feedsRead.add(connectionId);
+      }
+    }
     await _show();
   }
 
@@ -1493,7 +1643,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           schedule: schedule,
           fields: switch (_openedSchedules[schedule.connectionId]) {
             (final String content, final Sealed<List<BodyField>> opened) when content == schedule.content => opened,
+            // changed elsewhere, and the read that brought it still on its way
+            // to opening it: shown as last opened, never as unopened, until then
+            (_, final OpenedTo<List<BodyField>> opened) when _reading => opened,
             _ => const StillLocked(),
+          },
+          stale: switch (_openedSchedules[schedule.connectionId]) {
+            (final String content, OpenedTo()) => content != schedule.content && _reading,
+            _ => false,
           },
           asCoach: switch (_sideFor(schedule.connectionId)) {
             (:final coachId, clientId: _, fingerprint: _) => coachId == userId,
@@ -1616,6 +1773,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _choices = {};
     _drafts = {};
     _scheduleTouched = null;
+    _hasRead = false;
     _heldFor = null;
     _holding = null;
     _unread.clear();
@@ -1624,10 +1782,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _requests = {};
     _sent = {};
     _refused.clear();
+    _feedsRead.clear();
+    _feedsFailed.clear();
     _askedFor.clear();
     _loading = null;
+    _loadAgain = null;
     _touched = null;
     _status = .idle;
+    _reading = false;
+    _offline = false;
   }
 
   @override
