@@ -66,6 +66,7 @@ import 'package:heart/presentation/navigation/pause.dart';
 import 'package:heart/presentation/navigation/program_calendar.dart';
 import 'package:heart/presentation/navigation/check_ins.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
+import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
 import 'package:heart/presentation/navigation/device_keys.dart';
 import 'package:heart/presentation/navigation/system_shortcuts.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
@@ -549,6 +550,8 @@ class HeartApp extends StatelessWidget {
             },
             // the device's own copy of the thread first
             threadOf: (connectionId) async => (await Messages.of(context).threadFor(connectionId)).id,
+            // and what showing opens with: the device's copy alone
+            heldThreadOf: (connectionId) => Messages.of(context).threadOf(connectionId)?.id,
           ),
         ),
         // A coach's work on a client's copy (#558): server-only, read when
@@ -949,7 +952,8 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
       CoachNotes.of(context).resume();
     }
     // body numbers another device logged (#910), once anything was read
-    if (preferences.isOn(.body)) Body.of(context).resume();
+    // Body's own rule: on, for an account, where the keys can be kept
+    if (bodyRuns(context)) Body.of(context).resume();
     // a language change whose library fetch failed is retried here; the same
     // tag as the catalog's is a no-op (heart-of-yours#612)
     final exercises = Exercises.of(context)..onLocaleChanged(languageTag());

@@ -228,9 +228,20 @@ class BodyGoal {
   /// The day to reach it by, if there is one.
   final DateTime? by;
 
+  /// Where the way to it started: the value when it was first set, kept
+  /// through every edit after. Null for a goal set before it was kept.
+  final double? start;
+
   final DateTime updatedAt;
 
-  const new({required this.id, required this.field, required this.target, this.by, required this.updatedAt});
+  const new({
+    required this.id,
+    required this.field,
+    required this.target,
+    this.by,
+    this.start,
+    required this.updatedAt,
+  });
 }
 
 /// A calendar day as an entry seals it.
@@ -361,11 +372,21 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   var _asked = false;
 
-  /// Every field with a value, in the order Heart lists them, a coach's own
-  /// after.
-  /// Every field with a value or a goal: a coach's own field's goal outlives
-  /// its last value, to be changed or removed.
-  Iterable<BodyField> get fields => {..._values.keys, ..._goals.keys};
+  /// Every field with a value or a goal, in the order Heart lists them, a
+  /// coach's own after: a coach's own field's goal outlives its last value,
+  /// to be changed or removed.
+  Iterable<BodyField> get fields {
+    int order(BodyField field) => switch (field) {
+      KnownField(:final metric) => metric.index,
+      CustomField() => BodyMetric.values.length,
+    };
+    return {..._values.keys, ..._goals.keys}.toList()..sort((a, b) => order(a).compareTo(order(b)));
+  }
+
+  /// Whether what Body holds is all known: read, opened, and nothing locked.
+  /// Only then is a field with nothing known to be gone.
+  bool get settled => _status == .loaded && _locked == 0 && !_inShow;
+  var _inShow = false;
 
   /// [field]'s values, earliest day first; the later change where a day has
   /// two.
@@ -544,9 +565,18 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   /// Sets [field]'s goal, in place of the one it had.
   Future<void> setGoal(BodyField field, double target, {DateTime? by}) async {
-    final id = goalOf(field)?.id ?? _newId();
+    final standing = goalOf(field);
+    final id = standing?.id ?? _newId();
     final older = [...?_shadowed[id]];
-    await _seal(id, {'k': 'goal', ...field.toFields(), 't': target, if (by != null) 'by': bodyDay(by)});
+    // where the way to it starts: kept from the first setting on
+    final start = standing?.start ?? latest(field)?.value;
+    await _seal(id, {
+      'k': 'goal',
+      ...field.toFields(),
+      't': target,
+      if (by != null) 'by': bodyDay(by),
+      's': ?start,
+    });
     for (final each in older) {
       await _removeOne(each);
     }
@@ -730,8 +760,13 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   Future<void> _showing = Future.value();
 
   Future<void> _show() {
+    _inShow = true;
     final showing = _showOnce();
-    _showing = showing.then((_) {}, onError: (_) {});
+    late final Future<void> settled;
+    settled = showing.then((_) {}, onError: (_) {}).whenComplete(() {
+      if (identical(_showing, settled)) _inShow = false;
+    });
+    _showing = settled;
     return showing;
   }
 
@@ -786,7 +821,17 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       [
         for (final (:id, :at, pending: _, :field, :fields) in read)
           if (fields case {'k': 'goal', 't': final num target})
-            BodyGoal(id: id, field: field, target: target.toDouble(), by: _parseDay(fields['by']), updatedAt: at),
+            BodyGoal(
+              id: id,
+              field: field,
+              target: target.toDouble(),
+              by: _parseDay(fields['by']),
+              start: switch (fields['s']) {
+                final num start => start.toDouble(),
+                _ => null,
+              },
+              updatedAt: at,
+            ),
       ],
       (BodyGoal each) => each.field,
     );
