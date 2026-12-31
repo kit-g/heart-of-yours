@@ -1071,6 +1071,39 @@ void main() {
       expect(tries.counts, isEmpty, reason: 'never counted: nothing was said of the workout');
     });
 
+    test('a gateway outage of code-less 4xx answers, many launches long, refuses nothing (#917)', () async {
+      final tries = _LaunchCounts();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [two('A', 1)]);
+      when(remote.saveWorkout(any)).thenThrow(const ServerFailed(403));
+
+      for (final _ in Iterable<void>.generate(6)) {
+        await (Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        )..userId = 'u1').syncPendingWorkouts();
+      }
+
+      expect(tries.counts, isEmpty);
+    });
+
+    test('a row the gateway always answers holds none behind it (#917)', () async {
+      final a = two('A', 1);
+      final b = two('B', 2);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      final sent = <String>[];
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final workout = i.positionalArguments.first as Workout;
+        sent.add(workout.id);
+        if (workout.id == a.id) throw const ServerFailed(405);
+        return workout;
+      });
+
+      await sut.syncPendingWorkouts();
+
+      expect(sent, containsAll([a.id, b.id]));
+    });
+
     test('a resend answered with a 2xx this build cannot read has landed: not sent again (#917)', () async {
       final a = two('A', 1);
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);

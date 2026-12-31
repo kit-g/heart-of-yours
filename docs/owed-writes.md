@@ -18,13 +18,15 @@ than waiting for it. Mirror writes that must agree are one transaction.
 
 The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 
-- *offline*: nothing reaches the server, or nothing past the gateway (its
-  `route_not_found`, `gateway_rejected`, or a 4xx with no code but 400, 409,
-  413, 422). The row stays owed, uncounted; the pass stops. A gateway outage
-  never refuses anything.
-- *later*: an answer that may differ next time (5xx, 408, 425, 429), or a
-  2xx this build couldn't read, which is the server having it. The row stays
-  owed, uncounted; the pass goes on.
+- *offline*: nothing reaches the server (no answer, a timeout, a socket, a
+  401 a reauth couldn't mend, 426). The row stays owed, uncounted; the pass
+  stops.
+- *later*: an answer that may differ next time (5xx, 408, 425, 429), the
+  gateway's own (`route_not_found`, `gateway_rejected`, or a 4xx with no code
+  but 400, 409, 413, 422), or a 2xx this build couldn't read, which is the
+  server having it. The row stays owed, uncounted; the pass goes on. A
+  gateway outage never refuses anything, and one row it always answers
+  holds none behind it.
 - *skip*: this build's own failure: a body it couldn't build, an answer it
   couldn't parse. The row stays owed and the pass goes on, but it is
   counted, once a launch (`owed_tries`), and refused on the third.
