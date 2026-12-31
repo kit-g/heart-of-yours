@@ -7062,5 +7062,9 @@
   "bodyCheckInFromToday": "Today's check-in",
   "@bodyCheckInFromToday": {"description": "A client's check-in sent today, as its detail's title (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInFromYesterday": "Yesterday's check-in",
-  "@bodyCheckInFromYesterday": {"description": "A client's check-in sent yesterday, as its detail's title (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInFromYesterday": {"description": "A client's check-in sent yesterday, as its detail's title (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInScheduleChanged": "Changed on another device. Open it again to change it.",
+  "@bodyCheckInScheduleChanged": {"description": "Said in the coach's check-in editor when the schedule was changed on another device while it was open: Save is off until it is opened again", "type": "text", "placeholders": {}},
+  "bodyCustomFieldKnown": "{name} is one Heart knows, in {unit}",
+  "@bodyCustomFieldKnown": {"description": "A coach adds a field under the name of one Heart knows, with a unit typed: Heart's own field is asked for, in its own unit (#910)", "type": "text", "placeholders": {"name": {"type": "String"}, "unit": {"type": "String"}}}
 }

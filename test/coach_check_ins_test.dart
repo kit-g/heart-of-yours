@@ -217,7 +217,13 @@ void main() {
 
   /// A schedule this coach set, sealed here so it opens here, as the server
   /// lists it.
-  Future<void> scheduled(WidgetTester tester, List<BodyField> fields) async {
+  Future<void> scheduled(
+    WidgetTester tester,
+    List<BodyField> fields, {
+    String every = 'week',
+    String updatedAt = '2026-12-01T00:00:00Z',
+    bool again = false,
+  }) async {
     final context = contextOf(tester);
     final content = await run(
       tester,
@@ -237,16 +243,16 @@ void main() {
         schedules: [
           CheckInSchedule.fromJson({
             'connectionId': 'c-sam',
-            'every': 'week',
+            'every': every,
             'startsOn': '2026-12-28',
             'content': content,
-            'updatedAt': '2026-12-01T00:00:00Z',
+            'updatedAt': updatedAt,
           }),
         ],
       ),
     );
     when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => const CryptoDevices([]));
-    await run(tester, () => CheckIns.of(context).load());
+    await run(tester, () => CheckIns.of(context).load(again: again));
     await settle(tester);
   }
 
@@ -564,6 +570,92 @@ void main() {
     final opened = CheckIns.of(contextOf(tester)).requestOf('c-sam')!.fields as OpenedTo<List<BodyField>>;
     expect(opened.value, [weight], reason: "the waist was the editor's, never saved");
   });
+  testWidgets('#940w3-17 Undo after Stop puts back what stood at the Stop, changed elsewhere since the editor opened', (
+    tester,
+  ) async {
+    // Sam's phone, for real: keys the coach's device can hand a thread's key to
+    final sam = _SamKeys();
+    final phone = DeviceKeys(
+      service: sam,
+      vault: MemoryKeyVault(),
+      remote: RemoteAccess(hasToken: () => true)..account = true,
+    );
+    addTearDown(phone.dispose);
+    await run(tester, () => phone.start('sam'));
+    final device = sam.published!;
+    when(api.getCryptoDevices(userId: 'sam')).thenAnswer((_) async => CryptoDevices([device]));
+    when(api.claimKeys('sam', deviceIds: anyNamed('deviceIds'))).thenAnswer((_) async => [device]);
+    when(api.enqueueKeyItems(senderDeviceId: anyNamed('senderDeviceId'), items: anyNamed('items'))).thenAnswer(
+      (invocation) async => [
+        for (final OutgoingItem each in invocation.namedArguments[#items] as List) EnqueuedItem(each.id),
+      ],
+    );
+    final saved = <CheckInSchedule>[];
+    when(api.putCheckInSchedule(any)).thenAnswer((invocation) async {
+      final schedule = invocation.positionalArguments.single as CheckInSchedule;
+      saved.add(schedule);
+      return schedule;
+    });
+
+    // this device, as the server lists it
+    CryptoDevice? own;
+    when(
+      api.publishCryptoDevice(
+        id: anyNamed('id'),
+        identityKey: anyNamed('identityKey'),
+        signingKey: anyNamed('signingKey'),
+        fallbackKey: anyNamed('fallbackKey'),
+        vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
+      ),
+    ).thenAnswer(
+      (invocation) async => own = CryptoDevice(
+        id: invocation.namedArguments[#id] as String,
+        userId: 'muffin',
+        identityKey: invocation.namedArguments[#identityKey] as String,
+        signingKey: invocation.namedArguments[#signingKey] as String,
+        fallbackKey: invocation.namedArguments[#fallbackKey] as String,
+        createdAt: DateTime.now(),
+      ),
+    );
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#userId]) {
+        'sam' => CryptoDevices([device]),
+        _ => CryptoDevices([?own]),
+      },
+    );
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) async => null);
+    await editor(tester);
+    // changed on the coach's other device while this editor is open
+    await scheduled(tester, const [weight], every: 'month', updatedAt: '2026-12-02T00:00:00Z', again: true);
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#userId]) {
+        'sam' => CryptoDevices([device]),
+        _ => CryptoDevices([?own]),
+      },
+    );
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInUndoStop));
+    await settle(tester, 30);
+    expect(saved, hasLength(1), reason: 'Undo set the schedule again');
+    expect(saved.single.every, CheckInCadence.month, reason: 'as it stood at the Stop');
+  });
+  testWidgets('#940w3-17 a schedule changed elsewhere while its editor is open: said, and Save off', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await editor(tester);
+    const changed = 'Changed on another device. Open it again to change it.';
+    expect(find.text(changed), findsNothing);
+    await scheduled(tester, const [weight], every: 'month', updatedAt: '2026-12-02T00:00:00Z', again: true);
+    expect(find.text(changed), findsOneWidget);
+    final save = tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingCheckInSave));
+    expect(save.onPressed, isNull, reason: 'it would put the older copy back over the change');
+  });
+
   testWidgets('#940r7-3 every check-in a client sent can be reached, not only the six newest', (tester) async {
     when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
       (_) async => CheckInChanges(
@@ -770,6 +862,112 @@ void main() {
         of: find.byKey(AppKeys.coachingCheckInEditor),
         matching: find.textContaining('already asked for'),
       ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets("#940w3-20 a Heart field not asked for yet isn't said to be, and what was said goes with a toggle", (
+    tester,
+  ) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    final said = find.descendant(
+      of: find.byKey(AppKeys.coachingCheckInEditor),
+      matching: find.textContaining('already asked for'),
+    );
+    // the waist, unchecked: added by name, it is asked for now, not already
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Waist');
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldUnit), 'in');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    expect(said, findsNothing);
+    // added again, it was: said, until a field is checked or unchecked
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Waist');
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldUnit), 'in');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    expect(said, findsOneWidget);
+    await tapIn(tester, AppKeys.coachingCheckInField(const KnownField(.hips).key));
+    await settle(tester);
+    expect(said, findsNothing);
+  });
+
+  testWidgets("#940w3-19 the coach's own-field form fits at twice the text size with the keyboard up", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    // a phone, its keyboard up, its text twice the size
+    tester.view.physicalSize = const Size(1170, 2532);
+    tester.view.devicePixelRatio = 3;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 1000);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await settle(tester);
+    expect(tester.takeException(), isNull, reason: 'nothing overflows');
+    await tester.ensureVisible(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckInFieldSave).hitTestable(), findsOneWidget, reason: 'its Save reached');
+  });
+
+  testWidgets('#940w3-21 a check-in with no schedule, on a device with no thread for it, waits to open', (
+    tester,
+  ) async {
+    when(api.getThreads()).thenAnswer((_) async => []);
+    when(api.openThread('c-sam')).thenThrow(Exception('offline'));
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => CheckInChanges(
+        checkIns: [
+          CheckIn(
+            id: 'k1',
+            connectionId: 'c-sam',
+            clientId: 'sam',
+            content: 'sealed elsewhere',
+            sentAt: DateTime.utc(2026, 12, 1),
+            updatedAt: DateTime.utc(2026, 12, 1),
+          ),
+        ],
+        deleted: const [],
+        cursor: 'c',
+        hasMore: false,
+      ),
+    );
+    final held = <String, StoredCheckInItem>{};
+    when(db.storeCheckIns(any, any)).thenAnswer((invocation) async {
+      for (final StoredCheckInItem each in invocation.positionalArguments[1] as Iterable) {
+        held[each.checkIn.id] = each;
+      }
+    });
+    when(
+      db.takeCheckIns(
+        any,
+        any,
+        checkIns: anyNamed('checkIns'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+        keep: anyNamed('keep'),
+      ),
+    ).thenAnswer((invocation) async {
+      for (final CheckIn each in invocation.namedArguments[#checkIns] as Iterable) {
+        held[each.id] = (checkIn: each, pending: false, deleted: false);
+      }
+    });
+    when(db.getCheckIns(any)).thenAnswer((_) async => [...held.values]);
+    await pump(tester);
+    await client(tester);
+    await settle(tester, 20);
+    final row = find.byKey(AppKeys.coachingCheckIn('k1'), skipOffstage: false);
+    expect(row, findsOneWidget);
+    expect(
+      find.descendant(of: row, matching: find.text('Not opened on this device yet'), skipOffstage: false),
       findsOneWidget,
     );
   });
@@ -1046,6 +1244,34 @@ void main() {
     expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
   });
 
+  testWidgets('#940w3-16 a refusal withdraws its Stopped still waiting behind another snack', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    final stopping = Completer<CheckInSchedule?>();
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) => stopping.future);
+    await editor(tester);
+    // something said before the stop: its Stopped waits behind it
+    final messenger = ScaffoldMessenger.of(tester.element(find.byType(ClientPage)));
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(const SnackBar(content: Text('Something else'), persist: false));
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await settle(tester);
+    stopping.completeError(
+      const ServerRefusal(status: 400, code: 'bad_request', method: 'DELETE', route: '/v1/check-in-schedules/{id}'),
+    );
+    await settle(tester, 15);
+    expect(find.text('Something else'), findsOneWidget, reason: 'still up');
+    // what comes after it: the refusal, never a Stopped that isn't so
+    var refused = false;
+    for (var i = 0; i < 12; i++) {
+      await settle(tester);
+      expect(find.text('Check-ins stopped'), findsNothing);
+      refused |= find.text("Couldn't save the check-ins. Try again.").evaluate().isNotEmpty;
+    }
+    expect(refused, isTrue);
+  });
+
   testWidgets('#940w2-19 a check-in on a device with no thread for it says so, not that a key is to come', (
     tester,
   ) async {
@@ -1117,7 +1343,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(AppKeys.coachingCheckInEditor),
-        matching: find.textContaining('already asked for'),
+        matching: find.text('Waist is one Heart knows, in cm'),
       ),
       findsOneWidget,
     );

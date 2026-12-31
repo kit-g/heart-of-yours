@@ -159,7 +159,7 @@ class _CheckInsSection extends StatelessWidget {
                 },
               ),
             for (final each in sent.take(_checkInsListed))
-              _SentRow(sent: each, threadHeld: request?.fields is! StillLocked),
+              _SentRow(sent: each, threadHeld: checkIns.threadHeld(connectionId)),
             // every one reachable: the rest in a list of its own
             if (sent.length > _checkInsListed)
               ListTile(
@@ -177,16 +177,72 @@ class _CheckInsSection extends StatelessWidget {
 
 /// Each client's Stopped snack, with its Undo, while it may be up: what a
 /// refusal of that stop closes, and nothing else on screen.
-final _stopped = <String, ScaffoldFeatureController<SnackBar, SnackBarClosedReason>>{};
+final _stopped = <String, _StoppedSnack>{};
 
-/// Closes [connectionId]'s Stopped snack, if it is up: a refusal says what
-/// is so in its place.
+/// A Stopped snack said for a connection: up, waiting behind another, or
+/// withdrawn before its turn.
+class _StoppedSnack {
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? controller;
+  var up = false;
+  var withdrawn = false;
+}
+
+/// Says [connectionId]'s schedule stopped, with [action], until a refusal
+/// takes it back.
+void _sayStopped(ScaffoldMessengerState messenger, String connectionId, String said, SnackBarAction action) {
+  final stopped = _StoppedSnack();
+  _stopped[connectionId] = stopped;
+  final controller = stopped.controller = messenger.showSnackBar(
+    SnackBar(
+      content: _WhenUp(stopped, child: Text(said)),
+      action: action,
+      persist: false,
+      duration: const Duration(seconds: 4),
+    ),
+  );
+  // gone, however it went: nothing left to close
+  unawaited(
+    controller.closed.then((_) {
+      if (identical(_stopped[connectionId], stopped)) _stopped.remove(connectionId);
+    }),
+  );
+}
+
+/// Takes back [connectionId]'s Stopped snack: closed if it is the one up,
+/// and if it still waits its turn, closed as that comes. Never another
+/// snack: a refusal says what is so in its place.
 void closeStoppedSnack(String connectionId) {
-  try {
-    _stopped.remove(connectionId)?.close();
-  } on Object {
-    // gone already
+  final stopped = _stopped.remove(connectionId);
+  if (stopped == null) return;
+  stopped.withdrawn = true;
+  if (stopped.up) stopped.controller?.close();
+}
+
+/// Marks [stopped] up once its snack shows, and closes it at once when it
+/// was withdrawn while it waited.
+class _WhenUp extends StatefulWidget {
+  final _StoppedSnack stopped;
+  final Widget child;
+
+  const new(this.stopped, {required this.child});
+
+  @override
+  State<_WhenUp> createState() => _WhenUpState();
+}
+
+class _WhenUpState extends State<_WhenUp> {
+  @override
+  void initState() {
+    super.initState();
+    final stopped = widget.stopped;
+    stopped.up = true;
+    if (stopped.withdrawn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => stopped.controller?.close());
+    }
   }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// How many check-ins the section lists before "All check-ins".
@@ -212,7 +268,7 @@ Future<void> _showAll(BuildContext context, String connectionId) {
             final checkIns = CheckIns.watch(context);
             final sent = checkIns.sentOn(connectionId);
             // the schedule unopened too: no thread here, rather than a key
-            final threadHeld = checkIns.requestOf(connectionId)?.fields is! StillLocked;
+            final threadHeld = checkIns.threadHeld(connectionId);
             return ListView.builder(
               shrinkWrap: true,
               padding: const .symmetric(vertical: 16),
@@ -229,10 +285,8 @@ Future<void> _showAll(BuildContext context, String connectionId) {
 /// A check-in's title by when it came: today and yesterday their own words,
 /// not a label set into a sentence.
 String _checkInFrom(L l, DateTime at) {
-  final now = DateTime.now();
-  final today = DateTime(now.year, now.month, now.day);
-  final day = DateTime(at.year, at.month, at.day);
-  return switch (today.difference(day).inDays) {
+  // counted by dates, so a change of the clocks between them never shifts it
+  return switch (bodyDaysBetween(at, clock.now())) {
     0 => l.bodyCheckInFromToday,
     1 => l.bodyCheckInFromYesterday,
     _ => l.bodyCheckInFrom(bodyDayLabel(l, at)),
@@ -251,6 +305,8 @@ class _SentRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
+    // a change of units shows at once
+    final preferences = Preferences.watch(context);
     final each = sent;
     return ListTile(
       key: AppKeys.coachingCheckIn(each.id),
@@ -260,7 +316,7 @@ class _SentRow extends StatelessWidget {
         OpenedTo(:final value) => Text(
           [
             for (final MapEntry(key: field, value: number) in value.values.entries)
-              '${field.label(l)} ${field.format(number, Preferences.of(context), l)}',
+              '${field.label(l)} ${field.format(number, preferences, l)}',
           ].join(' · '),
           maxLines: 2,
           overflow: .ellipsis,
@@ -357,7 +413,6 @@ String _coachEvery(L l, CheckInCadence every) {
 /// this device.
 Future<void> _showCheckIn(BuildContext context, SentCheckIn shown) {
   final l = L.of(context);
-  final preferences = Preferences.of(context);
   if (shown.opened is! OpenedTo) return Future.value();
   final connectionId = shown.checkIn.connectionId;
   return showBrandedDialog(
@@ -374,6 +429,8 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn shown) {
           child: Builder(
             builder: (context) {
               final checkIns = CheckIns.watch(context);
+              // a change of units shows at once, the dialog open
+              final preferences = Preferences.watch(context);
               final all = checkIns.sentOn(connectionId);
               final checkIn = all.where((each) => each.id == shown.id).firstOrNull ?? shown;
               final opened = switch (checkIn.opened) {
@@ -476,7 +533,21 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
 
   /// A field added again under a name already asked for, kept as it was:
   /// said in the sheet, which a snack would go under.
-  final _kept = ValueNotifier<({String name, String? unit})?>(null);
+  /// [asked]: it was asked for already; otherwise it is one Heart knows,
+  /// asked for now in its own unit.
+  final _kept = ValueNotifier<({String name, String? unit, bool asked})?>(null);
+
+  /// Whether [now] is still the schedule this editor opened with: one
+  /// changed elsewhere since would be saved over with the older copy.
+  bool _asOpened(CheckInRequest? now) {
+    final (opened, current) = (widget.request?.schedule, now?.schedule);
+    return switch ((opened, current)) {
+      (null, null) => true,
+      (final CheckInSchedule opened, final CheckInSchedule current) =>
+        opened.updatedAt == current.updatedAt && opened.content == current.content && !(now?.stale ?? false),
+      _ => false,
+    };
+  }
 
   @override
   void initState() {
@@ -501,9 +572,17 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     super.dispose();
   }
 
+  /// The fields this schedule asked for when it opened, when it opened.
+  Iterable<BodyField> get _askedBefore => switch (widget.request?.fields) {
+    OpenedTo(value: final fields) => fields,
+    _ => const <BodyField>[],
+  };
+
   void _toggle(BodyField field, bool on) {
     final others = [..._fields.value.where((each) => each != field)];
     _fields.value = on ? [...others, field] : others;
+    // what was said of the last one added is no news once the rows change
+    _kept.value = null;
   }
 
   Future<void> _addField() async {
@@ -513,6 +592,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
       context,
       title: Text(l.bodyCustomFieldAdd),
       content: const _OwnFieldForm(),
+      // at a large text size, with the keyboard up, the form scrolls
+      scrollable: true,
     );
     if (named == null || !mounted) return;
     // the coach's own, kept with the coaching: in the schedule it is saved
@@ -522,11 +603,16 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     final known = [
       for (final metric in BodyMetric.values) KnownField(metric),
     ].where((each) => each.label(l).toLowerCase() == typed).firstOrNull;
+    // what this editor asks for, or the schedule did: only that is already
+    // asked for
+    final shown = {..._fields.value, ..._askedBefore};
     if (known != null) {
+      final already = shown.contains(known);
       _toggle(known, true);
-      // in its own unit, not the one typed: said, when one was
+      // in its own unit, not the one typed: said, when one was, and whether
+      // it was asked for already
       _kept.value = switch (named.unit) {
-        final String _ => (name: known.label(l), unit: known.unit(l, Preferences.of(context))),
+        final String _ => (name: known.label(l), unit: known.unit(l, Preferences.of(context)), asked: already),
         null => null,
       };
       return;
@@ -534,22 +620,16 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     // a name already asked for here, or kept before, is that field again
     // among every own field this editor shows: checked, added here, or the
     // schedule's own
-    final asked = switch (widget.request?.fields) {
-      OpenedTo(value: final fields) => fields.whereType<CustomField>(),
-      _ => const <CustomField>[],
-    };
-    final field = checkIns.newField(
-      named.name,
-      unit: named.unit,
-      among: {..._fields.value.whereType<CustomField>(), ..._added, ...asked},
-    );
+    final among = {...shown.whereType<CustomField>(), ..._added};
+    final field = checkIns.newField(named.name, unit: named.unit, among: among);
     // a row of its own from here on, checked or not
     if (!_added.contains(field)) _added.add(field);
     _toggle(field, true);
-    // kept as it was: its unit stays, or its having none, and that is said
-    _kept.value = switch (field.unit == named.unit) {
+    // kept as it was: its unit stays, or its having none, said when it was
+    // one this schedule asks for
+    _kept.value = switch (field.unit == named.unit || !shown.contains(field)) {
       true => null,
-      false => (name: field.name, unit: field.unit),
+      false => (name: field.name, unit: field.unit, asked: true),
     };
   }
 
@@ -595,32 +675,37 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     final l = L.of(context);
     final checkIns = CheckIns.of(context);
     final messenger = ScaffoldMessenger.of(context);
-    // put back as it stood, not as the editor was left unsaved
-    final request = widget.request;
     final connectionId = widget.connectionId;
+    // put back as it stands now, not as the editor was left unsaved nor as it
+    // opened: changed elsewhere since, perhaps
+    final request = checkIns.requestOf(connectionId);
     final failed = l.bodyCheckInScheduleFailed;
     await _run(() async {
       await checkIns.stopSchedule(connectionId);
       _close();
-      _stopped[connectionId] = messenger.snack(
+      _sayStopped(
+        messenger,
+        connectionId,
         l.bodyCheckInStopped,
-        action: SnackBarAction(
+        SnackBarAction(
           key: AppKeys.coachingCheckInUndoStop,
           label: l.undo,
           onPressed: () async {
+            // what stood, opened here: what to ask for again
             if (request == null) return;
-            final OpenedTo(value: fields) = request.fields as OpenedTo<List<BodyField>>;
-            try {
-              await checkIns.setSchedule(
-                connectionId,
-                every: request.schedule.every,
-                startsOn: request.schedule.startsOn,
-                fields: fields,
-              );
-            } catch (error, stacktrace) {
-              reportHealthFailure(error, stacktrace: stacktrace);
-              // it isn't back: said, so nobody believes it is
-              messenger.snack(failed);
+            if (request.fields case OpenedTo<List<BodyField>>(value: final fields)) {
+              try {
+                await checkIns.setSchedule(
+                  connectionId,
+                  every: request.schedule.every,
+                  startsOn: request.schedule.startsOn,
+                  fields: fields,
+                );
+              } catch (error, stacktrace) {
+                reportHealthFailure(error, stacktrace: stacktrace);
+                // it isn't back: said, so nobody believes it is
+                messenger.snack(failed);
+              }
             }
           },
         ),
@@ -633,6 +718,9 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     final l = L.of(context);
     final ThemeData(:textTheme) = Theme.of(context);
     final own = CheckIns.watch(context).ownFields;
+    final current = context.select<CheckIns, CheckInRequest?>((checkIns) => checkIns.requestOf(widget.connectionId));
+    // changed elsewhere since it opened: saved, it would go back over that
+    final asOpened = _asOpened(current);
 
     return SingleChildScrollView(
       padding: .fromLTRB(16, 20, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
@@ -654,26 +742,36 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
           ),
           ListenableBuilder(
             listenable: Listenable.merge([_startsOn, _busy]),
-            builder: (context, _) => ListTile(
-              contentPadding: .zero,
-              enabled: !_busy.value,
-              leading: const Icon(Icons.event_rounded),
-              title: Text(l.bodyCheckInStarts),
-              trailing: Text(DateFormat.yMMMd(l.localeName).format(_startsOn.value), style: textTheme.bodyLarge),
-              onTap: () async {
-                final picked = await showAdaptiveDatePicker(
-                  context,
-                  initialDate: _startsOn.value,
-                  // a start in the past is kept as it is, not moved to today
-                  firstDate: switch (DateTime.now()) {
-                    final now when _startsOn.value.isBefore(now) => _startsOn.value,
-                    final now => DateTime(now.year, now.month, now.day),
-                  },
-                  title: l.bodyCheckInStarts,
-                );
-                if (picked != null && mounted) _startsOn.value = picked;
-              },
-            ),
+            builder: (context, _) {
+              final date = Text(DateFormat.yMMMd(l.localeName).format(_startsOn.value), style: textTheme.bodyLarge);
+              // at the end of the row; under its name once large text would
+              // leave the row no room for both
+              final (Widget? under, Widget? end) = switch (MediaQuery.textScalerOf(context).scale(1) > 1.5) {
+                true => (date, null),
+                false => (null, date),
+              };
+              return ListTile(
+                contentPadding: .zero,
+                enabled: !_busy.value,
+                leading: const Icon(Icons.event_rounded),
+                title: Text(l.bodyCheckInStarts),
+                subtitle: under,
+                trailing: end,
+                onTap: () async {
+                  final picked = await showAdaptiveDatePicker(
+                    context,
+                    initialDate: _startsOn.value,
+                    // a start in the past is kept as it is, not moved to today
+                    firstDate: switch (DateTime.now()) {
+                      final now when _startsOn.value.isBefore(now) => _startsOn.value,
+                      final now => DateTime(now.year, now.month, now.day),
+                    },
+                    title: l.bodyCheckInStarts,
+                  );
+                  if (picked != null && mounted) _startsOn.value = picked;
+                },
+              );
+            },
           ),
           const Divider(),
           Text(l.bodyCheckInAsksFor, style: textTheme.titleSmall),
@@ -724,15 +822,21 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                       child: Text(l.bodyCustomFieldAdd),
                     ),
                   ),
-                  if (_kept.value case (:final name, :final unit))
+                  if (_kept.value case (:final name, :final unit, :final asked))
                     Padding(
                       padding: const .only(top: 8),
-                      child: Text(switch (unit) {
-                        final String unit => l.bodyCustomFieldKept(name, unit),
-                        null => l.bodyCustomFieldKeptNoUnit(name),
+                      child: Text(switch ((unit, asked)) {
+                        (final String unit, false) => l.bodyCustomFieldKnown(name, unit),
+                        (final String unit, true) => l.bodyCustomFieldKept(name, unit),
+                        (null, _) => l.bodyCustomFieldKeptNoUnit(name),
                       }, style: textTheme.bodyMedium),
                     ),
                   const SizedBox(height: 16),
+                  if (!asOpened)
+                    Padding(
+                      padding: const .only(bottom: 8),
+                      child: Text(l.bodyCheckInScheduleChanged, style: textTheme.bodyMedium),
+                    ),
                   if (_failed.value)
                     Padding(
                       padding: const .only(bottom: 8),
@@ -743,7 +847,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     ),
                   PrimaryButton.wide(
                     key: AppKeys.coachingCheckInSave,
-                    onPressed: busy || _fields.value.isEmpty ? null : _save,
+                    onPressed: busy || !asOpened || _fields.value.isEmpty ? null : _save,
                     child: Center(child: Text(l.save)),
                   ),
                   if (widget.request != null)

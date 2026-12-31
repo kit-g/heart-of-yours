@@ -402,6 +402,39 @@ void _leavingSpace(VoidCallback go, {required bool coaching}) {
   );
 }
 
+/// Runs [go], a way to [location] in one space ([coaching], or the user's
+/// own): at once, or after asking about each log and each template or
+/// session with changes it takes off the screen (#812): those in the other
+/// space, and those on the tab [location] opens on, whose pages it replaces.
+void _arriving(VoidCallback go, {required bool coaching, required String location}) {
+  bool within(BuildContext editor) =>
+      (editor.findAncestorWidgetOfExactType<CoachingFrame>() != null) != coaching || _onTabOf(editor, location);
+  leavingUnsavedLog(
+    within: within,
+    reveal: _revealTab,
+    () => leavingUnsavedTemplate(go, within: within, reveal: _revealTab),
+  );
+}
+
+/// Whether [editor] is on the tab that [location] opens on.
+bool _onTabOf(BuildContext editor, String location) {
+  final shell = StatefulNavigationShell.maybeOf(editor);
+  if (shell == null) return false;
+  final navigators = <Key?>{};
+  editor.visitAncestorElements((element) {
+    if (element.widget case Navigator(:final key)) navigators.add(key);
+    return true;
+  });
+  final branch = shell.widget.route.branches.where((each) => navigators.contains(each.navigatorKey)).firstOrNull;
+  return branch?.routes.any(
+        (route) => switch (route) {
+          GoRoute(:final path) => location == path || location.startsWith('$path/'),
+          _ => false,
+        },
+      ) ??
+      false;
+}
+
 /// Brings the tab [editor] is on forward, when another is showing: a question
 /// about a page is asked over that page, not over whichever tab the user
 /// happened to be on (#812).

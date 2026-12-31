@@ -472,35 +472,36 @@ final class HeartRouter {
   }
 
   /// The Coaching space's clients, from a push about one (#567).
-  void goToCoachingClients() => _intoSpace(coaching: true, () => config.goNamed(_coachingClientsName));
+  void goToCoachingClients() => _intoSpace(_coachingClientsName, coaching: true);
 
   /// One client's page, from a push about their check-in (#910).
   void goToCoachingClient(String connectionId) {
-    _intoSpace(
-      coaching: true,
-      () => config.goNamed(_coachingClientName, pathParameters: {'connectionId': connectionId}),
-    );
+    _intoSpace(_coachingClientName, coaching: true, pathParameters: {'connectionId': connectionId});
   }
 
   /// Body numbers and a coach's check-ins (#910), from a push that one is due.
-  void goToBody() => _intoSpace(coaching: false, () => config.goNamed(_bodyName));
+  void goToBody() => _intoSpace(_bodyName, coaching: false);
 
-  /// Runs [go], a push's way into one space ([coaching], or the user's
-  /// own): at once, or after asking about each log and each template or
-  /// session with changes in the other one, which that way takes off the
-  /// screen (#812). Within a space a tab's branch stays alive, and nothing of
-  /// it is asked about.
-  void _intoSpace(VoidCallback go, {required bool coaching}) => _leavingSpace(go, coaching: !coaching);
+  /// Goes to the route [name], a push's way into one space ([coaching], or
+  /// the user's own): at once, or after asking about each log and each
+  /// template or session with changes that it takes off the screen (#812):
+  /// those in the other space, and those on the tab it opens on, whose pages
+  /// it replaces. Another tab of the same space stays alive, and nothing of it
+  /// is asked about.
+  void _intoSpace(String name, {required bool coaching, Map<String, String> pathParameters = const {}}) {
+    _arriving(
+      () => config.goNamed(name, pathParameters: pathParameters),
+      coaching: coaching,
+      location: config.namedLocation(name, pathParameters: pathParameters),
+    );
+  }
 
   /// The Coaching space's messages, from a push saying one arrived (#567).
-  void goToCoachingMessages() => _intoSpace(coaching: true, () => config.goNamed(_coachingMessagesName));
+  void goToCoachingMessages() => _intoSpace(_coachingMessagesName, coaching: true);
 
   /// One conversation of the coach's, in Coaching (#556).
   void goToCoachingThread(String connectionId) {
-    _intoSpace(
-      coaching: true,
-      () => config.goNamed(_coachingThreadName, pathParameters: {'connectionId': connectionId}),
-    );
+    _intoSpace(_coachingThreadName, coaching: true, pathParameters: {'connectionId': connectionId});
   }
 
   /// A student's conversation with their coach, over the app (#556).
@@ -629,7 +630,7 @@ final class HeartRouter {
 
   /// A program's page, from outside it: a calendar event's link (#391).
   void goToProgram(String programId) {
-    _intoSpace(coaching: false, () => config.goNamed(_programName, pathParameters: {'programId': programId}));
+    _intoSpace(_programName, coaching: false, pathParameters: {'programId': programId});
   }
 
   /// The library showing only [filter] — from a count on the profile, the

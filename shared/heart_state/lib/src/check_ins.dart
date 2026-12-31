@@ -1286,6 +1286,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// [connectionId]'s two people and its thread from what the device holds
   /// alone: what showing opens with, never waiting on the server.
+  /// Whether this device holds the thread [connectionId]'s check-ins are
+  /// sealed in: one that can't open yet without it waits for it.
+  bool threadHeld(String connectionId) => (_threads[connectionId] ?? _heldThreadOf?.call(connectionId)) != null;
+
   CheckInPeers? _heldPeersFor(String connectionId) {
     final side = _sideFor(connectionId);
     if (side == null) return null;
