@@ -125,9 +125,14 @@ class _BodyCardState extends State<_BodyCard> {
     final preferences = Preferences.watch(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final coached = preferences.isOn(.yourCoach);
-    final due = context.select<CheckIns, CheckInRequest?>(
+    // what the card says of a check-in due, which compares: a rebuild only
+    // when that changes, not with every news of check-ins
+    final due = context.select<CheckIns, String?>(
       (checkIns) => switch (coached) {
-        true => checkIns.given.where((each) => each.openDue(clock.now()) != null).firstOrNull,
+        true => switch (checkIns.given.where((each) => each.openDue(clock.now()) != null).firstOrNull) {
+          final CheckInRequest request => checkInStanding(l, request),
+          null => null,
+        },
         false => null,
       },
     );
@@ -155,7 +160,7 @@ class _BodyCardState extends State<_BodyCard> {
                       Text(l.body, style: textTheme.titleMedium),
                       Text(
                         switch ((latest, previous)) {
-                          _ when due != null => checkInStanding(l, due),
+                          _ when due != null => due,
                           (final BodyValue latest, final BodyValue previous) => l.bodyChange(
                             _weight.number(previous.value, preferences, l),
                             _weight.format(latest.value, preferences, l),

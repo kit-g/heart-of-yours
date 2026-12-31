@@ -80,6 +80,7 @@ void main() {
     threadWait = null;
     threadAsks = 0;
     minutes = 0;
+    paused.clear();
     server = _Server();
     store = _Store();
     cipher = _Cipher();
@@ -332,6 +333,33 @@ void main() {
     checkIns = build(client);
     await checkIns.load();
     expect((checkIns.given.single.fields as OpenedTo<List<BodyField>>).value, [weight, waist]);
+  });
+
+  test("#939w4-8 one connection's feed failing holds back no other's sealing again", () async {
+    known = {connection, 'c2'};
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    final first = server.schedules[connection]!.content;
+    // the client's new phone: the key moves on; and another client's feed fails
+    cipher.session++;
+    server.feedFails['c2'] = const ServerFailed(503);
+    await checkIns.load();
+    expect(server.schedules[connection]!.content, isNot(first));
+  });
+
+  test('#939w4-9 a stop of a schedule the server no longer has landed: it stays stopped, nothing said', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    final refusals = <String>[];
+    checkIns.scheduleRefusals.listen(refusals.add);
+    server.stopFails = refusedAs({'code': 'not_found'}, status: 404);
+    await checkIns.stopSchedule(connection);
+    await checkIns.flush();
+    expect(checkIns.requests, isEmpty);
+    expect(refusals, isEmpty);
+    expect(errors, isEmpty);
   });
 
   test('#939-9 a schedule set while the others are being opened breaks nothing', () async {
@@ -753,6 +781,39 @@ void main() {
     checkIns = build(client);
     await checkIns.load();
     expect(checkIns.requestOf(connection)?.unreached, isTrue);
+  });
+
+  test("#939w4-10 a check-in that couldn't be kept isn't sent: a try again sends one, not two", () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    threadHeld = false;
+    threadReachable = false;
+    checkIns = build(client);
+    await checkIns.load();
+    store.draftsFail = StateError('disk full');
+    await expectLater(checkIns.send(connection, values: {weight: 63}), throwsStateError);
+    await checkIns.send(connection, values: {weight: 63});
+    threadReachable = true;
+    await checkIns.flush();
+    expect(server.checkIns, hasLength(1));
+  });
+
+  test("#939w4-10 a check-in kept, whose date's answering couldn't be, is sent: the send doesn't fail", () async {
+    await given(due: const ['2027-01-04']);
+    store.keepSchedulesFails = StateError('disk busy');
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    expect(server.checkIns, hasLength(1));
+  });
+
+  test('#939w4-11 a take-back the server refused leaves its date answered: the coach still has it', () async {
+    await given(due: const ['2027-01-04']);
+    final id = await checkIns.send(connection, values: {weight: 63}, dueOn: DateTime(2027, 1, 4));
+    await checkIns.flush();
+    server.deleteFails = refusedAs({'code': 'conflict'}, status: 409);
+    await checkIns.takeBack(id);
+    await checkIns.flush();
+    expect(checkIns.requestOf(connection)?.openDue(DateTime(2027, 1, 4)), isNull);
   });
 
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
@@ -1581,11 +1642,18 @@ class _Server implements RemoteCheckInService {
   /// The next stop waits here.
   Completer<void>? holdStop;
 
+  /// What the next stop of a schedule throws, when a test says.
+  Object? stopFails;
+
   @override
   Future<CheckInSchedule?> deleteCheckInSchedule(String connectionId, {required DateTime at}) async {
     if (holdStop case final Completer<void> hold) {
       holdStop = null;
       await hold.future;
+    }
+    if (stopFails case final Object failure) {
+      stopFails = null;
+      throw failure;
     }
     schedules.remove(connectionId);
     stoppedAt[connectionId] = at;
@@ -1711,8 +1779,15 @@ class _Store implements LocalCheckInService {
   Completer<void>? openedGate;
   var openedReads = 0;
 
+  /// What the next keeping of the schedules throws, when a test says.
+  Object? keepSchedulesFails;
+
   @override
   Future<void> replaceCheckInSchedules(String userId, Iterable<CheckInSchedule> list) async {
+    if (keepSchedulesFails case final Object failure) {
+      keepSchedulesFails = null;
+      throw failure;
+    }
     schedules[userId] = [...list];
   }
 
@@ -1807,7 +1882,16 @@ class _Store implements LocalCheckInService {
   Future<List<Map<String, dynamic>>> getCheckInDrafts(String userId) async => [...?drafts[userId]];
 
   @override
-  Future<void> storeCheckInDrafts(String userId, List<Map<String, dynamic>> kept) async => drafts[userId] = [...kept];
+  Future<void> storeCheckInDrafts(String userId, List<Map<String, dynamic>> kept) async {
+    if (draftsFail case final Object failure) {
+      draftsFail = null;
+      throw failure;
+    }
+    drafts[userId] = [...kept];
+  }
+
+  /// What the next keeping of the drafts throws, when a test says.
+  Object? draftsFail;
 
   final opened = <String, Map<String, Map<String, dynamic>>>{};
   final allowed = <String, bool>{};
