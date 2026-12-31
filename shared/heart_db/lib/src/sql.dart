@@ -1062,6 +1062,22 @@ VALUES (?, ?, ?, 1)
 ON CONFLICT (user_id, kind, row_id) DO UPDATE SET tries = tries + 1
 ''';
 
+/// An own exercise marked as made here, owed to the account as made
+/// (heart-of-yours#917): `pending_edit`, then the row's id and owner.
+const markExerciseMade = '''
+UPDATE exercises
+SET pending_edit = ?
+WHERE id = ? AND user_id = ?
+''';
+
+/// An own exercise numbered here from the name the user gave it
+/// (heart-of-yours#917): `numbered_from`, then the row's id and owner.
+const numberExercise = '''
+UPDATE exercises
+SET numbered_from = ?
+WHERE id = ? AND user_id = ?
+''';
+
 /// An exercise row, written over the one with its id: every column given
 /// but the id is updated.
 ///

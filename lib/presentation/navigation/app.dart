@@ -919,8 +919,9 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     final exercises = Exercises.of(context)..onLocaleChanged(languageTag());
     // and a library start-up went on without (#723)
     if (exercises.libraryUnavailable) exercises.retryLibrary();
-    // an own exercise edited with the server out of reach (#616)
-    if (exercises.hasPendingEdits) exercises.sendPendingEdits();
+    // an own exercise edited with the server out of reach (#616), the marks
+    // a launch couldn't read, and what waited to be said (#917)
+    exercises.resume();
   }
 
   /// Localized backend content (the exercise catalog) is served per request

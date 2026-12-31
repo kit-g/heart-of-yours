@@ -977,7 +977,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return local;
 
     try {
-      await _waitFor((row: .program, id: id, programId: id, change: .created), uid, filed);
+      await _waitFor((row: .program, id: id, programId: id, change: .created), uid, written: filed);
       final row = await _push(local, uid, sessions: filed);
       await _settle(.program, id);
       return row;
@@ -1099,7 +1099,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
     try {
       // behind a held create, and the exercises it names (#917)
-      await _waitFor((row: .session, id: session.id, programId: id, change: .edited), uid, null);
+      await _waitFor((row: .session, id: session.id, programId: id, change: .edited), uid);
       await _file(filed, id, uid);
       await onSessionsChanged?.call();
       if (edited) {
@@ -1184,7 +1184,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return program;
 
     try {
-      await _waitFor((row: .program, id: id, programId: id, change: .edited), uid, null);
+      await _waitFor((row: .program, id: id, programId: id, change: .edited), uid);
       final row = await _sendEdit(program, uid);
       await _settle(.program, id);
       return row;
@@ -2067,7 +2067,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
     try {
       if (userId case final String uid) {
-        await _waitFor((row: kind, id: id, programId: programId, change: .created), uid, null);
+        await _waitFor((row: kind, id: id, programId: programId, change: .created), uid);
       }
       final saved = await confirm(row);
       await _settle(kind, id);
@@ -2232,7 +2232,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     final (:row, :id, :programId, :change) = owed;
     // a row names exercises: one the server has yet to have would be refused
     // for good (#917). A deletion names none.
-    if (change case .created || .edited) await _waitFor(owed, uid, null);
+    if (change case .created || .edited) await _waitFor(owed, uid);
     switch ((row, change)) {
       case (.program, .created):
         if (_programs[id] case final Program program) {
@@ -2307,7 +2307,7 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   /// Throws [NamedNotYetSent] while an exercise [owed] names is not on the
   /// server yet (#917): one made offline. Read as the device holds it now,
   /// or as the write being sent left its sessions in [written].
-  Future<void> _waitFor(ProgramOwed owed, String uid, List<Template>? written) async {
+  Future<void> _waitFor(ProgramOwed owed, String uid, {List<Template>? written}) async {
     final (:row, :id, :programId, :change) = owed;
     // a program the server has yet to have: anything of it but its create
     // would be answered 404, so it waits behind the create

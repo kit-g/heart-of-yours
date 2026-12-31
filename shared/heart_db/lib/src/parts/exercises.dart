@@ -322,13 +322,19 @@ mixin _Exercises on _LocalDatabase
     };
   }
 
+  /// [exercise]'s row, written over the one with its id.
+  Future<void> _upsertExercise(Transaction txn, Exercise exercise, String userId) async {
+    final row = await _exerciseRow(txn, exercise, userId);
+    await txn.rawInsert(sql.upsertExercise(row.keys), row.values.toList());
+  }
+
   /// Keeps [exercise], made here, as [userId]'s own and owed to the account
   /// as made (heart-of-yours#917): the row and its mark in one write, so an
   /// app killed between them never holds one it would not send.
   Future<void> storeMadeExercise(Exercise exercise, String userId) {
     return _db.transaction((txn) async {
-      final row = {...await _exerciseRow(txn, exercise.copyWith(isMine: true), userId), 'pending_edit': _createPending};
-      await txn.rawInsert(sql.upsertExercise(row.keys), row.values.toList());
+      await _upsertExercise(txn, exercise.copyWith(isMine: true), userId);
+      await txn.rawUpdate(sql.markExerciseMade, [_createPending, exercise.id, userId]);
     });
   }
 
@@ -336,8 +342,8 @@ mixin _Exercises on _LocalDatabase
   /// numbered from, in one write (#917).
   Future<void> storeNumberedExercise(Exercise exercise, String userId, String base) {
     return _db.transaction((txn) async {
-      final row = {...await _exerciseRow(txn, exercise.copyWith(isMine: true), userId), 'numbered_from': base};
-      await txn.rawInsert(sql.upsertExercise(row.keys), row.values.toList());
+      await _upsertExercise(txn, exercise.copyWith(isMine: true), userId);
+      await txn.rawUpdate(sql.numberExercise, [base, exercise.id, userId]);
     });
   }
 

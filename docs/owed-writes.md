@@ -113,7 +113,8 @@ copy the user has since edited is no refusal: the edit goes.
 | From → to | Who | How | Test (`exercises_test.dart`) |
 |---|---|---|---|
 | — → owed create | user | the row and its mark in one write | "made for an account, the row and its mark are one write" |
-| owed create → landed | server answer | applied in a new turn; an edit made while it was out is owed after it, and sent | "a create the server already had answers its older copy, and the edit goes after it" |
+| owed create → landed | server answer | applied in a new turn; an edit made while it was out is owed after it, and sent. Only a pass that landed something tells what waits (`onCreatesLanded`) | "a create the server already had answers its older copy, and the edit goes after it", "a pass that only refused tells nothing waiting…" |
+| owed create → landed | the account's list has it | its answer lost: sent as the edit it is, and landed as a create would, its counts forgotten and its number told | "one numbered, found landed on the account's list, is told its number…" |
 | owed create → numbered | server answer (name taken) | in a turn: the row read there, numbered from the name the user last gave it, written with `numbered_from`; an edit saved meanwhile is the copy numbered | "an edit saved while the number is written is kept…", "renamed while the server has yet to have it, the next number goes on the new name" |
 | numbered → read again | the pass | once it is done with the row, landed or not: what holds a copy reads the number | "numbered, then refused: what holds it reads the number…" |
 | numbered → told | server answer | once it lands, at whichever launch: only then is there a history to move; never for a number the user's rename replaced. Move history is offered for no exercise owed or refused (`canMoveHistoryOf`), and its picker greys one as a target | "numbered for a name taken, it is read again at once, and told once the resend lands…", "renamed by the user mid-pass, no number is told that was never kept" |
@@ -126,8 +127,9 @@ copy the user has since edited is no refusal: the edit goes.
 A launch that can't read the marks (`pending_edit`) can't tell an own
 exercise made here from the account's: nothing of its own exercises goes up
 (no create, edit, pin or unit), what names one waits, and the account's list
-writes over none of them, until a later read (by a send, an edit or a
-resume) has them. The numbers (`numbered_from`) are a read of their own: one
+writes over none of them, until a later read (by a send, an account's edit
+or a resume, which asks whatever is owed or not) has them. Move history is
+offered for the library meanwhile. The numbers (`numbered_from`) are a read of their own: one
 unread costs no marks.
 
 A notice the app couldn't show waits, and is tried again after each pass, on
@@ -160,7 +162,8 @@ A pin is owed once the mirror has it (`exercise_details.note_owed`), sent as
 the device last wrote it, and a read of the account's preferences keeps every
 pin owed or set while it was out. A pin on an exercise the server never took
 is never sent. A pin the server refuses is told once (`onNoteRefused`), and
-the account's copy read back over it: given up, the user knows.
+the account's copy read back over it, the device's owed pins read or not:
+given up, the user knows.
 
 ## Notices
 
