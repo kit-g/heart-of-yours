@@ -88,12 +88,15 @@ compare is what is owed, never a counter or a snapshot.
 The classifier is the same (below), and its readings move the queue:
 
 - **offline**: the job goes back to the front, and the worker stops until
-  something says the server may be back (a resume, connectivity, a sign-in,
-  the replay opening the remote leg). Nothing behind it is tried: it would
-  fare the same.
-- **later**: the job goes to the back, with a backoff before it runs again,
-  and the worker goes on to the next. One row the server or the gateway keeps
-  answering holds none behind it.
+  something wakes it: a resume, connectivity, a sign-in, the replay opening
+  the remote leg, or a new local write (the user acting is a good moment to
+  try once). Nothing behind it is tried: it would fare the same.
+- **later**: the job goes to the back, with a backoff before that row's job
+  runs again, and the worker goes on to the next. One row the server or the
+  gateway keeps answering holds none behind it. The backoff is the row's
+  own, and capped: 1 s, 5 s, 30 s, then 5 min each time after. It is reset
+  when the row is written again or the worker is woken, so a resume never
+  waits out an old backoff. Offline needs none: it waits for a wake.
 - **skip**: counted against the row once a launch on this build
   (`owed_tries`); the job goes to the back. On the third launch the row is
   refused (below), unless giving up would put the account's copy back over
@@ -112,7 +115,7 @@ A workout, a template or a program's row can name an own exercise the
 server has yet to have. Its `send` checks that as a precondition, against
 the exercises area's state (made here and not landed, or refused). Not
 there yet, the job is **parked**: off the queue, nothing sent, no request
-counted. When the exercises worker lands a create it signals the area that
+made, and never counted as an attempt. When the exercises worker lands a create it signals the area that
 named it, and the parked jobs naming that exercise go back on the queue. No
 polling, and no job waits inside another. A refused exercise holds
 what names it parked until the user fixes it and it lands.
