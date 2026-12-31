@@ -78,7 +78,8 @@ RouteBase _profileRoute() {
         // decided once the session says, as a link at launch arrives first
         redirect: (context, _) async {
           if (!DeviceKeys.of(context).supported) return _profilePath;
-          await pushesSettled(context);
+          // the device's word alone: Body doesn't hang on the server
+          await sessionSettled(context);
           if (!context.mounted) return null;
           return bodyRuns(context) ? null : _profilePath;
         },

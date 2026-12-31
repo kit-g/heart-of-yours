@@ -15,7 +15,7 @@ import 'package:heart/core/utils/program_calendar.dart';
 import 'package:heart/core/utils/records.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/navigation/program_link.dart';
-import 'package:heart/presentation/navigation/pushes.dart' show keysOn, pushesOn, pushesSettled;
+import 'package:heart/presentation/navigation/pushes.dart' show keysOn, pushesOn, pushesSettled, sessionSettled;
 import 'package:heart/presentation/navigation/shortcuts.dart';
 import 'package:heart/presentation/routes/body/body.dart';
 import 'package:heart/presentation/routes/coaching/coaching.dart';
