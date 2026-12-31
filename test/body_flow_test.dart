@@ -366,7 +366,7 @@ void main() {
     await open(tester, '/profile/body/bodyWeight');
     await tester.tap(find.byKey(AppKeys.bodyEditGoal));
     await settle(tester);
-    await tester.tap(find.byTooltip('No date'));
+    await tester.tap(find.byTooltip('Clear date'));
     await tester.pump();
     await tester.tap(find.byKey(AppKeys.bodyGoalSave));
     await settle(tester);
@@ -746,6 +746,75 @@ void main() {
     await logGroup(tester, 'spent');
     expect(textOf(tester, const KnownField(.activeEnergy)), '300');
     expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.bodySave)).onPressed, isNull);
+  });
+
+  testWidgets("#937r9-1 today's health weighing, kept as it is, is saved", (tester) async {
+    when(
+      db.getDailyHealth(
+        userId: anyNamed('userId'),
+        metric: anyNamed('metric'),
+        from: anyNamed('from'),
+        to: anyNamed('to'),
+      ),
+    ).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#metric]) {
+        HealthMetric.bodyMass => [(day: today(), value: 64.0)],
+        _ => const <HealthDailyValue>[],
+      },
+    );
+    await pump(tester, health: FakeHealthDevice());
+    var done = false;
+    unawaited(Health.of(contextOf(tester)).init().whenComplete(() => done = true));
+    for (var i = 0; i < 20 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await logGroup(tester, 'weight');
+    expect(textOf(tester, weight), '64');
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.bodySave)).onPressed, isNotNull);
+    await save(tester);
+    expect(body(tester).on(weight, today())?.value, 64);
+  });
+
+  testWidgets('#937r9-2 a value that opened under the sheet is never removed by its Save', (tester) async {
+    await pump(tester);
+    await logGroup(tester, 'measurements');
+    expect(textOf(tester, waist), '', reason: 'nothing there as the sheet opens');
+    // the waist opens while the sheet is up: read, unlocked, or another
+    // device's, it was never shown here
+    await logged(tester, waist, today(), 80);
+    await tester.enterText(field(const KnownField(.hips)), '90');
+    await save(tester);
+    expect(body(tester).on(waist, today())?.value, 80, reason: 'never emptied here');
+    expect(body(tester).on(const KnownField(.hips), today())?.value, 90);
+  });
+
+  testWidgets("#937r9-3 a link to Body at launch doesn't wait on what the server says a coach may do", (tester) async {
+    final router = HeartRouter();
+    router.config.go('/profile/body');
+    SharedPreferences.setMockInitialValues({
+      ...pastOnboarding(),
+      'weightUnit': 'metric',
+      'feature-body': 'on',
+      // a coach whose entitlements, offline, never come
+      'feature-coachPeople': 'on',
+    });
+    await const TestAppHarness().pumpHeartApp(
+      tester,
+      db: db,
+      api: api,
+      cdn: cdn,
+      router: router,
+      firebaseAuth: MockFirebaseAuth(
+        mockUser: MockUser(uid: 'muffin', email: 'muffin@test'),
+        signedIn: true,
+      ),
+      keyVault: MemoryKeyVault(),
+      settle: false,
+    );
+    // a second, not the five a wait for the server would take
+    await tester.pumpTimes(10);
+    expect(find.byKey(AppKeys.bodyPage), findsOneWidget);
+    await tester.pumpTimes(60);
   });
 }
 

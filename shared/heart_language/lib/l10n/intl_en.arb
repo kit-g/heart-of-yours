@@ -6947,6 +6947,6 @@
   "@bodyLocked": {"description": "Body page: entries waiting for a key from another of the person's devices (#910)", "type": "plural", "placeholders": {"count": {"type": "int"}}},
   "bodyNotANumber": "Not a number",
   "@bodyNotANumber": {"description": "A body form field holds something that isn't a number (#910)", "type": "text", "placeholders": {}},
-  "bodyGoalClearBy": "No date",
-  "@bodyGoalClearBy": {"description": "Goal dialog: clears the date to reach it by, a tooltip (#910)", "type": "text", "placeholders": {}}
+  "bodyGoalClearBy": "Clear date",
+  "@bodyGoalClearBy": {"description": "Goal dialog: clears the date to reach it by, a tooltip naming the action (#910)", "type": "text", "placeholders": {}}
 }

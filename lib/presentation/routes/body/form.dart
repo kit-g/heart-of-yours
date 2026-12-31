@@ -237,6 +237,10 @@ class _BodyLogState extends State<_BodyLog> {
   late final ValueNotifier<DateTime> _day;
   late final ValueNotifier<Map<BodyField, ({_BodyStart start, String text, String? hint})>> _starts;
   late final Map<BodyField, TextEditingController> _controllers;
+
+  /// What each field showed of its day as the form started, by entry: the
+  /// one a field emptied here removes, never one that opened since.
+  late Map<BodyField, String?> _shown;
   final _saving = ValueNotifier(false);
   final _failed = ValueNotifier(false);
 
@@ -245,6 +249,7 @@ class _BodyLogState extends State<_BodyLog> {
     super.initState();
     _day = ValueNotifier(widget.day);
     _starts = ValueNotifier(widget.starts);
+    _shown = _shownOn(widget.day);
     _controllers = {
       for (final field in widget.fields) field: TextEditingController(text: widget.starts[field]?.text),
     };
@@ -260,6 +265,30 @@ class _BodyLogState extends State<_BodyLog> {
       each.dispose();
     }
     super.dispose();
+  }
+
+  Map<BodyField, String?> _shownOn(DateTime day) {
+    final body = Body.of(context);
+    return {
+      for (final field in widget.fields)
+        field: switch (_starts.value[field]?.text) {
+          null || '' => null,
+          _ => body.on(field, day)?.id,
+        },
+    };
+  }
+
+  /// Whether [field] is written or changed here.
+  bool _changed(BodyField field) => _controllers[field]!.text != _starts.value[field]?.text;
+
+  /// Whether [field] is saved: written or changed here; or that day's own
+  /// health reading kept as it started, a weight or a measurement. A day's
+  /// total so far, like today's calories spent, is never frozen by an
+  /// untouched Save.
+  bool _saves(BodyField field) {
+    if (_changed(field)) return true;
+    final start = _starts.value[field]?.start;
+    return start?.source != null && (start?.onDay ?? false) && !_dailyField(field);
   }
 
   Future<void> _pickDay() async {
@@ -278,6 +307,7 @@ class _BodyLogState extends State<_BodyLog> {
       controller.text = starts[field]?.text ?? '';
     }
     _starts.value = starts;
+    _shown = _shownOn(picked);
     _day.value = picked;
   }
 
@@ -287,24 +317,21 @@ class _BodyLogState extends State<_BodyLog> {
     final body = Body.of(context);
     final starts = _starts.value;
     final day = _day.value;
-    bool changed(BodyField field) => _controllers[field]!.text != starts[field]?.text;
     final values = {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
         if (_parseBodyNumber(controller.text, locale) case final double shown)
-          // written or changed here; or that day's own health reading kept as
-          // it started, a weight or a measurement: a day's total so far, like
-          // today's calories spent, is never frozen by an untouched Save
-          if (changed(field) ||
-              (starts[field]?.start.source != null && (starts[field]?.start.onDay ?? false) && !_dailyField(field)))
+          if (_saves(field))
             field: switch (starts[field]) {
-              (start: (value: final double value, source: _, onDay: _), text: _, hint: _) when !changed(field) => value,
+              (start: (value: final double value, source: _, onDay: _), text: _, hint: _) when !_changed(field) =>
+                value,
               _ => field.stored(shown, preferences),
             },
     };
-    // a field emptied of what that day said: the value goes
+    // a field emptied of what it showed of that day: that value goes, and
+    // only that one
     final emptied = [
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (controller.text.trim().isEmpty) ?body.on(field, day)?.id,
+        if (controller.text.trim().isEmpty) ?_shown[field],
     ];
     final route = ModalRoute.of(context);
     final host = Navigator.of(context, rootNavigator: true).context;
@@ -395,7 +422,7 @@ class _BodyLogState extends State<_BodyLog> {
                 // something written or changed, and nothing that isn't a number
                 onPressed:
                     _saving.value ||
-                        !_controllers.entries.any((each) => each.value.text != _starts.value[each.key]?.text) ||
+                        !widget.fields.any(_saves) ||
                         _controllers.values.any((each) => _bodyNumberInvalid(each.text, l.localeName))
                     ? null
                     : _save,
