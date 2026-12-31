@@ -7034,5 +7034,9 @@
   "bodyCheckInAll": "All {count} check-ins",
   "@bodyCheckInAll": {"description": "Row on a client's page past the newest check-ins: opens every one sent (#910)", "type": "text", "placeholders": {"count": {"type": "int"}}},
   "bodyCheckInHowOften": "How often",
-  "@bodyCheckInHowOften": {"description": "Schedule editor: the row choosing how often a coach asks (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInHowOften": {"description": "Schedule editor: the row choosing how often a coach asks (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInWaiting": "Waiting to send",
+  "@bodyCheckInWaiting": {"description": "A check-in written here that the coach hasn't got yet (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInNotSent": "Not sent",
+  "@bodyCheckInNotSent": {"description": "A check-in the server refused: it waits for a try again or a take back (#910)", "type": "text", "placeholders": {}}
 }

@@ -432,4 +432,19 @@ void main() {
     expect(opened, isNotNull);
     expect(values.value.values.keys, [waist], reason: 'the weight was twelve days old');
   });
+
+  testWidgets("#939r8-2 a check-in the coach hasn't got yet says it waits, not that it was sent", (tester) async {
+    serves([
+      request(due: [today()]).schedule,
+    ]);
+    when(api.putCheckIn(any)).thenThrow(Exception('offline'));
+    await pump(tester);
+    await form(tester, request(due: [today()]));
+    await tester.enterText(field(weight), '63');
+    await send(tester);
+    await settle(tester);
+    final row = find.byKey(AppKeys.checkInSent(sent.keys.single), skipOffstage: false);
+    expect(find.descendant(of: row, matching: find.textContaining('Sent')), findsNothing);
+    expect(find.descendant(of: row, matching: find.text('Waiting to send')), findsOneWidget);
+  });
 }

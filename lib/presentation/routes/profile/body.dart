@@ -22,9 +22,12 @@ class _BodySection extends StatelessWidget {
     // for a client with a coach, whatever Body says
     final coached = preferences.isOn(.yourCoach);
     final asked = context.select<CheckIns, bool>((checkIns) => coached && checkIns.given.isNotEmpty);
-    if (!auth.isAnonymous && coached && CheckIns.of(context).status == .idle) {
+    // started once, however often this builds while it is idle
+    final checkIns = CheckIns.of(context);
+    if (!auth.isAnonymous && coached && checkIns.status == .idle && _offerRead[checkIns] != checkIns.userId) {
+      _offerRead[checkIns] = checkIns.userId;
       scheduleMicrotask(() {
-        if (context.mounted) CheckIns.of(context).load();
+        if (context.mounted) checkIns.load();
       });
     }
 
@@ -82,6 +85,10 @@ Future<void> _remind(CheckIns checkIns, String connectionId) async {
     reportHealthFailure(error, stacktrace: stacktrace);
   }
 }
+
+/// The account each check-ins' read for the offer was started for: once an
+/// account, however often Profile builds.
+final _offerRead = Expando<String>('offer read');
 
 /// The weight as last logged, how it moved, and the way to every body number.
 class _BodyCard extends StatefulWidget {

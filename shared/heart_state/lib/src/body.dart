@@ -388,7 +388,11 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   /// Whether what Body holds is all known: read, opened, and nothing locked.
   /// Only then is a field with nothing known to be gone.
-  bool get settled => (_status == .loaded || _status == .failed) && _locked == 0 && !_inShow;
+  bool get settled => readDone && _locked == 0;
+
+  /// Whether a read of what Body holds is over, failed too, and nothing is
+  /// being shown: what is known is all that will be, for now.
+  bool get readDone => (_status == .loaded || _status == .failed) && !_inShow;
   var _inShow = false;
 
   /// [field]'s values, earliest day first; the later change where a day has

@@ -748,6 +748,8 @@ abstract final class AppKeys {
 
   static Key checkInSent(String id) => Key('CheckIn.sent.$id');
 
+  static Key checkInRetry(String id) => Key('CheckIn.retry.$id');
+
   static const coachingCheckInSchedule = Key('Coaching.checkIn.schedule');
   static const coachingCheckInEdit = Key('Coaching.checkIn.edit');
   static const coachingCheckInAsk = Key('Coaching.checkIn.ask');

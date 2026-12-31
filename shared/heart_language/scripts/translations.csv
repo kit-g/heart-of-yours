@@ -2175,3 +2175,5 @@ bodyCheckInOffline,"A coach's check-in not yet read on this device, which is off
 bodyCheckInCoachOffline,"A coach's client page offline, before the check-ins could be read (#910)",Check-ins show once you're online,Check-ins show once you're online,"Отчёты появятся, когда будет интернет",Los informes se verán cuando tengas conexión,Les bilans s’afficheront une fois en ligne
 bodyCheckInAll,Row on a client's page past the newest check-ins: opens every one sent (#910),All {count} check-ins,All {count} check-ins,Все отчёты: {count},Los {count} informes,Les {count} bilans
 bodyCheckInHowOften,Schedule editor: the row choosing how often a coach asks (#910),How often,How often,Как часто,Con qué frecuencia,À quelle fréquence
+bodyCheckInWaiting,A check-in written here that the coach hasn't got yet (#910),Waiting to send,Waiting to send,Ждёт отправки,Esperando para enviarse,En attente d’envoi
+bodyCheckInNotSent,A check-in the server refused: it waits for a try again or a take back (#910),Not sent,Not sent,Не отправлено,No enviado,Non envoyé

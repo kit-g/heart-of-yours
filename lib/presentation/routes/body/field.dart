@@ -28,6 +28,9 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
   /// it goes.
   var _closing = false;
 
+  /// Whether this page showed the field: gone after, it was here and is not.
+  var _seen = false;
+
   @override
   Widget build(BuildContext context) {
     final l = L.of(context);
@@ -38,8 +41,10 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
     // a coach's own field is known by its values and its goal: once both go,
     // so does the page
     if (field == null) {
-      // known only once Body has read what it holds
-      if (!_closing && body.settled) {
+      // known gone once Body has read what it holds, all of it opened; or,
+      // seen here and gone since (its last value deleted), once this read is
+      // over, whatever else stays locked
+      if (!_closing && (body.settled || (_seen && body.readDone))) {
         _closing = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted) Navigator.of(context).maybePop();
@@ -48,6 +53,7 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
       return Scaffold(appBar: AppBar());
     }
 
+    _seen = true;
     final values = body.valuesOf(field);
     final goal = body.goalOf(field);
     final latest = values.lastOrNull;
