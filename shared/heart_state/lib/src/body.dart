@@ -575,8 +575,12 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     final standing = goalOf(field);
     final id = standing?.id ?? _newId();
     final older = [...?_shadowed[id]];
-    // where the way to it starts: kept from the first setting on
-    final start = standing?.start ?? latest(field)?.value;
+    // where the way to it starts: kept from the first setting on, or, for
+    // one that never kept it, where it started as shown
+    final start = switch (standing) {
+      final BodyGoal goal => startOf(goal),
+      null => latest(field)?.value,
+    };
     await _seal(id, {
       'k': 'goal',
       ...field.toFields(),
@@ -587,6 +591,18 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     for (final each in older) {
       await _removeOne(each);
     }
+  }
+
+  /// Where the way to [goal] started: as kept with it when first set; for a
+  /// goal that never kept one, the last value from before the day it was set,
+  /// so a value logged that day or after never moves it, or the first one
+  /// when none is older.
+  double? startOf(BodyGoal goal) {
+    if (goal.start case final double start) return start;
+    final values = valuesOf(goal.field);
+    final set = goal.updatedAt.toLocal();
+    final day = DateTime(set.year, set.month, set.day);
+    return (values.where((each) => each.day.isBefore(day)).lastOrNull ?? values.firstOrNull)?.value;
   }
 
   Future<void> removeGoal(BodyField field) async {

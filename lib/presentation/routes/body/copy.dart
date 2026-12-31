@@ -197,18 +197,25 @@ String bodyDayLabel(L l, DateTime day) {
 /// who tracks their body, where Body is offered. Listens.
 bool bodyWeighed(BuildContext context) => context.select<Health, bool>((health) => health[.bodyMass].isNotEmpty);
 
-/// How far [current] still is from [goal], the way it lies from [start]
-/// (down for a weight to lose, up for one to gain): null once reached or
-/// passed.
-double? _bodyGoalLeft(BodyGoal goal, double current, {double? start}) {
-  // the way from where it started; from where it stands, when it started on
-  // the target itself
-  final from = start ?? current;
-  final down = from == goal.target ? current > goal.target : from > goal.target;
+/// How far [current] still is from [goal], in the field's stored unit: null
+/// once reached or passed, as near as the unit shown tells. A state, like a
+/// weight, goes the way it lies from [start] (down for one to lose, up for one
+/// to gain); a day's total, like calories, goes up to its target each day,
+/// whatever an earlier day said.
+double? _bodyGoalLeft(BodyGoal goal, double current, Preferences preferences, {double? start}) {
+  final down = switch (_dailyField(goal.field)) {
+    true => false,
+    // the way from where it started; from where it stands, when it started
+    // on the target itself
+    false => switch (start ?? current) {
+      final from when from == goal.target => current > goal.target,
+      final from => from > goal.target,
+    },
+  };
   final left = down ? current - goal.target : goal.target - current;
-  return switch (left) {
+  return switch (goal.field.shown(left, preferences)) {
     < .05 => null,
-    final left => left,
+    _ => left,
   };
 }
 

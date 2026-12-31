@@ -109,10 +109,9 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
                   field: field,
                   goal: goal,
                   latest: latest,
-                  // where the way to it started: the last value from before the
-                  // day it was set, so a value that day or after never moves it
+                  // where the way to it started, as Body keeps it
                   start: switch (goal) {
-                    final BodyGoal goal => _bodyGoalStart(values, goal),
+                    final BodyGoal goal => body.startOf(goal),
                     null => null,
                   },
                 ),
@@ -147,17 +146,6 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
       ),
     );
   }
-}
-
-/// Where the way to [goal] started: the last value from before the day it was
-/// set, so a value logged that day or after never moves it; the first one when
-/// none is older.
-double? _bodyGoalStart(List<BodyValue> values, BodyGoal goal) {
-  // kept with the goal when it was first set, through every edit after
-  if (goal.start case final double start) return start;
-  final set = goal.updatedAt.toLocal();
-  final day = DateTime(set.year, set.month, set.day);
-  return (values.where((each) => each.day.isBefore(day)).lastOrNull ?? values.firstOrNull)?.value;
 }
 
 /// The goal on a field: what it is and how far is left, with a way to change
@@ -208,7 +196,7 @@ class _GoalRow extends StatelessWidget {
                 ),
                 if (latest case final BodyValue latest)
                   Text(
-                    switch (_bodyGoalLeft(goal, latest.value, start: start)) {
+                    switch (_bodyGoalLeft(goal, latest.value, preferences, start: start)) {
                       null => l.bodyGoalReached,
                       final left => l.bodyGoalLeft(field.format(left, preferences, l)),
                     },
