@@ -70,9 +70,13 @@ is told once.
 
 ## Own exercises
 
-Every write of an own exercise runs in its turn (`Exercises._turns`): made,
-edited, renamed, archived, numbered, its create's answer applied, its edit's
-mark settled. Its unit and its pin write in the same turn.
+Every read-modify-write of an own exercise runs in its turn
+(`Exercises._turns`): made, edited (renamed, archived), numbered, its
+create's answer applied, its refusal marked, the copy an owed edit settled on
+applied, its edit's mark settled, a mark the account's list lets go of, the
+list's copy taken; its unit (set here, the list's, the preferences', owed or
+settled) and its pin (set here, the preferences' copy stored). A refusal of a
+copy the user has since edited is no refusal: the edit goes.
 
 | State | Means | Mirror |
 |---|---|---|
@@ -100,6 +104,10 @@ create's mirror failing never stops the next, and what waited still hears of
 those that landed.
 
 ## Units
+
+A unit saved straight to the account is owed no more. One owed with an edit
+the server refuses still goes, alone. A launch that can't read which units, or
+pins, it owes takes none of the account's over the device's.
 
 A unit set on an exercise made here is owed (`exercise_details.unit_owed`)
 until it reaches the account, across launches, and sent with whatever edit is

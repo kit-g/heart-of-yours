@@ -72,7 +72,13 @@ class NoteStore implements ExerciseNoteService {
   }
 
   @override
-  Future<Map<String, String?>> owed(String userId) async => Map.of(owing);
+  Future<Map<String, String?>> owed(String userId) async {
+    if (owedFails) throw StateError('unreadable');
+    return Map.of(owing);
+  }
+
+  /// The owed pins' read failing (#917).
+  bool owedFails = false;
 
   @override
   Future<void> settle(String exerciseId, String userId) async {

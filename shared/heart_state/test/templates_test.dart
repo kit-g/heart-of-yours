@@ -616,6 +616,32 @@ void main() {
         expect(owed.owed.keys, ['t1'], reason: 'neither sent nor owed, it would be lost unseen');
       });
 
+      test("the editor's own copy, edited in place, is no base to owe a change from (#917)", () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        final theirs = Template.fromJson({'id': 't1', 'name': 'Push', 'order': 0});
+        when(local.getTemplates('u1')).thenAnswer((_) async => [theirs]);
+        when(remote.getTemplates()).thenAnswer((_) async => [theirs]);
+        await templates.init();
+        templates.namedFirst = (_) async => false;
+        when(local.getTemplates('u1')).thenThrow(StateError('locked'));
+        when(local.updateTemplate(any)).thenAnswer((_) async {});
+        // the editor holds the very object the list does, and edits it
+        final held = templates.lookup('t1')!..name = 'Push 2';
+
+        await templates.keep(held);
+
+        expect(owed.owed.values.whereType<Template>().where((base) => identical(base, held)), isEmpty);
+      });
+
       test('discardEditable deletes the draft row a discarded editor left behind', () async {
         // the row exists from the first dropped exercise, so walking away
         // without saving used to leave a nameless card in the list forever

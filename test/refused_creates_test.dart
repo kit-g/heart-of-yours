@@ -21,6 +21,7 @@ void main() {
   });
   late MockRemoteExerciseService remote;
   late Exercises exercises;
+  late Workouts workouts;
 
   setUp(() {
     remote = MockRemoteExerciseService();
@@ -35,6 +36,7 @@ void main() {
           )
           ..userId = 'u1'
           ..isInitialized = true;
+    workouts = Workouts(service: MockWorkoutService(), remoteService: MockRemoteWorkoutService());
   });
 
   /// The server refuses [mine] as made, with nobody there to hear it yet.
@@ -49,8 +51,11 @@ void main() {
   }
 
   Widget app({required bool messenger, Key? key}) {
-    final child = ChangeNotifierProvider<Exercises>.value(
-      value: exercises,
+    final child = MultiProvider(
+      providers: [
+        ChangeNotifierProvider<Exercises>.value(value: exercises),
+        ChangeNotifierProvider<Workouts>.value(value: workouts),
+      ],
       child: RefusedCreatesPresenter(key: key, child: const SizedBox.shrink()),
     );
     return switch (messenger) {
@@ -102,6 +107,27 @@ void main() {
 
     expect(exercises.numbered, isNotNull);
     expect(exercises.onCreateRefused, isNotNull);
+  });
+
+  testWidgets('gone, it leaves no listener of its own behind', (tester) async {
+    await tester.pumpWidget(app(messenger: true));
+    await tester.pump();
+    expect(exercises.onCreateRefused, isNotNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+
+    expect(exercises.onCreateRefused, isNull);
+    expect(workouts.onWorkoutRefused, isNull);
+  });
+
+  testWidgets('a workout the account refused is told where the user is', (tester) async {
+    await tester.pumpWidget(app(messenger: true));
+    await tester.pump();
+
+    workouts.onWorkoutRefused!(Workout(name: 'Push'));
+    await tester.pump();
+
+    expect(find.text("Push couldn't be saved to your account. It stays on this device."), findsOneWidget);
   });
 }
 
