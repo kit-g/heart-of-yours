@@ -268,7 +268,7 @@ class _CheckInFormState extends State<_CheckInForm> {
     // changed, and a health reading they kept as it started
     final own = {
       for (final MapEntry(key: field, value: value) in values.entries)
-        if (_bodyKeeps(field, widget.starts[field], _controllers[field]!.text)) field: value,
+        if (_bodyKeeps(field, widget.starts[field], _controllers[field]!.text, day: widget.today)) field: value,
     };
     final body = Body.of(context);
     final checkIns = CheckIns.of(context);

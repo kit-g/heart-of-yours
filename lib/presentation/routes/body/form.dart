@@ -200,10 +200,18 @@ Map<BodyField, ({_BodyStart start, String text, String? hint})> _bodyFormStarts(
 /// it started, a weight or a measurement. A day's total so far, like today's
 /// calories spent, is never frozen by an untouched form. One rule for the log
 /// sheet and the check-in form.
-bool _bodyKeeps(BodyField field, ({_BodyStart start, String text, String? hint})? start, String text) {
+bool _bodyKeeps(
+  BodyField field,
+  ({_BodyStart start, String text, String? hint})? start,
+  String text, {
+  required DateTime day,
+}) {
   if (text != start?.text) return true;
+  // today's total so far moves on; a past day's is whole
+  final now = clock.now();
+  final soFar = _dailyField(field) && day == DateTime(now.year, now.month, now.day);
   return switch (start?.start) {
-    (value: _, source: String _, onDay: true) => !_dailyField(field),
+    (value: _, source: String _, onDay: true) => !soFar,
     _ => false,
   };
 }
@@ -294,7 +302,7 @@ class _BodyLogState extends State<_BodyLog> {
   /// Whether [field] is written or changed here.
   bool _changed(BodyField field) => _controllers[field]!.text != _starts.value[field]?.text;
 
-  bool _saves(BodyField field) => _bodyKeeps(field, _starts.value[field], _controllers[field]!.text);
+  bool _saves(BodyField field) => _bodyKeeps(field, _starts.value[field], _controllers[field]!.text, day: _day.value);
 
   Future<void> _pickDay() async {
     final now = clock.now();
