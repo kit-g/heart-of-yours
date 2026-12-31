@@ -442,12 +442,15 @@ void main() {
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
     await checkIns.flush();
     server.scheduleFails = refusedAs({'code': 'bad_request'}, status: 400);
+    final refused = <String>[];
+    final listening = checkIns.scheduleRefusals.listen(refused.add);
+    addTearDown(listening.cancel);
     await checkIns.setSchedule(connection, every: .twoWeeks, startsOn: DateTime(2027, 1, 4), fields: [weight]);
     await checkIns.flush();
+    await pumpEventQueue();
     expect(checkIns.requestOf(connection)?.schedule.every, CheckInCadence.week, reason: "the server's copy");
     expect(checkIns.scheduleOwed(connection), isFalse);
-    expect(checkIns.takeScheduleRefusal(connection), isTrue);
-    expect(checkIns.takeScheduleRefusal(connection), isFalse, reason: 'said once');
+    expect(refused, [connection], reason: 'said once, as it lands');
   });
 
   test('#910 a schedule set again while its stop is on the wire goes after it', () async {
