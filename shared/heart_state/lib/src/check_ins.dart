@@ -1262,6 +1262,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (!fresh && waiting.isNotEmpty) return waiting.last.done.future;
     final done = Completer<void>();
     waiting.add((after: _pagesBegun[connectionId] ?? 0, done: done));
+    _queueFeedPage(connectionId, fresh: fresh);
+    return done.future;
+  }
+
+  /// A page of [connectionId]'s feed queued: a read, behind what waits; out
+  /// of time it gives up ([OnDeadline.gives]), and who waited on the walk
+  /// falls back on what is held.
+  void _queueFeedPage(String connectionId, {bool fresh = false}) {
+    final session = _session;
+    _feedPagesOut[connectionId] = (_feedPagesOut[connectionId] ?? 0) + 1;
     unawaited(
       _job(
         'feed:$connectionId',
@@ -1269,20 +1279,22 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         fresh: fresh,
         read: true,
         background: true,
-      ).then((_) {
-        // let go without running, as a drain does: nothing will answer it
-        if (!done.isCompleted && !_worker.has('feed:$connectionId')) _walked(connectionId, all: true);
+      ).whenComplete(() {
+        if (session != _session) return;
+        final left = (_feedPagesOut[connectionId] ?? 1) - 1;
+        _feedPagesOut[connectionId] = left;
+        // none of it left to run, as a drain or a deadline lets it go:
+        // nothing will answer who waits
+        if (left == 0) _walked(connectionId, all: true);
       }),
     );
-    return done.future;
   }
 
+  /// Each connection's feed pages queued or out, this session.
+  final _feedPagesOut = <String, int>{};
+
   JobOutcome _nextPage(SyncSession job, String connectionId) {
-    if (job.current) {
-      unawaited(
-        _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true, background: true),
-      );
-    }
+    if (job.current) _queueFeedPage(connectionId, fresh: true);
     return .done;
   }
 
@@ -2341,6 +2353,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       _walked(connectionId, all: true);
     }
     _pagesBegun.clear();
+    _feedPagesOut.clear();
     _readOn = null;
     _askedFor.clear();
     _loading = null;
