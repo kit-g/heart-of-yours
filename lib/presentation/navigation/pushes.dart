@@ -99,13 +99,20 @@ bool _pushesDecided(Preferences preferences, Auth auth) {
 /// Waits until [pushesOn] answers for the session there is, rather than for
 /// one not read yet, or for a coach whose entitlements haven't arrived. Not
 /// for longer than [_settlesWithin]: offline, they may never arrive.
-Future<void> pushesSettled(BuildContext context) async {
+Future<void> pushesSettled(BuildContext context) =>
+    _settledWhen(context, (preferences, auth) => _pushesDecided(preferences, auth));
+
+/// Waits until the preferences and the session are read: what this device
+/// alone says, never the server, so offline it is no wait at all.
+Future<void> sessionSettled(BuildContext context) => _settledWhen(context, (_, _) => true);
+
+Future<void> _settledWhen(BuildContext context, bool Function(Preferences preferences, Auth auth) decided) async {
   final preferences = Preferences.of(context);
   final auth = Auth.of(context);
   bool settled() {
     // no user yet, before Firebase's first answer: not the same as none
     final session = auth.user != null || auth.isInitialized;
-    return preferences.isInitialized && session && _pushesDecided(preferences, auth);
+    return preferences.isInitialized && session && decided(preferences, auth);
   }
 
   if (settled()) return;
