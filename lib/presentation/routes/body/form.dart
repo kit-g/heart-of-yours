@@ -65,7 +65,7 @@ double? _parseBodyNumber(String text, String locale) {
   if (trimmed.isEmpty) return null;
   final symbols = NumberFormat.decimalPattern(locale).symbols;
   final (group, decimal) = (symbols.GROUP_SEP, symbols.DECIMAL_SEP);
-  final grouped = RegExp('^\\d{1,3}(${RegExp.escape(group)}\\d{3})+(${RegExp.escape(decimal)}\\d+)?\$');
+  final grouped = RegExp('^[1-9]\\d{0,2}(${RegExp.escape(group)}\\d{3})+(${RegExp.escape(decimal)}\\d+)?\$');
   final plain = grouped.hasMatch(trimmed) ? trimmed.replaceAll(group, '') : trimmed;
   if (RegExp('[.,]').allMatches(plain).length > 1) return null;
   return switch (double.tryParse(plain.replaceAll(',', '.'))) {

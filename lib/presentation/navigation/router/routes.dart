@@ -90,7 +90,7 @@ RouteBase _profileRoute() {
             // a number Heart knows, or a coach's own field: anything else is
             // a link the app has no page for
             redirect: (_, state) => switch (state.pathParameters[_fieldParam]) {
-              final String key when BodyMetric.tryParse(key) != null || key.startsWith('custom:') => null,
+              final String key when BodyMetric.tryParse(key) != null || CustomField.isKey(key) => null,
               _ => '$_profilePath/$_bodyPath',
             },
             builder: (_, state) => BodyFieldPage(fieldKey: state.pathParameters[_fieldParam]!),

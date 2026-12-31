@@ -646,6 +646,45 @@ void main() {
     await settle(tester);
     verifyNever(db.getSealedEntries(any));
   });
+
+  testWidgets("#937r7-8 after a read that failed, a coach's own field's page still closes with its last value", (
+    tester,
+  ) async {
+    const own = CustomField(id: 'grip', name: 'Grip', unit: 'kg');
+    await pump(tester);
+    await logged(tester, own, today(), 40);
+    when(api.getSealedEntries(since: anyNamed('since'), limit: anyNamed('limit'))).thenThrow(Exception('offline'));
+    unawaited(body(tester).load().catchError((Object _) {}));
+    await settle(tester);
+    await open(tester, '/profile/body');
+    GoRouter.of(contextOf(tester)).push('/profile/body/${own.key}');
+    await settle(tester);
+    final id = body(tester).latest(own)!.id;
+    await tester.tap(find.descendant(of: find.byKey(AppKeys.bodyValue(id)), matching: find.byType(IconButton)));
+    await settle(tester, 20);
+    expect(find.byType(BodyFieldPage), findsNothing);
+  });
+
+  testWidgets("#937r7-9 a day's food on the Body page reads as its own day, not as a move from another's", (
+    tester,
+  ) async {
+    await pump(tester);
+    await logged(tester, calories, today().subtract(const Duration(days: 1)), 2000);
+    await logged(tester, calories, today(), 1800);
+    await open(tester, '/profile/body');
+    expect(
+      find.descendant(of: find.byKey(AppKeys.bodyFieldRow(calories.key)), matching: find.textContaining('→')),
+      findsNothing,
+    );
+  });
+
+  testWidgets('#937r7-10 a weight typed as 0,500 is half a kilogram, not five hundred', (tester) async {
+    await pump(tester);
+    await logGroup(tester, 'weight');
+    await tester.enterText(field(weight), '0,500');
+    await save(tester);
+    expect(body(tester).latest(weight)?.value, .5);
+  });
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys

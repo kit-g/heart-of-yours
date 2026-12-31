@@ -450,7 +450,8 @@ class HeartApp extends StatelessWidget {
           ),
         ),
         // This device's encryption keys and what carries them (#555): made and
-        // published only while a coaching switch is on (DeviceKeysPresenter).
+        // published only while a coaching switch is on, or Body for an account
+        // (keysRun, DeviceKeysPresenter).
         ChangeNotifierProvider<DeviceKeys>(
           create: (context) => DeviceKeys(
             service: RemoteDeviceKeys(api),
