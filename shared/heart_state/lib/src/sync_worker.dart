@@ -44,7 +44,13 @@ final class SyncSession {
 /// Jobs are queued by key: one queued under a key is the one job however
 /// many ask, and runs once. One asked for while its key is out goes after it.
 class SyncWorker {
-  new({this.backoff = defaultBackoff});
+  new({this.backoff = defaultBackoff, this.onError, DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+
+  /// Told what a job's body threw: a job never fails silently.
+  final void Function(dynamic error, {dynamic stacktrace})? onError;
+
+  /// Now, for the backoffs.
+  final DateTime Function() _now;
 
   /// The backoff after each *later* of a row, the last repeated: capped.
   static const defaultBackoff = [
@@ -96,13 +102,16 @@ class SyncWorker {
   /// [remove]). [fresh]: the row was written again, and its backoff starts
   /// over. [read]: a read, which still goes while the worker is stopped: a
   /// caller is waiting on it, and a server truly out of reach answers it
-  /// with its own failure.
+  /// with its own failure. [background]: a walk of the server no one waits
+  /// on (docs/owed-writes.md, rule 3), which goes after every other job
+  /// queued.
   Future<void> enqueue(
     String key,
     Future<JobOutcome> Function(SyncSession session) body, {
     String? row,
     bool fresh = false,
     bool read = false,
+    bool background = false,
   }) {
     if (_disposed) return Future.value();
     if (fresh && row != null) _tries.remove(row);
@@ -120,13 +129,13 @@ class SyncWorker {
     // asked again with nothing new while the worker can't run it (stopped,
     // or the job waiting out its backoff): answered by its last attempt, at
     // once, never kept waiting for a wake
-    final waits = !fresh && !read && (_stopped || (queued != null && !queued.isDue));
+    final waits = !fresh && !read && (_stopped || (queued != null && !_due(queued)));
     if (queued != null) {
       if (!waits) queued.attempts.add(attempt);
       queued.body = body;
       if (fresh) queued.due = null;
     } else {
-      final job = _Job(key, row, body, read: read);
+      final job = _Job(key, row, body, read: read, background: background);
       if (!waits) job.attempts.add(attempt);
       _queue[key] = job;
     }
@@ -212,7 +221,9 @@ class SyncWorker {
 
   void _pump() {
     if (_running || _disposed) return;
-    final next = _queue.values.where(_runnable).firstOrNull;
+    // what someone waits on first, then the walks behind it
+    final runnable = _queue.values.where(_runnable);
+    final next = runnable.where((each) => !each.background).firstOrNull ?? runnable.firstOrNull;
     if (next == null) {
       _arm();
       return _settle();
@@ -227,23 +238,32 @@ class SyncWorker {
   }
 
   /// Whether [job] can go now: due, and the worker going, or a read.
-  bool _runnable(_Job job) => job.isDue && (!_stopped || job.read);
+  bool _runnable(_Job job) => _due(job) && _goes(job);
 
-  /// A timer for the soonest job waiting out its backoff that could go once
-  /// it is due. None for one a stopped worker holds (a wake pumps it), nor
-  /// for a due already passed: a timer for that fires at once, finds the
-  /// job still unable to go, and arms again, for good.
+  /// Whether [job] goes once it is due: the worker going, or a read.
+  bool _goes(_Job job) => !_stopped || job.read;
+
+  bool _due(_Job job) => switch (job.due) {
+    null => true,
+    final DateTime due => !due.isAfter(_now()),
+  };
+
+  /// A timer for the soonest job waiting out its backoff that goes once it
+  /// is due: at once for one whose due passed since it was looked at, so
+  /// none is left stranded. None for one a stopped worker holds: a wake
+  /// pumps it, and a timer would fire, find it unable to go, and arm again,
+  /// for good.
   void _arm() {
     _timer?.cancel();
     _timer = null;
-    final now = DateTime.now();
     final dues = [
       for (final job in _queue.values)
-        if (job.due case final DateTime due when due.isAfter(now) && (!_stopped || job.read)) due,
+        if (job.due case final DateTime due when _goes(job)) due,
     ];
     if (dues.isEmpty) return;
     final soonest = dues.reduce((a, b) => a.isBefore(b) ? a : b);
-    _timer = Timer(soonest.difference(now), _pump);
+    final wait = soonest.difference(_now());
+    _timer = Timer(wait.isNegative ? Duration.zero : wait, _pump);
   }
 
   Future<void> _run(_Job job) async {
@@ -251,8 +271,9 @@ class SyncWorker {
     JobOutcome outcome;
     try {
       outcome = await job.body(session);
-    } catch (_) {
-      // the job's own to report: let go, as done
+    } catch (error, stacktrace) {
+      // let go, as done, and said: a job never fails silently
+      onError?.call(error, stacktrace: stacktrace);
       outcome = .done;
     }
     _running = false;
@@ -270,19 +291,19 @@ class SyncWorker {
         // asked for again while it was out (what it waited on may have
         // landed meanwhile): queued again, not let go
         if (row != null) _tries.remove(row);
-        _requeue(job, front: false, due: null);
+        _requeue(job, front: false);
       case .done || .parked:
         if (row != null) _tries.remove(row);
       case .again:
-        _requeue(job, front: false, due: null);
+        _requeue(job, front: false);
       case .offline when _woken:
         // asked before the wake: tried again first, the worker going on, and
         // whoever waits on it waits for that try
-        _requeue(job, front: true, due: null, attempts: [...job.attempts]);
+        _requeue(job, front: true, attempts: [...job.attempts]);
         job.attempts.clear();
       case .offline:
         _stopped = true;
-        if (!job.read) _requeue(job, front: true, due: null);
+        if (!job.read) _requeue(job, front: true);
         // the writes queued behind it would fare the same: their attempt is
         // had (whoever waits on it goes on); they stay queued for the wake
         for (final each in _queue.values.where((each) => !each.read)) {
@@ -292,9 +313,15 @@ class SyncWorker {
           each.attempts.clear();
         }
       case .later:
-        final tries = row == null ? 0 : (_tries[row] = (_tries[row] ?? 0) + 1);
-        final wait = backoff.isEmpty ? Duration.zero : backoff[(tries - 1).clamp(0, backoff.length - 1)];
-        _requeue(job, front: false, due: DateTime.now().add(wait));
+        final tries = switch (row) {
+          final String row => _tries[row] = (_tries[row] ?? 0) + 1,
+          null => 0,
+        };
+        final wait = switch (backoff) {
+          [] => Duration.zero,
+          _ => backoff[(tries - 1).clamp(0, backoff.length - 1)],
+        };
+        _requeue(job, front: false, due: _now().add(wait));
     }
     for (final each in job.attempts) {
       each.complete();
@@ -308,14 +335,14 @@ class SyncWorker {
   void _requeue(
     _Job job, {
     required bool front,
-    required DateTime? due,
+    DateTime? due,
     List<Completer<void>> attempts = const [],
   }) {
     if (_queue[job.key] case final queued?) {
       queued.attempts.addAll(attempts);
       return;
     }
-    final again = _Job(job.key, job.row, job.body, read: job.read)
+    final again = _Job(job.key, job.row, job.body, read: job.read, background: job.background)
       ..due = due
       ..attempts.addAll(attempts);
     if (!front) {
@@ -333,10 +360,13 @@ class SyncWorker {
 }
 
 final class _Job {
-  new(this.key, this.row, this.body, {this.read = false});
+  new(this.key, this.row, this.body, {this.read = false, this.background = false});
 
   final String key;
   final bool read;
+
+  /// A walk no one waits on: behind every other job ([SyncWorker.enqueue]).
+  final bool background;
   final String? row;
   Future<JobOutcome> Function(SyncSession session) body;
   final attempts = <Completer<void>>[];
@@ -346,9 +376,4 @@ final class _Job {
 
   /// Not before: a *later* answer's backoff.
   DateTime? due;
-
-  bool get isDue => switch (due) {
-    null => true,
-    final DateTime due => !due.isAfter(DateTime.now()),
-  };
 }
