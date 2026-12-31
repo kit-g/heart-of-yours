@@ -543,6 +543,8 @@ class HeartApp extends StatelessWidget {
                 ).all.any((each) => each.connectionId == connectionId && each.status == .paused),
                 // from the connections the device holds: no thread, no network
                 sides: Coaching.of(context),
+                // locked until the keys start after a cold launch: shown again then
+                keys: DeviceKeys.of(context),
                 sideOf: (connectionId, me) {
                   final connection = Coaching.of(context).all
                       .where((each) => each.connectionId == connectionId)

@@ -85,6 +85,12 @@ abstract interface class LocalCheckInService {
   /// replaced, as the server had it.
   Future<Map<String, Map<String, dynamic>>> getOwedSchedules(String userId);
 
+  /// The day the schedules were last read from the server here, kept so an
+  /// offline launch knows which dates fell in a pause.
+  Future<DateTime?> getSchedulesReadOn(String userId);
+
+  Future<void> storeSchedulesReadOn(String userId, DateTime on);
+
   Future<void> storeOwedSchedules(String userId, Map<String, Map<String, dynamic>> owed);
 
   /// Whether this device last let the server remind: Body and Your coach both
@@ -334,7 +340,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     String Function()? newId,
     DateTime Function()? now,
     this._sides,
+    Listenable? keys,
+    Duration? deadline,
+    this._elapsed,
   }) : _remote = remote ?? RemoteAccess(),
+       _keysRunning = keys,
+       _deadline = deadline ?? SyncWorker.defaultDeadline,
        _newId = newId ?? uuidV7,
        _now = now ?? DateTime.now {
     // a key arriving opens what showed locked, and lets go what waited for it
@@ -343,6 +354,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       _written();
     });
     _sides?.addListener(_sidesChanged);
+    _ran = _cipher.keysRunning;
+    _keysRunning?.addListener(_keysChanged);
   }
 
   /// What says whose side a connection is on: the connections, read after a
@@ -684,7 +697,31 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Every server call of check-ins, one at a time (#917): see
   /// docs/2026-12-29.body.md, "Check-ins on the wire".
-  late final _worker = SyncWorker(onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace));
+  late final _worker = SyncWorker(
+    deadline: _deadline,
+    clock: _elapsed,
+    onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace),
+  );
+
+  /// How long a job of the worker may take ([SyncWorker.deadline]), and the
+  /// worker's clock for its backoffs, when a test says.
+  final Duration _deadline;
+  final Duration Function()? _elapsed;
+
+  /// The device's keys, which start after a cold launch: once they run, what
+  /// showed locked is shown again, its key asked for, and what waited on them
+  /// goes.
+  final Listenable? _keysRunning;
+  late bool _ran;
+
+  void _keysChanged() {
+    final runs = _cipher.keysRunning;
+    final started = runs && !_ran;
+    _ran = runs;
+    if (!started || _userId == null) return;
+    _guarded(_show());
+    _written();
+  }
 
   /// The device's own stores, one write after another: a job's answer and a
   /// write made here never interleave on disk. No server call runs in one.
@@ -922,9 +959,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
     if (!job.current) return .done;
     _schedulesFailed = false;
-    // what the server's lists of dates say holds up to today
-    _readOn = _now();
+    // what the server's lists of dates say holds up to today, kept for an
+    // offline launch
+    final readOn = _readOn = _now();
     await _inTurn(userId, () async {
+      try {
+        await _local.storeSchedulesReadOn(userId, readOn);
+      } catch (error, stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+      }
       // a reminder choice made here and not yet sent stays the one shown; a
       // schedule set or stopped here and not yet on the server stands as it
       // is here
@@ -1080,7 +1123,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final opened = await read('opened', () => _local.getOpenedSchedules(userId)) ?? const {};
     final allowedHere = await read('allowed', () => _local.getRemindersAllowed(userId));
     final owedSchedules = await read('owedSchedules', () => _local.getOwedSchedules(userId)) ?? const {};
+    final readOn = await read('readOn', () => _local.getSchedulesReadOn(userId));
     if (userId != _userId) return;
+    // the last read's day, until this session reads again
+    _readOn ??= readOn;
     _owedSchedules = {
       for (final MapEntry(:key, :value) in owedSchedules.entries)
         if (_OwedSchedule.parse(value) case final _OwedSchedule owed when !gone('owedSchedules', key)) key: owed,
@@ -1847,9 +1893,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// Sets [connectionId]'s schedule, as its coach: how often, from when, and
-  /// which fields it asks for. Sealed and kept here at once, shown as owed,
-  /// and on the server once its job lands (`docs/local-first.md`). Throws
-  /// only where it can't be sealed: no thread to seal it in.
+  /// which fields it asks for. Kept here at once, shown as owed, and on the
+  /// server once its job lands (`docs/local-first.md`): sealed now where the
+  /// device holds the thread and its keys run, otherwise kept as asked for and
+  /// sealed by its job once they do. Throws only with no account, or where the
+  /// seal itself fails.
   Future<void> setSchedule(
     String connectionId, {
     required CheckInCadence every,
@@ -1858,11 +1906,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }) async {
     final userId = _userId;
     if (userId == null) throw StateError('no account');
-    // sealed now with the thread the device holds; with none held, kept as
-    // asked for, and sealed by its job once the thread is had
+    // sealed now with the thread the device holds; with none held, or the
+    // keys not running, kept as asked for, and sealed by its job once they are
     final content = switch (_heldPeersFor(connectionId)) {
-      final CheckInPeers peers => await _sealSchedule(peers, connectionId, fields),
-      null => '',
+      final CheckInPeers peers when _cipher.keysRunning => await _sealSchedule(peers, connectionId, fields),
+      _ => '',
     };
     if (userId != _userId) return;
     final schedule = CheckInSchedule(
@@ -1942,13 +1990,19 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           if (!job.current) return .done;
           if (peers == null) return .parked;
           // kept unsealed, no thread held when it was set: sealed now
-          final schedule = sent = switch ((asked.content, owed.fields)) {
-            ('', final List<BodyField> fields) => _withContent(
-              asked,
-              await _sealSchedule(peers, connectionId, fields),
-            ),
-            _ => asked,
-          };
+          final String content;
+          try {
+            content = switch ((asked.content, owed.fields)) {
+              ('', final List<BodyField> fields) => await _sealSchedule(peers, connectionId, fields),
+              _ => asked.content,
+            };
+          } on StateError catch (error, stacktrace) {
+            // the keys aren't running: no news of the network, and nothing
+            // the coach can fix; it waits for them, said once
+            if (job.current) _parkedSaid('schedule:$connectionId', error, stacktrace);
+            return .parked;
+          }
+          final schedule = sent = _withContent(asked, content);
           if (!job.current) return .done;
           // the client's devices open it only with the key: until it can go
           // to them, it waits
@@ -2216,10 +2270,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// once in a while after. Not while the server is out of reach, so the ask
   /// comes once it is.
   Future<void> _ask(CheckInPeers peers, String id, String senderId, String content) async {
-    if (!_remote.allowed || !_askedFor.add(id)) return;
+    // marked once the ask went: with the keys not running it goes nowhere,
+    // and their start shows everything again, asking then
+    if (!_remote.allowed || !_cipher.keysRunning || _askedFor.contains(id)) return;
     await _cipher.askForTwo(peers.threadId, [
       (id: id, connectionId: '', senderId: senderId, content: content),
     ], fingerprint: peers.fingerprint);
+    _askedFor.add(id);
   }
 
   static List<Map<String, dynamic>> _listOf(Object? list) {
@@ -2312,6 +2369,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   void dispose() {
     _disposed = true;
     _sides?.removeListener(_sidesChanged);
+    _keysRunning?.removeListener(_keysChanged);
     _keys.cancel();
     _forget();
     // a job's answer on its way is for no one

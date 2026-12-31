@@ -1,7 +1,7 @@
 part of 'body.dart';
 
 /// How often a coach asks, in a sentence.
-String checkInEvery(L l, CheckInCadence every) {
+String _checkInEvery(L l, CheckInCadence every) {
   return switch (every) {
     .week => l.bodyCheckInWeekly,
     .twoWeeks => l.bodyCheckInTwoWeeks,
@@ -25,20 +25,22 @@ String checkInStanding(L l, CheckInRequest request, {DateTime? today}) {
   final now = today ?? clock.now();
   final day = DateTime(now.year, now.month, now.day);
   return switch ((request.openDue(day), request.nextDue(day))) {
+    // nothing comes due meanwhile: said once, not as how often
+    _ when request.paused => l.bodyCheckInPausedHere,
     (final DateTime due, _) when due == day => l.bodyCheckInDueToday,
     (final DateTime due, _) when _bodyDaysBetween(due, now) == 1 => l.bodyCheckInDueYesterday,
     (final DateTime due, _) => l.bodyCheckInLate(_bodyDayLabel(l, due)),
     (null, final DateTime next) => l.bodyCheckInNext(_bodyDayLabel(l, next)),
-    (null, null) => checkInEvery(l, request.schedule.every),
+    (null, null) => _checkInEvery(l, request.schedule.every),
   };
 }
 
 /// A coach's request on the client's Body page (#910): how often, where it
 /// stands, the way to fill it in, whether to be reminded, and what was sent.
-class CheckInCard extends StatelessWidget {
+class _CheckInCard extends StatelessWidget {
   final CheckInRequest request;
 
-  const new({super.key, required this.request});
+  const new({required this.request});
 
   @override
   Widget build(BuildContext context) {
@@ -78,7 +80,7 @@ class CheckInCard extends StatelessWidget {
                   switch (request.fields) {
                     OpenedTo(value: final fields) => PrimaryButton.shrunk(
                       key: AppKeys.checkInFill,
-                      onPressed: () => showCheckInForm(context, request: request, fields: fields),
+                      onPressed: () => _showCheckInForm(context, request: request, fields: fields),
                       child: Text(l.bodyCheckInFill),
                     ),
                     StillLocked() || NeverOpens() => const SizedBox.shrink(),
@@ -87,7 +89,7 @@ class CheckInCard extends StatelessWidget {
               ),
               Padding(
                 padding: const .only(left: 36),
-                child: Text(checkInEvery(l, request.schedule.every), style: quiet),
+                child: Text(_checkInEvery(l, request.schedule.every), style: quiet),
               ),
               if (request.fields case StillLocked())
                 Padding(
@@ -185,7 +187,7 @@ Future<void> _takeBack(BuildContext context, String id) async {
 /// The date a check-in sent [today] answers: the one due that nothing answers
 /// yet, or the next one when it is at most [_early] away (the server takes an
 /// early answer and waits for its date); null when none is that close.
-DateTime? checkInAnswers(CheckInRequest request, DateTime today) {
+DateTime? _checkInAnswers(CheckInRequest request, DateTime today) {
   if (request.openDue(today) case final DateTime due) return due;
   return switch (request.nextDue(today)) {
     final DateTime next when _bodyDaysBetween(today, next) <= _early => next,
@@ -198,7 +200,11 @@ const _early = 2;
 /// The check-in form: each field the coach asks for, starting where
 /// [_bodyStarts] says, a note, and Send. Sending also logs the numbers as the
 /// client's own, on today.
-Future<void> showCheckInForm(BuildContext context, {required CheckInRequest request, required List<BodyField> fields}) {
+Future<void> _showCheckInForm(
+  BuildContext context, {
+  required CheckInRequest request,
+  required List<BodyField> fields,
+}) {
   final now = clock.now();
   final today = DateTime(now.year, now.month, now.day);
   return showModalBottomSheet<void>(
@@ -298,7 +304,7 @@ class _CheckInFormState extends State<_CheckInForm> {
     try {
       await checkIns.send(
         widget.request.connectionId,
-        dueOn: checkInAnswers(widget.request, widget.today),
+        dueOn: _checkInAnswers(widget.request, widget.today),
         values: values,
         note: _note.text,
       );
@@ -328,7 +334,7 @@ class _CheckInFormState extends State<_CheckInForm> {
     final l = L.of(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final body = Body.of(context);
-    final answers = checkInAnswers(widget.request, widget.today);
+    final answers = _checkInAnswers(widget.request, widget.today);
 
     return Padding(
       padding: .only(bottom: MediaQuery.viewInsetsOf(context).bottom),

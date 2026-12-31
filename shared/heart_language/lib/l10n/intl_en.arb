@@ -7008,5 +7008,7 @@
   "bodyGoalUnder": "{left} left",
   "@bodyGoalUnder": {"description": "Under a day's ceiling, such as calories eaten: how much of it is left today, with its unit (#937)", "type": "text", "placeholders": {"left": {"type": "String"}}},
   "bodyGoalOver": "{over} over",
-  "@bodyGoalOver": {"description": "Past a day's ceiling, such as calories eaten: by how much today, with its unit (#937)", "type": "text", "placeholders": {"over": {"type": "String"}}}
+  "@bodyGoalOver": {"description": "Past a day's ceiling, such as calories eaten: by how much today, with its unit (#937)", "type": "text", "placeholders": {"over": {"type": "String"}}},
+  "bodyCheckInPausedHere": "Paused while your coaching is",
+  "@bodyCheckInPausedHere": {"description": "On a client's check-in card while their coaching is paused: nothing is due until it resumes (#910)", "type": "text", "placeholders": {}}
 }

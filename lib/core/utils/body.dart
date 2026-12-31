@@ -178,6 +178,12 @@ class LocalCheckIns implements LocalCheckInService {
   }
 
   @override
+  Future<DateTime?> getSchedulesReadOn(String userId) => _db.getSchedulesReadOn(userId);
+
+  @override
+  Future<void> storeSchedulesReadOn(String userId, DateTime on) => _db.storeSchedulesReadOn(userId, on);
+
+  @override
   Future<Map<String, Map<String, dynamic>>> getOwedSchedules(String userId) => _db.getOwedSchedules(userId);
 
   @override

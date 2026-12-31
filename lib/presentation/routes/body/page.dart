@@ -28,9 +28,10 @@ class _BodyPageState extends State<BodyPage> {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final body = Body.watch(context);
-    final requests = Preferences.watch(context).isOn(.yourCoach)
-        ? CheckIns.watch(context).given.toList()
-        : const <CheckInRequest>[];
+    final requests = switch (Preferences.watch(context).isOn(.yourCoach)) {
+      true => CheckIns.watch(context).given.toList(),
+      false => const <CheckInRequest>[],
+    };
     final custom = [
       for (final field in body.fields)
         if (field is CustomField) field,
@@ -48,7 +49,7 @@ class _BodyPageState extends State<BodyPage> {
               padding: const .only(bottom: 32),
               children: [
                 // what a coach asks for comes first: it has a date
-                for (final request in requests) CheckInCard(request: request),
+                for (final request in requests) _CheckInCard(request: request),
                 if (body.locked > 0)
                   Padding(
                     padding: const .fromLTRB(16, 8, 16, 0),

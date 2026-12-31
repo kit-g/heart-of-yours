@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show ChangeNotifier;
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter/foundation.dart' show ChangeNotifier, ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -45,8 +46,10 @@ void main() {
   /// The connections paused, as the device holds them.
   final paused = <String>{};
 
-  CheckIns build(String me) {
+  CheckIns build(String me, {Duration? deadline, Duration Function()? elapsed}) {
     return CheckIns(
+        deadline: deadline,
+        elapsed: elapsed,
         service: server,
         local: store,
         cipher: cipher,
@@ -816,6 +819,152 @@ void main() {
     expect(checkIns.requestOf(connection)?.openDue(DateTime(2027, 1, 4)), isNull);
   });
 
+  /// A write that runs out of time and lands late, then the rest of the
+  /// work it starts, on fake time: [write] starts it with [hold] set.
+  void landsLate(Future<void> Function(FakeAsync async) setUp, Future<void> Function() write) {
+    fakeAsync((async) {
+      unawaited(setUp(async));
+      async.elapse(const Duration(seconds: 10));
+      server.holdWrite = Completer();
+      final hold = server.holdWrite!;
+      unawaited(write());
+      async.elapse(const Duration(seconds: 2));
+      hold.complete();
+      async.elapse(const Duration(seconds: 30));
+    });
+  }
+
+  Future<void> asClient(FakeAsync async) async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    checkIns = build(client, deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
+    await checkIns.load();
+  }
+
+  test('#939w5-0 a check-in sent that ran out of time and landed late is sent again by its id: one', () {
+    landsLate(asClient, () => checkIns.send(connection, values: {weight: 63}));
+    expect(server.checkIns, hasLength(1));
+    expect(checkIns.sentOn(connection).single.pending, isFalse);
+  });
+
+  test('#939w5-0 a take-back that ran out of time and landed late, sent again, finds it gone: done', () {
+    late String id;
+    landsLate((async) async {
+      await asClient(async);
+      id = await checkIns.send(connection, values: {weight: 63});
+      await checkIns.flush();
+    }, () => checkIns.takeBack(id));
+    expect(server.checkIns, isEmpty);
+    expect(checkIns.sentOn(connection), isEmpty);
+    expect(errors, isEmpty);
+  });
+
+  test('#939w5-0 a reminder choice that ran out of time and landed late is the one choice', () {
+    landsLate(asClient, () => checkIns.setReminders(connection, on: true));
+    expect(server.schedules[connection]!.reminders, isTrue);
+    expect(errors, isEmpty);
+  });
+
+  Future<void> asCoach(FakeAsync async) async {
+    checkIns = build(coach, deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
+  }
+
+  test('#939w5-0 a schedule that ran out of time and landed late is set again by its connection: one', () {
+    landsLate(
+      asCoach,
+      () => checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]),
+    );
+    expect(server.schedules, hasLength(1));
+    expect(checkIns.scheduleOwed(connection), isFalse);
+  });
+
+  test('#939w5-0 a stop that ran out of time and landed late, sent again, finds it gone: stopped', () {
+    landsLate((async) async {
+      await asCoach(async);
+      await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+      await checkIns.flush();
+    }, () => checkIns.stopSchedule(connection));
+    expect(server.schedules, isEmpty);
+    expect(checkIns.requests, isEmpty);
+    expect(errors, isEmpty);
+  });
+
+  test('#939w5-7 a schedule whose job finds the keys off waits for them, and the worker goes on', () async {
+    known = {connection, 'c2'};
+    checkIns = build(coach);
+    await checkIns.setSchedule('c2', every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    await checkIns.flush();
+    // kept as asked for, no thread held; the thread comes, the keys don't
+    threadHeld = false;
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    cipher.keysRunning = false;
+    threadHeld = true;
+    await checkIns.flush();
+    expect(server.schedules.keys, ['c2'], reason: 'nothing sealed without the keys');
+    // a stop of another, which needs no keys, still goes
+    await checkIns.stopSchedule('c2');
+    await checkIns.flush();
+    expect(server.schedules, isEmpty);
+  });
+
+  test("#939w5-8 an offline launch knows the last read's day: a date it left out fell in a pause", () async {
+    // read on the 18th, paused since the 4th
+    await given(due: const ['2027-01-04']);
+    store.schedulesReadOn[client] = DateTime(2027, 1, 18);
+    checkIns.dispose();
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    // the 4th, listed and unanswered, is late; the 11th and 18th, left out by
+    // that read, fell in the pause
+    expect(checkIns.requestOf(connection)?.openDue(DateTime(2027, 1, 19)), DateTime(2027, 1, 4));
+  });
+
+  test('#939w5-9 a key asked for with the keys off is asked for once they start', () async {
+    final started = ValueNotifier(0);
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    cipher
+      ..locked = true
+      ..keysRunning = false;
+    server.checkIns['k-old'] = CheckIn(
+      id: 'k-old',
+      connectionId: connection,
+      clientId: client,
+      content: 'sealed:9:check_in:k-old:',
+      sentAt: DateTime.utc(2027, 1, 1),
+      updatedAt: DateTime.utc(2027, 1, 1),
+    );
+    checkIns = CheckIns(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+      threadOf: (id) async => 't1',
+      heldThreadOf: (id) => 't1',
+      connections: () => [connection],
+      keys: started,
+      onError: (error, {stacktrace}) => errors.add(error),
+    )..userId = coach;
+    await checkIns.load();
+    final asks = cipher.asks;
+    cipher.keysRunning = true;
+    started.value++;
+    await pumpEventQueue(times: 50);
+    expect(cipher.asks, greaterThan(asks));
+  });
+
+  test('#939w5-13 a schedule set while the keys are off is kept as asked for, and sealed once they run', () async {
+    checkIns = build(coach);
+    cipher.keysRunning = false;
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    expect(checkIns.scheduleOwed(connection), isTrue);
+    cipher.keysRunning = true;
+    await checkIns.flush();
+    expect(server.schedules[connection]?.content, isNotEmpty);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();
@@ -1543,6 +1692,7 @@ void main() {
     await checkIns.stopSchedule(connection);
     hold.complete();
     await loading;
+    await checkIns.flush();
     expect(server.schedules[connection], isNull);
     expect(checkIns.requests, isEmpty);
   });
@@ -1624,6 +1774,7 @@ class _Server implements RemoteCheckInService {
 
   @override
   Future<CheckInSchedule> putCheckInSchedule(CheckInSchedule schedule) async {
+    await _late();
     if (scheduleFails case final Object failure) throw failure;
     if (newerElsewhere case final CheckInSchedule newer) {
       newerElsewhere = null;
@@ -1647,6 +1798,7 @@ class _Server implements RemoteCheckInService {
 
   @override
   Future<CheckInSchedule?> deleteCheckInSchedule(String connectionId, {required DateTime at}) async {
+    await _late();
     if (holdStop case final Completer<void> hold) {
       holdStop = null;
       await hold.future;
@@ -1669,6 +1821,7 @@ class _Server implements RemoteCheckInService {
 
   @override
   Future<CheckInSchedule> putCheckInReminders(String connectionId, {required bool on, required DateTime at}) async {
+    await _late();
     if (remindersFail[connectionId] case final Object failure) throw failure;
     final schedule = schedules[connectionId]!;
     if (remindersAt[connectionId] case final DateTime later when at.isBefore(later)) return schedule;
@@ -1687,8 +1840,20 @@ class _Server implements RemoteCheckInService {
   /// The next put waits here.
   Completer<void>? holdPut;
 
+  /// Holds the next write until a test lets it go: one that ran out of time
+  /// and lands late.
+  Completer<void>? holdWrite;
+
+  Future<void> _late() async {
+    if (holdWrite case final Completer<void> hold) {
+      holdWrite = null;
+      await hold.future;
+    }
+  }
+
   @override
   Future<CheckIn> putCheckIn(CheckIn checkIn) async {
+    await _late();
     puts++;
     order.add('put');
     if (holdPut case final Completer<void> hold) {
@@ -1707,6 +1872,7 @@ class _Server implements RemoteCheckInService {
 
   @override
   Future<CheckIn?> deleteCheckIn(String id, {required DateTime at}) async {
+    await _late();
     if (deleteFails case final Object failure) throw failure;
     if (takeBackLoses) return checkIns[id];
     if (checkIns.remove(id) == null) throw refusedAs({'code': 'not_found'}, status: 404);
@@ -1922,6 +2088,14 @@ class _Store implements LocalCheckInService {
   @override
   Future<Map<String, Map<String, dynamic>>> getOwedSchedules(String userId) async => {...?owedSchedules[userId]};
 
+  final schedulesReadOn = <String, DateTime>{};
+
+  @override
+  Future<DateTime?> getSchedulesReadOn(String userId) async => schedulesReadOn[userId];
+
+  @override
+  Future<void> storeSchedulesReadOn(String userId, DateTime on) async => schedulesReadOn[userId] = on;
+
   @override
   Future<void> storeOwedSchedules(String userId, Map<String, Map<String, dynamic>> owed) async {
     owedSchedules[userId] = {...owed};
@@ -1932,6 +2106,10 @@ class _Store implements LocalCheckInService {
 /// DeviceKeys', tested with the library itself.
 class _Cipher implements CheckInCipher {
   final _arrivals = StreamController<String>.broadcast();
+
+  /// Whether the device's keys run, as a test says.
+  @override
+  var keysRunning = true;
   final shared = <String>[];
 
   /// Every key out of reach: what is sealed stays shut.
@@ -1961,6 +2139,8 @@ class _Cipher implements CheckInCipher {
     required Map<String, dynamic> fields,
     required List<int> lengths,
   }) async {
+    // as the real keys do: nothing seals while they don't run
+    if (!keysRunning) throw StateError('device keys are off');
     if (sealFails case final Object failure) throw failure;
     seals++;
     if (sealing case final Completer<void> waiting) {

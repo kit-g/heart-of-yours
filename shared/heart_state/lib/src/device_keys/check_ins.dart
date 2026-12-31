@@ -9,6 +9,9 @@ typedef SealedForTwo = ({String id, String connectionId, String senderId, String
 /// the keys of their conversation's thread, as messages are, so the same
 /// devices, approvals and announcements apply; and opening what is stored.
 abstract interface class CheckInCipher {
+  /// Whether the device's keys run: sealing and asking need them.
+  bool get keysRunning;
+
   /// Seals [fields] as the item [itemId] of [kind] on [connectionId], for the
   /// two people of [threadId], to land on one of [lengths]. Needs no network.
   /// Throws [KeyFailure] `check_in_too_long` past the longest.
