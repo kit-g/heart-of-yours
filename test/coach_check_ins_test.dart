@@ -1022,7 +1022,7 @@ void main() {
     expect(find.text('Grip'), findsOneWidget);
   });
 
-  testWidgets("#940w2-17 a refusal closes its own Stopped, never another snack that is up", (tester) async {
+  testWidgets('#940w2-17 a refusal closes its own Stopped, never another snack that is up', (tester) async {
     await pump(tester);
     await client(tester);
     await scheduled(tester, const [weight]);
@@ -1044,6 +1044,83 @@ void main() {
     // and the refusal, after it
     await settle(tester, 60);
     expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
+  });
+
+  testWidgets('#940w2-19 a check-in on a device with no thread for it says so, not that a key is to come', (
+    tester,
+  ) async {
+    when(api.getCheckInSchedules()).thenAnswer(
+      (_) async => CheckInSchedules(
+        schedules: [
+          CheckInSchedule.fromJson({
+            'connectionId': 'c-sam',
+            'every': 'week',
+            'startsOn': '2026-12-28',
+            'content': 'sealed elsewhere',
+            'updatedAt': '2026-12-01T00:00:00Z',
+          }),
+        ],
+      ),
+    );
+    when(api.getThreads()).thenAnswer((_) async => []);
+    when(api.openThread('c-sam')).thenThrow(Exception('offline'));
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => CheckInChanges(
+        checkIns: [
+          CheckIn(
+            id: 'k1',
+            connectionId: 'c-sam',
+            clientId: 'sam',
+            content: 'sealed elsewhere',
+            sentAt: DateTime.utc(2026, 12, 1),
+            updatedAt: DateTime.utc(2026, 12, 1),
+          ),
+        ],
+        deleted: const [],
+        cursor: 'c',
+        hasMore: false,
+      ),
+    );
+    final held = <String, StoredCheckInItem>{};
+    when(
+      db.takeCheckIns(
+        any,
+        any,
+        checkIns: anyNamed('checkIns'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+        keep: anyNamed('keep'),
+      ),
+    ).thenAnswer((invocation) async {
+      for (final CheckIn each in invocation.namedArguments[#checkIns] as Iterable) {
+        held[each.id] = (checkIn: each, pending: false, deleted: false);
+      }
+    });
+    when(db.getCheckIns(any)).thenAnswer((_) async => [...held.values]);
+    await pump(tester);
+    await client(tester);
+    final row = find.byKey(AppKeys.coachingCheckIn('k1'), skipOffstage: false);
+    expect(find.descendant(of: row, matching: find.text('Not opened on this device yet')), findsOneWidget);
+  });
+
+  testWidgets('#940w2-21 a field named as one Heart knows, with a unit typed, says it keeps its own', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Waist');
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldUnit), 'inches');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    expect(
+      find.descendant(
+        of: find.byKey(AppKeys.coachingCheckInEditor),
+        matching: find.textContaining('already asked for'),
+      ),
+      findsOneWidget,
+    );
   });
 }
 

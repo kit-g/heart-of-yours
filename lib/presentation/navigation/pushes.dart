@@ -686,8 +686,6 @@ class _PushPresenterState extends State<PushPresenter> {
   /// both on, as the server's reminders are (#910).
   bool _reminds() => bodyRuns(context) && Preferences.of(context).isOn(.yourCoach);
 
-  /// Whether this person has the Coaching space: Coach people on, and an
-  /// account that may coach.
   /// Whether the Coaching space is there: as [coachingSpaceRuns] says, so a
   /// cold launch, before the server's copy of the account, goes by what it
   /// said last time.

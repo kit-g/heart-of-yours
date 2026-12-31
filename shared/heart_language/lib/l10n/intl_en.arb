@@ -7058,5 +7058,9 @@
   "bodyCheckInScheduleNeverOpens": "Can't be opened on this device: stop it and ask again",
   "@bodyCheckInScheduleNeverOpens": {"description": "A coach's check-in schedule sealed so this device can never open it: stopping it and asking again is the way out (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInNeverOpensHere": "Can't be opened on this device",
-  "@bodyCheckInNeverOpensHere": {"description": "A client's check-in sealed so the coach's device can never open it: the client can send it again (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInNeverOpensHere": {"description": "A client's check-in sealed so the coach's device can never open it: the client can send it again (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInFromToday": "Today's check-in",
+  "@bodyCheckInFromToday": {"description": "A client's check-in sent today, as its detail's title (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInFromYesterday": "Yesterday's check-in",
+  "@bodyCheckInFromYesterday": {"description": "A client's check-in sent yesterday, as its detail's title (#910)", "type": "text", "placeholders": {}}
 }

@@ -94,7 +94,6 @@ class _CheckInsSection extends StatelessWidget {
                   ),
                 ),
               ),
-              // a read that failed says nothing of whether there is one
               // a read of this device alone, the server out of reach: said, and
               // read again when asked
               (null, .loaded, false) when checkIns.offline => Padding(
@@ -159,7 +158,8 @@ class _CheckInsSection extends StatelessWidget {
                   ),
                 },
               ),
-            for (final each in sent.take(_checkInsListed)) _SentRow(sent: each),
+            for (final each in sent.take(_checkInsListed))
+              _SentRow(sent: each, threadHeld: request?.fields is! StillLocked),
             // every one reachable: the rest in a list of its own
             if (sent.length > _checkInsListed)
               ListTile(
@@ -209,12 +209,15 @@ Future<void> _showAll(BuildContext context, String connectionId) {
           builder: (context) {
             // as they are now, whatever arrives while it is open; built as
             // each scrolls in, however many there are
-            final sent = CheckIns.watch(context).sentOn(connectionId);
+            final checkIns = CheckIns.watch(context);
+            final sent = checkIns.sentOn(connectionId);
+            // the schedule unopened too: no thread here, rather than a key
+            final threadHeld = checkIns.requestOf(connectionId)?.fields is! StillLocked;
             return ListView.builder(
               shrinkWrap: true,
               padding: const .symmetric(vertical: 16),
               itemCount: sent.length,
-              itemBuilder: (context, index) => _SentRow(sent: sent[index]),
+              itemBuilder: (context, index) => _SentRow(sent: sent[index], threadHeld: threadHeld),
             );
           },
         ),
@@ -223,11 +226,27 @@ Future<void> _showAll(BuildContext context, String connectionId) {
   );
 }
 
+/// A check-in's title by when it came: today and yesterday their own words,
+/// not a label set into a sentence.
+String _checkInFrom(L l, DateTime at) {
+  final now = DateTime.now();
+  final today = DateTime(now.year, now.month, now.day);
+  final day = DateTime(at.year, at.month, at.day);
+  return switch (today.difference(day).inDays) {
+    0 => l.bodyCheckInFromToday,
+    1 => l.bodyCheckInFromYesterday,
+    _ => l.bodyCheckInFrom(bodyDayLabel(l, at)),
+  };
+}
+
 /// One check-in a client sent: when, and what, once it opens here.
 class _SentRow extends StatelessWidget {
   final SentCheckIn sent;
 
-  const new({required this.sent});
+  /// Whether this device holds the thread the check-in is sealed in.
+  final bool threadHeld;
+
+  const new({required this.sent, this.threadHeld = true});
 
   @override
   Widget build(BuildContext context) {
@@ -246,6 +265,9 @@ class _SentRow extends StatelessWidget {
           maxLines: 2,
           overflow: .ellipsis,
         ),
+        // no thread here to open it with: the schedule's own words; else a key
+        // still to come from their device
+        StillLocked() when !threadHeld => Text(l.bodyCheckInScheduleNotOpened),
         StillLocked() => Text(l.bodyCheckInWaitingKey),
         // sealed so this device never opens it: said, not left blank
         NeverOpens() => Text(l.bodyCheckInNeverOpensHere),
@@ -340,7 +362,7 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn shown) {
   final connectionId = shown.checkIn.connectionId;
   return showBrandedDialog(
     context,
-    title: Text(l.bodyCheckInFrom(bodyDayLabel(l, shown.checkIn.sentAt.toLocal()))),
+    title: Text(_checkInFrom(l, shown.checkIn.sentAt.toLocal())),
     scrollable: true,
     content: InView(
       subject: (.client, connectionId),
@@ -502,7 +524,11 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     ].where((each) => each.label(l).toLowerCase() == typed).firstOrNull;
     if (known != null) {
       _toggle(known, true);
-      _kept.value = null;
+      // in its own unit, not the one typed: said, when one was
+      _kept.value = switch (named.unit) {
+        final String _ => (name: known.label(l), unit: known.unit(l, Preferences.of(context))),
+        null => null,
+      };
       return;
     }
     // a name already asked for here, or kept before, is that field again
@@ -521,7 +547,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     if (!_added.contains(field)) _added.add(field);
     _toggle(field, true);
     // kept as it was: its unit stays, or its having none, and that is said
-    _kept.value = field.unit == named.unit ? null : (name: field.name, unit: field.unit);
+    _kept.value = switch (field.unit == named.unit) {
+      true => null,
+      false => (name: field.name, unit: field.unit),
+    };
   }
 
   /// Runs [step], one at a time: a failure is reported as health data and

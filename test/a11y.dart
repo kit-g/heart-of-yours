@@ -143,6 +143,11 @@ enum _Screen {
   coachingSessionTemplates,
   coachingMe,
   coachingInviteDialog,
+  // a client's check-ins on the coach's side (#910)
+  coachingCheckInEditor,
+  coachingOwnFieldDialog,
+  coachingCheckInAll,
+  coachingCheckInDetail,
   invitation,
   newApiToken,
   apiTokenRevealed,
@@ -1264,6 +1269,26 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.coachingInviteDialog, _Guideline.textContrastDark, null),
   (_Screen.coachingInviteDialog, _Guideline.androidTapTarget, null),
   (_Screen.coachingInviteDialog, _Guideline.iosTapTarget, null),
+  (_Screen.coachingCheckInEditor, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingCheckInEditor, _Guideline.textContrastLight, null),
+  (_Screen.coachingCheckInEditor, _Guideline.textContrastDark, null),
+  (_Screen.coachingCheckInEditor, _Guideline.androidTapTarget, null),
+  (_Screen.coachingCheckInEditor, _Guideline.iosTapTarget, null),
+  (_Screen.coachingOwnFieldDialog, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingOwnFieldDialog, _Guideline.textContrastLight, null),
+  (_Screen.coachingOwnFieldDialog, _Guideline.textContrastDark, null),
+  (_Screen.coachingOwnFieldDialog, _Guideline.androidTapTarget, null),
+  (_Screen.coachingOwnFieldDialog, _Guideline.iosTapTarget, null),
+  (_Screen.coachingCheckInAll, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingCheckInAll, _Guideline.textContrastLight, null),
+  (_Screen.coachingCheckInAll, _Guideline.textContrastDark, null),
+  (_Screen.coachingCheckInAll, _Guideline.androidTapTarget, null),
+  (_Screen.coachingCheckInAll, _Guideline.iosTapTarget, null),
+  (_Screen.coachingCheckInDetail, _Guideline.labeledTapTarget, _detailUnreachable),
+  (_Screen.coachingCheckInDetail, _Guideline.textContrastLight, _detailUnreachable),
+  (_Screen.coachingCheckInDetail, _Guideline.textContrastDark, _detailUnreachable),
+  (_Screen.coachingCheckInDetail, _Guideline.androidTapTarget, _detailUnreachable),
+  (_Screen.coachingCheckInDetail, _Guideline.iosTapTarget, _detailUnreachable),
 
   // what a coach's invitation link opens (#553): prose, two switches, three answers
   (_Screen.invitation, _Guideline.labeledTapTarget, null),
@@ -1726,6 +1751,35 @@ void a11y({required int shard}) {
     if (screen == _Screen.templateMuscles) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-muscleMap': 'on'});
     }
+    // a client's check-ins, as the coach reads them: none asked for yet, or
+    // eight, past the six the page lists (#910)
+    if (screen
+        case _Screen.coachingCheckInEditor ||
+            _Screen.coachingOwnFieldDialog ||
+            _Screen.coachingCheckInAll ||
+            _Screen.coachingCheckInDetail) {
+      final sent = switch (screen) {
+        _Screen.coachingCheckInAll || _Screen.coachingCheckInDetail => [
+          for (var day = 1; day <= 8; day++)
+            CheckIn(
+              id: 'k$day',
+              connectionId: 'c-sam',
+              clientId: 'sam',
+              content: 'sealed',
+              sentAt: DateTime.utc(2026, 12, day),
+              updatedAt: DateTime.utc(2026, 12, day),
+            ),
+        ],
+        _ => const <CheckIn>[],
+      };
+      when(api.getCheckInSchedules()).thenAnswer((_) async => const CheckInSchedules(schedules: []));
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+        (_) async => CheckInChanges(checkIns: sent, deleted: const [], cursor: 'c', hasMore: false),
+      );
+      when(db.getCheckIns(any)).thenAnswer(
+        (_) async => [for (final each in sent) (checkIn: each, pending: false, deleted: false)],
+      );
+    }
     if (screen == _Screen.body) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'weightUnit': 'metric', 'feature-body': 'on'});
       when(db.getSealedEntries(any)).thenAnswer((_) async => []);
@@ -1801,6 +1855,10 @@ void a11y({required int shard}) {
       _Screen.coachingClients: AppKeys.coachingClientsStack,
       _Screen.coachingActivity: AppKeys.coachingClientsStack,
       _Screen.coachingClient: AppKeys.coachingClientsStack,
+      _Screen.coachingCheckInEditor: AppKeys.coachingClientsStack,
+      _Screen.coachingOwnFieldDialog: AppKeys.coachingClientsStack,
+      _Screen.coachingCheckInAll: AppKeys.coachingClientsStack,
+      _Screen.coachingCheckInDetail: AppKeys.coachingClientsStack,
       _Screen.coachingFormerClient: AppKeys.coachingClientsStack,
       _Screen.coachingReview: AppKeys.coachingClientsStack,
       _Screen.coachingClientCopy: AppKeys.coachingClientsStack,
@@ -1956,6 +2014,10 @@ void a11y({required int shard}) {
         _Screen.coachingClients ||
         _Screen.coachingActivity ||
         _Screen.coachingClient ||
+        _Screen.coachingCheckInEditor ||
+        _Screen.coachingOwnFieldDialog ||
+        _Screen.coachingCheckInAll ||
+        _Screen.coachingCheckInDetail ||
         _Screen.coachingFormerClient ||
         _Screen.coachingNotes ||
         _Screen.coachingReview ||
@@ -2606,6 +2668,10 @@ void a11y({required int shard}) {
         _Screen.coachingNotes ||
         _Screen.coachingFormerClient ||
         _Screen.coachingThreadDevices ||
+        _Screen.coachingCheckInEditor ||
+        _Screen.coachingOwnFieldDialog ||
+        _Screen.coachingCheckInAll ||
+        _Screen.coachingCheckInDetail ||
         _Screen.yourDevices ||
         _Screen.yourDevicesPhone ||
         _Screen.recoveryKeyNew ||
@@ -3318,6 +3384,10 @@ void a11y({required int shard}) {
       case _Screen.coachingClients ||
           _Screen.coachingActivity ||
           _Screen.coachingClient ||
+          _Screen.coachingCheckInEditor ||
+          _Screen.coachingOwnFieldDialog ||
+          _Screen.coachingCheckInAll ||
+          _Screen.coachingCheckInDetail ||
           _Screen.coachingFormerClient ||
           _Screen.coachingReview ||
           _Screen.coachingClientCopy ||
@@ -3341,11 +3411,40 @@ void a11y({required int shard}) {
           await tester.pumpTimes();
         }
         if (screen == _Screen.coachingClient ||
+            screen == _Screen.coachingCheckInEditor ||
+            screen == _Screen.coachingOwnFieldDialog ||
+            screen == _Screen.coachingCheckInAll ||
+            screen == _Screen.coachingCheckInDetail ||
             screen == _Screen.coachingNotes ||
             screen == _Screen.coachingReview ||
             screen == _Screen.coachingClientCopy) {
           await tester.tapByKey(AppKeys.coachingClient('c-sam'));
           await tester.pumpTimes();
+        }
+        if (screen == _Screen.coachingCheckInEditor || screen == _Screen.coachingOwnFieldDialog) {
+          await tester.ensureVisible(find.byKey(AppKeys.coachingCheckInAsk));
+          await tester.tapByKey(AppKeys.coachingCheckInAsk);
+          await tester.pumpTimes();
+          expect(find.byKey(AppKeys.coachingCheckInEditor), findsOneWidget);
+        }
+        if (screen == _Screen.coachingOwnFieldDialog) {
+          await tester.ensureVisible(find.byKey(AppKeys.coachingCheckInAddField));
+          await tester.tapByKey(AppKeys.coachingCheckInAddField);
+          await tester.pumpTimes();
+          expect(find.byKey(AppKeys.coachingCheckInFieldName), findsOneWidget);
+        }
+        if (screen == _Screen.coachingCheckInAll) {
+          await tester.ensureVisible(find.byKey(AppKeys.coachingCheckInAll));
+          await tester.tapByKey(AppKeys.coachingCheckInAll);
+          await tester.pumpTimes();
+          expect(find.byType(BottomSheet), findsOneWidget);
+        }
+        if (screen == _Screen.coachingCheckInDetail) {
+          final row = find.byKey(AppKeys.coachingCheckIn('k8'));
+          await tester.ensureVisible(row);
+          await tester.tap(row);
+          await tester.pumpTimes();
+          expect(find.byKey(AppKeys.coachingCheckInDetail), findsOneWidget);
         }
         if (screen == _Screen.coachingFormerClient) {
           await tester.ensureVisible(find.byKey(AppKeys.coachingFormerClients));
@@ -3525,6 +3624,11 @@ void a11y({required int shard}) {
     );
   }
 }
+
+/// A check-in's detail opens only for one this device opened: the harness's
+/// check-ins are ciphertext no device here sealed (test/a11y.dart:1768), and
+/// sealing one as the client's device would takes a second device's keys.
+const _detailUnreachable = 'a check-in opened here needs the client device sealing it (test/a11y.dart:1768)';
 
 const _samDevice = '01a1e000-0000-7000-8000-00000000cd34';
 
