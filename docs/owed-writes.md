@@ -23,10 +23,11 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
   stops.
 - *later*: an answer that may differ next time (5xx, 408, 425, 429), the
   gateway's own (`route_not_found`, `gateway_rejected`, or a 4xx with no code
-  but 400, 409, 413, 422), or a 2xx this build couldn't read, which is the
-  server having it. The row stays owed, uncounted; the pass goes on. A
+  but 400, 409, 413, 422). The row stays owed, uncounted; the pass goes on. A
   gateway outage never refuses anything, and one row it always answers
-  holds none behind it.
+  holds none behind it. A 2xx this build couldn't read reads so too, but is
+  the server having the write: its owner lands it as sent, reported once,
+  never sending it again.
 - *skip*: this build's own failure: a body it couldn't build, an answer it
   couldn't parse. The row stays owed and the pass goes on, but it is
   counted, once a launch (`owed_tries`), and refused on the third.
@@ -49,19 +50,29 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 | owed → sending | pass, or the write's own send | copy and counter read in a turn; send outside it | "what waits for a workout waits for its resend too" |
 | sending → landed | server answer | new turn: counter unchanged → absorb and store; counts forgotten | "a workout finished offline goes up…" (scenarios) |
 | sending → owed | server answer | new turn: counter moved → the newer write is owed, the answer only forgets counts | "an edit made while the resend pass runs is not overwritten…" |
-| sending → owed | *offline* / *later* / *skip* | stays owed; *offline* stops the pass (the plans of those that landed before still go), the others go on to the next row | "a resend with no answer stops the pass…", "a resend the server keeps failing waits alone…", "a resend answered with a 2xx this build cannot read is owed still…" |
+| sending → owed | *offline* / *later* / *skip* | stays owed; *offline* stops the pass (the plans of those that landed before still go), the others go on to the next row | "a resend with no answer stops the pass…", "a resend the server keeps failing waits alone…", "a row the gateway always answers holds none behind it" |
+| sending → landed | a 2xx this build couldn't read | the device's copy, as sent, lands, reported once. A resend's replay can't say whether it created the row, so the edit goes after it | "a resend answered with a 2xx this build cannot read has landed…", "an edit resent, answered with a 2xx this build can't read, still goes as the edit", "an answer this build can't read is said once, as it lands" |
 | sending → local-only | *refused*, or *skip* on a third launch | kept and shown, out of every pass until written again; reported once, and the user told once (`onWorkoutRefused`) | "refused for its skips, a workout stays refused…", "a refused workout is told once, when the app can hear it" |
 | local-only → owed | user | any new write: its counts and its refusal are forgotten | "a refused workout is the device's: no pass sends it until it is written again", "a workout written here again forgets what was counted of it" |
 | any → deleted | user | in the row's turn: removed here, then a queued send cancelled, never waited on; one the pass has read is in flight, and the delete goes after it | "deleted while the pass ran, it is not brought back", "a workout deleted while queued for the pass is never sent…" |
-| deleted → gone | server answer | done, or the API's 404; *later* or *skip*: owed still. A delete never gives up: let go, the workout would come back with the next read. Skipped three launches, it is reported once and stays owed | "a delete the API answers 404 is done, silently…", "an owed delete never gives up…" |
+| deleted → gone | server answer | done, or the API's 404 (one naming the row); the gateway's (`route_not_found`, or a 404 with no code) is *later*: owed still, as is *skip*. A delete never gives up: let go, the workout would come back with the next read. Skipped three launches, it is reported once and stays owed | "a delete the API answers 404 is done, silently…", "an owed delete never gives up…" |
 
 Whether the server has a workout, or is owed it, is read from the mirror's
 flag and kept in memory as `_onServer` and `_owedHere`, from the mirror's rows
 and the server's answers; never from a workout's own `synced`, which a copy
-made for an editor always says. A 2xx this build couldn't read for a create
-is the server having it: the row lands as the device holds it, and the next
-read reconciles. A refusal counts against the row only in its turn, and only
-when the copy refused is the one there.
+made for an editor always says. A 2xx this build couldn't read is the server
+having it: the row lands as the device holds it, and the next read
+reconciles. A refusal counts against the row only in its turn, and only when
+the copy refused is the one there.
+
+Every read of the mirror or the server taken in after it was asked for
+(the pass's and History's mirror reads, the feed, a reread, a heal, a fetch)
+is checked against the row's touches (`_touches`): a write here, an answer
+taken in, a copy from the feed, a feed delete. One touched since is newer
+than the read, which takes nothing of it. Every turn's body checks the
+session first, and again after each await, before it writes: a session that
+changed takes nothing of the last one's. A PATCH's echo on a workout still
+owing a fuller edit takes only its times.
 
 A count of skipped launches (`owed_tries`) is forgotten when the row lands, is
 deleted, or is written again here; a count still being written is waited for

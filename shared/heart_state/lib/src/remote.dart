@@ -288,16 +288,20 @@ class NamedNotYetSent implements Exception {
 enum OwedAnswer {
   /// Nothing reaches the server: no answer, a timeout, a dropped socket, a
   /// sign-in a reauth could not mend (401), a session it would not take, a
-  /// build it no longer serves (426), the gateway's own answer (a 4xx with no
-  /// code but those [refused] names, `route_not_found`, `gateway_rejected`).
-  /// The row stays owed, uncounted, and the pass stops: the rest would fare
-  /// the same.
+  /// build it no longer serves (426). The row stays owed, uncounted, and the
+  /// pass stops: the rest would fare the same.
   offline,
 
-  /// An answer that may differ next time: the server failing or throttling
-  /// (5xx, 408, 425, 429), or a 2xx this build couldn't read, which is the
-  /// server having it. The row stays owed, uncounted, and the pass goes on
-  /// to the next: one row the server keeps failing must not hold every other.
+  /// An answer that may differ next time, or none of the row: the server
+  /// failing or throttling (5xx, 408, 425, 429), or the gateway's own answer
+  /// (`route_not_found`, `gateway_rejected`, a 4xx with no code but those
+  /// [refused] names). The row stays owed, uncounted, and the pass goes on
+  /// to the next: one row the server or the gateway keeps answering must not
+  /// hold every other, and an outage refuses nothing.
+  ///
+  /// A 2xx this build couldn't read reads so too: the server has the write,
+  /// and the row's owner lands it as sent ([RemoteAccess.landedUnread]),
+  /// reported once, rather than send it again.
   later,
 
   /// This build's own failure, the same next time: a body it couldn't build,
