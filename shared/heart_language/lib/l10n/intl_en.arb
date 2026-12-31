@@ -7054,5 +7054,7 @@
   "bodyCheckInSentYesterday": "Sent yesterday",
   "@bodyCheckInSentYesterday": {"description": "A check-in sent yesterday (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInDueYesterday": "Due yesterday",
-  "@bodyCheckInDueYesterday": {"description": "A check-in was due yesterday, with nothing sent (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInDueYesterday": {"description": "A check-in was due yesterday, with nothing sent (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInScheduleNeverOpens": "Can't be opened on this device: stop it and ask again",
+  "@bodyCheckInScheduleNeverOpens": {"description": "A coach's check-in schedule sealed so this device can never open it: stopping it and asking again is the way out (#910)", "type": "text", "placeholders": {}}
 }

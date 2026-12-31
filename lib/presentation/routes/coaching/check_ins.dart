@@ -46,12 +46,16 @@ class _CheckInsSection extends StatelessWidget {
                   // not opened here yet: no thread, no key, or offline; it
                   // opens once it can
                   StillLocked() => Text(l.bodyCheckInScheduleNotOpened, style: quiet),
-                  NeverOpens() => null,
+                  // sealed so this device never opens it: Stop, and asking
+                  // again, is the way out
+                  NeverOpens() => Text(l.bodyCheckInScheduleNeverOpens, style: quiet),
                 },
                 // fields this device can never read can't be changed into
                 // others, but the schedule can still be stopped; one that
                 // simply hasn't opened yet waits for it
                 trailing: switch (request.fields) {
+                  // an older copy, while the newer opens: nothing to change from
+                  OpenedTo() when request.stale => null,
                   OpenedTo() => IconButton(
                     key: AppKeys.coachingCheckInEdit,
                     tooltip: l.bodyCheckInEdit,

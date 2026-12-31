@@ -2185,3 +2185,4 @@ bodyCheckInNeverOpens,A coach's check-in schedule sealed so this device can neve
 bodyCheckInSentToday,A check-in sent today (#910),Sent today,Sent today,Отправлено сегодня,Enviado hoy,Envoyé aujourd'hui
 bodyCheckInSentYesterday,A check-in sent yesterday (#910),Sent yesterday,Sent yesterday,Отправлено вчера,Enviado ayer,Envoyé hier
 bodyCheckInDueYesterday,"A check-in was due yesterday, with nothing sent (#910)",Due yesterday,Due yesterday,Нужно было вчера,Era para ayer,Attendu hier
+bodyCheckInScheduleNeverOpens,A coach's check-in schedule sealed so this device can never open it: stopping it and asking again is the way out (#910),Can't be opened on this device: stop it and ask again,Can't be opened on this device: stop it and ask again,Не открывается на этом устройстве: остановите и запросите заново,No se puede abrir en este dispositivo: detenlo y vuelve a pedirlo,Impossible à ouvrir sur cet appareil : arrêtez-le et redemandez

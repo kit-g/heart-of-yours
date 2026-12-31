@@ -1225,6 +1225,28 @@ void main() {
     expect(checkIns.hasRead, isTrue, reason: "the old session's failure is its own");
   });
 
+  test(
+    '#940r11-13 a schedule asked of a client the last read never knew says nothing came, not that it is unread',
+    () async {
+      known = {};
+      checkIns = build(coach);
+      await checkIns.load();
+      // the client, added since
+      known = {connection};
+      await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+      expect(checkIns.feedRead(connection), isTrue, reason: 'nothing can have come before it asked');
+    },
+  );
+
+  test('#940r11-15 offline in one session says nothing of the next', () async {
+    await given(due: const ['2027-01-04']);
+    access.account = false;
+    await checkIns.load(again: true);
+    expect(checkIns.offline, isTrue);
+    checkIns.onSignOut();
+    expect(checkIns.offline, isFalse);
+  });
+
   test("#940r9-10 an again from a session that ended, the same account's, reads nothing for the next", () async {
     await given(due: const ['2027-01-04']);
     // a load and an again on their way when the account signs out

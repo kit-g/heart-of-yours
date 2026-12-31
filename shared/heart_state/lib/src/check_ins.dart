@@ -134,12 +134,18 @@ class CheckInRequest {
   /// now: never read here, and offline. Not a key that is missing.
   final bool unreached;
 
+  /// Whether [fields] are an older copy, shown while a newer one, changed
+  /// elsewhere, is still being opened: to read, never to change from, or the
+  /// old fields would go back over the change.
+  final bool stale;
+
   const new({
     required this.schedule,
     required this.fields,
     required this.asCoach,
     this.answered = const {},
     this.unreached = false,
+    this.stale = false,
   });
 
   String get connectionId => schedule.connectionId;
@@ -577,6 +583,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _reminders[connectionId] = (on: on, at: at);
   }
 
+  /// Whether a read of the server is on its way and hasn't opened all it
+  /// brought yet: until it has, a schedule changed elsewhere shows as last
+  /// opened, never as unopened.
+  var _reading = false;
+
   var _requests = <String, CheckInRequest>{};
   var _sent = <String, List<SentCheckIn>>{};
 
@@ -627,10 +638,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }
 
   Future<void> _loadReported() async {
+    final session = _session;
     try {
       await _load();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
+    } finally {
+      // however it ended
+      if (session == _session) _reading = false;
     }
   }
 
@@ -661,6 +676,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
     _offline = false;
     _status = .loading;
+    _reading = true;
     final touched = _touched = {};
     final scheduleTouched = _scheduleTouched = {};
     notifyListeners();
@@ -752,6 +768,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       }
     }
     await _show();
+    // opened what it read: a changed schedule shows as itself from here on
+    if (session == _session) _reading = false;
     // what Body and Your coach let the server remind of, now the schedules
     // are known
     if (_allowed != null && userId == _userId) {
@@ -1480,13 +1498,25 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         updatedAt: _now().toUtc(),
       ),
     );
+    var asked = false;
     await _inTurn(userId, () async {
+      asked = !_schedules.containsKey(connectionId);
       _schedules[connectionId] = saved;
       _openedSchedules[connectionId] = (saved.content, OpenedTo(fields));
       await _keepOpened(userId, saved, fields);
       _scheduleTouched?.add(connectionId);
       await _saveSchedules(userId);
     });
+    // asked for the first time, of a client whose check-ins weren't read:
+    // with nothing held of them, nothing came, as none could come unasked;
+    // with some held, from a schedule before, they're read again
+    if (asked && !_feedsRead.contains(connectionId) && userId == _userId) {
+      if (_stored.values.any((each) => each.checkIn.connectionId == connectionId)) {
+        unawaited(load(again: true));
+      } else {
+        _feedsRead.add(connectionId);
+      }
+    }
     await _show();
   }
 
@@ -1615,8 +1645,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             (final String content, final Sealed<List<BodyField>> opened) when content == schedule.content => opened,
             // changed elsewhere, and the read that brought it still on its way
             // to opening it: shown as last opened, never as unopened, until then
-            (_, final OpenedTo<List<BodyField>> opened) when _status == .loading => opened,
+            (_, final OpenedTo<List<BodyField>> opened) when _reading => opened,
             _ => const StillLocked(),
+          },
+          stale: switch (_openedSchedules[schedule.connectionId]) {
+            (final String content, OpenedTo()) => content != schedule.content && _reading,
+            _ => false,
           },
           asCoach: switch (_sideFor(schedule.connectionId)) {
             (:final coachId, clientId: _, fingerprint: _) => coachId == userId,
@@ -1755,6 +1789,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _loadAgain = null;
     _touched = null;
     _status = .idle;
+    _reading = false;
+    _offline = false;
   }
 
   @override

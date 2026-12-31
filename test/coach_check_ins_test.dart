@@ -416,7 +416,7 @@ void main() {
     await settle(tester);
   });
 
-  testWidgets("#940r3-1 a schedule whose fields don't open here can still be stopped", (tester) async {
+  testWidgets("#940r3-1 #940r11-17 a schedule whose fields don't open here can still be stopped", (tester) async {
     when(api.getCheckInSchedules()).thenAnswer(
       (_) async => CheckInSchedules(
         schedules: [
@@ -433,6 +433,8 @@ void main() {
     await pump(tester);
     await client(tester);
     expect(find.byKey(AppKeys.coachingCheckInStop), findsOneWidget);
+    // #940r11-17: and says why
+    expect(find.text("Can't be opened on this device: stop it and ask again"), findsOneWidget);
   });
 
   testWidgets('#940r3-2 while a save runs, nothing in the editor changes', (tester) async {
@@ -884,53 +886,65 @@ void main() {
     expect(find.byKey(AppKeys.coachingCheckInFeedRetry), findsOneWidget);
   });
 
-  testWidgets('#940r10-2 a schedule changed elsewhere stays as it was opened while the read that brings it runs', (
-    tester,
-  ) async {
-    await pump(tester);
-    await client(tester);
-    await scheduled(tester, const [weight]);
-    expect(find.byKey(AppKeys.coachingCheckInEdit), findsOneWidget);
-    // changed on the coach's other device; the read that brings it holds at
-    // the client's check-ins
-    final context = contextOf(tester);
-    final changed = await run(
+  testWidgets(
+    '#940r10-2 #940r11-12 #940r11-14 a schedule changed elsewhere stays as it was opened, not to be edited, while the read that brings it runs',
+    (
       tester,
-      () => DeviceKeys.of(context).sealForTwo(
-        't1',
-        itemId: 'c-sam',
-        connectionId: 'c-sam',
-        kind: CheckIns.scheduleKind,
-        fields: {
-          'f': [const KnownField(.waist).toFields()],
-        },
-        lengths: CheckInSchedule.lengths,
-      ),
-    );
-    when(api.getCheckInSchedules()).thenAnswer(
-      (_) async => CheckInSchedules(
-        schedules: [
-          CheckInSchedule.fromJson({
-            'connectionId': 'c-sam',
-            'every': 'week',
-            'startsOn': '2026-12-28',
-            'content': changed,
-            'updatedAt': '2026-12-02T00:00:00Z',
-          }),
-        ],
-      ),
-    );
-    final feed = Completer<CheckInChanges>();
-    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer((_) => feed.future);
-    unawaited(CheckIns.of(context).load(again: true));
-    for (var i = 0; i < 10; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('Not opened on this device yet'), findsNothing);
+    ) async {
+      await pump(tester);
+      await client(tester);
+      await scheduled(tester, const [weight]);
       expect(find.byKey(AppKeys.coachingCheckInEdit), findsOneWidget);
-    }
-    feed.complete(const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false));
-    await settle(tester);
-  });
+      // changed on the coach's other device; the read that brings it holds at
+      // the client's check-ins
+      final context = contextOf(tester);
+      final changed = await run(
+        tester,
+        () => DeviceKeys.of(context).sealForTwo(
+          't1',
+          itemId: 'c-sam',
+          connectionId: 'c-sam',
+          kind: CheckIns.scheduleKind,
+          fields: {
+            'f': [const KnownField(.waist).toFields()],
+          },
+          lengths: CheckInSchedule.lengths,
+        ),
+      );
+      when(api.getCheckInSchedules()).thenAnswer(
+        (_) async => CheckInSchedules(
+          schedules: [
+            CheckInSchedule.fromJson({
+              'connectionId': 'c-sam',
+              'every': 'week',
+              'startsOn': '2026-12-28',
+              'content': changed,
+              'updatedAt': '2026-12-02T00:00:00Z',
+            }),
+          ],
+        ),
+      );
+      final feed = Completer<CheckInChanges>();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer((_) => feed.future);
+      unawaited(CheckIns.of(context).load(again: true));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('Not opened on this device yet'), findsNothing);
+        // #940r11-12: shown as last opened, never edited from: saving it would
+        // put the old fields over the change
+        expect(find.text('Weight'), findsOneWidget);
+        expect(find.byKey(AppKeys.coachingCheckInEdit), findsNothing);
+      }
+      feed.complete(const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false));
+      // #940r11-14: and once it ends, never unopened on the way to the new fields
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        expect(find.text('Not opened on this device yet'), findsNothing);
+      }
+      await settle(tester);
+      expect(find.text('Waist'), findsOneWidget, reason: 'the change, opened');
+    },
+  );
 
   testWidgets("#940r10-6 a coach's own field named as one Heart knows is that one", (tester) async {
     await pump(tester);
@@ -945,6 +959,24 @@ void main() {
     final editor = find.byKey(AppKeys.coachingCheckInEditor);
     expect(find.descendant(of: editor, matching: find.text('Waist'), skipOffstage: false), findsOneWidget);
     expect(find.descendant(of: editor, matching: find.text('waist'), skipOffstage: false), findsNothing);
+  });
+
+  testWidgets("#940r11-16 pulling a client's page down waits for their record, not every check-in read", (
+    tester,
+  ) async {
+    await pump(tester);
+    await client(tester);
+    // the check-ins read again holds; the record answers at once
+    final reading = Completer<CheckInSchedules>();
+    when(api.getCheckInSchedules()).thenAnswer((_) => reading.future);
+    await tester.fling(find.byType(ListView).first, const Offset(0, 400), 1000);
+    await tester.pump();
+    for (var i = 0; i < 20; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(RefreshProgressIndicator), findsNothing, reason: 'done once the record is');
+    reading.complete(const CheckInSchedules(schedules: []));
+    await settle(tester);
   });
 }
 
