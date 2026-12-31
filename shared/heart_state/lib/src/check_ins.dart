@@ -566,6 +566,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       // each on its own: one that fails is reported, the others still read
       var failed = false;
       for (final connectionId in connections) {
+        // a client's own numbers, with Body off: neither read nor opened
+        if (_ownWaiting(connectionId, userId)) continue;
         try {
           await _readFeed(userId, connectionId, touched);
         } catch (error, stacktrace) {
@@ -590,6 +592,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     // here, never while showing
     if (_status == .loaded && userId == _userId) {
       for (final connectionId in {..._schedules.keys, for (final each in _stored.values) each.checkIn.connectionId}) {
+        if (_ownWaiting(connectionId, userId)) continue;
         if (_sideFor(connectionId) != null && _heldPeersFor(connectionId) == null) await _threadFor(connectionId);
       }
     }
@@ -730,6 +733,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       onError?.call(error, stacktrace: stacktrace);
     }
   }
+
+  /// Whether [connectionId] is one where [userId] is the client, while Body,
+  /// their own numbers, is off: what is there waits for it.
+  bool _ownWaiting(String connectionId, String userId) => !valuesAllowed && _sideFor(connectionId)?.clientId == userId;
 
   Future<void> _readFeed(String userId, String connectionId, Set<String> touched) async {
     var cursor = await _local.getCheckInsCursor(userId, connectionId);

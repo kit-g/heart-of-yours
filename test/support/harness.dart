@@ -162,6 +162,8 @@ class TestAppHarness {
     // Apple Health or Health Connect: none that answers, unless a test brings
     // its own
     HealthService? healthDevice,
+    // check-ins (#910): the app's own unless a test brings a stand-in
+    CheckIns Function(BuildContext context)? checkIns,
     // whether the test lets start-up itself run, in real time: it then
     // registers the account and lets the rest of the session's reads go, and
     // nothing here stands in for either
@@ -193,6 +195,7 @@ class TestAppHarness {
         pushClient: pushClient,
         keyVault: keyVault,
         healthDevice: healthDevice,
+        checkIns: checkIns,
       ),
     );
 
