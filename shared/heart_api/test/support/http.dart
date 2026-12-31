@@ -2,6 +2,7 @@
 /// for one request each.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
@@ -9,7 +10,44 @@ import 'package:heart_models/heart_models.dart' show ServerRefusal;
 import 'package:mockito/mockito.dart';
 import 'package:test/test.dart';
 
-export '../mocks.mocks.dart';
+import '../mocks.mocks.dart';
+
+export '../mocks.mocks.dart' hide MockHttpVerbs;
+
+/// A mocked HTTP client the tests stub and verify by its verbs (`get`,
+/// `post`, …), whose [send] goes to them: network_utils sends every request
+/// as an [http.AbortableRequest] through `send`, so the verbs are only ever
+/// reached from here. An abort that fires before the stub answers throws
+/// [http.RequestAbortedException], as `IOClient` does.
+class MockClient extends MockHttpVerbs {
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest? request) async {
+    final http.Request(:method, :url, :headers, :body) = request! as http.Request;
+    final answer = switch (method) {
+      'GET' => get(url, headers: headers),
+      'POST' => post(url, headers: headers, body: body),
+      'PUT' => put(url, headers: headers, body: body),
+      'PATCH' => patch(url, headers: headers, body: body),
+      'DELETE' => delete(url, headers: headers),
+      'HEAD' => head(url, headers: headers),
+      _ => throw UnsupportedError(method),
+    };
+    final aborted = switch (request) {
+      http.Abortable(:final abortTrigger?) => abortTrigger.then<http.Response>(
+        (_) => throw http.RequestAbortedException(url),
+      ),
+      _ => null,
+    };
+    final response = await Future.any([answer, ?aborted]);
+    return http.StreamedResponse(
+      Stream.value(response.bodyBytes),
+      response.statusCode,
+      headers: response.headers,
+      request: response.request ?? request,
+      reasonPhrase: response.reasonPhrase,
+    );
+  }
+}
 
 /// Has [client] answer [method] [path] (with [query]) with [statusCode] and
 /// [body], as the API at [gateway] would.
