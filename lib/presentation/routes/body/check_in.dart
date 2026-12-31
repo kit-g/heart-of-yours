@@ -408,11 +408,17 @@ class _NoteFits extends TextInputFormatter {
     // at its limit already: what was written stays as it was, its end too,
     // rather than an insert in its middle pushing the end off
     if (CheckIns.noteFits(oldValue.text) && oldValue.text.isNotEmpty) return oldValue;
-    // the longest run of whole characters from the start that fits
+    // the longest run of whole characters from the start that fits, in one
+    // pass: each character's bytes as sealed, the quotes around them once
     final characters = newValue.text.characters.toList();
-    final fitting = Iterable<int>.generate(
-      characters.length,
-    ).takeWhile((count) => CheckIns.noteFits(characters.take(count + 1).join())).length;
+    final (_, fitting, _) = characters.fold((2, 0, false), (fit, each) {
+      final (used, count, full) = fit;
+      final cost = utf8.encode(jsonEncode(each)).length - 2;
+      return switch (full || used + cost > CheckIns.noteMostBytes) {
+        true => (used, count, true),
+        false => (used + cost, count + 1, false),
+      };
+    });
     final kept = characters.take(fitting).join();
     return TextEditingValue(
       text: kept,

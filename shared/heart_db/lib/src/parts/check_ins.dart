@@ -73,7 +73,7 @@ mixin _CheckIns on _LocalDatabase {
     String connectionId, {
     required Iterable<CheckIn> checkIns,
     required Iterable<String> removed,
-    required String? cursor,
+    String? cursor,
     Set<String> keep = const {},
   }) {
     return _db.transaction((txn) async {
