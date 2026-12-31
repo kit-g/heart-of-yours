@@ -413,6 +413,87 @@ void main() {
     });
   });
 
+  test('a due job of a row still busy past its deadline arms no timer: it waits for the settle, not a spin', () {
+    fakeAsync((async) {
+      final worker = SyncWorker(
+        backoff: const [Duration(seconds: 1)],
+        deadline: const Duration(seconds: 30),
+        clock: () => async.elapsed,
+      );
+      var first = true;
+      final ran = <String>[];
+      unawaited(
+        worker.enqueue('edit:a', (_) async {
+          ran.add('edit');
+          if (first) {
+            first = false;
+            return .later;
+          }
+          return .done;
+        }, row: 'a'),
+      );
+      async.flushMicrotasks();
+      final post = Completer<void>();
+      unawaited(
+        worker.enqueue('send:a', (_) async {
+          ran.add('send');
+          await post.future;
+          return .done;
+        }, row: 'a'),
+      );
+      async.elapse(const Duration(milliseconds: 500));
+      async.elapse(const Duration(seconds: 31));
+
+      expect(async.pendingTimers.where((timer) => timer.duration == Duration.zero), isEmpty);
+
+      post.complete();
+      async.elapse(const Duration(seconds: 1));
+      expect(ran, ['edit', 'send', 'edit'], reason: 'it goes once the row settles');
+      worker.dispose();
+    });
+  });
+
+  test("a wake while a job is out past its deadline outlives that job's offline answer", () {
+    fakeAsync((async) {
+      final worker = SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed);
+      final post = Completer<void>();
+      var tries = 0;
+      unawaited(
+        worker.enqueue('send:a', (_) async {
+          // its first try's request went before the server was back
+          if (tries++ > 0) return .done;
+          await post.future;
+          return .offline;
+        }, row: 'a'),
+      );
+      async.elapse(const Duration(seconds: 31));
+      // the server back, and the user writes another row
+      worker.wake();
+      var sent = false;
+      unawaited(
+        worker.enqueue('send:b', (_) async {
+          sent = true;
+          return .done;
+        }, row: 'b'),
+      );
+      sent = false;
+      // b went at once; the late offline answer of a, asked before the wake,
+      // stops nothing: a write made after is sent
+      post.complete();
+      async.flushMicrotasks();
+      unawaited(
+        worker.enqueue('send:c', (_) async {
+          sent = true;
+          return .done;
+        }, row: 'c'),
+      );
+      async.elapse(const Duration(seconds: 1));
+
+      expect(sent, isTrue);
+      worker.dispose();
+    });
+  });
+
   test('a read out past its deadline answers "not answered", and is done: never asked again, its late answer applied to nothing', () {
     fakeAsync((async) {
       final worker = SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed);
