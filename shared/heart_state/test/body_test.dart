@@ -169,6 +169,36 @@ void main() {
     expect(server.calls.where((each) => each.startsWith('get')).length, greaterThan(reads), reason: 'the read went');
   });
 
+  test('#937w1-2 a change the device fails to keep is neither shown nor sent', () async {
+    store.storeFails = StateError('disk full');
+    await expectLater(body.log(weight, monday, 64), throwsStateError);
+    store.storeFails = null;
+    await body.flush();
+    expect(body.valuesOf(weight), isEmpty);
+    expect(server.entries, isEmpty);
+  });
+
+  test('#937w1-2 a removal the device fails to keep leaves the value', () async {
+    await body.log(weight, monday, 64);
+    await body.flush();
+    store.storeFails = StateError('disk full');
+    await expectLater(body.remove(body.latest(weight)!.id), throwsStateError);
+    store.storeFails = null;
+    await body.flush();
+    expect(body.latest(weight)?.value, 64);
+    expect(server.entries, hasLength(1));
+  });
+
+  test("#937w1-3 the note keys' handing over, once it failed, is tried again on the next send", () async {
+    cipher.shareFails = StateError('no devices read');
+    await body.log(weight, monday, 64);
+    await body.flush();
+    final shares = cipher.shares;
+    await body.log(waist, monday, 71);
+    await body.flush();
+    expect(cipher.shares, shares + 1);
+  });
+
   test('a removal hides it at once, and goes when it can', () async {
     await body.log(weight, monday, 64);
     await body.flush();
@@ -546,8 +576,12 @@ class _Store implements LocalEntryService {
   @override
   Future<List<StoredEntry>> getSealedEntries(String userId) async => [...?entries[userId]?.values];
 
+  /// What keeping entries throws, when a test says.
+  Object? storeFails;
+
   @override
   Future<void> storeSealedEntries(String userId, Iterable<StoredEntry> stored) async {
+    if (storeFails case final Object failure) throw failure;
     final mine = entries[userId] ??= {};
     for (final each in stored) {
       mine[each.entry.id] = each;
@@ -662,7 +696,16 @@ class _Cipher implements EntryCipher {
   }
 
   @override
-  Future<void> shareNoteKeys() async => shares++;
+  Future<void> shareNoteKeys() async {
+    shares++;
+    if (shareFails case final Object failure) {
+      shareFails = null;
+      throw failure;
+    }
+  }
+
+  /// What the next handing over of the note keys throws, when a test says.
+  Object? shareFails;
 
   @override
   Future<void> receive() async => receives++;

@@ -670,12 +670,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     final entry = SealedEntry(id: id, content: content, updatedAt: _now().toUtc());
     // here at once: in memory, then the store, in the order they were made
     final stored = (entry: entry, pending: true, deleted: false);
-    _stored[id] = stored;
-    _refused.remove(id);
-    _opened[id] = (content, ReadEntry(fields));
-    await _local.storeSealedEntries(userId, [stored]);
-    await _show();
-    _written(id);
+    await _held(userId, id, stored, opened: (content, ReadEntry(fields)));
   }
 
   /// Removes the entry [id], and any older one of the same day or goal it
@@ -697,9 +692,39 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       pending: true,
       deleted: true,
     );
-    _stored[id] = removing;
+    await _held(userId, id, removing);
+  }
+
+  /// Holds [stored] as [id], in memory and then the store, and queues its
+  /// send. A store that fails takes back what memory held, and throws: the
+  /// change wasn't kept, so it is neither shown nor sent.
+  Future<void> _held(String userId, String id, StoredEntry stored, {(String, OpenedEntry)? opened}) async {
+    final (before, openedBefore, wasRefused) = (_stored[id], _opened[id], _refused.contains(id));
+    _stored[id] = stored;
     _refused.remove(id);
-    await _local.storeSealedEntries(userId, [removing]);
+    if (opened != null) _opened[id] = opened;
+    try {
+      await _local.storeSealedEntries(userId, [stored]);
+    } catch (_) {
+      // taken back, unless something newer was held meanwhile
+      if (identical(_stored[id], stored)) {
+        switch (before) {
+          case final StoredEntry before:
+            _stored[id] = before;
+          case null:
+            _stored.remove(id);
+        }
+        switch (openedBefore) {
+          case final (String, OpenedEntry) opened:
+            _opened[id] = opened;
+          case null:
+            _opened.remove(id);
+        }
+        if (wasRefused) _refused.add(id);
+      }
+      await _show();
+      rethrow;
+    }
     await _show();
     _written(id);
   }
@@ -734,9 +759,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       } else {
         // the account's other devices read what goes up only with the key
         if (!_cipher.keysRunning) return .parked;
+        // once a load: again on the next send if it failed
         if (!_shared) {
-          _shared = true;
-          await _shareKeys();
+          _shared = await _shareKeys();
           if (!session.current) return .done;
         }
         await _send(session, userId, entry);
@@ -823,11 +848,14 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-  Future<void> _shareKeys() async {
+  /// Hands the note keys to the account's other devices: whether it went.
+  Future<bool> _shareKeys() async {
     try {
       await _cipher.shareNoteKeys();
+      return true;
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
+      return false;
     }
   }
 
