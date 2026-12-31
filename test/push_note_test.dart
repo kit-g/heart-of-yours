@@ -758,6 +758,17 @@ void main() {
       expect(at(), '/coaching/clients');
     });
 
+    testWidgets("#940r9-11 a check-in push tapped where keys don't run still opens the client", (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, keys: false);
+      HeartRouter.of(app(tester)).goToHistory();
+      await tester.pumpTimes();
+      String at() => GoRouter.of(app(tester)).routerDelegate.currentConfiguration.uri.path;
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      expect(at(), '/coaching/clients/c-sam');
+    });
+
     testWidgets('#940-13 with no Coaching space, a check-in that came says nothing', (tester) async {
       student();
       await pump(tester, {'feature-yourCoach': 'on', 'feature-coachPeople': 'off'});

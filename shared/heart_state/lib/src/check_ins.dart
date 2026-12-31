@@ -591,10 +591,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Another read, after [running], however it ends.
   Future<void> _loadAfter(Future<void> running) async {
-    final userId = _userId;
+    final session = _session;
     await running;
-    // another session's own again is its own
-    if (userId != _userId) return;
+    // another session's own again is its own, the same account's too
+    if (session != _session) return;
     _loadAgain = null;
     await load();
   }

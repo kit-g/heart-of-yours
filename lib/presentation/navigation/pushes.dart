@@ -639,8 +639,9 @@ class _PushPresenterState extends State<PushPresenter> {
           }
         }
       // a check-in is read on the client's page (#910)
-      case .checkInReceived when space && DeviceKeys.of(context).supported:
-        unawaited(CheckIns.of(context).load(again: true));
+      case .checkInReceived when space:
+        // read only where keys run; the page is where it is said either way
+        if (DeviceKeys.of(context).supported) unawaited(CheckIns.of(context).load(again: true));
         // the client's page, or the clients when the push names none
         switch (push.connectionId) {
           case final String connectionId:
