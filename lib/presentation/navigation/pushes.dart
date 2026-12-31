@@ -496,7 +496,6 @@ class _PushPresenterState extends State<PushPresenter> {
       case .reactionCreated:
         // who reacted is in the server's words alone
         return titled(cheerIcon);
-      // read in the Coaching space: without it, nowhere to go
       // read in the Coaching space, opened with this device's keys
       case .checkInReceived when !_space() || !DeviceKeys.of(context).supported:
         return null;
@@ -577,13 +576,12 @@ class _PushPresenterState extends State<PushPresenter> {
         if ((push.targetType, push.targetId) case ('workout', final String workoutId)) {
           await WorkoutReactions.of(context).load(workoutId, again: true);
         }
-      // read behind the note, which never waits on a read of them all: the
-      // tap reads them again
-      // only what the app would say: a push it says nothing of reads nothing
+      // read behind the note, never waited on, and only for what the app
+      // would say; again, as a read on its way may be past it already
       case .checkInReceived when _space() && DeviceKeys.of(context).supported:
-        unawaited(CheckIns.of(context).load());
+        unawaited(CheckIns.of(context).load(again: true));
       case .checkInDue when _reminds():
-        unawaited(CheckIns.of(context).load());
+        unawaited(CheckIns.of(context).load(again: true));
       case .checkInReceived || .checkInDue:
         break;
       // nothing to fetch: the tap opens where the news is read
@@ -635,9 +633,13 @@ class _PushPresenterState extends State<PushPresenter> {
         }
       // a check-in is read on the client's page (#910)
       case .checkInReceived when space && DeviceKeys.of(context).supported:
-        if (push.connectionId case final String connectionId) {
-          unawaited(CheckIns.of(context).load());
-          router.goToCoachingClient(connectionId);
+        unawaited(CheckIns.of(context).load(again: true));
+        // the client's page, or the clients when the push names none
+        switch (push.connectionId) {
+          case final String connectionId:
+            router.goToCoachingClient(connectionId);
+          case null:
+            router.goToCoachingClients();
         }
       // and filled in on Body, which is the client's to have on
       case .checkInDue when _reminds():

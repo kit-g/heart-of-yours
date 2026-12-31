@@ -461,8 +461,17 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   List<SentCheckIn> sentOn(String connectionId) => _sent[connectionId] ?? const [];
 
   /// Reads what this device holds, then sends what waits and reads the server.
-  Future<void> load() {
-    if (_loading case final Future<void> running) return running;
+  /// Reads what this device holds, then sends what waits and reads the
+  /// server. [again] when there is news since a read already on its way may
+  /// have passed it: another read follows that one.
+  Future<void> load({bool again = false}) {
+    if (_loading case final Future<void> running) {
+      if (!again) return running;
+      return _loadAgain ??= running.then((_) {
+        _loadAgain = null;
+        return load();
+      });
+    }
     late final Future<void> loading;
     loading = _load().whenComplete(() {
       if (identical(_loading, loading)) _loading = null;
@@ -470,9 +479,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     return _loading = loading;
   }
 
+  Future<void>? _loadAgain;
+
   Future<void> resume() async {
-    if (_status != .idle) await load();
+    if (_status != .idle) await load(again: true);
   }
+
+  /// Whether the last load read only this device, the server out of reach:
+  /// what it says of the server is nothing yet.
+  bool get offline => _offline;
+  var _offline = false;
 
   Future<void> _load() async {
     final userId = _userId;
@@ -481,10 +497,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (userId != _userId || !_remote.allowed) {
       if (userId == _userId) {
         _status = .loaded;
+        _offline = true;
         notifyListeners();
       }
       return;
     }
+    _offline = false;
     _status = .loading;
     final touched = _touched = {};
     final scheduleTouched = _scheduleTouched = {};

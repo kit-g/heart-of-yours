@@ -311,7 +311,11 @@ class _ClientViewState extends State<_ClientView> {
         return false;
       },
       child: RefreshIndicator.adaptive(
-        onRefresh: () => roster.loadRecord(id),
+        onRefresh: () => Future.wait([
+          roster.loadRecord(id),
+          // the check-ins too, again: a read on its way may be past the news
+          if (DeviceKeys.of(context).supported) CheckIns.of(context).load(again: true),
+        ]),
         child: ListView(
           padding: const .only(bottom: 24),
           children: [

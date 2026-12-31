@@ -732,6 +732,32 @@ void main() {
       verifyNever(api.getCheckInSchedules());
     });
 
+    testWidgets('#940r5-1 a check-in that came while a read is on its way is read again after it', (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      reading = Completer();
+      final running = CheckIns.of(app(tester)).load();
+      await tester.pump();
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      reading!.complete();
+      reading = null;
+      await tester.pumpTimes();
+      await running;
+      verify(api.getCheckInSchedules()).called(greaterThan(1));
+    });
+
+    testWidgets('#940r5-3 a check-in push that names no client opens the clients', (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      HeartRouter.of(app(tester)).goToHistory();
+      await tester.pumpTimes();
+      String at() => GoRouter.of(app(tester)).routerDelegate.currentConfiguration.uri.path;
+      expect(at(), isNot('/coaching/clients'));
+      client.taps.add(Push.of({'topic': 'coaching.check_in_received'})!);
+      await tester.pumpTimes();
+      expect(at(), '/coaching/clients');
+    });
+
     testWidgets('#940-13 with no Coaching space, a check-in that came says nothing', (tester) async {
       student();
       await pump(tester, {'feature-yourCoach': 'on', 'feature-coachPeople': 'off'});

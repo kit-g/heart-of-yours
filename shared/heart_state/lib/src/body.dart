@@ -804,11 +804,6 @@ class Body with ChangeNotifier implements SignOutStateSentry {
         ]..sort((a, b) => a.day.compareTo(b.day)),
     };
     _goals = {for (final MapEntry(key: field, value: each) in goals.entries) field: each.first};
-    // a coach's own field kept here before it moved to the coaching (#910):
-    // its schedule carries it now, so the copy here goes
-    for (final (:id, at: _, :pending, field: _, :fields) in read) {
-      if (fields case {'k': 'field'} when !pending) unawaited(_removeOne(id).catchError((Object _) {}));
-    }
     // what each standing entry outlived: merged into it when it is written,
     // and gone with it when it is removed
     _shadowed = {

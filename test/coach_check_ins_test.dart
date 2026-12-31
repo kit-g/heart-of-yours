@@ -496,4 +496,161 @@ void main() {
     await settle(tester, 20);
     expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
   });
+
+  testWidgets("#940r5-2 #940r4-11 the server out of reach: said, no Ask, and read again on Retry", (tester) async {
+    await pump(tester);
+    when(api.isAuthenticated).thenReturn(false);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsNothing);
+    expect(find.text("Opens once you're online"), findsOneWidget);
+    when(api.isAuthenticated).thenReturn(true);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInRetry));
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsOneWidget);
+  });
+
+  testWidgets('#940r5-5 while a change runs, how often says it is off, not only that it is still', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    final devices = Completer<CryptoDevices>();
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) => devices.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInSave);
+    final semantics = find.ancestor(of: find.byKey(AppKeys.coachingCheckInCadence), matching: find.byType(Semantics));
+    expect(tester.widgetList<Semantics>(semantics).any((each) => each.properties.enabled == false), isTrue);
+    devices.complete(const CryptoDevices([]));
+    await settle(tester);
+  });
+
+  testWidgets("#940r5-6 pulling a client's page down reads the check-ins again", (tester) async {
+    await pump(tester);
+    await client(tester);
+    clearInteractions(api);
+    final refresh = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator).first);
+    unawaited(refresh.onRefresh());
+    await settle(tester);
+    verify(api.getCheckInSchedules()).called(1);
+  });
+
+  testWidgets('#940r5-7 confirming the start date unchanged keeps a past start as it was', (tester) async {
+    when(api.getCheckInSchedules()).thenAnswer((_) async => const CheckInSchedules(schedules: []));
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await editor(tester);
+    await tester.tap(find.text('Starts'));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('OK'));
+    await settle(tester);
+    expect(find.text('Dec 28, 2026'), findsOneWidget);
+  });
+
+  testWidgets('#940r4-10 Undo after Stop puts back what stood, not what the editor was left with', (tester) async {
+    // Sam's phone, for real: keys the coach's device can hand a thread's key to
+    final sam = _SamKeys();
+    final phone = DeviceKeys(
+      service: sam,
+      vault: MemoryKeyVault(),
+      remote: RemoteAccess(hasToken: () => true)..account = true,
+    );
+    addTearDown(phone.dispose);
+    await run(tester, () => phone.start('sam'));
+    final device = sam.published!;
+    when(api.getCryptoDevices(userId: 'sam')).thenAnswer((_) async => CryptoDevices([device]));
+    when(api.claimKeys('sam', deviceIds: anyNamed('deviceIds'))).thenAnswer((_) async => [device]);
+    when(api.enqueueKeyItems(senderDeviceId: anyNamed('senderDeviceId'), items: anyNamed('items'))).thenAnswer(
+      (invocation) async => [
+        for (final OutgoingItem each in invocation.namedArguments[#items] as List) EnqueuedItem(each.id),
+      ],
+    );
+    final saved = <CheckInSchedule>[];
+    when(api.putCheckInSchedule(any)).thenAnswer((invocation) async {
+      final schedule = invocation.positionalArguments.single as CheckInSchedule;
+      saved.add(schedule);
+      return schedule;
+    });
+
+    // this device, as the server lists it
+    CryptoDevice? own;
+    when(
+      api.publishCryptoDevice(
+        id: anyNamed('id'),
+        identityKey: anyNamed('identityKey'),
+        signingKey: anyNamed('signingKey'),
+        fallbackKey: anyNamed('fallbackKey'),
+        vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
+      ),
+    ).thenAnswer(
+      (invocation) async => own = CryptoDevice(
+        id: invocation.namedArguments[#id] as String,
+        userId: 'muffin',
+        identityKey: invocation.namedArguments[#identityKey] as String,
+        signingKey: invocation.namedArguments[#signingKey] as String,
+        fallbackKey: invocation.namedArguments[#fallbackKey] as String,
+        createdAt: DateTime.now(),
+      ),
+    );
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#userId]) {
+        'sam' => CryptoDevices([device]),
+        _ => CryptoDevices([?own]),
+      },
+    );
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) async => null);
+    await editor(tester);
+    // left changed, never saved
+    await tapIn(tester, AppKeys.coachingCheckInField(const KnownField(.waist).key));
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInUndoStop));
+    await settle(tester, 30);
+    expect(saved, hasLength(1), reason: 'Undo set the schedule again');
+    expect(saved.single.every, CheckInCadence.week);
+    final opened = CheckIns.of(contextOf(tester)).requestOf('c-sam')!.fields as OpenedTo<List<BodyField>>;
+    expect(opened.value, [weight], reason: "the waist was the editor's, never saved");
+  });
+}
+
+/// Sam's phone's server, as far as their keys start: what they publish, kept.
+class _SamKeys implements RemoteKeyService {
+  CryptoDevice? published;
+
+  @override
+  Future<CryptoDevice> publishCryptoDevice({
+    required String id,
+    required String identityKey,
+    required String signingKey,
+    required String fallbackKey,
+    ({String signature, String vouchedBy})? vouch,
+    DeviceKind? kind,
+  }) async {
+    return published = CryptoDevice(
+      id: id,
+      userId: 'sam',
+      identityKey: identityKey,
+      signingKey: signingKey,
+      fallbackKey: fallbackKey,
+      createdAt: DateTime.utc(2026, 12, 1),
+    );
+  }
+
+  @override
+  Future<int> addOneTimeKeys(String deviceId, Map<String, String> keys) async => keys.length;
+
+  @override
+  Future<int> countOneTimeKeys(String deviceId) async => 50;
+
+  @override
+  Future<List<QueuedItem>> getKeyQueue(String deviceId) async => [];
+
+  @override
+  Future<CryptoDevices> getCryptoDevices({String? userId}) async => CryptoDevices([?published]);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -78,6 +78,23 @@ class _CheckInsSection extends StatelessWidget {
                 ),
               ),
               // a read that failed says nothing of whether there is one
+              // a read of this device alone, the server out of reach: said, and
+              // read again when asked
+              (null, .loaded, false) when checkIns.offline => Padding(
+                padding: const .symmetric(horizontal: 16),
+                child: Row(
+                  spacing: 8,
+                  children: [
+                    Expanded(child: Text(l.bodyCheckInOffline, style: quiet)),
+                    QuietButton(
+                      key: AppKeys.coachingCheckInRetry,
+                      icon: Icons.refresh_rounded,
+                      onPressed: () => unawaited(CheckIns.of(context).load(again: true)),
+                      child: Text(l.retry),
+                    ),
+                  ],
+                ),
+              ),
               (null, .failed, false) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
@@ -169,43 +186,53 @@ class _Cadence extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = L.of(context);
     final labels = {for (final cadence in CheckInCadence.values) cadence: _coachEvery(l, cadence)};
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (SettingSwitcher.widthOf(context, labels.values) <= constraints.maxWidth) {
-          return IgnorePointer(
-            ignoring: onChanged == null,
-            child: SettingSwitcher<CheckInCadence>(
-              key: AppKeys.coachingCheckInCadence,
-              value: every,
-              children: {for (final MapEntry(:key, :value) in labels.entries) key: Text(value)},
-              onValueChanged: (picked) {
-                if (picked != null) onChanged?.call(picked);
-              },
-            ),
-          );
-        }
-        return ListTile(
-          key: AppKeys.coachingCheckInCadence,
-          contentPadding: .zero,
-          enabled: onChanged != null,
-          leading: const Icon(Icons.repeat_rounded),
-          title: Text(labels[every]!),
-          trailing: const Icon(Icons.expand_more_rounded),
-          onTap: () async {
-            final box = context.findRenderObject() as RenderBox?;
-            if (box == null) return;
-            final origin = box.localToGlobal(Offset.zero);
-            final picked = await showMenu<CheckInCadence>(
-              context: context,
-              position: RelativeRect.fromLTRB(origin.dx, origin.dy + box.size.height, origin.dx + box.size.width, 0),
-              items: [
-                for (final MapEntry(:key, :value) in labels.entries) PopupMenuItem(value: key, child: Text(value)),
-              ],
+    // still while a change runs: told so, not only untouchable
+    return Semantics(
+      enabled: onChanged != null,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (SettingSwitcher.widthOf(context, labels.values) <= constraints.maxWidth) {
+            return Semantics(
+              enabled: onChanged != null,
+              child: Opacity(
+                opacity: onChanged == null ? .5 : 1,
+                child: IgnorePointer(
+                  ignoring: onChanged == null,
+                  child: SettingSwitcher<CheckInCadence>(
+                    key: AppKeys.coachingCheckInCadence,
+                    value: every,
+                    children: {for (final MapEntry(:key, :value) in labels.entries) key: Text(value)},
+                    onValueChanged: (picked) {
+                      if (picked != null) onChanged?.call(picked);
+                    },
+                  ),
+                ),
+              ),
             );
-            if (picked != null) onChanged?.call(picked);
-          },
-        );
-      },
+          }
+          return ListTile(
+            key: AppKeys.coachingCheckInCadence,
+            contentPadding: .zero,
+            enabled: onChanged != null,
+            leading: const Icon(Icons.repeat_rounded),
+            title: Text(labels[every]!),
+            trailing: const Icon(Icons.expand_more_rounded),
+            onTap: () async {
+              final box = context.findRenderObject() as RenderBox?;
+              if (box == null) return;
+              final origin = box.localToGlobal(Offset.zero);
+              final picked = await showMenu<CheckInCadence>(
+                context: context,
+                position: RelativeRect.fromLTRB(origin.dx, origin.dy + box.size.height, origin.dx + box.size.width, 0),
+                items: [
+                  for (final MapEntry(:key, :value) in labels.entries) PopupMenuItem(value: key, child: Text(value)),
+                ],
+              );
+              if (picked != null) onChanged?.call(picked);
+            },
+          );
+        },
+      ),
     );
   }
 }
@@ -477,6 +504,11 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                 final picked = await showAdaptiveDatePicker(
                   context,
                   initialDate: _startsOn.value,
+                  // a start in the past is kept as it is, not moved to today
+                  firstDate: switch (DateTime.now()) {
+                    final now when _startsOn.value.isBefore(now) => _startsOn.value,
+                    final now => DateTime(now.year, now.month, now.day),
+                  },
                   title: l.bodyCheckInStarts,
                 );
                 if (picked != null && mounted) _startsOn.value = picked;
