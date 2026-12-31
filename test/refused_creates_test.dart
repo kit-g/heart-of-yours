@@ -1,0 +1,121 @@
+// What becomes of a create made offline that the account would not take,
+// told where the user is (#917): the presenter, pumped on its own over a real
+// [Exercises].
+import 'package:flutter_test/flutter_test.dart';
+import 'package:heart/presentation/navigation/refused_creates.dart';
+import 'package:heart_language/heart_language.dart';
+import 'package:heart_models/heart_models.dart';
+import 'package:heart_state/heart_state.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:mockito/mockito.dart';
+
+import 'mocks.mocks.dart';
+
+void main() {
+  final mine = Exercise.fromJson({
+    'id': 'own-9',
+    'name': 'Cable Fly',
+    'category': 'Machine',
+    'target': 'Chest',
+    'own': 1,
+  });
+  late MockRemoteExerciseService remote;
+  late Exercises exercises;
+
+  setUp(() {
+    remote = MockRemoteExerciseService();
+    exercises =
+        Exercises(
+            remoteService: remote,
+            service: MockExerciseService(),
+            libraryService: MockExerciseLibraryService(),
+            catalogService: MockLocalCatalogService(),
+            preferenceService: MockRemoteExercisePreferenceService(),
+            pendingService: _Pending(),
+          )
+          ..userId = 'u1'
+          ..isInitialized = true;
+  });
+
+  /// The server refuses [mine] as made, with nobody there to hear it yet.
+  Future<void> refuse(WidgetTester tester) async {
+    when(remote.makeExercise(any)).thenThrow(
+      ServerRefusal.tryParse(status: 400, method: 'POST', route: '/v1/exercises', body: {'code': 'invalid_category'})!,
+    );
+    await tester.runAsync(() async {
+      await exercises.makeExercise(mine);
+      await exercises.creating;
+    });
+  }
+
+  Widget app({required bool messenger}) {
+    final child = ChangeNotifierProvider<Exercises>.value(
+      value: exercises,
+      child: const RefusedCreatesPresenter(child: SizedBox.shrink()),
+    );
+    return switch (messenger) {
+      true => MaterialApp(
+        localizationsDelegates: localizationsDelegates,
+        supportedLocales: L.supportedLocales,
+        home: Scaffold(body: child),
+      ),
+      // no ScaffoldMessenger above it: nowhere to show a snack
+      false => Localizations(
+        locale: const Locale('en'),
+        delegates: localizationsDelegates,
+        child: Directionality(textDirection: TextDirection.ltr, child: child),
+      ),
+    };
+  }
+
+  testWidgets('a notice that waited is shown after the first frame, never during a build', (tester) async {
+    await refuse(tester);
+
+    await tester.pumpWidget(app(messenger: true));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text("Cable Fly couldn't be saved to your account. It stays on this device."), findsOneWidget);
+  });
+
+  testWidgets('a notice the presenter could not show waits for one that can', (tester) async {
+    await refuse(tester);
+
+    // up, but with nowhere to show it: it is not told, and waits
+    await tester.pumpWidget(app(messenger: false));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(app(messenger: true));
+    await tester.pump();
+
+    expect(find.text("Cable Fly couldn't be saved to your account. It stays on this device."), findsOneWidget);
+  });
+}
+
+/// Marks kept in memory.
+class _Pending implements PendingExerciseEditService {
+  final marked = <String, PendingExerciseEdit>{};
+
+  @override
+  Future<Map<String, PendingExerciseEdit>> read(String userId) async => {...marked};
+
+  @override
+  Future<void> mark(String exerciseId, String userId, PendingExerciseEdit? edit) async {
+    switch (edit) {
+      case final PendingExerciseEdit edit:
+        marked[exerciseId] = edit;
+      case null:
+        marked.remove(exerciseId);
+    }
+  }
+
+  @override
+  Future<void> made(Exercise exercise, String userId) => mark(exercise.id, userId, .created);
+
+  @override
+  Future<Map<String, String>> numbered(String userId) async => {};
+
+  @override
+  Future<void> numberedFrom(String exerciseId, String userId, String? base) async {}
+}
