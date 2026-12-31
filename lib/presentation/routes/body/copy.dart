@@ -132,7 +132,7 @@ extension on BodyMetric {
 }
 
 /// The groups the Body page lists, each with the form that logs them.
-enum BodyGroup {
+enum _BodyGroup {
   weight([.bodyWeight]),
   measurements(BodyMetric.measurements),
   food(BodyMetric.nutrition),
@@ -199,7 +199,7 @@ String _bodyFromHealth(L l, TargetPlatform platform, DateTime day) {
 }
 
 /// A day as the Body pages say it.
-String bodyDayLabel(L l, DateTime day) {
+String _bodyDayLabel(L l, DateTime day) {
   final now = clock.now();
   return switch (_bodyDaysBetween(day, now)) {
     0 => l.bodyToday,
@@ -260,8 +260,11 @@ enum _BodyGoalStanding { toGo, left, over }
 /// Whether [field]'s goal is a day's most, not its least: what is eaten of
 /// calories, carbs and fat. Derived from the metric, never stored.
 bool _ceilingField(BodyField field) => switch (field) {
-  KnownField(metric: .calories || .carbs || .fat) => true,
-  _ => false,
+  KnownField(:final metric) => switch (metric) {
+    .calories || .carbs || .fat => true,
+    .protein || .activeEnergy || .bodyWeight || .waist || .hips || .chest || .arm || .thigh || .calf || .neck => false,
+  },
+  CustomField() => false,
 };
 
 /// Whether Body is there at all: on, for an account, on a device that can keep

@@ -85,7 +85,10 @@ double? _parseBodyNumber(String text, String locale, BodyField field) {
   final symbols = NumberFormat.decimalPattern(locale).symbols;
   final (group, decimal) = (symbols.GROUP_SEP, symbols.DECIMAL_SEP);
   final grouped = RegExp('^[1-9]\\d{0,2}(${RegExp.escape(group)}\\d{3})+(${RegExp.escape(decimal)}\\d+)?\$');
-  final plain = field._grouped && grouped.hasMatch(trimmed) ? trimmed.replaceAll(group, '') : trimmed;
+  final plain = switch (field._grouped && grouped.hasMatch(trimmed)) {
+    true => trimmed.replaceAll(group, ''),
+    false => trimmed,
+  };
   if (RegExp('[.,]').allMatches(plain).length > 1) return null;
   return switch (double.tryParse(plain.replaceAll(',', '.'))) {
     final double value when value.isFinite && value >= 0 => value,
@@ -162,7 +165,10 @@ class _BodyFieldInput extends StatelessWidget {
               decoration: InputDecoration(
                 labelText: field.label(l),
                 hintText: hint,
-                errorText: _bodyNumberInvalid(value.text, l.localeName, field) ? l.bodyNotANumber : null,
+                errorText: switch (_bodyNumberInvalid(value.text, l.localeName, field)) {
+                  true => l.bodyNotANumber,
+                  false => null,
+                },
                 suffixText: switch (unit) {
                   '' => null,
                   final unit => unit,
@@ -407,7 +413,7 @@ class _BodyLogState extends State<_BodyLog> {
                     contentPadding: .zero,
                     leading: const Icon(Icons.event_rounded),
                     title: Text(l.bodyDay),
-                    trailing: Text(bodyDayLabel(l, day), style: textTheme.bodyLarge),
+                    trailing: Text(_bodyDayLabel(l, day), style: textTheme.bodyLarge),
                     onTap: _pickDay,
                   ),
                   for (final (index, field) in widget.fields.indexed)
@@ -443,12 +449,12 @@ class _BodyLogState extends State<_BodyLog> {
               builder: (context, _) => PrimaryButton.wide(
                 key: AppKeys.bodySave,
                 // something written or changed, and nothing that isn't a number
-                onPressed:
-                    _saving.value ||
-                        !widget.fields.any(_saves) ||
-                        _controllers.entries.any((each) => _bodyNumberInvalid(each.value.text, l.localeName, each.key))
-                    ? null
-                    : _save,
+                onPressed: switch (_saving.value ||
+                    !widget.fields.any(_saves) ||
+                    _controllers.entries.any((each) => _bodyNumberInvalid(each.value.text, l.localeName, each.key))) {
+                  true => null,
+                  false => _save,
+                },
                 child: Center(child: Text(l.save)),
               ),
             ),
