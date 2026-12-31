@@ -881,7 +881,7 @@ void main() {
       expect(sut.lookup(b.id), isNull, reason: 'nor brought back');
     });
 
-    test('a resend answered with a 2xx this build cannot read is owed still, never refused (#917)', () async {
+    test('a resend failing with a bare 2xx is owed still, never counted or refused (#917)', () async {
       final tries = _LaunchCounts();
       final a = two('A', 1);
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
@@ -1116,6 +1116,102 @@ void main() {
 
       verifyNever(remote.saveWorkout(any));
       expect(sut.lookup(a.id), isNotNull);
+    });
+
+    test("the pass's mirror read, landing after the session changed, puts none of it in memory (#917)", () async {
+      final read = Completer<List<Workout>>();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) => read.future);
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      sut.userId = 'u2';
+      final a = two('A', 1);
+      read.complete([a]);
+      await syncing;
+
+      expect(sut.lookup(a.id), isNull);
+    });
+
+    test('a workout fetched for one session, read after it ended, lands in none (#917)', () async {
+      final a = two('A', 1)..add(ex('Bench Press'));
+      final read = Completer<Workout?>();
+      when(local.getWorkout('u1', a.id)).thenAnswer((_) => read.future);
+      final fetching = sut.fetchWorkout(a.id);
+      await pumpEventQueue();
+      sut.userId = 'u2';
+      read.complete(a);
+      await fetching;
+
+      expect(sut.lookup(a.id), isNull);
+    });
+
+    test("a mirror copy read before an answer was taken in doesn't put the unsent copy back (#917)", () async {
+      final a = two('A', 1);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(Exception('offline'));
+      await sut.syncPendingWorkouts();
+      // the pass's mirror read is out when the save's answer lands
+      final read = Completer<List<Workout>>();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) => read.future);
+      final answer = Completer<Workout>();
+      var sends = 0;
+      when(remote.saveWorkout(any)).thenAnswer((_) {
+        sends++;
+        return answer.future;
+      });
+      await sut.saveWorkout(sut.lookup(a.id)!);
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      answer.complete(Workout.fromJson({...a.toMap(), 'synced': true}));
+      await pumpEventQueue();
+      read.complete([a]);
+      await syncing;
+
+      expect(sut.lookup(a.id)?.synced, isTrue);
+      expect(sends, 1, reason: 'landed: never sent again');
+    });
+
+    test("a PATCH's echo, landing on a workout owing an edit, takes only the times (#917)", () async {
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer(
+        (_) async => [
+          Workout.fromJson({...a.toMap(), 'synced': true}),
+        ],
+      );
+      await sut.syncPendingWorkouts();
+      when(remote.editWorkout(any)).thenThrow(Exception('offline'));
+      final edited = Workout.fromJson({...sut.lookup(a.id)!.toMap(), 'name': 'sets edited'});
+      await sut.editWorkout(edited);
+      final echo = Workout.fromJson({...a.toMap(), 'synced': true, 'start': '2026-01-01T08:00:00.000Z'});
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end')),
+      ).thenAnswer((_) async => echo);
+
+      await sut.editWorkoutTimes(a.id, start: DateTime.utc(2026, 1, 1, 8));
+      await pumpEventQueue();
+
+      expect(sut.lookup(a.id)?.name, 'sets edited', reason: "the echo's copy is the server's, before the edit");
+      expect(sut.lookup(a.id)?.start, echo.start);
+    });
+
+    test("an answer this build can't read is said once, as it lands (#917)", () async {
+      final errors = <Object?>[];
+      final sut = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(),
+        onError: (e, {stacktrace}) => errors.add(e),
+      )..userId = 'u1';
+      final a = two('A', 1);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(const UnreadAnswer());
+      when(remote.editWorkout(any)).thenThrow(const UnreadAnswer());
+
+      await sut.syncPendingWorkouts();
+      await sut.editWorkout(Workout.fromJson({...sut.lookup(a.id)!.toMap(), 'name': 'edited'}));
+      await pumpEventQueue();
+
+      expect(errors.whereType<UnreadAnswer>(), hasLength(2));
+      expect(sut.lookup(a.id)?.synced, isTrue, reason: 'the edit landed, as sent');
     });
 
     test("an edit made while the pass reads the mirror isn't taken back by the mirror's older copy (#917)", () async {
@@ -2654,6 +2750,25 @@ void main() {
         expect(stored.single.name, 'edited here', reason: "the server's old copy is never stored over the edit");
       });
 
+      test("an edit resent, answered with a 2xx this build can't read, still goes as the edit (#917)", () async {
+        final edited = on('02', name: 'edited here', synced: false);
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [edited]);
+        final sut = Workouts(
+          service: local,
+          remoteService: remote,
+          owed: owed,
+          // the server had 02 already, and its answer couldn't be read
+          replay: (workout) async => throw const UnreadAnswer(),
+          remote: testAccess(),
+        )..userId = 'u1';
+        when(remote.editWorkout(any))
+            .thenAnswer((invocation) async => invocation.positionalArguments.single as Workout);
+
+        await sut.syncPendingWorkouts();
+
+        verify(remote.editWorkout(edited)).called(1);
+      });
+
       test('a finish that could not be sent is created once, and not edited after', () async {
         final finished = on('02', name: 'finished offline', synced: false);
         when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [finished]);
@@ -2769,6 +2884,39 @@ void main() {
           onError: (error, {stacktrace}) => errors.add(error),
         )..userId = 'u1';
       });
+
+      test(
+        'a workout the feed deleted while a merge waited for its turn is not put back by the merge (#917)',
+        () async {
+          final held = on('01', name: 'held');
+          when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+          await sut.initHistory();
+          await sut.historyFollowed;
+          // the row's turn held by a read of it being stored
+          final storing = Completer<void>();
+          when(local.getWorkout('u1', '01')).thenAnswer((_) async => null);
+          when(
+            remote.getTargetWorkout(
+              requesterId: anyNamed('requesterId'),
+              targetUserId: anyNamed('targetUserId'),
+              workoutId: '01',
+            ),
+          ).thenAnswer((_) async => held);
+          when(local.storeWorkoutHistory(any, 'u1')).thenAnswer((_) => storing.future);
+          final fetching = sut.fetchWorkout('01');
+          await pumpEventQueue();
+          // the feed deletes it, behind that turn; a pass's merge behind the delete
+          whenChanges(feed.cursor, () => changes(deleted: ['01'], cursor: 'c2'));
+          final refreshing = sut.refreshHistory(now: later(5));
+          await pumpEventQueue();
+          final syncing = sut.syncPendingWorkouts();
+          await pumpEventQueue();
+          storing.complete();
+          await Future.wait([fetching, refreshing, syncing]);
+
+          expect(sut.lookup('01'), isNull);
+        },
+      );
 
       test('a workout deleted while the feed was read is not brought back by it (#917)', () async {
         final kept = on('01', name: 'kept');
