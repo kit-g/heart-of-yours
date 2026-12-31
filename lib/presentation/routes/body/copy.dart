@@ -213,12 +213,28 @@ String bodyDayLabel(L l, DateTime day) {
 /// who tracks their body, where Body is offered. Listens.
 bool bodyWeighed(BuildContext context) => context.select<Health, bool>((health) => health[.bodyMass].isNotEmpty);
 
-/// How far [current] still is from [goal], in the field's stored unit: null
-/// once reached or passed, as near as the unit shown tells. A state, like a
-/// weight, goes the way it lies from [start] (down for one to lose, up for one
-/// to gain); a day's total, like calories, goes up to its target each day,
-/// whatever an earlier day said.
-double? _bodyGoalLeft(BodyGoal goal, double current, Preferences preferences, {double? start}) {
+/// Where [current] stands against [goal], in the field's stored unit: null
+/// once reached, as near as the unit shown tells. A state, like a weight, goes
+/// the way it lies from [start] (down for one to lose, up for one to gain),
+/// and what is [_BodyGoalStanding.toGo] is still to cover. A day's total goes
+/// up each day, whatever an earlier day said: a floor, like protein, has what
+/// is still to go; a ceiling, like calories eaten, has what is [left] under
+/// it, or what went [over].
+({_BodyGoalStanding standing, double by})? _bodyGoalStanding(
+  BodyGoal goal,
+  double current,
+  Preferences preferences, {
+  double? start,
+}) {
+  bool none(double by) => by <= 0 || goal.field._readsAsNone(by, preferences);
+  if (_ceilingField(goal.field)) {
+    final under = goal.target - current;
+    return switch ((none(under), none(-under))) {
+      (false, _) => (standing: .left, by: under),
+      (true, false) => (standing: .over, by: -under),
+      (true, true) => null,
+    };
+  }
   final down = switch (_dailyField(goal.field)) {
     true => false,
     // the way from where it started; from where it stands, when it started
@@ -228,13 +244,25 @@ double? _bodyGoalLeft(BodyGoal goal, double current, Preferences preferences, {d
       final from => from > goal.target,
     },
   };
-  final left = down ? current - goal.target : goal.target - current;
-  // reached once what is left is past, or reads as nothing where it shows
-  return switch (left <= 0 || goal.field._readsAsNone(left, preferences)) {
+  final left = switch (down) {
+    true => current - goal.target,
+    false => goal.target - current,
+  };
+  return switch (none(left)) {
     true => null,
-    false => left,
+    false => (standing: .toGo, by: left),
   };
 }
+
+/// How a goal not reached stands.
+enum _BodyGoalStanding { toGo, left, over }
+
+/// Whether [field]'s goal is a day's most, not its least: what is eaten of
+/// calories, carbs and fat. Derived from the metric, never stored.
+bool _ceilingField(BodyField field) => switch (field) {
+  KnownField(metric: .calories || .carbs || .fat) => true,
+  _ => false,
+};
 
 /// Whether Body is there at all: on, for an account, on a device that can keep
 /// the keys its numbers are sealed under. The one rule its ways in read.

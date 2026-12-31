@@ -323,10 +323,13 @@ class Body with ChangeNotifier implements SignOutStateSentry {
           if (!_disposed) return _show();
         }),
       );
-      // and what was parked for them goes, the keys' handing over first
-      _worker.wake();
-      _queueShare();
-      _owe();
+      // and what was parked for them goes, the keys' handing over first:
+      // once Body loaded this session, as only Body on loads it
+      if (_status != .idle) {
+        _worker.wake();
+        _queueShare();
+        _owe();
+      }
     }
   }
 
@@ -473,6 +476,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     }
     _status = .loading;
     _shared = false;
+    _shareSaid = false;
     notifyListeners();
     // what waits here goes first, then the feed: one job after another
     _worker.wake();
@@ -502,6 +506,8 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   ///
   /// A page with entries this build can't read is taken, and the feed stops
   /// short of it: moving past would lose them, and a later build reads them.
+  /// A job of a session that ended touches nothing: its walk is over, and
+  /// the next session's is its own.
   Future<JobOutcome> _readFeedJob(SyncSession session) async {
     final userId = _userId;
     if (userId == null) return _walked();
@@ -509,7 +515,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) return _walked();
     try {
       final cursor = await _local.getSealedEntriesCursor(userId);
-      if (!session.current) return _walked();
+      if (!session.current) return .done;
       // from the beginning: what the server lists, to forget the rest after
       final listed = _listed ??= switch (cursor) {
         null => {},
@@ -521,12 +527,12 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       } on ServerRefusal catch (refusal) {
         // a database moved: everything again, from the beginning
         if (refusal.code != 'stale_cursor' || cursor == null) rethrow;
-        if (!session.current) return _walked();
+        if (!session.current) return .done;
         await _local.forgetSealedEntriesCursor(userId);
         _listed = {};
         return _nextPage(session);
       }
-      if (!session.current) return _walked();
+      if (!session.current) return .done;
       final unread = page.unread.isNotEmpty;
       if (unread) onError?.call(const FormatException('unread_entries'));
       await _local.takeSealedEntries(
@@ -538,10 +544,10 @@ class Body with ChangeNotifier implements SignOutStateSentry {
           false => page.cursor ?? cursor,
         },
       );
-      if (!session.current) return _walked();
+      if (!session.current) return .done;
       final held = await _local.getSealedEntries(userId);
       // the session may have ended while the store was read
-      if (!session.current) return _walked();
+      if (!session.current) return .done;
       _adopt(held);
       listed?.addAll(page.entries.map((each) => each.id));
       if (unread) return _walked(read: true);
@@ -555,15 +561,15 @@ class Body with ChangeNotifier implements SignOutStateSentry {
             if (each.pending) each.entry.id,
         };
         await _local.keepListedSealedEntries(userId, {...listed, ...waiting});
-        if (!session.current) return _walked();
+        if (!session.current) return .done;
         final held = await _local.getSealedEntries(userId);
         // the session may have ended while the store was read
-        if (!session.current) return _walked();
+        if (!session.current) return .done;
         _adopt(held);
       }
       return _walked(read: true);
     } catch (error, stacktrace) {
-      if (!session.current) return _walked();
+      if (!session.current) return .done;
       onError?.call(error, stacktrace: stacktrace);
       return _walked();
     }
@@ -760,6 +766,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
             _opened.remove(id);
         }
         if (wasRefused) _refused.add(id);
+        // the one put back is still owed: its send, let go while this one's
+        // keeping was on its way, goes again
+        if (before case StoredEntry(pending: true) when !wasRefused) _queue(id);
       }
       await _show();
       rethrow;
@@ -803,10 +812,11 @@ class Body with ChangeNotifier implements SignOutStateSentry {
         // the account's other devices read what goes up only with the key
         if (!_cipher.keysRunning) return .parked;
         // once a load, before the first change goes: one sent before the
-        // other devices hold the key would show them locked
+        // other devices hold the key would show them locked. The handing
+        // over is its own job, which queues this one again once it went
         if (!_shared) {
-          if (await _shareKeys(session) case final JobOutcome failed) return failed;
-          if (!session.current) return .done;
+          _queueShare();
+          return .parked;
         }
       }
       // as it is now, after the keys' await
@@ -908,7 +918,11 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     if (_shared || _userId == null) return .done;
     if (!_remote.allowed) return .offline;
     if (!_cipher.keysRunning) return .parked;
-    return await _shareKeys(session) ?? .done;
+    final failed = await _shareKeys(session);
+    if (failed != null) return failed;
+    // what waited on it goes
+    if (session.current) _owe();
+    return .done;
   }
 
   void _queueShare() => unawaited(_worker.enqueue('share', _shareJob, row: 'share'));
@@ -923,16 +937,23 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       return null;
     } catch (error, stacktrace) {
       if (!session.current) return .done;
-      return switch (_remote.failureOf(error)) {
-        .unanswered => .offline,
-        .transient => .later,
-        .gone || .answered => () {
-          onError?.call(error, stacktrace: stacktrace);
+      // this device's own: its keys, its vault, its store, never the network
+      final here = error is KeyFailure || error is KeyMismatch || error is StateError || error is Error;
+      return switch ((here, _remote.failureOf(error))) {
+        (false, .unanswered) => .offline,
+        (false, .transient) => .later,
+        _ => () {
+          // said once a load, however many tries and sends it holds back
+          if (!_shareSaid) onError?.call(error, stacktrace: stacktrace);
+          _shareSaid = true;
           return JobOutcome.later;
         }(),
       };
     }
   }
+
+  /// Whether a failure of the keys' handing over was said this load.
+  var _shareSaid = false;
 
   /// The show on its way, if one is: what the keys' start waits for.
   Future<void> _showing = Future.value();

@@ -7004,5 +7004,9 @@
   "bodyCheckInSentYesterday": "Sent yesterday",
   "@bodyCheckInSentYesterday": {"description": "A check-in sent yesterday (#910)", "type": "text", "placeholders": {}},
   "bodyCheckInDueYesterday": "Due yesterday",
-  "@bodyCheckInDueYesterday": {"description": "A check-in was due yesterday, with nothing sent (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInDueYesterday": {"description": "A check-in was due yesterday, with nothing sent (#910)", "type": "text", "placeholders": {}},
+  "bodyGoalUnder": "{left} left",
+  "@bodyGoalUnder": {"description": "Under a day's ceiling, such as calories eaten: how much of it is left today, with its unit (#937)", "type": "text", "placeholders": {"left": {"type": "String"}}},
+  "bodyGoalOver": "{over} over",
+  "@bodyGoalOver": {"description": "Past a day's ceiling, such as calories eaten: by how much today, with its unit (#937)", "type": "text", "placeholders": {"over": {"type": "String"}}}
 }

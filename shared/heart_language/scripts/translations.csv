@@ -2160,3 +2160,5 @@ bodyCheckInNeverOpens,A coach's check-in schedule sealed so this device can neve
 bodyCheckInSentToday,A check-in sent today (#910),Sent today,Sent today,Отправлено сегодня,Enviado hoy,Envoyé aujourd’hui
 bodyCheckInSentYesterday,A check-in sent yesterday (#910),Sent yesterday,Sent yesterday,Отправлено вчера,Enviado ayer,Envoyé hier
 bodyCheckInDueYesterday,"A check-in was due yesterday, with nothing sent (#910)",Due yesterday,Due yesterday,Нужно было вчера,Era para ayer,Attendu hier
+bodyGoalUnder,"Under a day's ceiling, such as calories eaten: how much of it is left today, with its unit (#937)",{left} left,{left} left,Осталось {left},Quedan {left},Reste {left}
+bodyGoalOver,"Past a day's ceiling, such as calories eaten: by how much today, with its unit (#937)",{over} over,{over} over,{over} сверх цели,{over} de más,{over} de trop

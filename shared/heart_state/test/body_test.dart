@@ -190,7 +190,7 @@ void main() {
   });
 
   test("#937w1-3 the note keys' handing over, once it failed, is tried again before the change goes", () async {
-    cipher.shareFails = StateError('no devices read');
+    cipher.shareFails = Exception('no route to host');
     await body.log(weight, monday, 64);
     await pumpEventQueue(times: 50);
     final shares = cipher.shares;
@@ -211,7 +211,7 @@ void main() {
   });
 
   test("#937w2-5 a change waits while the keys can't reach the other devices: never sent ahead of them", () async {
-    cipher.shareFails = StateError('no devices read');
+    cipher.shareFails = Exception('no route to host');
     await body.log(weight, monday, 64);
     await pumpEventQueue(times: 50);
     expect(server.entries, isEmpty);
@@ -261,6 +261,20 @@ void main() {
     expect(put, lessThan(second), reason: 'the change ahead of the walk');
   });
 
+  test("#937w4-1 an old account's page landing late never ends the next account's read", () async {
+    server.holdPage = Completer();
+    final page = server.holdPage!;
+    unawaited(body.load());
+    await pumpEventQueue(times: 50);
+    // another account, while the first one's page is out
+    body.userId = 'someone-else';
+    final loading = body.load();
+    await pumpEventQueue(times: 5);
+    page.complete();
+    await loading;
+    expect(body.status, CoachingStatus.loaded);
+  });
+
   test('#937rules-4 a feed read finds the gate shut when its turn comes, and asks nothing', () async {
     // a send out, holding, and the feed queued behind it
     access.account = false;
@@ -301,6 +315,26 @@ void main() {
     expect(cipher.shares, 1, reason: 'handed over once they run');
   });
 
+  test("#937w4-3 with Body never loaded, the keys' start hands nothing over", () async {
+    final started = _Running();
+    body.dispose();
+    cipher.running = false;
+    body = Body(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      keys: started,
+      onError: (error, {stacktrace}) => errors.add(error),
+      newId: () => 'e${ids++}',
+      now: () => DateTime.utc(2026, 12, 29, 9, minute++),
+    )..userId = me;
+    cipher.running = true;
+    started.ping();
+    await pumpEventQueue(times: 50);
+    expect(cipher.shares, 0, reason: 'Body off: nothing of it runs');
+  });
+
   test("#937w3-3 the keys' handing over out of reach stops the worker and says nothing", () async {
     cipher.shareFails = Exception('no route to host');
     await body.log(weight, monday, 64);
@@ -308,6 +342,45 @@ void main() {
     expect(errors, isEmpty);
     expect(body.latest(weight)?.pending, isTrue);
     expect(server.entries, isEmpty);
+  });
+
+  test("#937w4-2 the keys' handing over failing on this device is said, never taken for no network", () async {
+    cipher.shareFails = const KeyFailure('vault_locked');
+    await body.log(weight, monday, 64);
+    await pumpEventQueue(times: 50);
+    expect(errors, contains(isA<KeyFailure>()), reason: 'not the network: said');
+  });
+
+  test("#937w4-4 the keys' handing over refused is said once a load, however many changes wait on it", () async {
+    cipher
+      ..shareFails = refusedAs({'code': 'bad_request'}, status: 400)
+      ..shareKeepsFailing = true;
+    await body.log(weight, monday, 64);
+    await body.log(weight, DateTime.utc(2026, 12, 22), 65);
+    await body.log(weight, DateTime.utc(2026, 12, 15), 66);
+    await body.flush();
+    await pumpEventQueue(times: 50);
+    expect(errors.whereType<ServerRefusal>(), hasLength(1));
+    expect(server.entries, isEmpty, reason: 'none sent ahead of the keys');
+  });
+
+  test('#937w4-5 a change not kept puts back the one before, still owed and still sent', () async {
+    access.account = false;
+    await body.log(weight, monday, 64);
+    access.account = true;
+    store.holdStore = Completer();
+    final keeping = store.holdStore!;
+    store.storeFails = StateError('disk full');
+    final changing = body.log(weight, monday, 65);
+    await pumpEventQueue();
+    // its send runs meanwhile, and lets the change's keeping queue it
+    unawaited(body.flush());
+    await pumpEventQueue(times: 50);
+    keeping.complete();
+    await expectLater(changing, throwsStateError);
+    store.storeFails = null;
+    await pumpEventQueue(times: 50);
+    expect(server.entries, hasLength(1), reason: 'the one kept goes');
   });
 
   test("#937w3-4 a change whose keeping is on its way isn't sent ahead of it", () async {
@@ -854,10 +927,13 @@ class _Cipher implements EntryCipher {
     if (!running) throw StateError('device keys are off');
     shares++;
     if (shareFails case final Object failure) {
-      shareFails = null;
+      if (!shareKeepsFailing) shareFails = null;
       throw failure;
     }
   }
+
+  /// Whether [shareFails] throws every time, not only the next.
+  var shareKeepsFailing = false;
 
   /// What the next handing over of the note keys throws, when a test says.
   Object? shareFails;
