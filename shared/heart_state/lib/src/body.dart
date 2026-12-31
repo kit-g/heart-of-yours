@@ -168,6 +168,9 @@ final class KnownField extends BodyField {
 final class CustomField extends BodyField {
   static const _prefix = 'custom:';
 
+  /// Whether [key] names a coach's own field, by its shape alone.
+  static bool isKey(String key) => key.startsWith(_prefix);
+
   final String id;
   final String name;
   final String? unit;
@@ -385,7 +388,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   /// Whether what Body holds is all known: read, opened, and nothing locked.
   /// Only then is a field with nothing known to be gone.
-  bool get settled => _status == .loaded && _locked == 0 && !_inShow;
+  bool get settled => (_status == .loaded || _status == .failed) && _locked == 0 && !_inShow;
   var _inShow = false;
 
   /// [field]'s values, earliest day first; the later change where a day has

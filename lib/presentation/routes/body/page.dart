@@ -189,7 +189,11 @@ class _FieldRow extends StatelessWidget {
     final ThemeData(:textTheme) = Theme.of(context);
     final lines = [
       if (latest case final BodyValue latest)
-        switch (previous) {
+        // a day's total says nothing of another day's: its own day, alone
+        switch (switch (field) {
+          KnownField(:final metric) when _bodyDaily(metric) => null,
+          _ => previous,
+        }) {
           final BodyValue previous => l.bodyChange(
             field.number(previous.value, preferences, l),
             field.format(latest.value, preferences, l),
