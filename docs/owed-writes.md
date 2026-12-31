@@ -138,9 +138,11 @@ The classifier is the same (below), and its readings move the queue:
 - **later**: the job goes to the back, with a backoff before that row's job
   runs again, and the worker goes on to the next. One row the server or the
   gateway keeps answering holds none behind it. The backoff is the row's
-  own, and capped: 1 s, 5 s, 30 s, then 5 min each time after. It is reset
-  when the row is written again or the worker is woken, so a resume never
-  waits out an old backoff. Offline needs none: it waits for a wake.
+  own (a job given no row backs off on its key), and capped: 1 s, 5 s,
+  30 s, then 5 min each time after. Only a write of the row starts it over;
+  a wake doesn't, so a row the server keeps failing never goes ahead, at
+  each resume, of what was written since. Offline needs none: it waits for
+  a wake.
 - **skip**: counted against the row once a launch on this build
   (`owed_tries`); the job goes to the back. On the third launch the row is
   refused (below), unless giving up would put the account's copy back over
@@ -149,7 +151,9 @@ The classifier is the same (below), and its readings move the queue:
   is kept on the device, out of the queue until written again, and the user
   told once; a delete is never let go (owed, said once); an exercise's
   create is kept, marked refused, and holds what names it. A refusal counts
-  only where the app tells of it (`hearsRefusals`).
+  only where the app tells of it (`hearsRefusals`); with nobody to tell, it
+  is reported once and the row parked until the next launch's sync, or
+  until it is written again.
 - **landed**, or a 2xx naming the row that this build couldn't read: the row
   is the server's, the job is done, and its counts are forgotten.
 
@@ -260,7 +264,7 @@ next read reconciles. A refusal counts against the row only when the copy
 refused is the one there (the counter unchanged); only where the app tells of it
 (`hearsRefusals`), and an `unknown_exercise` only where something answers
 for what the workout names (`namedFirst`): otherwise it stays owed, and goes
-again.
+again (an unheard refusal at the next launch, or once written again).
 
 A count of skipped launches (`owed_tries`) is forgotten when the row lands, is
 deleted, or is written again here; a count still being written is waited for
