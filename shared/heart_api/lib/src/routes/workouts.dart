@@ -52,19 +52,31 @@ mixin _WorkoutRoutes on Requests, _ExerciseNaming implements RemoteWorkoutServic
   /// its "n uploaded, n already there" line; the everyday paths only want the
   /// row and read it off this.
   Future<({Workout row, bool created})> replayWorkout(Workout workout) async {
-    final (json, created) = _created(await post(Router.workouts, body: workout.toMap()));
-    return (row: Workout.fromJson(_named(json)), created: created);
+    final response = await post(Router.workouts, body: workout.toMap());
+    final (json, created) = _created(response);
+    final row = _readAnswer(
+      () => Workout.fromJson(_named(json)),
+      status: response.$2,
+      method: 'POST',
+      from: Router.workouts,
+    );
+    return (row: row, created: created);
   }
 
   @override
   Future<Workout> editWorkout(Workout updated) async {
-    final (json, _) = await put(Router.workout(updated.id), body: updated.toMap());
-    return Workout.fromJson(_named(json));
+    final (json, status) = await put(Router.workout(updated.id), body: updated.toMap());
+    return _readAnswer(
+      () => Workout.fromJson(_named(json)),
+      status: status,
+      method: 'PUT',
+      from: Router.workout(updated.id),
+    );
   }
 
   @override
   Future<Workout> patchWorkout(String workoutId, {DateTime? start, DateTime? end, String? name}) async {
-    final (json, _) = await patch(
+    final (json, status) = await patch(
       Router.workout(workoutId),
       body: {
         'name': ?name,
@@ -72,7 +84,12 @@ mixin _WorkoutRoutes on Requests, _ExerciseNaming implements RemoteWorkoutServic
         'end': ?end?.toIso8601String(),
       },
     );
-    return Workout.fromJson(_named(json));
+    return _readAnswer(
+      () => Workout.fromJson(_named(json)),
+      status: status,
+      method: 'PATCH',
+      from: Router.workout(workoutId),
+    );
   }
 
   @override

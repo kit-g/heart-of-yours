@@ -80,6 +80,13 @@ void main() {
       });
     }
 
+    test("a 2xx whose body this build couldn't read is the server having it: later, never refused (#917)", () {
+      expect(
+        remoteOwedAnswer(const UnreadableAnswer(statusCode: 201, method: 'POST', path: '/v1/workouts')),
+        OwedAnswer.later,
+      );
+    });
+
     test("the client's own names for a refusal are refusals, for every reading", () {
       for (final error in [const ExerciseNameTaken(), const ImportRejected(reason: 'empty')]) {
         expect(remoteOwedAnswer(error), OwedAnswer.refused, reason: '$error');

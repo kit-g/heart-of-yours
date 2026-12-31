@@ -138,7 +138,14 @@ class RemoteAccess {
   /// Never throws: a count the store keeps is the next launch's to forget,
   /// and no caller's answer should turn on it.
   Future<void> answered({required String kind, required String rowId, required String userId}) async {
-    _triedThisLaunch.remove((kind, rowId, userId));
+    // a count still on its way would land after the forgetting, and count a
+    // row that has had its answer: it goes first
+    final counting = _triedThisLaunch.remove((kind, rowId, userId));
+    try {
+      if (counting != null) await counting;
+    } catch (_) {
+      // the count failed: nothing to forget of it
+    }
     try {
       await _tries.forgetTries(kind, rowId, userId);
     } catch (_) {

@@ -756,26 +756,104 @@ void main() {
       final b = two('B', 2);
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
       final gate = Completer<void>();
-      final sent = <String?>[];
+      // what the server did, in order
+      final server = <String>[];
       when(remote.saveWorkout(any)).thenAnswer((i) async {
         final each = i.positionalArguments.first as Workout;
-        sent.add(each.name);
         if (each.name == 'A') await gate.future;
+        server.add('create ${each.name}');
         return Workout.fromJson({...each.toMap(), 'synced': true});
       });
-      when(remote.deleteWorkout(any)).thenAnswer((_) async => true);
+      when(remote.deleteWorkout(any)).thenAnswer((i) async {
+        server.add('delete ${i.positionalArguments.first == a.id ? 'A' : '?'}');
+        return true;
+      });
       clearInteractions(local);
 
       final syncing = sut.syncPendingWorkouts();
       await pumpEventQueue();
-      // A on its way; deleted meanwhile, it must stay gone
-      await sut.deleteWorkout(a.id).timeout(const Duration(seconds: 1), onTimeout: () {});
+      // A on its way; deleted meanwhile, it must stay gone, here and there
+      final deleting = sut.deleteWorkout(a.id);
+      await pumpEventQueue();
       gate.complete();
       await syncing;
+      await deleting;
       await sut.sending;
 
       expect(sut.lookup(a.id), isNull);
       verifyNever(local.storeWorkoutHistory(argThat(contains(predicate<Workout>((w) => w.id == a.id))), any));
+      expect(server.where((each) => each.endsWith('A')), [
+        'create A',
+        'delete A',
+      ], reason: 'the delete after the create');
+    });
+
+    test("a delete the device can't write leaves the workout's queued resend to go (#917)", () async {
+      final a = two('A', 1);
+      final b = two('B', 2);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      final gate = Completer<void>();
+      final sent = <String?>[];
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        if (each.name == 'A') await gate.future;
+        sent.add(each.name);
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      when(local.deleteWorkout(b.id)).thenThrow(StateError('locked'));
+      addTearDown(() => when(local.deleteWorkout(any)).thenAnswer((_) async {}));
+
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      await expectLater(sut.deleteWorkout(b.id), throwsStateError);
+      gate.complete();
+      await syncing;
+
+      expect(sent, ['A', 'B'], reason: 'kept here, so still owed and sent');
+    });
+
+    test('a refused workout is told once, when the app can hear it (#917)', () async {
+      final told = <String?>[];
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
+      await sut.finishActiveWorkout();
+      await sut.sending;
+
+      sut.onWorkoutRefused = (_) => false;
+      sut.onWorkoutRefused = (workout) {
+        told.add(workout.name);
+        return true;
+      };
+      sut.onWorkoutRefused = (workout) {
+        told.add(workout.name);
+        return true;
+      };
+
+      expect(told, ['Legs']);
+    });
+
+    test('a page read while the workout was edited here leaves the edit standing (#917)', () async {
+      final held = Workout.fromJson({...two('A', 1).toMap(), 'synced': true});
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+      await sut.initHistory();
+      final page = Completer<List<Workout>>();
+      when(remote.getWorkouts(any, pageSize: anyNamed('pageSize'))).thenAnswer((_) => page.future);
+      when(remote.editWorkout(any)).thenThrow(Exception('offline'));
+
+      final reading = sut.initHistory();
+      await pumpEventQueue();
+      final edited = Workout.fromJson({...held.toMap(), 'name': 'A edited', 'synced': false});
+      await sut.editWorkout(edited);
+      // the mirror has the edit, as the real one would
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [edited]);
+      clearInteractions(local);
+      page.complete([held]);
+      await reading;
+
+      expect(sut.lookup(held.id)?.name, 'A edited');
+      verifyNever(
+        local.storeWorkoutHistory(argThat(contains(predicate<Workout>((w) => w.id == held.id && w.name == 'A'))), any),
+      );
     });
 
     test('a workout deleted while queued for the pass is never sent, and its delete waits on nothing (#917)', () async {
@@ -881,7 +959,7 @@ void main() {
         final each = i.positionalArguments.first as Workout;
         return Workout.fromJson({...each.toMap(), 'synced': true});
       });
-      await sut.syncPendingWorkouts().then((_) {});
+      await sut.syncPendingWorkouts();
       final before = sut.historyRevision;
       sut.userId = 'u1';
       when(remote.saveWorkout(any)).thenAnswer((i) async {

@@ -252,6 +252,13 @@ void main() {
       expect(body, containsPair('id', workout.id));
     });
 
+    test("a 2xx this build can't read is an UnreadableAnswer: the server took it (#917)", () async {
+      // a row the server made, in a shape this build doesn't know
+      _post(client, Router.workouts, 201, {'id': 'w1', 'start': 42});
+
+      expect(() => api.replayWorkout(Workout(name: 'x')), throwsA(isA<UnreadableAnswer>()));
+    });
+
     test('saveWorkout reads the row off the same call', () async {
       final workout = Workout(name: 'Morning')..finish(DateTime.timestamp());
       workout.add(Exercise(name: 'Bench', category: .barbell, target: .chest)).note = 'Pause';
