@@ -450,7 +450,7 @@ class _BodyLogState extends State<_BodyLog> {
               },
             ),
             ListenableBuilder(
-              listenable: Listenable.merge([_saving, ..._controllers.values]),
+              listenable: Listenable.merge([_saving, _starts, _day, ..._controllers.values]),
               builder: (context, _) => PrimaryButton.wide(
                 key: AppKeys.bodySave,
                 // something written or changed, and nothing that isn't a number

@@ -47,7 +47,7 @@ void main() {
     expect(most, 1);
   });
 
-  test('a job asked for while its key is out goes after it', () async {
+  test('a job asked for while its key is out goes after it when written since, and joins it when not', () async {
     final out = Completer<void>();
     unawaited(
       worker.enqueue('send:a', (_) async {
@@ -57,11 +57,33 @@ void main() {
       }, row: 'a'),
     );
     await pumpEventQueue();
-    unawaited(worker.enqueue('send:a', does('second'), row: 'a'));
+    // a write since: the one out is older than it
+    unawaited(worker.enqueue('send:a', does('second'), row: 'a', fresh: true));
+    // and asked again with it queued: the one job, which runs once
+    final joined = worker.enqueue('send:a', does('second'), row: 'a');
     out.complete();
+    await joined;
     await worker.settled;
 
     expect(ran, ['first', 'second']);
+  });
+
+  test('a job asked for again while it is out, with nothing new, is answered by the one out', () async {
+    final out = Completer<void>();
+    unawaited(
+      worker.enqueue('send:a', (_) async {
+        ran.add('first');
+        await out.future;
+        return .done;
+      }, row: 'a'),
+    );
+    await pumpEventQueue();
+    final joined = worker.enqueue('send:a', does('again'), row: 'a');
+    out.complete();
+    await joined;
+    await worker.settled;
+
+    expect(ran, ['first']);
   });
 
   test('offline stops the worker, the job first in line, until woken', () async {
@@ -84,6 +106,31 @@ void main() {
 
     expect(ran, ['a', 'a again', 'b']);
     expect(calls, 1);
+  });
+
+  test('#910 a wake while a job is out outlives that job answering offline', () async {
+    final out = Completer<void>();
+    var tries = 0;
+    unawaited(
+      worker.enqueue('send:a', (_) async {
+        tries++;
+        ran.add('a$tries');
+        if (tries == 1) {
+          await out.future;
+          return .offline;
+        }
+        return .done;
+      }, row: 'a'),
+    );
+    unawaited(worker.enqueue('send:b', does('b'), row: 'b'));
+    await pumpEventQueue();
+    // back online while a's first try is out
+    worker.wake();
+    out.complete();
+    await worker.settled;
+
+    expect(worker.stopped, isFalse);
+    expect(ran, ['a1', 'a2', 'b']);
   });
 
   test("later goes to the back, after its row's backoff; the rest go on", () async {
@@ -143,6 +190,17 @@ void main() {
     expect(ran, isEmpty, reason: 'b was let go');
   });
 
+  test('a read still goes while the worker is stopped: a caller waits on it', () async {
+    unawaited(worker.enqueue('send:a', does('a', .offline), row: 'a'));
+    await worker.settled;
+    expect(worker.stopped, isTrue);
+
+    await worker.enqueue('page:1', does('page'), read: true);
+
+    expect(ran, ['a', 'page']);
+    expect(worker.stopped, isTrue, reason: 'the write waits for the wake');
+  });
+
   test('parked is off the queue, not tried again until queued again', () async {
     unawaited(worker.enqueue('send:a', does('a', .parked), row: 'a'));
     await worker.settled;
@@ -167,28 +225,5 @@ void main() {
     await worker.settled;
 
     expect(ran, isEmpty);
-  });
-
-  test('#910 a wake while a job is out outlives that job answering offline', () async {
-    final out = Completer<void>();
-    var online = false;
-    Future<JobOutcome> send(SyncSession _) async {
-      ran.add('send');
-      if (!online) {
-        await out.future;
-        return .offline;
-      }
-      return .done;
-    }
-
-    unawaited(worker.enqueue('send:a', send, row: 'a'));
-    await pumpEventQueue();
-    // back while it was out, which then answers from before
-    online = true;
-    worker.wake();
-    out.complete();
-    await worker.settled;
-    expect(ran, ['send', 'send']);
-    expect(worker.stopped, isFalse);
   });
 }
