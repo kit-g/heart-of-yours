@@ -68,10 +68,7 @@ class OwedTries implements OwedTryService {
 
   /// The build [kind] is counted under: none for a server's refusal, which
   /// outlasts an update ([RemoteAccess.lastingKinds]).
-  String _buildOf(String kind) => switch (RemoteAccess.lastingKinds.contains(kind)) {
-    true => '',
-    false => _build(),
-  };
+  String _buildOf(String kind) => RemoteAccess.lastingKinds.contains(kind) ? '' : _build();
 
   @override
   Future<int> countTry(String kind, String rowId, String userId) {

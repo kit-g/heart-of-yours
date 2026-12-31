@@ -33,6 +33,22 @@ void main() {
       expect(result, isTrue);
     });
 
+    test("a delete's 2xx names no row, read or not: never an UnplacedAnswer (#917)", () async {
+      final uri = Uri.https('api.example.com', '${Router.workouts}/abc123');
+      when(client.delete(uri, headers: anyNamed('headers'))).thenAnswer(
+        (_) async => StubResponse('[]', 200, request: http.Request('DELETE', uri)),
+      );
+
+      Object? thrown;
+      try {
+        await api.deleteWorkout('abc123');
+      } catch (error) {
+        thrown = error;
+      }
+
+      expect(thrown, anyOf(isNull, isA<FormatException>()), reason: 'done, as the caller reads it');
+    });
+
     test('deleteWorkout throws a failure', () async {
       respond(
         client: client,
