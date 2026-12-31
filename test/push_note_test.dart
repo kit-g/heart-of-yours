@@ -778,7 +778,21 @@ void main() {
       client.taps.add(Push.of(received)!);
       await tester.pumpTimes();
       verifyNever(api.getCheckInSchedules());
-      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(lessThanOrEqualTo(2));
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(1);
+    });
+
+    testWidgets("#940w4-9 a check-in's due push heard twice, as on arrival and on the drain, reads once", (
+      tester,
+    ) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'on'});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      await arrive(tester, due, title: 'A check-in is due');
+      await arrive(tester, due, title: 'A check-in is due');
+      await tester.pumpTimes();
+      verify(api.getCheckInSchedules()).called(1);
     });
 
     testWidgets('#940r5-3 a check-in push that names no client opens the clients', (tester) async {

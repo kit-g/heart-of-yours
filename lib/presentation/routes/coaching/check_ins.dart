@@ -16,6 +16,11 @@ class _CheckInsSection extends StatelessWidget {
     final sent = checkIns.sentOn(connectionId);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final quiet = textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
+    // the server saves a schedule only for a live connection: paused, one is
+    // neither asked for nor changed, only stopped
+    final paused = context.select<Coaching, bool>(
+      (coaching) => coaching.all.any((each) => each.connectionId == connectionId && each.status == .paused),
+    );
     // never read on this launch: read now
     if (checkIns.status == .idle) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -61,6 +66,12 @@ class _CheckInsSection extends StatelessWidget {
                 // others, but the schedule can still be stopped; one that
                 // simply hasn't opened yet waits for it
                 trailing: switch (request.fields) {
+                  OpenedTo() || NeverOpens() when paused => IconButton(
+                    key: AppKeys.coachingCheckInStop,
+                    tooltip: l.bodyCheckInStop,
+                    onPressed: () => _stopPaused(context, connectionId),
+                    icon: const Icon(Icons.stop_circle_outlined),
+                  ),
                   // an older copy, while the newer opens: nothing to change from
                   OpenedTo() when request.stale => null,
                   OpenedTo() => IconButton(
@@ -82,6 +93,10 @@ class _CheckInsSection extends StatelessWidget {
               // ask, while another reads or a feed failed after it. Only a read
               // of the server says there is none: this device's alone may not
               // know of one set elsewhere
+              (null, _, _) when paused => Padding(
+                padding: const .symmetric(horizontal: 16),
+                child: Text(l.bodyCheckInPaused, style: quiet),
+              ),
               (null, .loaded || .loading || .failed, true) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
@@ -120,7 +135,8 @@ class _CheckInsSection extends StatelessWidget {
                   child: QuietButton(
                     key: AppKeys.coachingCheckInRetry,
                     icon: Icons.refresh_rounded,
-                    onPressed: () => unawaited(CheckIns.of(context).load()),
+                    // read afresh, never joined to the load that failed
+                    onPressed: () => unawaited(CheckIns.of(context).load(again: true)),
                     child: Text(l.retry),
                   ),
                 ),
@@ -133,6 +149,7 @@ class _CheckInsSection extends StatelessWidget {
             // none held means none sent only once the server said so
             if (request != null && sent.isEmpty)
               Padding(
+                // under the schedule row's text, past its leading icon
                 padding: const .fromLTRB(56, 0, 16, 8),
                 // a read that failed, its own or the schedules' before it, offers
                 // Retry; one that can't reach the server says so; only one still
@@ -189,17 +206,10 @@ class _StoppedSnack {
 
 /// Says [connectionId]'s schedule stopped, with [action], until a refusal
 /// takes it back.
-void _sayStopped(ScaffoldMessengerState messenger, String connectionId, String said, SnackBarAction action) {
+void _sayStopped(ScaffoldMessengerState messenger, String connectionId, String said, SnackBarAction? action) {
   final stopped = _StoppedSnack();
   _stopped[connectionId] = stopped;
-  final controller = stopped.controller = messenger.showSnackBar(
-    SnackBar(
-      content: _WhenUp(stopped, child: Text(said)),
-      action: action,
-      persist: false,
-      duration: const Duration(seconds: 4),
-    ),
-  );
+  final controller = stopped.controller = messenger.snackOf(_WhenUp(stopped, child: Text(said)), action: action);
   // gone, however it went: nothing left to close
   unawaited(
     controller.closed.then((_) {
@@ -364,6 +374,29 @@ Future<void> _stopUnread(BuildContext context, String connectionId) async {
   }
 }
 
+/// Stops a paused client's schedule, once sure: asked for again only once
+/// the coaching resumes, so no Undo is offered.
+Future<void> _stopPaused(BuildContext context, String connectionId) async {
+  final l = L.of(context);
+  final checkIns = CheckIns.of(context);
+  final messenger = ScaffoldMessenger.of(context);
+  final sure = await confirmDestructive(
+    context,
+    title: l.bodyCheckInStop,
+    body: l.bodyCheckInPaused,
+    confirm: l.bodyCheckInStop,
+    cancel: l.cancel,
+    key: AppKeys.coachingCheckInStopConfirm,
+  );
+  if (!sure) return;
+  try {
+    await checkIns.stopSchedule(connectionId);
+  } catch (error, stacktrace) {
+    reportHealthFailure(error, stacktrace: stacktrace);
+    messenger.snack(l.bodyCheckInScheduleFailed);
+  }
+}
+
 /// How often a coach asks: the house picker, segments where they fit and a
 /// menu where they don't; told disabled, and still, while a change runs.
 class _Cadence extends StatelessWidget {
@@ -432,7 +465,15 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn shown) {
               // a change of units shows at once, the dialog open
               final preferences = Preferences.watch(context);
               final all = checkIns.sentOn(connectionId);
-              final checkIn = all.where((each) => each.id == shown.id).firstOrNull ?? shown;
+              // taken back, or gone, while open: nothing of it is left to show
+              final checkIn = all.where((each) => each.id == shown.id).firstOrNull;
+              if (checkIn == null) {
+                final route = ModalRoute.of(context);
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (route != null && route.isActive) route.navigator?.removeRoute(route);
+                });
+                return const SizedBox.shrink();
+              }
               final opened = switch (checkIn.opened) {
                 OpenedTo(:final value) => value,
                 StillLocked() || NeverOpens() => null,
@@ -485,9 +526,12 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn shown) {
       ),
     ),
     actions: [
-      QuietButton(
-        onPressed: () => Navigator.of(context, rootNavigator: true).pop(),
-        child: Text(l.close),
+      // the dialog's own context: the row it opened from may be gone
+      Builder(
+        builder: (dialog) => QuietButton(
+          onPressed: () => Navigator.of(dialog).pop(),
+          child: Text(l.close),
+        ),
       ),
     ],
   );
@@ -537,22 +581,24 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   /// asked for now in its own unit.
   final _kept = ValueNotifier<({String name, String? unit, bool asked})?>(null);
 
-  /// Whether [now] is still the schedule this editor opened with: one
-  /// changed elsewhere since would be saved over with the older copy.
-  bool _asOpened(CheckInRequest? now) {
-    final (opened, current) = (widget.request?.schedule, now?.schedule);
-    return switch ((opened, current)) {
-      (null, null) => true,
-      (final CheckInSchedule opened, final CheckInSchedule current) =>
-        opened.updatedAt == current.updatedAt && opened.content == current.content && !(now?.stale ?? false),
-      _ => false,
-    };
-  }
+  /// How many changes made elsewhere the schedule had when this opened.
+  late final int _elsewhereAtOpen;
+
+  /// Whether the schedule is still as this editor opened it, as far as
+  /// other devices go: one changed elsewhere since would be saved over with
+  /// the older copy. This device's own changes landing, sealing or being
+  /// sealed again are no change.
+  bool _asOpened(CheckInRequest? now, int elsewhere) => elsewhere == _elsewhereAtOpen && !(now?.stale ?? false);
 
   @override
   void initState() {
     super.initState();
-    final now = DateTime.now();
+    _elsewhereAtOpen = CheckIns.of(context).changesElsewhere(widget.connectionId);
+    // a refusal of this device's own change, while open: said as one
+    _refusals = CheckIns.of(context).scheduleRefusals.listen((connectionId) {
+      if (connectionId == widget.connectionId && mounted) _failed.value = true;
+    });
+    final now = clock.now();
     _every = ValueNotifier(widget.request?.schedule.every ?? .week);
     _startsOn = ValueNotifier(widget.request?.schedule.startsOn ?? DateTime(now.year, now.month, now.day));
     _fields = ValueNotifier(switch (widget.request?.fields) {
@@ -561,8 +607,11 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     });
   }
 
+  StreamSubscription<String>? _refusals;
+
   @override
   void dispose() {
+    unawaited(_refusals?.cancel());
     _every.dispose();
     _startsOn.dispose();
     _fields.dispose();
@@ -625,9 +674,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     // a row of its own from here on, checked or not
     if (!_added.contains(field)) _added.add(field);
     _toggle(field, true);
-    // kept as it was: its unit stays, or its having none, said when it was
-    // one this schedule asks for
-    _kept.value = switch (field.unit == named.unit || !shown.contains(field)) {
+    // kept as it was: its unit stays, or its having none, and that is said
+    _kept.value = switch (field.unit == named.unit) {
       true => null,
       false => (name: field.name, unit: field.unit, asked: true),
     };
@@ -680,36 +728,34 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     // opened: changed elsewhere since, perhaps
     final request = checkIns.requestOf(connectionId);
     final failed = l.bodyCheckInScheduleFailed;
-    await _run(() async {
-      await checkIns.stopSchedule(connectionId);
-      _close();
-      _sayStopped(
-        messenger,
-        connectionId,
-        l.bodyCheckInStopped,
+    // Undo asks for it again only with fields opened from it, never an older
+    // copy shown while a newer one opens
+    final undo = switch (request) {
+      CheckInRequest(fields: OpenedTo<List<BodyField>>(value: final fields), stale: false, :final schedule) =>
         SnackBarAction(
           key: AppKeys.coachingCheckInUndoStop,
           label: l.undo,
           onPressed: () async {
-            // what stood, opened here: what to ask for again
-            if (request == null) return;
-            if (request.fields case OpenedTo<List<BodyField>>(value: final fields)) {
-              try {
-                await checkIns.setSchedule(
-                  connectionId,
-                  every: request.schedule.every,
-                  startsOn: request.schedule.startsOn,
-                  fields: fields,
-                );
-              } catch (error, stacktrace) {
-                reportHealthFailure(error, stacktrace: stacktrace);
-                // it isn't back: said, so nobody believes it is
-                messenger.snack(failed);
-              }
+            try {
+              await checkIns.setSchedule(
+                connectionId,
+                every: schedule.every,
+                startsOn: schedule.startsOn,
+                fields: fields,
+              );
+            } catch (error, stacktrace) {
+              reportHealthFailure(error, stacktrace: stacktrace);
+              // it isn't back: said, so nobody believes it is
+              messenger.snack(failed);
             }
           },
         ),
-      );
+      _ => null,
+    };
+    await _run(() async {
+      await checkIns.stopSchedule(connectionId);
+      _close();
+      _sayStopped(messenger, connectionId, l.bodyCheckInStopped, undo);
     });
   }
 
@@ -719,8 +765,9 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     final ThemeData(:textTheme) = Theme.of(context);
     final own = CheckIns.watch(context).ownFields;
     final current = context.select<CheckIns, CheckInRequest?>((checkIns) => checkIns.requestOf(widget.connectionId));
+    final elsewhere = context.select<CheckIns, int>((checkIns) => checkIns.changesElsewhere(widget.connectionId));
     // changed elsewhere since it opened: saved, it would go back over that
-    final asOpened = _asOpened(current);
+    final asOpened = _asOpened(current, elsewhere);
 
     return SingleChildScrollView(
       padding: .fromLTRB(16, 20, 16, 16 + MediaQuery.viewInsetsOf(context).bottom),
@@ -762,7 +809,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                     context,
                     initialDate: _startsOn.value,
                     // a start in the past is kept as it is, not moved to today
-                    firstDate: switch (DateTime.now()) {
+                    firstDate: switch (clock.now()) {
                       final now when _startsOn.value.isBefore(now) => _startsOn.value,
                       final now => DateTime(now.year, now.month, now.day),
                     },
@@ -858,7 +905,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                           key: AppKeys.coachingCheckInStop,
                           danger: true,
                           plain: true,
-                          onPressed: busy ? null : _stop,
+                          onPressed: busy || !asOpened ? null : _stop,
                           child: Text(l.bodyCheckInStop),
                         ),
                       ),

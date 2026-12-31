@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -14,6 +16,7 @@ import 'package:mockito/mockito.dart';
 
 import 'mocks.mocks.dart';
 import 'support/harness.dart';
+import 'support/sam_phone.dart';
 
 /// Check-ins on the coach's side (#910), on the whole app: a client's page,
 /// the schedule editor, and what the client sent.
@@ -40,7 +43,14 @@ void main() {
 
   const weight = KnownField(.bodyWeight);
 
+  /// This device as the server lists it, once [publishesOwn] said so; and
+  /// Sam's phone, once [openedCheckIns] started it.
+  CryptoDevice? ownDevice;
+  CryptoDevice? samDevice;
+
   setUp(() {
+    ownDevice = null;
+    samDevice = null;
     db = MockLocalDatabase();
     api = MockApi();
     cdn = MockCdn();
@@ -217,6 +227,30 @@ void main() {
 
   /// A schedule this coach set, sealed here so it opens here, as the server
   /// lists it.
+  /// This device's keys published as the server would: before the app is
+  /// pumped, for a test whose keys go to and come from Sam's phone.
+  void publishesOwn() {
+    when(
+      api.publishCryptoDevice(
+        id: anyNamed('id'),
+        identityKey: anyNamed('identityKey'),
+        signingKey: anyNamed('signingKey'),
+        fallbackKey: anyNamed('fallbackKey'),
+        vouch: anyNamed('vouch'),
+        kind: anyNamed('kind'),
+      ),
+    ).thenAnswer(
+      (invocation) async => ownDevice = CryptoDevice(
+        id: invocation.namedArguments[#id] as String,
+        userId: 'muffin',
+        identityKey: invocation.namedArguments[#identityKey] as String,
+        signingKey: invocation.namedArguments[#signingKey] as String,
+        fallbackKey: invocation.namedArguments[#fallbackKey] as String,
+        createdAt: DateTime.utc(2026, 11, 1),
+      ),
+    );
+  }
+
   Future<void> scheduled(
     WidgetTester tester,
     List<BodyField> fields, {
@@ -251,13 +285,72 @@ void main() {
         ],
       ),
     );
-    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) async => const CryptoDevices([]));
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#userId]) {
+        'sam' => CryptoDevices([?samDevice]),
+        _ => CryptoDevices([?ownDevice]),
+      },
+    );
     await run(tester, () => CheckIns.of(context).load(again: again));
     await settle(tester);
   }
 
   Future<void> editor(WidgetTester tester) async {
     await tester.tap(find.byKey(AppKeys.coachingCheckInEdit));
+    await settle(tester);
+  }
+
+  /// Check-ins Sam's phone sealed and handed this device the key of, as
+  /// the server lists them: ones the coach's side opens (#940).
+  Future<void> openedCheckIns(
+    WidgetTester tester,
+    List<({String id, Map<BodyField, double> values, DateTime sentAt})> sent,
+  ) async {
+    final phone = SamPhone();
+    addTearDown(phone.dispose);
+    await run(tester, phone.start);
+    final device = samDevice = phone.device;
+    final context = contextOf(tester);
+    final keys = DeviceKeys.of(context);
+    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
+      (invocation) async => switch (invocation.namedArguments[#userId]) {
+        'sam' => CryptoDevices([device]),
+        _ => CryptoDevices([?ownDevice]),
+      },
+    );
+    final checkIns = [
+      for (final each in sent) await run(tester, () => phone.seal(each.id, values: each.values, sentAt: each.sentAt)),
+    ];
+    await run(tester, () => phone.shareWith(api, coach: 'muffin', devices: [?ownDevice]));
+    await run(tester, keys.receive);
+    final held = <String, StoredCheckInItem>{};
+    when(db.storeCheckIns(any, any)).thenAnswer((invocation) async {
+      for (final StoredCheckInItem each in invocation.positionalArguments[1] as Iterable) {
+        held[each.checkIn.id] = each;
+      }
+    });
+    when(
+      db.takeCheckIns(
+        any,
+        any,
+        checkIns: anyNamed('checkIns'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+        keep: anyNamed('keep'),
+      ),
+    ).thenAnswer((invocation) async {
+      for (final CheckIn each in invocation.namedArguments[#checkIns] as Iterable) {
+        held[each.id] = (checkIn: each, pending: false, deleted: false);
+      }
+      for (final String id in invocation.namedArguments[#removed] as Iterable) {
+        held.remove(id);
+      }
+    });
+    when(db.getCheckIns(any)).thenAnswer((_) async => [...held.values]);
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => CheckInChanges(checkIns: checkIns, deleted: const [], cursor: 'c', hasMore: false),
+    );
+    await run(tester, () => CheckIns.of(context).load(again: true));
     await settle(tester);
   }
 
@@ -505,7 +598,7 @@ void main() {
 
   testWidgets('#940r4-10 Undo after Stop puts back what stood, not what the editor was left with', (tester) async {
     // Sam's phone, for real: keys the coach's device can hand a thread's key to
-    final sam = _SamKeys();
+    final sam = SamKeys();
     final phone = DeviceKeys(
       service: sam,
       vault: MemoryKeyVault(),
@@ -570,11 +663,11 @@ void main() {
     final opened = CheckIns.of(contextOf(tester)).requestOf('c-sam')!.fields as OpenedTo<List<BodyField>>;
     expect(opened.value, [weight], reason: "the waist was the editor's, never saved");
   });
-  testWidgets('#940w3-17 Undo after Stop puts back what stood at the Stop, changed elsewhere since the editor opened', (
+  testWidgets('#940w3-17 Undo after Stop puts back what stood at the Stop, changed elsewhere since', (
     tester,
   ) async {
     // Sam's phone, for real: keys the coach's device can hand a thread's key to
-    final sam = _SamKeys();
+    final sam = SamKeys();
     final phone = DeviceKeys(
       service: sam,
       vault: MemoryKeyVault(),
@@ -629,8 +722,12 @@ void main() {
     );
     when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) async => null);
     await editor(tester);
-    // changed on the coach's other device while this editor is open
+    // changed on the coach's other device while this editor is open: opened
+    // again, as Stop is off until it is
     await scheduled(tester, const [weight], every: 'month', updatedAt: '2026-12-02T00:00:00Z', again: true);
+    Navigator.of(tester.element(find.byKey(AppKeys.coachingCheckInEditor))).pop();
+    await settle(tester);
+    await editor(tester);
     when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer(
       (invocation) async => switch (invocation.namedArguments[#userId]) {
         'sam' => CryptoDevices([device]),
@@ -702,6 +799,168 @@ void main() {
     tester.widget<ListTile>(find.byKey(AppKeys.coachingCheckInAll)).onTap!();
     await settle(tester);
     expect(find.byKey(AppKeys.coachingCheckIn('k1'), skipOffstage: false), findsOneWidget);
+  });
+
+  testWidgets("#940w4-h a client's check-in opens on the coach's side, and its dialog shows it", (tester) async {
+    publishesOwn();
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await openedCheckIns(tester, [
+      (id: 'k1', values: {weight: 63.2}, sentAt: DateTime.now()),
+    ]);
+    await tapIn(tester, AppKeys.coachingCheckIn('k1'));
+    await settle(tester);
+    expect(find.text("Today's check-in"), findsOneWidget);
+  });
+
+  testWidgets("#940w4-1 a check-in's dialog closes after the row it opened from is gone", (tester) async {
+    publishesOwn();
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await openedCheckIns(tester, [
+      (id: 'k1', values: {weight: 63.2}, sentAt: DateTime.now()),
+    ]);
+    await tapIn(tester, AppKeys.coachingCheckIn('k1'));
+    await settle(tester);
+    // the page under it goes; the dialog, on the root navigator, stays
+    GoRouter.of(contextOf(tester)).go('/coaching/clients');
+    await settle(tester);
+    expect(find.byKey(AppKeys.coachingCheckIn('k1')), findsNothing);
+    await tester.tap(find.text('Close'));
+    await settle(tester);
+    expect(tester.takeException(), isNull);
+    expect(find.text("Today's check-in"), findsNothing);
+  });
+
+  testWidgets('#940w4-6 a check-in taken back while its dialog is open closes it', (tester) async {
+    publishesOwn();
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await openedCheckIns(tester, [
+      (id: 'k1', values: {weight: 63.2}, sentAt: DateTime.now()),
+    ]);
+    await tapIn(tester, AppKeys.coachingCheckIn('k1'));
+    await settle(tester);
+    expect(find.text("Today's check-in"), findsOneWidget);
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => CheckInChanges(
+        checkIns: const [],
+        deleted: [(id: 'k1', deletedAt: DateTime.utc(2026, 12, 30))],
+        cursor: 'd',
+        hasMore: false,
+      ),
+    );
+    await run(tester, () => CheckIns.of(contextOf(tester)).load(again: true));
+    await settle(tester);
+    expect(find.text("Today's check-in"), findsNothing);
+  });
+
+  testWidgets("#940w3-18 a check-in's day is counted by the app's clock and by dates", (tester) async {
+    // the day after the clocks went back an hour, before the hour it gained
+    await withClock(Clock.fixed(DateTime(2026, 11, 2, 0, 30)), () async {
+      publishesOwn();
+      await pump(tester);
+      await client(tester);
+      await scheduled(tester, const [weight]);
+      await openedCheckIns(tester, [
+        (id: 'k1', values: {weight: 63.2}, sentAt: DateTime(2026, 11, 1, 1)),
+      ]);
+      await tapIn(tester, AppKeys.coachingCheckIn('k1'));
+      await settle(tester);
+      expect(find.text("Yesterday's check-in"), findsOneWidget);
+    });
+  });
+
+  testWidgets("#940w3-22 a client's check-ins follow a change of units at once", (tester) async {
+    publishesOwn();
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await openedCheckIns(tester, [
+      (id: 'k1', values: {weight: 63.2}, sentAt: DateTime.now()),
+    ]);
+    final row = find.byKey(AppKeys.coachingCheckIn('k1'));
+    expect(find.descendant(of: row, matching: find.textContaining('kg')), findsOneWidget);
+    await run(tester, () async => Preferences.of(contextOf(tester)).setWeightUnit(MeasurementUnit.imperial));
+    await settle(tester);
+    expect(find.descendant(of: row, matching: find.textContaining('lb')), findsOneWidget);
+    // and the dialog, open
+    await tapIn(tester, AppKeys.coachingCheckIn('k1'));
+    await settle(tester);
+    expect(find.textContaining('kg'), findsNothing);
+  });
+
+  Connection paused() => Connection(
+    targetId: 'sam',
+    role: .coach,
+    domain: .fitness,
+    status: .paused,
+    createdAt: DateTime.utc(2026, 11, 8),
+    connectionId: 'c-sam',
+    acceptedAt: DateTime.utc(2026, 11, 8),
+    name: 'Sam',
+  );
+
+  testWidgets("#940w4-2 a paused client's check-ins can't be asked for, and say why", (tester) async {
+    when(api.getConnections()).thenAnswer((_) async => [paused()]);
+    await pump(tester);
+    await client(tester);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsNothing);
+    expect(find.text('Coaching is paused: check-ins can be asked for again once it resumes.'), findsOneWidget);
+  });
+
+  testWidgets("#940w4-2 a paused client's schedule can be stopped, not changed", (tester) async {
+    when(api.getConnections()).thenAnswer((_) async => [paused()]);
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    expect(find.byKey(AppKeys.coachingCheckInEdit), findsNothing);
+    expect(find.byKey(AppKeys.coachingCheckInStop), findsOneWidget);
+  });
+
+  testWidgets("#940w4-4 this device's own change landing isn't taken for another device's", (tester) async {
+    publishesOwn();
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await openedCheckIns(tester, const []);
+    final landing = Completer<CheckInSchedule>();
+    CheckInSchedule? put;
+    when(api.putCheckInSchedule(any)).thenAnswer((invocation) {
+      put = invocation.positionalArguments.single as CheckInSchedule;
+      return landing.future;
+    });
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInField(const KnownField(.waist).key));
+    await tapIn(tester, AppKeys.coachingCheckInSave);
+    await settle(tester);
+    // open again while it is on its way, and it lands, stamped by the server
+    await editor(tester);
+    for (var i = 0; i < 20 && put == null; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    landing.complete(
+      CheckInSchedule.fromJson({
+        ...put!.toMap(),
+        'updatedAt': DateTime.now().toUtc().add(const Duration(minutes: 1)).toIso8601String(),
+      }),
+    );
+    await settle(tester);
+    expect(find.text('Changed on another device. Open it again to change it.'), findsNothing);
+    expect(tester.widget<PrimaryButton>(find.byKey(AppKeys.coachingCheckInSave)).onPressed, isNotNull);
+  });
+
+  testWidgets('#940w4-3 a schedule changed elsewhere while its editor is open: Stop is off too', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    await editor(tester);
+    await scheduled(tester, const [weight], every: 'month', updatedAt: '2026-12-02T00:00:00Z', again: true);
+    final stop = tester.widget<QuietButton>(find.byKey(AppKeys.coachingCheckInStop));
+    expect(stop.onPressed, isNull);
   });
 
   testWidgets('#940r9-9 all of a client\'s check-ins follow what arrives while they are open', (tester) async {
@@ -968,6 +1227,34 @@ void main() {
     expect(row, findsOneWidget);
     expect(
       find.descendant(of: row, matching: find.text('Not opened on this device yet'), skipOffstage: false),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('#940w4-8 an own field added again, unchecked meanwhile, says its unit is kept', (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    Future<void> add(String unit) async {
+      await tapIn(tester, AppKeys.coachingCheckInAddField);
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldUnit), unit);
+      await tester.pump();
+      await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+      await settle(tester);
+    }
+
+    await add('kg');
+    // unchecked: a row still, not asked for
+    await tester.tap(find.text('Grip'));
+    await settle(tester);
+    await add('lb');
+    expect(
+      find.descendant(
+        of: find.byKey(AppKeys.coachingCheckInEditor),
+        matching: find.textContaining('already asked for'),
+      ),
       findsOneWidget,
     );
   });
@@ -1348,43 +1635,4 @@ void main() {
       findsOneWidget,
     );
   });
-}
-
-/// Sam's phone's server, as far as their keys start: what they publish, kept.
-class _SamKeys implements RemoteKeyService {
-  CryptoDevice? published;
-
-  @override
-  Future<CryptoDevice> publishCryptoDevice({
-    required String id,
-    required String identityKey,
-    required String signingKey,
-    required String fallbackKey,
-    ({String signature, String vouchedBy})? vouch,
-    DeviceKind? kind,
-  }) async {
-    return published = CryptoDevice(
-      id: id,
-      userId: 'sam',
-      identityKey: identityKey,
-      signingKey: signingKey,
-      fallbackKey: fallbackKey,
-      createdAt: DateTime.utc(2026, 12, 1),
-    );
-  }
-
-  @override
-  Future<int> addOneTimeKeys(String deviceId, Map<String, String> keys) async => keys.length;
-
-  @override
-  Future<int> countOneTimeKeys(String deviceId) async => 50;
-
-  @override
-  Future<List<QueuedItem>> getKeyQueue(String deviceId) async => [];
-
-  @override
-  Future<CryptoDevices> getCryptoDevices({String? userId}) async => CryptoDevices([?published]);
-
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

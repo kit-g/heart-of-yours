@@ -824,6 +824,16 @@ void main() {
     expect(checkIns.requestOf(connection)?.openDue(DateTime(2027, 1, 4)), isNull);
   });
 
+  test("#940w4-5 a check-in's news read once it gets through is no longer offline", () async {
+    await given(due: const ['2027-01-04']);
+    access.account = false;
+    await checkIns.readFeed(connection);
+    expect(checkIns.offline, isTrue);
+    access.account = true;
+    await checkIns.readFeed(connection);
+    expect(checkIns.offline, isFalse);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();

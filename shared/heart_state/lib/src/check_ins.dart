@@ -945,7 +945,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       // the server's word on them: what failed to read is read now
       _unread.remove('schedules');
       if (!job.current) return;
-      _schedules = {for (final each in schedules) each.connectionId: each};
+      final now = {for (final each in schedules) each.connectionId: each};
+      // what the read brought that this device didn't make: changed, set or
+      // stopped elsewhere
+      for (final connectionId in {..._schedules.keys, ...now.keys}) {
+        if (_schedules[connectionId]?.content != now[connectionId]?.content) {
+          _elsewhere[connectionId] = (_elsewhere[connectionId] ?? 0) + 1;
+        }
+      }
+      _schedules = now;
       // shown at once, then known read: never a moment when there is a read
       // and no schedule shown for one that is there
       _publish(userId);
@@ -1276,6 +1284,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     try {
       _worker.wake();
       await _readFeedOf(connectionId, fresh: true);
+      // through to the server: no longer out of reach
+      if (_feedsRead.contains(connectionId) && !_feedsFailed.contains(connectionId)) _offline = false;
       await _show();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
@@ -1303,12 +1313,18 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     return (threadId: threadId, coachId: side.coachId, clientId: side.clientId, fingerprint: side.fingerprint);
   }
 
-  /// [connectionId]'s two people and its thread from what the device holds
-  /// alone: what showing opens with, never waiting on the server.
+  /// How many times a read brought [connectionId]'s schedule changed from
+  /// what this device held, this session: a change made elsewhere, never one
+  /// of this device's own landing.
+  int changesElsewhere(String connectionId) => _elsewhere[connectionId] ?? 0;
+  final _elsewhere = <String, int>{};
+
   /// Whether this device holds the thread [connectionId]'s check-ins are
   /// sealed in: one that can't open yet without it waits for it.
   bool threadHeld(String connectionId) => (_threads[connectionId] ?? _heldThreadOf?.call(connectionId)) != null;
 
+  /// [connectionId]'s two people and its thread from what the device holds
+  /// alone: what showing opens with, never waiting on the server.
   CheckInPeers? _heldPeersFor(String connectionId) {
     final side = _sideFor(connectionId);
     if (side == null) return null;
@@ -2289,6 +2305,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
     _pagesBegun.clear();
     _readOn = null;
+    _elsewhere.clear();
     _askedFor.clear();
     _loading = null;
     _status = .idle;

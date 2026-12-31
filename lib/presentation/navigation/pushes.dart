@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+
 import 'package:heart/core/env/notifications.dart';
 import 'package:heart/core/env/push.dart';
 import 'package:heart/core/env/sentry.dart';
@@ -589,7 +591,7 @@ class _PushPresenterState extends State<PushPresenter> {
       case .checkInReceived when _space() && DeviceKeys.of(context).supported:
         _readCheckIns(push);
       case .checkInDue when _reminds():
-        unawaited(CheckIns.of(context).load(again: true));
+        _readCheckIns(push, all: true);
       case .checkInReceived || .checkInDue:
         break;
       // nothing to fetch: the tap opens where the news is read
@@ -599,14 +601,24 @@ class _PushPresenterState extends State<PushPresenter> {
   }
 
   /// Reads what a check-in's push is news of: its client's check-ins, or all
-  /// of them when it names none.
-  void _readCheckIns(Push push) {
+  /// of them when it names none, or [all]. Once a push: its arrival, its tap
+  /// and its drain come together, and the first one reads for them all.
+  void _readCheckIns(Push push, {bool all = false}) {
+    final key = '${push.topic} ${push.connectionId}';
+    final now = clock.now();
+    // the same push heard again within the minute is the same news; a push
+    // like it later is news of its own
+    if (_checkInReads[key] case final DateTime at when now.difference(at) < const Duration(minutes: 1)) return;
+    _checkInReads[key] = now;
     final checkIns = CheckIns.of(context);
-    unawaited(switch (push.connectionId) {
-      final String connectionId => checkIns.readFeed(connectionId),
-      null => checkIns.load(again: true),
+    unawaited(switch ((push.connectionId, all)) {
+      (final String connectionId, false) => checkIns.readFeed(connectionId),
+      _ => checkIns.load(again: true),
     });
   }
+
+  /// When each check-in push was last read for.
+  final _checkInReads = <String, DateTime>{};
 
   /// A tap on a push: where its news is read. One with nowhere in this build
   /// opens the app where it was.
@@ -664,7 +676,7 @@ class _PushPresenterState extends State<PushPresenter> {
       // and filled in on Body, which is the client's to have on
       case .checkInDue when _reminds():
         // read again after one already on its way, which may predate the push
-        unawaited(CheckIns.of(context).load(again: true));
+        _readCheckIns(push, all: true);
         router.goToBody();
       // a reaction is read on its workout, in History, with Your coach on
       case .reactionCreated when preferences.isOn(.yourCoach):

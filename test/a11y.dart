@@ -38,6 +38,7 @@ import 'package:mockito/mockito.dart';
 import 'mocks.mocks.dart';
 import 'support/file_picker.dart';
 import 'support/harness.dart';
+import 'support/sam_phone.dart';
 
 /// LoginPage's Apple button probes availability via this channel, unawaited,
 /// as a plugin side effect of the widget tree — not an app-code call this
@@ -1284,11 +1285,11 @@ final _matrix = <(_Screen, _Guideline, String?)>[
   (_Screen.coachingCheckInAll, _Guideline.textContrastDark, null),
   (_Screen.coachingCheckInAll, _Guideline.androidTapTarget, null),
   (_Screen.coachingCheckInAll, _Guideline.iosTapTarget, null),
-  (_Screen.coachingCheckInDetail, _Guideline.labeledTapTarget, _detailUnreachable),
-  (_Screen.coachingCheckInDetail, _Guideline.textContrastLight, _detailUnreachable),
-  (_Screen.coachingCheckInDetail, _Guideline.textContrastDark, _detailUnreachable),
-  (_Screen.coachingCheckInDetail, _Guideline.androidTapTarget, _detailUnreachable),
-  (_Screen.coachingCheckInDetail, _Guideline.iosTapTarget, _detailUnreachable),
+  (_Screen.coachingCheckInDetail, _Guideline.labeledTapTarget, null),
+  (_Screen.coachingCheckInDetail, _Guideline.textContrastLight, null),
+  (_Screen.coachingCheckInDetail, _Guideline.textContrastDark, null),
+  (_Screen.coachingCheckInDetail, _Guideline.androidTapTarget, null),
+  (_Screen.coachingCheckInDetail, _Guideline.iosTapTarget, null),
 
   // what a coach's invitation link opens (#553): prose, two switches, three answers
   (_Screen.invitation, _Guideline.labeledTapTarget, null),
@@ -1760,7 +1761,7 @@ void a11y({required int shard}) {
             _Screen.coachingCheckInDetail) {
       final sent = switch (screen) {
         _Screen.coachingCheckInAll || _Screen.coachingCheckInDetail => [
-          for (var day = 1; day <= 8; day++)
+          for (final day in Iterable<int>.generate(8, (index) => index + 1))
             CheckIn(
               id: 'k$day',
               connectionId: 'c-sam',
@@ -1899,6 +1900,17 @@ void a11y({required int shard}) {
     }
     if (coaching.containsKey(screen)) {
       SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-coachPeople': 'on'});
+      // keys run, for a check-in Sam's phone seals to open here (#940)
+      if (screen == _Screen.coachingCheckInDetail) {
+        _samDevices.clear();
+        _stubKeys(api, _samDevices);
+        when(api.getThreads()).thenAnswer(
+          (_) async => [Thread(id: 't-sam', connectionId: 'c-sam', otherId: 'sam', otherName: 'Sam')],
+        );
+        when(api.openThread('c-sam')).thenAnswer(
+          (_) async => Thread(id: 't-sam', connectionId: 'c-sam', otherId: 'sam', otherName: 'Sam'),
+        );
+      }
       // keys run, and the client has a device to list and compare with (#763)
       if (screen == _Screen.coachingThreadDevices) {
         when(api.registerAccount(any)).thenAnswer((invocation) async => invocation.positionalArguments.single);
@@ -1935,6 +1947,23 @@ void a11y({required int shard}) {
         );
       });
       when(api.getConnections()).thenAnswer((_) async => []);
+      if (screen == _Screen.coachingCheckInDetail) {
+        // the coaching, as this device holds it: what the check-ins are sealed between
+        when(api.getConnections()).thenAnswer(
+          (_) async => [
+            Connection(
+              targetId: 'sam',
+              role: .coach,
+              domain: .fitness,
+              status: .active,
+              createdAt: DateTime.utc(2026, 11, 8),
+              connectionId: 'c-sam',
+              acceptedAt: DateTime.utc(2026, 11, 8),
+              name: 'Sam',
+            ),
+          ],
+        );
+      }
       when(api.getHiddenWorkouts()).thenAnswer((_) async => []);
       // a coach's notes (#556): one, sealed under a key this device never got
       when(db.replaceCoachNotes(any, any, keep: anyNamed('keep'))).thenAnswer((_) async {});
@@ -3440,6 +3469,44 @@ void a11y({required int shard}) {
           expect(find.byType(BottomSheet), findsOneWidget);
         }
         if (screen == _Screen.coachingCheckInDetail) {
+          // the newest, sealed on Sam's phone, whose thread key came here
+          final phone = SamPhone();
+          addTearDown(phone.dispose);
+          await _untilDone(tester, phone.start);
+          _samDevices['sam'] = phone.device;
+          final context = tester.element(find.byType(Scaffold).first);
+          final own = await _untilDone(tester, () => api.getCryptoDevices(userId: 'u1'));
+          final sealed = await _untilDone(
+            tester,
+            () => phone.seal(
+              'k8',
+              values: {const KnownField(.bodyWeight): 63.2},
+              sentAt: DateTime.utc(2026, 12, 8),
+              threadId: 't-sam',
+            ),
+          );
+          await _untilDone(tester, () => phone.shareWith(api, coach: 'u1', devices: own.devices, threadId: 't-sam'));
+          await _untilDone(tester, DeviceKeys.of(context).receive);
+          final sent = [
+            for (final day in Iterable<int>.generate(7, (index) => index + 1))
+              CheckIn(
+                id: 'k$day',
+                connectionId: 'c-sam',
+                clientId: 'sam',
+                content: 'sealed',
+                sentAt: DateTime.utc(2026, 12, day),
+                updatedAt: DateTime.utc(2026, 12, day),
+              ),
+            sealed,
+          ];
+          when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+            (_) async => CheckInChanges(checkIns: sent, deleted: const [], cursor: 'c', hasMore: false),
+          );
+          when(db.getCheckIns(any)).thenAnswer(
+            (_) async => [for (final each in sent) (checkIn: each, pending: false, deleted: false)],
+          );
+          await _untilDone(tester, () => CheckIns.of(context).load(again: true));
+          await tester.pumpTimes();
           final row = find.byKey(AppKeys.coachingCheckIn('k8'));
           await tester.ensureVisible(row);
           await tester.tap(row);
@@ -3625,12 +3692,23 @@ void a11y({required int shard}) {
   }
 }
 
-/// A check-in's detail opens only for one this device opened: the harness's
-/// check-ins are ciphertext no device here sealed (test/a11y.dart:1768), and
-/// sealing one as the client's device would takes a second device's keys.
-const _detailUnreachable = 'a check-in opened here needs the client device sealing it (test/a11y.dart:1768)';
+/// Sam's devices, as the coach's keys list them: Sam's phone, once a test
+/// starts one.
+final _samDevices = <String, CryptoDevice>{};
 
 const _samDevice = '01a1e000-0000-7000-8000-00000000cd34';
+
+/// Runs [work] on the test's clock until it is done.
+Future<T> _untilDone<T>(WidgetTester tester, Future<T> Function() work) async {
+  T? result;
+  var done = false;
+  unawaited(work().then((value) => result = value).whenComplete(() => done = true));
+  for (var i = 0; i < 50 && !done; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(done, isTrue);
+  return result as T;
+}
 
 /// Device keys that publish and run, the account's own device listed with
 /// [others], each under the account it is of.

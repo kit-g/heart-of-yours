@@ -29,9 +29,18 @@ extension ScaffoldMessengerStateExtension on ScaffoldMessengerState {
     SnackBarAction? action,
     Duration? duration,
   }) {
+    return snackOf(Text(content), action: action, duration: duration);
+  }
+
+  /// [snack] around a widget of its own, for words that need more than text.
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason> snackOf(
+    Widget content, {
+    SnackBarAction? action,
+    Duration? duration,
+  }) {
     return showSnackBar(
       SnackBar(
-        content: Text(content),
+        content: content,
         action: action,
         // see `snack` above: never persist, action or not
         persist: false,
