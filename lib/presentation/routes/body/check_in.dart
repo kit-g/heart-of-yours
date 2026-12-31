@@ -193,15 +193,9 @@ Future<void> showCheckInForm(BuildContext context, {required CheckInRequest requ
         fields: fields,
         today: today,
         // what is sent is today's: only today's own numbers start written
-        // in; an older one is a hint, never sent unless written again
-        starts: {
-          for (final MapEntry(key: field, value: start) in _bodyFormStarts(context, fields, today).entries)
-            field: start.start.onDay ? start : (start: start.start, text: ''),
-        },
-        hints: {
-          for (final MapEntry(key: field, value: start) in _bodyFormStarts(context, fields, today).entries)
-            if (!start.start.onDay && start.text.isNotEmpty) field: start.text,
-        },
+        // in; an older one is a hint, never sent unless written again, as in
+        // every Body form
+        starts: _bodyFormStarts(context, fields, today),
       ),
     ),
   );
@@ -211,17 +205,13 @@ class _CheckInForm extends StatefulWidget {
   final CheckInRequest request;
   final List<BodyField> fields;
   final DateTime today;
-  final Map<BodyField, ({_BodyStart start, String text})> starts;
-
-  /// Older numbers, shown in their empty fields as hints.
-  final Map<BodyField, String> hints;
+  final Map<BodyField, ({_BodyStart start, String text, String? hint})> starts;
 
   const new({
     required this.request,
     required this.fields,
     required this.today,
     required this.starts,
-    this.hints = const {},
   });
 
   @override
@@ -260,7 +250,8 @@ class _CheckInFormState extends State<_CheckInForm> {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
         if (_parseBodyNumber(controller.text, locale) case final double shown)
           field: switch (widget.starts[field]) {
-            (start: (value: final double value, source: _, onDay: _), :final text) when text == controller.text =>
+            (start: (value: final double value, source: _, onDay: _), :final text, hint: _)
+                when text == controller.text =>
               value,
             _ => field.stored(shown, preferences),
           },
@@ -339,7 +330,7 @@ class _CheckInFormState extends State<_CheckInForm> {
                 controller: _controllers[field]!,
                 before: body.before(field, widget.today)?.value ?? body.latest(field)?.value,
                 source: widget.starts[field]?.start.source,
-                hint: widget.hints[field],
+                hint: widget.starts[field]?.hint,
               ),
             TextField(
               key: AppKeys.checkInNote,
