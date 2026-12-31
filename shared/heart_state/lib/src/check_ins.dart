@@ -1118,6 +1118,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// Reads [connectionId]'s check-ins again, and nothing else: news of one
+  /// that came. Queued behind a read of it already out, which may be past
+  /// it; joined by one asked for while this one waits.
+  Future<void> readFeed(String connectionId) async {
+    if (_userId == null) return;
+    _worker.wake();
+    await _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true);
+    await _show();
+  }
+
   void _feedRead(String connectionId) {
     _feedsRead.add(connectionId);
     _feedsFailed.remove(connectionId);
