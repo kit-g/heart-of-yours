@@ -44,7 +44,21 @@ Map<BodyField, _BodyStart> _bodyStarts(BuildContext context, List<BodyField> fie
       // the day's own total: yesterday's says nothing of today
       KnownField(metric: .activeEnergy) =>
         health[.activeEnergy].where((each) => bodyDay(each.day) == bodyDay(day)).lastOrNull,
-      _ => null,
+      // nothing the health store reads for these
+      KnownField(
+        metric: .waist ||
+            .hips ||
+            .chest ||
+            .arm ||
+            .thigh ||
+            .calf ||
+            .neck ||
+            .calories ||
+            .protein ||
+            .carbs ||
+            .fat,
+      ) ||
+      CustomField() => null,
     };
     return switch ((reading, latest)) {
       ((day: final read, :final value), final latest) when latest == null || read.isAfter(latest.day) => (
@@ -60,17 +74,18 @@ Map<BodyField, _BodyStart> _bodyStarts(BuildContext context, List<BodyField> fie
   return {for (final field in fields) field: start(field)};
 }
 
-/// A number as typed in [locale]: thousands as the locale groups them
-/// (2,150 in English, 2.150 in Spanish), else digits and at most one decimal
-/// mark, a comma or a point, as the field takes them. Null for nothing, or
+/// A number of [field] as typed in [locale]: for a field typed in thousands,
+/// those as the locale groups them (2,150 in English, 2.150 in Spanish);
+/// else digits and at most one decimal mark, a comma or a point, as the field
+/// takes them, so 62,5 and 62.5 are the same weight. Null for nothing, or
 /// nothing that reads as a number.
-double? _parseBodyNumber(String text, String locale) {
+double? _parseBodyNumber(String text, String locale, BodyField field) {
   final trimmed = text.trim();
   if (trimmed.isEmpty) return null;
   final symbols = NumberFormat.decimalPattern(locale).symbols;
   final (group, decimal) = (symbols.GROUP_SEP, symbols.DECIMAL_SEP);
   final grouped = RegExp('^[1-9]\\d{0,2}(${RegExp.escape(group)}\\d{3})+(${RegExp.escape(decimal)}\\d+)?\$');
-  final plain = grouped.hasMatch(trimmed) ? trimmed.replaceAll(group, '') : trimmed;
+  final plain = field._grouped && grouped.hasMatch(trimmed) ? trimmed.replaceAll(group, '') : trimmed;
   if (RegExp('[.,]').allMatches(plain).length > 1) return null;
   return switch (double.tryParse(plain.replaceAll(',', '.'))) {
     final double value when value.isFinite && value >= 0 => value,
@@ -80,7 +95,9 @@ double? _parseBodyNumber(String text, String locale) {
 
 /// Whether [text] is something a body field can't take: not empty, and not a
 /// number.
-bool _bodyNumberInvalid(String text, String locale) => text.trim().isNotEmpty && _parseBodyNumber(text, locale) == null;
+bool _bodyNumberInvalid(String text, String locale, BodyField field) {
+  return text.trim().isNotEmpty && _parseBodyNumber(text, locale, field) == null;
+}
 
 /// One field of a body form: its name, the number with its unit, and under it
 /// how it moved since last time and where a starting value came from.
@@ -121,7 +138,7 @@ class _BodyFieldInput extends StatelessWidget {
     return ValueListenableBuilder<TextEditingValue>(
       valueListenable: controller,
       builder: (context, value, _) {
-        final now = _parseBodyNumber(value.text, l.localeName);
+        final now = _parseBodyNumber(value.text, l.localeName, field);
         final lines = [
           if ((before, now) case (final double before, final double now))
             // the same as it reads, in the unit and to the places shown
@@ -145,7 +162,7 @@ class _BodyFieldInput extends StatelessWidget {
               decoration: InputDecoration(
                 labelText: field.label(l),
                 hintText: hint,
-                errorText: _bodyNumberInvalid(value.text, l.localeName) ? l.bodyNotANumber : null,
+                errorText: _bodyNumberInvalid(value.text, l.localeName, field) ? l.bodyNotANumber : null,
                 suffixText: switch (unit) {
                   '' => null,
                   final unit => unit,
@@ -336,7 +353,7 @@ class _BodyLogState extends State<_BodyLog> {
     final day = _day.value;
     final values = {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (_parseBodyNumber(controller.text, locale) case final double shown)
+        if (_parseBodyNumber(controller.text, locale, field) case final double shown)
           if (_saves(field))
             field: switch (starts[field]) {
               (start: (value: final double value, source: _, onDay: _), text: _, hint: _) when !_changed(field) =>
@@ -440,7 +457,7 @@ class _BodyLogState extends State<_BodyLog> {
                 onPressed:
                     _saving.value ||
                         !widget.fields.any(_saves) ||
-                        _controllers.values.any((each) => _bodyNumberInvalid(each.text, l.localeName))
+                        _controllers.entries.any((each) => _bodyNumberInvalid(each.value.text, l.localeName, each.key))
                     ? null
                     : _save,
                 child: Center(child: Text(l.save)),

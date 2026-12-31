@@ -269,7 +269,7 @@ class _CheckInFormState extends State<_CheckInForm> {
   Map<BodyField, double> _values(Preferences preferences, String locale) {
     return {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
-        if (_parseBodyNumber(controller.text, locale) case final double shown)
+        if (_parseBodyNumber(controller.text, locale, field) case final double shown)
           field: switch (widget.starts[field]) {
             (start: (value: final double value, source: _, onDay: _), :final text, hint: _)
                 when text == controller.text =>
@@ -377,12 +377,12 @@ class _CheckInFormState extends State<_CheckInForm> {
             ListenableBuilder(
               listenable: Listenable.merge([_sending, _note, ..._controllers.values]),
               builder: (context, _) {
-                final texts = [for (final each in _controllers.values) each.text];
+                final typed = _controllers.entries;
                 // something to send, and nothing that isn't a number
                 final ready =
-                    (texts.any((text) => _parseBodyNumber(text, l.localeName) != null) ||
+                    (typed.any((each) => _parseBodyNumber(each.value.text, l.localeName, each.key) != null) ||
                         _note.text.trim().isNotEmpty) &&
-                    !texts.any((text) => _bodyNumberInvalid(text, l.localeName));
+                    !typed.any((each) => _bodyNumberInvalid(each.value.text, l.localeName, each.key));
                 return PrimaryButton.wide(
                   key: AppKeys.checkInSend,
                   onPressed: !_sending.value && ready ? _send : null,
@@ -405,11 +405,12 @@ class _NoteFits extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     if (CheckIns.noteFits(newValue.text)) return newValue;
-    var kept = '';
-    for (final each in newValue.text.characters) {
-      if (!CheckIns.noteFits('$kept$each')) break;
-      kept += each;
-    }
+    // the longest run of whole characters from the start that fits
+    final characters = newValue.text.characters.toList();
+    final fitting = Iterable<int>.generate(
+      characters.length,
+    ).takeWhile((count) => CheckIns.noteFits(characters.take(count + 1).join())).length;
+    final kept = characters.take(fitting).join();
     return TextEditingValue(
       text: kept,
       selection: .collapsed(offset: kept.length),

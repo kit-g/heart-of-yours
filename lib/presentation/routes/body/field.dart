@@ -10,7 +10,7 @@ class BodyFieldPage extends StatefulWidget {
 
   /// [key]'s field: one Heart knows, or a coach's own among what is logged
   /// or has a goal.
-  static BodyField? fieldOf(Body body, String key) {
+  static BodyField? _fieldOf(Body body, String key) {
     return switch (BodyMetric.tryParse(key)) {
       final BodyMetric metric => KnownField(metric),
       null => body.fields.where((each) => each.key == key).firstOrNull,
@@ -37,7 +37,7 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
     final body = Body.watch(context);
     final preferences = Preferences.watch(context);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
-    final field = BodyFieldPage.fieldOf(body, widget.fieldKey);
+    final field = BodyFieldPage._fieldOf(body, widget.fieldKey);
     // a coach's own field is known by its values and its goal: once both go,
     // so does the page
     if (field == null) {
@@ -109,6 +109,11 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
                   field: field,
                   goal: goal,
                   latest: latest,
+                  // a day's total is today's alone: none yet is all of it to go
+                  current: switch (_dailyField(field)) {
+                    true => body.on(field, _today())?.value ?? 0,
+                    false => latest?.value,
+                  },
                   // where the way to it started, as Body keeps it
                   start: switch (goal) {
                     final BodyGoal goal => body.startOf(goal),
@@ -155,10 +160,14 @@ class _GoalRow extends StatelessWidget {
   final BodyGoal? goal;
   final BodyValue? latest;
 
+  /// What the goal is measured against: the latest, or for a day's total,
+  /// today's.
+  final double? current;
+
   /// The value when the goal was set: whether it is down or up from there.
   final double? start;
 
-  const new({required this.field, this.goal, this.latest, this.start});
+  const new({required this.field, this.goal, this.latest, this.current, this.start});
 
   @override
   Widget build(BuildContext context) {
@@ -194,9 +203,9 @@ class _GoalRow extends StatelessWidget {
                   },
                   style: textTheme.titleSmall,
                 ),
-                if (latest case final BodyValue latest)
+                if (current case final double current)
                   Text(
-                    switch (_bodyGoalLeft(goal, latest.value, preferences, start: start)) {
+                    switch (_bodyGoalLeft(goal, current, preferences, start: start)) {
                       null => l.bodyGoalReached,
                       final left => l.bodyGoalLeft(field.format(left, preferences, l)),
                     },
@@ -319,7 +328,7 @@ class _GoalFormState extends State<_GoalForm> {
               valueListenable: _target,
               builder: (context, value, _) => QuietButton(
                 key: AppKeys.bodyGoalSave,
-                onPressed: switch (_parseBodyNumber(value.text, l.localeName)) {
+                onPressed: switch (_parseBodyNumber(value.text, l.localeName, widget.field)) {
                   final double target => () => Navigator.of(
                     context,
                     rootNavigator: true,
@@ -347,4 +356,9 @@ Future<void> _guarded(BuildContext context, Future<void> Function() change) asyn
     reportHealthFailure(error, stacktrace: stacktrace);
     messenger.snack(failed);
   }
+}
+
+DateTime _today() {
+  final now = clock.now();
+  return DateTime(now.year, now.month, now.day);
 }

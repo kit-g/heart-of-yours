@@ -122,6 +122,37 @@ void main() {
     expect(body.goalOf(waist)?.start, 80, reason: "today's value is past the target: never the start");
   });
 
+  test('#937r11-4 keys starting during a show, and Body gone before it ends, notify no one', () async {
+    final started = _Running();
+    body.dispose();
+    cipher.running = false;
+    body = Body(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      keys: started,
+      onError: (error, {stacktrace}) => errors.add(error),
+      newId: () => 'e${ids++}',
+      now: () => DateTime.utc(2026, 12, 29, 9, minute++),
+    )..userId = me;
+    server.entries['x1'] = _Cipher.entry('x1', {'k': 'value', 'f': 'waist', 'd': '2026-12-28', 'v': 72});
+    cipher.hold = Completer();
+    final hold = cipher.hold!;
+    final loading = body.load();
+    await pumpEventQueue();
+    // the keys start while that show waits; Body goes before it ends
+    cipher.running = true;
+    started.ping();
+    final gone = body;
+    body = build();
+    gone.dispose();
+    hold.complete();
+    await loading;
+    await pumpEventQueue();
+    expect(errors, isEmpty);
+  });
+
   test('a removal hides it at once, and goes when it can', () async {
     await body.log(weight, monday, 64);
     await body.flush();
@@ -619,4 +650,9 @@ class _Cipher implements EntryCipher {
 
   @override
   Future<void> receive() async => receives++;
+}
+
+/// The device's keys starting, as a test says.
+class _Running extends ChangeNotifier {
+  void ping() => notifyListeners();
 }
