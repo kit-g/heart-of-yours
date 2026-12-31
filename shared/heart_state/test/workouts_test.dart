@@ -2639,6 +2639,92 @@ void main() {
         expect(errors, isEmpty);
       });
 
+      test('a delete made while the server is closed to the account for now is owed (#917)', () async {
+        final access = testAccess();
+        final sut = Workouts(service: local, remoteService: remote, owed: owed, remote: access)..userId = 'u1';
+        access.replaying = true;
+
+        await sut.deleteWorkout('02');
+
+        expect(owed.deletes, {'02'});
+      });
+
+      test("a delete answered with a 2xx this build can't read is done, said once (#917)", () async {
+        when(remote.deleteWorkout('02')).thenThrow(const UnreadAnswer());
+        await sut.deleteWorkout('02');
+        expect(owed.deletes, isEmpty);
+
+        owed.deletes.add('03');
+        when(remote.deleteWorkout('03')).thenThrow(const UnreadAnswer());
+        await sut.syncPendingWorkouts();
+        expect(owed.deletes, isEmpty);
+        expect(errors.whereType<UnreadAnswer>(), hasLength(2));
+      });
+
+      test('an owed delete the server keeps failing is said once a launch (#917)', () async {
+        owed.deletes.add('03');
+        when(remote.deleteWorkout('03')).thenThrow(const ServerFailed(503));
+
+        await sut.syncPendingWorkouts();
+        await sut.syncPendingWorkouts();
+
+        expect(errors.whereType<ServerFailed>(), hasLength(1));
+        expect(owed.deletes, {'03'});
+      });
+
+      test('a delete made as the session changes deletes nothing of the next one (#917)', () async {
+        final held = on('02');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.syncPendingWorkouts();
+        // the row's turn held by an edit being stored
+        final storing = Completer<void>();
+        owed.editGate = storing;
+        final edit = sut.editWorkout(Workout.fromJson({...held.toMap(), 'name': 'edited'}));
+        await pumpEventQueue();
+        final deleting = sut.deleteWorkout('02');
+        await pumpEventQueue();
+        sut.userId = 'u2';
+        storing.complete();
+        await edit;
+        await deleting;
+
+        verifyNever(remote.deleteWorkout('02'));
+      });
+
+      test('times moved as the session changes are sent under none (#917)', () async {
+        final held = on('02');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.syncPendingWorkouts();
+        final storing = Completer<void>();
+        owed.editGate = storing;
+        final moving = sut.editWorkoutTimes('02', start: DateTime.utc(2026, 9, 1, 9));
+        await pumpEventQueue();
+        sut.userId = 'u2';
+        storing.complete();
+        await moving;
+        await pumpEventQueue();
+
+        verifyNever(remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end')));
+      });
+
+      test("times moved with an answer this build can't read have landed, as sent (#917)", () async {
+        final held = on('02');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [held]);
+        await sut.syncPendingWorkouts();
+        when(
+          remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end')),
+        ).thenThrow(const UnreadAnswer());
+        clearInteractions(local);
+
+        await sut.editWorkoutTimes('02', start: DateTime.utc(2026, 9, 1, 9));
+        await pumpEventQueue();
+
+        // stored as the server's: owed no more
+        final stored = verify(local.storeWorkoutHistory(captureAny, 'u1')).captured.single as Iterable<Workout>;
+        expect(stored.single.start, DateTime.utc(2026, 9, 1, 9));
+        expect(errors.whereType<UnreadAnswer>(), hasLength(1));
+      });
+
       test("a delete the API answers 404 is done, silently; a gateway's is owed (#917)", () async {
         when(remote.deleteWorkout('02')).thenThrow(refusedAs({'code': 'not_found'}));
         await sut.deleteWorkout('02');
@@ -2917,6 +3003,54 @@ void main() {
           expect(sut.lookup('01'), isNull);
         },
       );
+
+      test('a feed delete of a workout written here since is asked again, never let go (#917)', () async {
+        final kept = on('01', name: 'kept');
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [kept]);
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final page = Completer<WorkoutChangesPage>();
+        when(
+          remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')),
+        ).thenAnswer((_) => page.future);
+        final refreshing = sut.refreshHistory(now: later(5));
+        await pumpEventQueue();
+        // edited here, and the edit lands, while the feed is read
+        await sut.editWorkout(Workout.fromJson({...kept.toMap(), 'name': 'edited'}));
+        await pumpEventQueue();
+        page.complete(changes(deleted: ['01'], cursor: 'c2'));
+        await refreshing;
+
+        expect(sut.lookup('01')?.name, 'edited');
+        expect(feed.outdated, contains('01'), reason: "the server's word is asked again");
+      });
+
+      test('a feed delete is no less so for a server copy taken in while it was read (#917)', () async {
+        final kept = on('01', name: 'kept', detail: false);
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [kept]);
+        await sut.initHistory();
+        await sut.historyFollowed;
+        final page = Completer<WorkoutChangesPage>();
+        when(
+          remote.getWorkoutChanges(since: anyNamed('since'), limit: anyNamed('limit')),
+        ).thenAnswer((_) => page.future);
+        final refreshing = sut.refreshHistory(now: later(5));
+        await pumpEventQueue();
+        // a copy from the server read for it meanwhile
+        when(local.getWorkout('u1', '01')).thenAnswer((_) async => null);
+        when(
+          remote.getTargetWorkout(
+            requesterId: anyNamed('requesterId'),
+            targetUserId: anyNamed('targetUserId'),
+            workoutId: '01',
+          ),
+        ).thenAnswer((_) async => on('01', name: 'theirs'));
+        await sut.fetchWorkout('01');
+        page.complete(changes(deleted: ['01'], cursor: 'c2'));
+        await refreshing;
+
+        expect(sut.lookup('01'), isNull);
+      });
 
       test('a workout deleted while the feed was read is not brought back by it (#917)', () async {
         final kept = on('01', name: 'kept');
@@ -4199,7 +4333,16 @@ class _Owed implements LocalOwedWorkoutService {
   final edits = <Workout>[];
 
   @override
-  Future<void> oweWorkoutEdit(Workout workout, String userId) async => edits.add(workout);
+  Future<void> oweWorkoutEdit(Workout workout, String userId) async {
+    if (editGate case final gate?) {
+      editGate = null;
+      await gate.future;
+    }
+    edits.add(workout);
+  }
+
+  /// Holds the next owed edit's store open until it completes.
+  Completer<void>? editGate;
 
   @override
   Future<void> oweWorkoutDelete(String workoutId, String userId) async => deletes.add(workoutId);

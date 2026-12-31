@@ -65,18 +65,28 @@ having it: the row lands as the device holds it, and the next read
 reconciles. A refusal counts against the row only in its turn, and only when
 the copy refused is the one there.
 
-Every read of the mirror or the server taken in after it was asked for
-(the pass's and History's mirror reads, the feed, a reread, a heal, a fetch)
-is checked against the row's touches (`_touches`): a write here, an answer
-taken in, a copy from the feed, a feed delete. One touched since is newer
-than the read, which takes nothing of it. Every turn's body checks the
+A read of the mirror taken in after it was asked for (the pass's and
+History's mirror reads, a reread, a fetch) is checked against the row's
+touches (`_touches`): a write here, an answer taken in, a copy from the feed,
+a feed delete. One touched since is newer than the read, which takes nothing
+of it. A read of the server (the feed, a page, a heal) stands back only for a
+write made here since (`_writes`): a server copy taken in meanwhile is no
+newer than what the server says now. What the feed said of a row it stood
+back for is not let go: marked out of date, it is asked again. Every turn's body checks the
 session first, and again after each await, before it writes: a session that
 changed takes nothing of the last one's. A PATCH's echo on a workout still
 owing a fuller edit takes only its times.
 
 A count of skipped launches (`owed_tries`) is forgotten when the row lands, is
 deleted, or is written again here; a count still being written is waited for
-first.
+first. Counts are the build's that kept them, a refusal for skips with them:
+a skip is this build's bug, and a new build starts again on what an older one
+couldn't send.
+
+A delete made while the server is closed to the account for now (a token on
+its way, a replay running) is owed, as one the server couldn't be reached
+for; a delete answered with a 2xx this build couldn't read is done, as a
+PATCH so answered has landed. Each is reported once.
 
 Every read-modify-write of a workout runs in its turn: saving (finish, log),
 an edit, a time move (and the stripped copy's), a delete, the pass's read and
