@@ -94,6 +94,8 @@ void main() {
     await until(() => sent.contains('POST /v1/exercises'));
 
     expect(reads, greaterThan(1), reason: 'the marks are read again');
+    // and the app tells of a refused workout, so one is kept refused
+    expect(Workouts.of(tester.element(find.byType(MaterialApp))).hearsRefusals, isTrue);
     expect(sent, contains('POST /v1/exercises'));
   });
 }

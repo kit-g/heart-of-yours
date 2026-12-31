@@ -306,6 +306,9 @@ class HeartApp extends StatelessWidget {
             // an own exercise made offline goes up before what names it (#917):
             // a workout, a template, a program's row
             workouts.namedFirst = exercises.sendOwedCreates;
+            // a refused workout is told of (RefusedCreates, once its frame is
+            // up): kept refused, not sent again for nobody to hear
+            workouts.hearsRefusals = true;
             templates.namedFirst = exercises.sendOwedCreates;
             programs.namedFirst = exercises.sendOwedCreates;
             // one signal (#917): whatever owed thing lands, what may have
