@@ -324,10 +324,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
           if (!_disposed) return _show();
         }),
       );
-      // and what was parked for them goes, queued afresh: one out as they
-      // started may answer parked after this
+      // and what was parked for them goes
       _worker.wake();
-      _owe(fresh: true);
+      _owe();
     }
   }
 
@@ -492,17 +491,13 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// Queues a send for every entry that waits here.
-  ///
-  /// [fresh]: queued again even where one is out, as a parked one may be.
-  void _owe({bool fresh = false}) {
+  void _owe() {
     for (final each in _stored.values) {
-      if (each.pending && !_refused.contains(each.entry.id)) _queue(each.entry.id, fresh: fresh);
+      if (each.pending && !_refused.contains(each.entry.id)) _queue(each.entry.id);
     }
   }
 
-  void _queue(String id, {bool fresh = false}) {
-    unawaited(_worker.enqueue('send:$id', (session) => _sendJob(session, id), row: id, fresh: fresh));
-  }
+  void _queue(String id) => unawaited(_worker.enqueue('send:$id', (session) => _sendJob(session, id), row: id));
 
   /// The feed, read from where this device stands. A read from the beginning
   /// (a first one, or after `stale_cursor`) that reaches the end also forgets
