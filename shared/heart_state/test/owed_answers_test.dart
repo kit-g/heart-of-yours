@@ -26,12 +26,16 @@ void main() {
     ('a 500', const ServerFailed(), .later),
     ('a 503', const ServerFailed(503), .later),
     ('a 504, the gateway timed out', const ServerFailed(504), .later),
-    ('a path the gateway has no route for', refusedAs({'code': 'route_not_found'}, status: 404), .later),
-    ('any other refusal of the gateway', refusedAs({'code': 'gateway_rejected'}, status: 403), .later),
-    ('a 403 with no code: a path outside the API', const ServerFailed(403), .later),
-    ('a 404 with no code: {message: Not Found}', const ServerFailed(404), .later),
+    ('a 2xx this build could not read: the server has it', const ServerFailed(200), .later),
+    // the same next time, and nothing of the row: counted, and refused on
+    // the third launch
+    ('a path the gateway has no route for', refusedAs({'code': 'route_not_found'}, status: 404), .skip),
+    ('any other refusal of the gateway', refusedAs({'code': 'gateway_rejected'}, status: 403), .skip),
+    ('a 403 with no code: a path outside the API', const ServerFailed(403), .skip),
+    ('a 404 with no code: {message: Not Found}', const ServerFailed(404), .skip),
+    ('a 405 with no code', const ServerFailed(405), .skip),
+    ('a 410 with no code', const ServerFailed(410), .skip),
     // what fails is this build's, and would fail the same next time
-    ('a 2xx this build could not read', const ServerFailed(200), .skip),
     ('a reply that would not parse', const FormatException('unreadable'), .skip),
     ('a body that could not be built', TypeError(), .skip),
     ('a value the body would not take', ArgumentError('weight'), .skip),
@@ -125,4 +129,10 @@ class _Tries implements OwedTryService {
 
   @override
   Future<void> forgetTries(String kind, String rowId, String userId) async => counts.remove((kind, rowId, userId));
+
+  @override
+  Future<Set<String>> counted(String kind, String userId) async => {
+    for (final (k, row, user) in counts.keys)
+      if (k == kind && user == userId) row,
+  };
 }

@@ -33,7 +33,7 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 
 | State | Means | Mirror |
 |---|---|---|
-| local-only | no account, or refused: kept and shown, never sent | `synced = 0`, refused (memory, this launch) |
+| local-only | no account, or refused: kept and shown, never sent | `synced = 0`; refused: `owed_tries` (`workout refused`) |
 | owed | finished or written here, the server not told | `synced = 0` |
 | sending | a send of it is out | `synced = 0`, in `_sendingOf` |
 | landed | the server's copy is the device's | `synced = 1` |
@@ -45,12 +45,18 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 | owed → sending | pass, or the write's own send | copy and counter read in a turn; send outside it | "what waits for a workout waits for its resend too" |
 | sending → landed | server answer | new turn: counter unchanged → absorb and store; counts forgotten | "a workout finished offline goes up…" (scenarios) |
 | sending → owed | server answer | new turn: counter moved → the newer write is owed, the answer only forgets counts | "an edit made while the resend pass runs is not overwritten…" |
-| sending → owed | *offline* / *later* / *skip* | stays owed; *offline* stops the pass, the others go on to the next row | "a resend with no answer stops the pass…", "a resend the server keeps failing waits alone…" |
+| sending → owed | *offline* / *later* / *skip* | stays owed; *offline* stops the pass (the plans of those that landed before still go), the others go on to the next row | "a resend with no answer stops the pass…", "a resend the server keeps failing waits alone…", "a resend answered with a 2xx this build cannot read is owed still…" |
 | sending → local-only | *refused*, or *skip* on a third launch | kept and shown, out of every pass until written again; reported once | "refused for its skips, a workout stays refused…" |
-| local-only → owed | user | any new write | "a refusal after the workout landed in between is reported again" |
-| any → deleted | user | in the row's turn: removed here, a queued send cancelled, never waited on; an in-flight one goes first | "deleted while the pass ran, it is not brought back" |
-| deleted → gone | server answer | the API's 404, or done; a gateway's, *later*, *skip*: owed still | "a delete the API answers 404 is done, silently…" |
+| local-only → owed | user | any new write: its counts and its refusal are forgotten | "a refused workout is the device's: no pass sends it until it is written again", "a workout written here again forgets what was counted of it" |
+| any → deleted | user | in the row's turn: removed here, a queued send cancelled, never waited on; an in-flight one goes first | "deleted while the pass ran, it is not brought back", "a workout deleted while queued for the pass is never sent…" |
+| deleted → gone | server answer | done, or the API's 404; *later* or *skip*: owed still. A delete never gives up: let go, the workout would come back with the next read. Skipped three launches, it is reported once and stays owed | "a delete the API answers 404 is done, silently…", "an owed delete never gives up…" |
 
 A count of skipped launches (`owed_tries`) is forgotten when the row lands, is
-deleted, or is written again here.
+deleted, or is written again here. A pass whose session ends stops, and moves
+nothing of the next session's.
 
+**Giving up never reverts silently.** Where letting a row go would put the
+server's copy back over something the user did here, the row never gives up:
+it stays owed and is reported once (a delete). Where letting go keeps the
+device's copy (a create the server never took, kept as the device's), the user
+is told once.
