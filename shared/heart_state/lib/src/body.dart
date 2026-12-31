@@ -603,9 +603,30 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   /// Queues the walk's next page behind what is queued now.
   JobOutcome _nextPage(SyncSession session) {
-    if (session.current) unawaited(_worker.enqueue('feed', _readFeedJob, fresh: true, read: true, background: true));
+    if (session.current) _queuePage(fresh: true);
     return .done;
   }
+
+  /// A page of the feed's walk queued: one a job, a read, behind what waits.
+  /// Out of time, a read gives up ([OnDeadline.gives]): the walk ends unread,
+  /// and what is held stays shown.
+  void _queuePage({bool fresh = false}) {
+    final walk = _walk;
+    if (walk == null) return;
+    _pagesOut[walk] = (_pagesOut[walk] ?? 0) + 1;
+    unawaited(
+      _worker.enqueue('feed', _readFeedJob, fresh: fresh, read: true, background: true).whenComplete(() {
+        final left = (_pagesOut[walk] ?? 1) - 1;
+        _pagesOut[walk] = left;
+        // none of it left to run, as a drain or a deadline lets it go: the
+        // walk is over
+        if (left == 0 && identical(_walk, walk)) _walked();
+      }),
+    );
+  }
+
+  /// Each walk's pages queued or out.
+  final _pagesOut = Expando<int>('pages out');
 
   /// The walk is over, [read] whole or not.
   JobOutcome _walked({bool read = false}) {
@@ -621,12 +642,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   Future<bool> _readFeed() {
     if (_walk case final Completer<bool> walk) return walk.future;
     final walk = _walk = Completer<bool>();
-    unawaited(
-      _worker.enqueue('feed', _readFeedJob, read: true, background: true).then((_) {
-        // never run, as a drain lets it go: the walk is over
-        if (identical(_walk, walk) && !_worker.has('feed')) _walked();
-      }),
-    );
+    _queuePage();
     return walk.future;
   }
 

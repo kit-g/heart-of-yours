@@ -23,6 +23,33 @@ enum JobOutcome {
   parked,
 }
 
+/// What a job's deadline does to it ([SyncWorker.deadline]) (#917).
+enum OnDeadline {
+  /// A write: the worker goes on with other rows, and no job of its row
+  /// runs until its request settles, its answer then deciding as ever. Order
+  /// per row is kept: nothing of the row overtakes a request still out.
+  waits,
+
+  /// A read: its callers are answered "not answered" (they fall back on
+  /// what is held), and it is done; its late answer applies to nothing.
+  /// Never backed off.
+  gives,
+
+  /// A job its caller waits on (a move of history): the caller is told it
+  /// is still going ([JobStillGoing]), never asked again, and the answer is
+  /// applied as it settles.
+  carriesOn,
+}
+
+/// Thrown to whoever waits on a job that ran out its deadline still going
+/// (#917): its request is out yet, and what it does is applied as it lands.
+final class JobStillGoing implements Exception {
+  const new();
+
+  @override
+  String toString() => 'JobStillGoing: still out at its deadline, applied as it lands';
+}
+
 /// The session a job runs for: a worker drained since ([SyncWorker.drain])
 /// is another's, and the job applies nothing of its answer.
 final class SyncSession {
@@ -54,12 +81,10 @@ class SyncWorker {
   /// How long a job may take before the worker goes on without it.
   static const defaultDeadline = Duration(seconds: 30);
 
-  /// How long each job may take (#917): one whose request never answers (a
-  /// half-open socket) would hold every job of the area behind it. Run out,
-  /// it counts as *later*, backing its row off: a timeout proves nothing of
-  /// the network. Its answer, should it come after, is applied to nothing
-  /// ([SyncSession.current]); a write it made may have landed all the same,
-  /// so what it sent must be safe to send again.
+  /// How long the worker waits on a job before it goes on to other rows
+  /// (#917): one whose request is slow would hold every job of the area
+  /// behind it. What becomes of the job is its [OnDeadline]; the request
+  /// itself ends at the HTTP layer's own timeout, so every body settles.
   final Duration deadline;
 
   /// Time since the worker was made, on a clock that only goes forward: a
@@ -113,10 +138,6 @@ class SyncWorker {
   /// The session jobs queued now run for.
   SyncSession get session => SyncSession._(this, _generation);
 
-  /// Whether a job is queued, or out, under [key].
-  bool has(String key) => _queue.containsKey(key) || _out == key;
-
-  String? _out;
   _Job? _outJob;
 
   /// The session the job out started in: one of an older session is never
@@ -140,6 +161,7 @@ class SyncWorker {
     bool fresh = false,
     bool read = false,
     bool background = false,
+    OnDeadline? onDeadline,
   }) {
     if (_disposed) return Future.value();
     final backsOff = row ?? key;
@@ -164,7 +186,14 @@ class SyncWorker {
       queued.body = body;
       if (fresh) queued.due = null;
     } else {
-      final job = _Job(key, backsOff, body, read: read, background: background);
+      final job = _Job(
+        key,
+        backsOff,
+        body,
+        read: read,
+        background: background,
+        onDeadline: onDeadline ?? (read ? OnDeadline.gives : OnDeadline.waits),
+      );
       if (!waits) job.attempts.add(attempt);
       _queue[key] = job;
     }
@@ -261,13 +290,17 @@ class SyncWorker {
     _running = true;
     _woken = false;
     _outGeneration = _generation;
-    _out = next.key;
     _outJob = next;
     unawaited(_run(next));
   }
 
-  /// Whether [job] can go now: due, and the worker going, or a read.
-  bool _runnable(_Job job) => _due(job) && _goes(job);
+  /// Whether [job] can go now: due, the worker going (or a read), and no
+  /// request of its row or key still out past its deadline.
+  bool _runnable(_Job job) => _due(job) && _goes(job) && !_busy.contains(job.row) && !_busy.contains(job.key);
+
+  /// The rows and keys whose job ran out its deadline with its request still
+  /// out: none of theirs runs until it settles.
+  final _busy = <String>{};
 
   /// Whether [job] goes once it is due: the worker going, or a read.
   bool _goes(_Job job) => !_stopped || job.read;
@@ -297,31 +330,81 @@ class SyncWorker {
 
   Future<void> _run(_Job job) async {
     final session = this.session;
-    JobOutcome outcome;
+    // the body's answer, its error caught: a job never fails silently
+    final settling = _settled_(job, session);
     // a timer of the worker's own, let go as the job ends or the worker
     // goes, never left running behind either
-    final expired = Completer<JobOutcome>();
-    _deadline = Timer(deadline, () {
-      // out of time: the worker goes on, and the job waits its backoff
-      session._expired = true;
-      expired.complete(.later);
-    });
-    try {
-      outcome = await Future.any([job.body(session), expired.future]);
-    } catch (error, stacktrace) {
-      // let go, as done, and said: a job never fails silently
-      onError?.call(error, stacktrace: stacktrace);
-      outcome = .done;
-    }
+    final expired = Completer<JobOutcome?>();
+    _deadline = Timer(deadline, () => expired.complete(null));
+    final outcome = await Future.any([settling, expired.future]);
     _deadline?.cancel();
     _deadline = null;
     _running = false;
-    _out = null;
     _outJob = null;
+    if (outcome == null) return _ranOut(job, session, settling);
+    _apply(job, session, outcome);
+  }
+
+  /// [job]'s body, its answer, or done when it throws, reported.
+  Future<JobOutcome> _settled_(_Job job, SyncSession session) async {
+    try {
+      return await job.body(session);
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+      return .done;
+    }
+  }
+
+  /// [job] out past its deadline, its request still out: the worker goes on
+  /// with what else it can run, and the job's [OnDeadline] says the rest.
+  void _ranOut(_Job job, SyncSession session, Future<JobOutcome> settling) {
+    final busy = {job.row, job.key};
+    _busy.addAll(busy);
+    switch (job.onDeadline) {
+      case .waits:
+        // its row waits: the answer decides as it settles
+        unawaited(
+          settling.then((outcome) {
+            _busy.removeAll(busy);
+            if (_disposed) return;
+            _apply(job, session, outcome);
+          }),
+        );
+      case .gives:
+        // a read: answered "not answered", and done
+        session._expired = true;
+        _answer(job);
+        unawaited(_free(busy, settling));
+      case .carriesOn:
+        // its caller told it is still going; the answer applies as it lands
+        for (final each in job.attempts) {
+          each.completeError(const JobStillGoing());
+        }
+        job.attempts.clear();
+        unawaited(_free(busy, settling));
+    }
+    _pump();
+  }
+
+  /// [busy] let go once [settling] has.
+  Future<void> _free(Set<String> busy, Future<JobOutcome> settling) async {
+    await settling;
+    _busy.removeAll(busy);
+    if (!_disposed) _pump();
+  }
+
+  /// Whoever waits on [job] has had its attempt.
+  void _answer(_Job job) {
+    for (final each in job.attempts) {
+      each.complete();
+    }
+    job.attempts.clear();
+  }
+
+  /// [outcome], [job]'s answer, moving the queue.
+  void _apply(_Job job, SyncSession session, JobOutcome outcome) {
     if (session._generation != _generation || _disposed) {
-      for (final each in job.attempts) {
-        each.complete();
-      }
+      _answer(job);
       return _pump();
     }
     final row = job.row;
@@ -346,10 +429,7 @@ class SyncWorker {
         // the writes queued behind it would fare the same: their attempt is
         // had (whoever waits on it goes on); they stay queued for the wake
         for (final each in _queue.values.where((each) => !each.read)) {
-          for (final attempt in each.attempts) {
-            attempt.complete();
-          }
-          each.attempts.clear();
+          _answer(each);
         }
       case .later:
         final tries = _tries[row] = (_tries[row] ?? 0) + 1;
@@ -359,10 +439,7 @@ class SyncWorker {
         };
         _requeue(job, front: false, due: _now() + wait);
     }
-    for (final each in job.attempts) {
-      each.complete();
-    }
-    job.attempts.clear();
+    _answer(job);
     _pump();
   }
 
@@ -378,9 +455,17 @@ class SyncWorker {
       queued.attempts.addAll(attempts);
       return;
     }
-    final again = _Job(job.key, job.row, job.body, read: job.read, background: job.background)
-      ..due = due
-      ..attempts.addAll(attempts);
+    final again =
+        _Job(
+            job.key,
+            job.row,
+            job.body,
+            read: job.read,
+            background: job.background,
+            onDeadline: job.onDeadline,
+          )
+          ..due = due
+          ..attempts.addAll(attempts);
     if (!front) {
       _queue[job.key] = again;
       return;
@@ -396,7 +481,10 @@ class SyncWorker {
 }
 
 final class _Job {
-  new(this.key, this.row, this.body, {this.read = false, this.background = false});
+  new(this.key, this.row, this.body, {this.read = false, this.background = false, this.onDeadline = .waits});
+
+  /// What its deadline does to it.
+  final OnDeadline onDeadline;
 
   final String key;
   final bool read;

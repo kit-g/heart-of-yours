@@ -375,43 +375,132 @@ void main() {
     });
   });
 
-  test('a job that never answers is let go at its deadline, backing off; its late answer applies to nothing', () {
+  test('a write out past its deadline frees the worker for other rows, and holds its own till it settles', () {
     fakeAsync((async) {
-      final worker = SyncWorker(
-        backoff: const [Duration(minutes: 1)],
-        deadline: const Duration(seconds: 30),
-        clock: () => async.elapsed,
-      );
+      final worker = SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed);
       final ran = <String>[];
-      final never = Completer<void>();
-      late SyncSession out;
-      var tries = 0;
+      final post = Completer<void>();
       unawaited(
-        worker.enqueue('send:a', (session) async {
-          tries++;
-          if (tries == 1) {
-            out = session;
-            await never.future;
-          }
-          ran.add('a$tries');
+        worker.enqueue('send:a', (_) async {
+          ran.add('post a');
+          await post.future;
+          ran.add('post a landed');
+          return .done;
+        }, row: 'a'),
+      );
+      async.flushMicrotasks();
+      // the row deleted, and another row written, while the POST is out
+      unawaited(
+        worker.enqueue('delete:a', (_) async {
+          ran.add('delete a');
           return .done;
         }, row: 'a'),
       );
       unawaited(
         worker.enqueue('send:b', (_) async {
-          ran.add('b');
+          ran.add('send b');
           return .done;
         }, row: 'b'),
       );
-      async.flushMicrotasks();
-      expect(ran, isEmpty, reason: 'a holds the worker');
 
       async.elapse(const Duration(seconds: 31));
-      expect(ran, ['b'], reason: 'the worker went on without a');
-      expect(out.current, isFalse, reason: "a's answer, coming now, would apply to nothing");
+      expect(ran, ['post a', 'send b'], reason: 'other rows go; nothing of a overtakes its POST');
 
-      async.elapse(const Duration(minutes: 1));
-      expect(ran, ['b', 'a2'], reason: 'a tried again after its backoff');
+      post.complete();
+      async.flushMicrotasks();
+      expect(ran, ['post a', 'send b', 'post a landed', 'delete a']);
+      worker.dispose();
+    });
+  });
+
+  test('a read out past its deadline answers "not answered", and is done: never asked again, its late answer applied to nothing', () {
+    fakeAsync((async) {
+      final worker = SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed);
+      final read = Completer<void>();
+      late SyncSession seen;
+      var tries = 0;
+      var answered = false;
+      unawaited(
+        worker
+            .enqueue('page:1', (session) async {
+              tries++;
+              seen = session;
+              await read.future;
+              return .done;
+            }, read: true)
+            .then((_) => answered = true),
+      );
+      async.flushMicrotasks();
+
+      async.elapse(const Duration(seconds: 31));
+      expect(answered, isTrue, reason: 'its caller falls back on what is held');
+      expect(seen.current, isFalse, reason: 'what it brings late applies to nothing');
+
+      read.complete();
+      async.elapse(const Duration(minutes: 10));
+      expect(tries, 1, reason: 'a read is never backed off and asked again');
+      worker.dispose();
+    });
+  });
+
+  test('a job its caller waits on, out past its deadline, tells it still going and applies its answer as it lands', () {
+    fakeAsync((async) {
+      final worker = SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed);
+      final move = Completer<void>();
+      var tries = 0;
+      var applied = false;
+      Object? told;
+      unawaited(
+        worker
+            .enqueue(
+              'move:1',
+              (session) async {
+                tries++;
+                await move.future;
+                // the session its caller asked in: what it does is applied
+                applied = session.current;
+                return .done;
+              },
+              read: true,
+              onDeadline: .carriesOn,
+            )
+            .catchError((Object error) => told = error),
+      );
+      async.flushMicrotasks();
+
+      async.elapse(const Duration(seconds: 31));
+      expect(told, isA<JobStillGoing>());
+
+      move.complete();
+      async.elapse(const Duration(minutes: 10));
+      expect(applied, isTrue);
+      expect(tries, 1, reason: 'never sent a second time');
+      worker.dispose();
+    });
+  });
+
+  test('what a job throws after its deadline is reported, never dropped', () {
+    fakeAsync((async) {
+      final reported = <Object>[];
+      final worker = SyncWorker(
+        deadline: const Duration(seconds: 30),
+        clock: () => async.elapsed,
+        onError: (error, {stacktrace}) => reported.add(error as Object),
+      );
+      final fails = Completer<void>();
+      unawaited(
+        worker.enqueue('send:a', (_) async {
+          await fails.future;
+          throw StateError('late');
+        }, row: 'a'),
+      );
+      async.flushMicrotasks();
+      async.elapse(const Duration(seconds: 31));
+
+      fails.complete();
+      async.flushMicrotasks();
+
+      expect(reported.single, isStateError);
       worker.dispose();
     });
   });

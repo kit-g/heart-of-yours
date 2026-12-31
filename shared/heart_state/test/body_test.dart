@@ -59,7 +59,7 @@ void main() {
     cipher.dispose();
   });
 
-  test('#937w5-0 a change whose send ran out of time and landed late is sent again by its own id: one entry', () {
+  test('#937w5-0 a change whose send ran past its deadline holds its row until it lands, and that answer applies: one entry', () {
     fakeAsync((async) {
       body.dispose();
       body = build(deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
@@ -72,11 +72,11 @@ void main() {
       hold.complete();
       async.elapse(const Duration(seconds: 10));
       expect(server.entries, hasLength(1));
-      expect(body.latest(weight)?.pending, isFalse, reason: 'sent again, and that answer applied');
+      expect(body.latest(weight)?.pending, isFalse, reason: 'its late answer applied');
     });
   });
 
-  test('#937w5-0 a removal that ran out of time and landed late, sent again, finds it gone: done', () {
+  test('#937w5-0 a removal that ran past its deadline and landed late is done', () {
     fakeAsync((async) {
       unawaited(body.log(weight, monday, 64));
       async.flushMicrotasks();
@@ -95,6 +95,21 @@ void main() {
       expect(server.entries, isEmpty);
       expect(body.latest(weight), isNull);
       expect(errors, isEmpty);
+    });
+  });
+
+  test('#937w6-0 a read of the feed past its deadline gives up: the load ends, what is held still shown', () {
+    fakeAsync((async) {
+      unawaited(body.log(weight, monday, 64));
+      async.elapse(const Duration(seconds: 1));
+      body.dispose();
+      body = build(deadline: const Duration(seconds: 1), elapsed: () => async.elapsed);
+      server.holdPage = Completer();
+      var loaded = false;
+      unawaited(body.load().whenComplete(() => loaded = true));
+      async.elapse(const Duration(seconds: 3));
+      expect(loaded, isTrue, reason: 'not waited on past its deadline');
+      expect(body.latest(weight)?.value, 64);
     });
   });
 
