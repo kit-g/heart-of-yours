@@ -821,7 +821,7 @@ void main() {
     await loading;
   });
 
-  test("#939r7-2 a check-in sent with no thread held is kept at once, never waiting on the server", () async {
+  test('#939r7-2 a check-in sent with no thread held is kept at once, never waiting on the server', () async {
     await given(due: const ['2027-01-04']);
     checkIns.dispose();
     threadHeld = false;

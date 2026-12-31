@@ -2745,7 +2745,7 @@ void main() {
       expect(student.sameKey(one, 'not sealed'), isFalse);
     });
 
-    test("#939r7-5 whether a seal now goes under another key, asked without sealing", () async {
+    test('#939r7-5 whether a seal now goes under another key, asked without sealing', () async {
       final coach = device('dana');
       final student = device('sam');
       await coach.start('dana');
