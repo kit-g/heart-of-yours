@@ -65,7 +65,7 @@ class _CheckInsSection extends StatelessWidget {
               // none, as far as the last whole read says: ask, while another reads
               // only a read of the server says there is none: one of this
               // device's alone may not know of one set elsewhere
-              (null, .loaded || .loading || .failed, true) => Padding(
+              (null, .loaded || .loading, true) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
                   alignment: .centerLeft,
@@ -85,7 +85,7 @@ class _CheckInsSection extends StatelessWidget {
                 child: Row(
                   spacing: 8,
                   children: [
-                    Expanded(child: Text(l.bodyCheckInOffline, style: quiet)),
+                    Expanded(child: Text(l.bodyCheckInCoachOffline, style: quiet)),
                     QuietButton(
                       key: AppKeys.coachingCheckInRetry,
                       icon: Icons.refresh_rounded,
@@ -95,7 +95,9 @@ class _CheckInsSection extends StatelessWidget {
                   ],
                 ),
               ),
-              (null, .failed, false) => Padding(
+              // a read that failed says nothing of whether there is one: never
+              // Ask over what the server may hold
+              (null, .failed, _) => Padding(
                 padding: const .symmetric(horizontal: 16),
                 child: Align(
                   alignment: .centerLeft,

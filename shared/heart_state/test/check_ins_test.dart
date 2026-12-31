@@ -31,15 +31,21 @@ void main() {
   var threadReachable = true;
   var threadAsks = 0;
 
+  /// Whether reading whose side a connection is on throws.
+  var sideFails = false;
+
   CheckIns build(String me) {
     return CheckIns(
         service: server,
         local: store,
         cipher: cipher,
         remote: access,
-        sideOf: (id, me) => switch (known.contains(id)) {
-          true => (coachId: coach, clientId: client, fingerprint: null),
-          false => null,
+        sideOf: (id, me) {
+          if (sideFails) throw StateError('connections unreadable');
+          return switch (known.contains(id)) {
+            true => (coachId: coach, clientId: client, fingerprint: null),
+            false => null,
+          };
         },
         threadOf: (id) async {
           threadAsks++;
@@ -60,6 +66,7 @@ void main() {
     known = {connection};
     threadReachable = true;
     threadAsks = 0;
+    sideFails = false;
     server = _Server();
     store = _Store();
     cipher = _Cipher();
@@ -739,6 +746,20 @@ void main() {
     expect(checkIns.ownFields, [grip]);
   });
 
+  test('#940r6-6 a read that failed on its way never holds up the next one asked for again', () async {
+    await given(due: const ['2027-01-04']);
+    // a load that fails on its way, as showing what it read throws
+    sideFails = true;
+    final failing = checkIns.load();
+    final again = checkIns.load(again: true);
+    await failing.catchError((Object _) {});
+    await again.catchError((Object _) {});
+    sideFails = false;
+    final reads = server.reads;
+    await checkIns.load(again: true);
+    expect(server.reads, greaterThan(reads), reason: 'a fresh read, not the old failure');
+  });
+
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
@@ -756,8 +777,11 @@ class _Server implements RemoteCheckInService {
   /// Holds the next read of the schedules, as it was when asked, until let go.
   Completer<void>? holdRead;
 
+  var reads = 0;
+
   @override
   Future<CheckInSchedules> getCheckInSchedules() async {
+    reads++;
     final read = CheckInSchedules(schedules: [...schedules.values]);
     if (holdRead case final Completer<void> hold) {
       holdRead = null;

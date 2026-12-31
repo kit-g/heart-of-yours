@@ -494,14 +494,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// [connectionId]'s check-ins, newest first.
   List<SentCheckIn> sentOn(String connectionId) => _sent[connectionId] ?? const [];
 
-  /// Reads what this device holds, then sends what waits and reads the server.
   /// Reads what this device holds, then sends what waits and reads the
   /// server. [again] when there is news since a read already on its way may
   /// have passed it: another read follows that one.
   Future<void> load({bool again = false}) {
     if (_loading case final Future<void> running) {
       if (!again) return running;
-      return _loadAgain ??= running.then((_) {
+      // after the running one, however it ends: a failure of its own is no
+      // reason the next read fails
+      return _loadAgain ??= running.then((_) {}, onError: (Object _) {}).then((_) {
         _loadAgain = null;
         return load();
       });
@@ -1437,6 +1438,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _refused.clear();
     _askedFor.clear();
     _loading = null;
+    _loadAgain = null;
     _touched = null;
     _status = .idle;
   }

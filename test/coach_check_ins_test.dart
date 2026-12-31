@@ -454,13 +454,16 @@ void main() {
     await settle(tester);
   });
 
-  testWidgets('#940r3-5 a read again that fails after a good one keeps the way to ask', (tester) async {
+  testWidgets('#940r6-7 #940r3-5 a read again that fails offers Retry, never Ask over what the server may hold', (
+    tester,
+  ) async {
     await pump(tester);
     await client(tester);
     when(api.getCheckInSchedules()).thenThrow(Exception('offline'));
     unawaited(CheckIns.of(contextOf(tester)).load());
     await settle(tester);
-    expect(find.byKey(AppKeys.coachingCheckInAsk), findsOneWidget);
+    expect(find.byKey(AppKeys.coachingCheckInAsk), findsNothing);
+    expect(find.byKey(AppKeys.coachingCheckInRetry), findsOneWidget);
   });
 
   testWidgets("#940r3-6 opening a client's page again reads no check-ins again", (tester) async {
@@ -502,7 +505,7 @@ void main() {
     when(api.isAuthenticated).thenReturn(false);
     await client(tester);
     expect(find.byKey(AppKeys.coachingCheckInAsk), findsNothing);
-    expect(find.text("Opens once you're online"), findsOneWidget);
+    expect(find.text("Check-ins show once you're online"), findsOneWidget);
     when(api.isAuthenticated).thenReturn(true);
     await tester.tap(find.byKey(AppKeys.coachingCheckInRetry));
     await settle(tester);
