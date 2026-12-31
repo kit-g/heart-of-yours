@@ -447,6 +447,22 @@ void main() {
     });
   });
 
+  test('a push asked while a pass runs gets a pass of its own after it (#917)', () async {
+    final gate = Completer<void>();
+    remote.gate = gate;
+    local.unsynced.add(ladder(id: 'local-1'));
+    final first = sut.pushPending();
+    await pumpEventQueue();
+
+    // a goal whose exercise landed mid-pass, asked for now
+    local.unsynced.add(ladder(id: 'local-2'));
+    final second = sut.pushPending();
+    gate.complete();
+    await (first, second).wait;
+
+    expect(remote.created.map((goal) => goal.id), containsAll(['local-1', 'local-2']));
+  });
+
   test('a create still on the wire is not pushed a second time', () async {
     // The create's request met an expired token. Reauthenticating emits a new
     // auth state, that re-runs init, and its pushPending finds the row still

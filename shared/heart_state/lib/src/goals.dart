@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:heart_models/heart_models.dart';
@@ -516,17 +517,25 @@ class Goals with ChangeNotifier, Iterable<Goal> implements SignOutStateSentry {
   /// Never runs twice at once, and never touches a row whose push is already
   /// in flight: each pass POSTs rows nothing else has reconciled yet, and the
   /// server mints a fresh id every time.
-  Future<void> pushPending() async {
-    if (_pushing) return;
+  ///
+  /// Asked while a pass runs, one more pass follows it, answering every ask
+  /// made meanwhile: a goal whose exercise landed mid-pass goes then, not at
+  /// the next launch.
+  Future<void> pushPending() {
+    if (_pushing) return (_pushAfter ??= Completer<void>()).future;
     _pushing = true;
-    try {
-      await _pushPending();
-    } finally {
+    return _pushPending().whenComplete(() {
       _pushing = false;
-    }
+      final after = _pushAfter;
+      _pushAfter = null;
+      if (after != null) after.complete(pushPending());
+    });
   }
 
   bool _pushing = false;
+
+  /// Whoever asked while a pass ran, answered by the pass after it.
+  Completer<void>? _pushAfter;
 
   Future<void> _pushPending() async {
     if (!_remote.allowed) return;

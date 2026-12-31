@@ -75,33 +75,50 @@ Future<void> _onMoveHistory(
   final previous = PreviousExercises.of(context);
   final programs = Programs.of(context);
 
-  try {
-    await exercises.moveHistory(source, target);
-  } on ExerciseMoveRefused catch (refused) {
-    messenger.snack(_refusal(copy, refused.reason, source: source, target: target));
-    return;
-  } on MoveNotAsked {
-    // the session ended before it went: nothing was asked, nothing to say
-    return;
-  } catch (e, s) {
-    reportToSentry(e, stacktrace: s);
-    messenger.snack(copy.moveHistoryFailed);
-    return;
+  // what the move comes to, as it lands: said, and every reader of the
+  // mirror asked again
+  Future<void> landed(Future<void> move, {required bool waited}) async {
+    // a move that was still going says what it came to over that, at once
+    void say(String text) {
+      if (!waited) messenger.hideCurrentSnackBar();
+      messenger.snack(text);
+    }
+
+    try {
+      await move;
+    } on ExerciseMoveRefused catch (refused) {
+      say(_refusal(copy, refused.reason, source: source, target: target));
+      return;
+    } on MoveNotAsked {
+      // the session ended before it went: nothing was asked, nothing to say
+      return;
+    } on MoveStillGoing catch (going) {
+      // out past the deadline: said so, and the rest once it lands
+      say(copy.moveHistoryStillGoing(target.name));
+      return landed(going.landed, waited: false);
+    } catch (e, s) {
+      reportToSentry(e, stacktrace: s);
+      say(copy.moveHistoryFailed);
+      return;
+    }
+
+    // before the source's page can rebuild over an exercise that may be
+    // gone; a page left meanwhile has nothing to move off
+    if (waited || context.mounted) onMoved(target);
+    say(copy.moveHistoryDone(target.name));
+
+    // the mirror was re-keyed under every one of these
+    unawaited(templates.reread());
+    unawaited(workouts.reread(source.id));
+    unawaited(timers.init());
+    unawaited(goals.init());
+    unawaited(charts.reload());
+    unawaited(previous.init());
+    // rules, ladders, advances, bases and share targets (heart-api#226)
+    unawaited(programs.reread());
   }
 
-  // before the source's page can rebuild over an exercise that may be gone
-  onMoved(target);
-  messenger.snack(copy.moveHistoryDone(target.name));
-
-  // the mirror was re-keyed under every one of these
-  unawaited(templates.reread());
-  unawaited(workouts.reread(source.id));
-  unawaited(timers.init());
-  unawaited(goals.init());
-  unawaited(charts.reload());
-  unawaited(previous.init());
-  // rules, ladders, advances, bases and share targets (heart-api#226)
-  unawaited(programs.reread());
+  await landed(exercises.moveHistory(source, target), waited: true);
 }
 
 /// Why the server refused to move [source]'s history onto [target]. The app

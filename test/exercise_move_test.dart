@@ -8,6 +8,7 @@ import 'package:heart_api/heart_api.dart' show ExerciseMoveRefusal, ExerciseMove
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+import 'package:heart_state/src/sync_worker.dart';
 import 'package:material_ui/material_ui.dart' hide Page;
 import 'package:mockito/mockito.dart';
 
@@ -39,6 +40,8 @@ void main() {
   late _Moves moves;
   late RemoteAccess access;
   late Exercises exercises;
+  // the worker of the one built last: what a test waits on before its own
+  late SyncWorker worker;
   late Exercises Function(_Pending pending) build;
   late Workouts workouts;
   late Preferences preferences;
@@ -82,13 +85,14 @@ void main() {
       moveService: moves,
       remote: access,
       pendingService: pending,
+      worker: worker = SyncWorker(),
     )..userId = 'u1';
     exercises = build(_Pending({owed.id: .created, refused.id: .refused}));
     await exercises.init();
     // the library behind what the device held (#915)
     await exercises.refreshing;
     // and the worker done with the launch's jobs, before the test's own
-    await exercises.sending;
+    await worker.settled;
 
     workouts = Workouts(service: MockWorkoutService(), remoteService: MockRemoteWorkoutService())..userId = 'u1';
   });
@@ -238,6 +242,33 @@ void main() {
     expect(find.text(l.moveHistoryDone(bench.name)), findsOneWidget);
   });
 
+  testWidgets('a move out past the deadline says it is still going, then that it is done (#917)', (tester) async {
+    final moved = await pump(tester, custom);
+    final l = copy(tester);
+    await tester.tap(find.byTooltip(l.exerciseOptions));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.moveHistory));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(bench.name).last);
+    await tester.pumpAndSettle();
+    final slow = moves.heldMove = Completer<void>();
+
+    await tester.tap(find.text(l.moveHistoryAction));
+    await tester.pump();
+    await tester.pump(SyncWorker.defaultDeadline + const Duration(seconds: 1));
+    await tester.pump();
+
+    expect(find.text(l.moveHistoryStillGoing(bench.name)), findsOneWidget);
+    expect(find.text(l.moveHistoryFailed), findsNothing);
+
+    slow.complete();
+    await tester.pumpAndSettle();
+
+    expect(find.text(l.moveHistoryDone(bench.name)), findsOneWidget);
+    expect(moved, [bench]);
+    expect(moves.calls.where((each) => !each.$3), hasLength(1), reason: 'asked once');
+  });
+
   testWidgets('a move the session ended before says nothing of a failure (#917)', (tester) async {
     await pump(tester, custom);
     final l = copy(tester);
@@ -322,7 +353,7 @@ void main() {
     exercises = build(_Pending({})..fails = true);
     await exercises.init();
     await exercises.refreshing;
-    await exercises.sending;
+    await worker.settled;
     await pump(tester, bench);
     final l = copy(tester);
 
@@ -397,6 +428,9 @@ class _Moves implements ExerciseMoveService {
   /// Holds the next preview until completed: the server slow to answer.
   Completer<void>? held;
 
+  /// Holds the next move until completed.
+  Completer<void>? heldMove;
+
   @override
   Future<ExerciseMoveReport> move(String sourceId, String targetId, {bool dryRun = false}) async {
     calls.add((sourceId, targetId, dryRun));
@@ -404,6 +438,11 @@ class _Moves implements ExerciseMoveService {
     if (dryRun && held != null) {
       final gate = held!;
       held = null;
+      await gate.future;
+    }
+    if (!dryRun && heldMove != null) {
+      final gate = heldMove!;
+      heldMove = null;
       await gate.future;
     }
     return ExerciseMoveReport(

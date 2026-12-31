@@ -4671,6 +4671,8 @@
   "@moveHistoryDone": {"description": "Snack after an exercise's history moved", "type": "text", "placeholders": {"exerciseName": {}}},
   "moveHistoryFailed": "Couldn't move the history. Nothing changed.",
   "@moveHistoryFailed": {"description": "Snack when an exercise history move failed and nothing was written", "type": "text", "placeholders": {}},
+  "moveHistoryStillGoing": "Still moving the history to {exerciseName}…",
+  "@moveHistoryStillGoing": {"description": "Snack when a history move is taking long: it is still being sent, and another snack follows when it lands", "type": "text", "placeholders": {"exerciseName": {}}},
   "moveHistoryGone": "One of these exercises is no longer on your account.",
   "@moveHistoryGone": {"description": "Snack when a history move is refused because one of the two exercises is no longer on the account", "type": "text", "placeholders": {}},
   "moveHistoryIncompatible": "{target} logs its sets differently from {source}, so the history can't go there.",

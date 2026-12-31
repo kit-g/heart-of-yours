@@ -185,6 +185,13 @@ does then frees the queue, never the row:
 Every retry is safe against a copy that landed late: a create goes as the
 same row, its id the device's.
 
+A job that sends many rows (exercises' resend, the passes over owed pins
+and units) holds each row as it sends it (`SyncWorker.hold`): past its
+deadline those rows are busy too. And before it sends a row, it asks
+whether another job has one of that row out (`SyncWorker.busy`): the job
+running now, or one still settling. If so the row is left for later (the
+pass backs off), never sent over a request still on the wire.
+
 ### Dependencies between areas
 
 A workout, a template, a program's row, a goal or a coach's library
