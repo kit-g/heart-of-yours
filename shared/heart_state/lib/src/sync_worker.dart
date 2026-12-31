@@ -113,13 +113,20 @@ class SyncWorker {
       out.attempts.add(attempt);
       return attempt.future;
     }
+    // asked again with nothing new while the worker can't run it (stopped,
+    // or the job waiting out its backoff): answered by its last attempt, at
+    // once, never kept waiting for a wake
+    final waits = !fresh && !read && (_stopped || (queued != null && !queued.isDue));
     if (queued != null) {
-      queued.attempts.add(attempt);
+      if (!waits) queued.attempts.add(attempt);
       queued.body = body;
       if (fresh) queued.due = null;
     } else {
-      _queue[key] = _Job(key, row, body, read: read)..attempts.add(attempt);
+      final job = _Job(key, row, body, read: read);
+      if (!waits) job.attempts.add(attempt);
+      _queue[key] = job;
     }
+    if (waits) attempt.complete();
     _pump();
     return attempt.future;
   }
@@ -169,6 +176,7 @@ class SyncWorker {
   /// Completes once nothing queued can run now: the queue empty, stopped
   /// offline, or each job left waiting out its backoff.
   Future<void> get settled {
+    if (_disposed) return Future.value();
     final waiting = Completer<void>();
     _settled.add(waiting);
     _settle();
@@ -178,6 +186,13 @@ class SyncWorker {
   void dispose() {
     _disposed = true;
     drain();
+    // nothing more will run: whoever waits for the worker to settle goes on,
+    // a job out or not
+    final waiting = [..._settled];
+    _settled.clear();
+    for (final each in waiting) {
+      each.complete();
+    }
   }
 
   void _settle() {

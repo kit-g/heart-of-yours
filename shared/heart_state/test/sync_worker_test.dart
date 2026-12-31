@@ -201,6 +201,41 @@ void main() {
     expect(worker.stopped, isTrue, reason: 'the write waits for the wake');
   });
 
+  test('a dispose lets whoever waits for the worker go, a job out or not', () async {
+    final worker = SyncWorker();
+    final out = Completer<void>();
+    unawaited(
+      worker.enqueue('send:a', (_) async {
+        await out.future;
+        return .done;
+      }),
+    );
+    await pumpEventQueue();
+    final settling = worker.settled;
+
+    worker.dispose();
+
+    await expectLater(settling.timeout(const Duration(seconds: 1)), completes);
+    await expectLater(worker.settled.timeout(const Duration(seconds: 1)), completes);
+    out.complete();
+  });
+
+  test("asked again while it can't run, a job is answered by its last attempt at once", () async {
+    final worker = SyncWorker(backoff: const [Duration(minutes: 5)]);
+    addTearDown(worker.dispose);
+    unawaited(worker.enqueue('send:a', does('a', .later), row: 'a'));
+    await worker.settled;
+    // backing off: asked again with nothing new, answered now
+    await expectLater(worker.enqueue('send:a', does('a'), row: 'a').timeout(const Duration(seconds: 1)), completes);
+
+    unawaited(worker.enqueue('send:b', does('b', .offline), row: 'b'));
+    await worker.settled;
+    expect(worker.stopped, isTrue);
+    // stopped: the same, and it waits for the wake
+    await expectLater(worker.enqueue('send:c', does('c'), row: 'c').timeout(const Duration(seconds: 1)), completes);
+    expect(ran, ['a', 'b']);
+  });
+
   test('parked is off the queue, not tried again until queued again', () async {
     unawaited(worker.enqueue('send:a', does('a', .parked), row: 'a'));
     await worker.settled;
