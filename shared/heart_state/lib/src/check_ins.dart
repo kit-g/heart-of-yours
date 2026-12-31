@@ -808,19 +808,24 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Queues every write owed here: drafts to seal, check-ins to send or take
   /// back, a coach's schedule changes, and reminders.
+  ///
+  /// Each fresh: one whose job is out goes again after it, as what it sends
+  /// may have changed since that job read it.
   void _oweJobs() {
     for (final id in _drafts.keys) {
-      if (!_refused.contains(id)) unawaited(_job('seal:$id', (job) => _sealJob(job, id)));
+      if (!_refused.contains(id)) unawaited(_job('seal:$id', (job) => _sealJob(job, id), fresh: true));
     }
     for (final each in _stored.values) {
       final id = each.checkIn.id;
-      if (each.pending && !_refused.contains(id)) unawaited(_job('send:$id', (job) => _sendJob(job, id)));
+      if (each.pending && !_refused.contains(id)) {
+        unawaited(_job('send:$id', (job) => _sendJob(job, id), fresh: true));
+      }
     }
     for (final connectionId in _owedSchedules.keys) {
-      unawaited(_job('schedule:$connectionId', (job) => _scheduleJob(job, connectionId)));
+      unawaited(_job('schedule:$connectionId', (job) => _scheduleJob(job, connectionId), fresh: true));
     }
     for (final connectionId in _reminders.keys) {
-      unawaited(_job('remind:$connectionId', (job) => _remindJob(job, connectionId)));
+      unawaited(_job('remind:$connectionId', (job) => _remindJob(job, connectionId), fresh: true));
     }
   }
 
