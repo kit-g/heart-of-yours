@@ -517,8 +517,6 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     unawaited(
       _worker.enqueue(
         key,
-        // its own row: a pass that keeps failing backs off further each time
-        row: key,
         (session) => _asJob(() async {
           try {
             return switch (await body()) {
