@@ -279,9 +279,14 @@ class SyncWorker {
 
   void _pump() {
     if (_running || _disposed) return;
-    // what someone waits on first, then the walks behind it
+    // what someone waits on first (a read a screen shows, then the sends
+    // owed), then the walks behind it: a page scrolled to never waits out
+    // every slow send queued before it
     final runnable = _queue.values.where(_runnable);
-    final next = runnable.where((each) => !each.background).firstOrNull ?? runnable.firstOrNull;
+    final next =
+        runnable.where((each) => each.read && !each.background).firstOrNull ??
+        runnable.where((each) => !each.background).firstOrNull ??
+        runnable.firstOrNull;
     if (next == null) {
       _arm();
       return _settle();
