@@ -2,7 +2,7 @@
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:heart_state/heart_state.dart';
+import 'package:heart_state/src/sync_worker.dart';
 
 void main() {
   late SyncWorker worker;
@@ -311,6 +311,60 @@ void main() {
     await worker.settled;
 
     expect(tries, 2);
+  });
+
+  test('a job whose body throws is reported, and the worker goes on', () async {
+    final reported = <Object>[];
+    final told = SyncWorker(onError: (error, {stacktrace}) => reported.add(error as Object));
+    addTearDown(told.dispose);
+    unawaited(told.enqueue('send:a', (_) async => throw StateError('a')));
+    unawaited(told.enqueue('send:b', does('b'), row: 'b'));
+    await told.settled;
+
+    expect(reported.single, isStateError);
+    expect(ran, ['b']);
+  });
+
+  test('a backed-off job whose due passes before its timer is set still runs', () async {
+    // each look at the clock a millisecond on: the due is ahead when the
+    // queue is looked at, and passed when the timer is set
+    var now = DateTime(2026);
+    final stepped = SyncWorker(
+      backoff: const [Duration(microseconds: 1500)],
+      clock: () => now = now.add(const Duration(milliseconds: 1)),
+    );
+    addTearDown(stepped.dispose);
+    var tries = 0;
+    unawaited(
+      stepped.enqueue('send:a', (_) async {
+        tries++;
+        return switch (tries) {
+          1 => JobOutcome.later,
+          _ => JobOutcome.done,
+        };
+      }, row: 'a'),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+
+    expect(tries, 2);
+  });
+
+  test('a walk goes behind what someone waits on, queued before it or not', () async {
+    final out = Completer<void>();
+    unawaited(
+      worker.enqueue('send:x', (_) async {
+        await out.future;
+        ran.add('x');
+        return .done;
+      }),
+    );
+    unawaited(worker.enqueue('feed', does('feed'), read: true, background: true));
+    unawaited(worker.enqueue('page:2', does('page'), read: true));
+    unawaited(worker.enqueue('send:a', does('a'), row: 'a'));
+    out.complete();
+    await worker.settled;
+
+    expect(ran, ['x', 'page', 'a', 'feed']);
   });
 
   test('parked is off the queue, not tried again until queued again', () async {

@@ -83,14 +83,54 @@ nothing else ran between the request and its answer, there is no window in
 which a write here or another answer could have landed: the only thing to
 compare is what is owed, never a counter or a snapshot.
 
+### Four rules a job keeps
+
+The worker leaves no race between two calls of the server. What is left is
+the gap between a job's awaits and the local writes, which are not jobs and
+never wait for one. These four close it; a change that breaks one is a
+review finding.
+
+1. **Check, then change, with no await between.** A job never carries a
+   copy of a row across an await, nor the change it was asked for: it reads
+   the row as the device holds it when it runs. After its last await on the
+   network it reads the row and its write counter again, and changes memory
+   in the same synchronous step. Memory decides, and the mirror follows:
+   check (the counter, `_writtenHereSince`), change memory, then queue the
+   mirror write on the row's queue (rule 2), in that order and with nothing
+   awaited between the check and the change. A read that stores what it
+   brought (a page, the feed, a fetch, a heal) does the same per row: check,
+   memory, queued mirror write. A mirror write that fails is reported, and
+   the row stays owed: memory is the truth until the next launch reads the
+   mirror again.
+2. **A row's mirror writes go in order.** Every mirror write for a row, a
+   user's or a job's, goes through one local queue per row, so the mirror
+   ends as memory did. It holds local I/O only, never a call of the server,
+   and is the one per-row lock left: it never waits on the network.
+3. **Lanes.** Owed writes, and the reads a screen waits on (a page the user
+   scrolled to, a fetch, a photo, Move history's preview and move), go ahead
+   of background reads. A background walk (the feed, the heal, the backfill)
+   is one job per page, queued again behind what waits, so nothing the user
+   waits on sits behind a walk of fifty pages.
+4. **The gate is checked as a job runs.** Whether the server may be called
+   (`RemoteAccess.allowed`: an account, the build not outdated, no replay
+   open) is read when the job starts, not only when it was queued. A job
+   whose body throws is reported (`SyncWorker`'s `onError`), never let go
+   silently.
+
+The worker strands nothing: a job backing off has a timer for its due, and
+one whose due has passed while it could go runs at once; a stopped worker
+arms none, as only a wake runs what it holds. The wakes: a resume (the
+feed's read, a resend), a launch or sign-in and the replay closing (History
+read again), and a local write.
+
 ### What an answer does to the queue
 
 The classifier is the same (below), and its readings move the queue:
 
 - **offline**: the job goes back to the front, and the worker stops until
-  something wakes it: a resume, connectivity, a sign-in, the replay opening
-  the remote leg, or a new local write (the user acting is a good moment to
-  try once). No write behind it is tried: it would fare the same. A read
+  something wakes it: a resume, a launch or sign-in, the replay opening the
+  remote leg, or a new local write (the user acting is a good moment to try
+  once). No write behind it is tried: it would fare the same. A read
   still goes (a page, the feed, a fetch): a screen is waiting on it, and a
   server truly out of reach answers it with its own failure.
 - **later**: the job goes to the back, with a backoff before that row's job
@@ -135,11 +175,11 @@ pages) are its first.
 ### At launch
 
 The launch reads the mirror (memory and the owed marks), then queues, in
-order: a `send` or `delete` for each row owed, then the reads (the feed,
-History's first page, the account's list and preferences for exercises).
-Owed writes go first so the reads that follow find them on the server. A
-launch never waits on the worker: the catalog and History show what the
-device holds, and fill in as jobs land.
+order: the reads a screen waits on (History's first page; the account's list
+and preferences for exercises), a `send` or `delete` for each row owed, then
+the background walks (the heal, the feed), each a page at a time behind
+whatever else is queued. A launch never waits on the worker: the catalog and
+History show what the device holds, and fill in as jobs land.
 
 ### What this replaces
 

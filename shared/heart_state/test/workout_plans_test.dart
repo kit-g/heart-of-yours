@@ -183,6 +183,23 @@ void main() {
     expect(store.sent, {id});
   });
 
+  test("a workout landing sends its own plan, never another's (#917)", () async {
+    // another's, owed, which the server keeps answering for
+    store.plans['w1'] = plan.plan;
+    store.synced.add('w1');
+    await workouts.startWorkout(
+      source: .program,
+      template: Workout(name: 'Day A'),
+      plan: plan,
+    );
+    final id = workouts.activeWorkout!.id;
+
+    await workouts.saveWorkout(workouts.activeWorkout!);
+    await workouts.sending;
+
+    expect(server.received.keys, [id]);
+  });
+
   test('a plan the server refused as malformed is dropped, not retried forever', () async {
     store.plans['w1'] = plan.plan;
     store.synced.add('w1');
