@@ -513,6 +513,15 @@ void main() {
     expect(errors, isEmpty);
   });
 
+  test("#940w1-21 a check-in's news reads that connection's check-ins, and nothing else", () async {
+    await given(due: const ['2027-01-04']);
+    final reads = server.reads;
+    final feeds = server.feedReads;
+    await checkIns.readFeed(connection);
+    expect(server.reads, reads, reason: 'no schedules read');
+    expect(server.feedReads, feeds + 1);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();
@@ -1358,8 +1367,11 @@ class _Server implements RemoteCheckInService {
   /// What reading a connection's feed throws, by connection, when a test says.
   final feedFails = <String, Object>{};
 
+  var feedReads = 0;
+
   @override
   Future<CheckInChanges> getCheckIns(String connectionId, {String? since, int? limit}) async {
+    feedReads++;
     if (ended) throw refusedAs({'code': 'forbidden'}, status: 403);
     if (feedFails[connectionId] case final Object failure) throw failure;
     return CheckInChanges(checkIns: [...checkIns.values], deleted: const [], cursor: 'c', hasMore: false);
