@@ -522,6 +522,21 @@ void main() {
     expect(server.feedReads, feeds + 1);
   });
 
+  test('#940w1-23 a schedule set with no thread held is kept at once, and sealed and sent once there is', () async {
+    threadHeld = false;
+    threadWait = Completer();
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    expect(checkIns.scheduleOwed(connection), isTrue);
+    expect(checkIns.requestOf(connection)?.fields, isA<OpenedTo<List<BodyField>>>());
+    expect(errors, isEmpty, reason: 'no thread yet is no failure');
+    threadWait!.complete();
+    await checkIns.flush();
+    expect(server.schedules.keys, [connection]);
+    expect(checkIns.scheduleOwed(connection), isFalse);
+    expect(checkIns.requestOf(connection)?.fields, isA<OpenedTo<List<BodyField>>>());
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();
