@@ -1104,7 +1104,9 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       await onSessionsChanged?.call();
       if (edited) {
         // after the filing: the server's copy names its sessions, the new one
-        // among them only once it is filed
+        // among them only once it is filed. Its own exercises waited for, as
+        // an owed edit of the program's own fields is (#917)
+        await _waitFor((row: .program, id: id, programId: id, change: .edited), uid);
         await _sendEdit(local, uid);
         await _settle(.program, id);
       }

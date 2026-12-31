@@ -169,9 +169,14 @@ A unit saved straight to the account is owed no more. One owed with nothing
 else is sent on a resume (`hasPendingEdits` counts it). A unit is owed on
 its own, never as an edit: marking one to carry it would send this device's
 whole copy over the account's. An edit that lands is settled whatever its
-unit fares. One owed with an edit the server refuses still goes, alone. One
-send of a unit at a time. One set while the marks are unread is owed until
-they are. A launch that can't read which units, or
+unit fares. One owed with an edit the server refuses still goes, alone. A
+unit goes in line, one send of it at a time, so the newest lands last, and
+is settled only if it wasn't set again while out. One set while the marks are
+unread, while the server is closed to the account, or failing with nothing
+said (or this build's own failure), is owed. While the device's units are
+unread, an owed one isn't sent (it would go as none and take the account's
+off) until a resume reads them. A unit set as the session changes is owed to
+none. A launch that can't read which units, or
 pins, it owes takes none of the account's over the device's.
 
 A unit set on an exercise made here is owed (`exercise_details.unit_owed`)

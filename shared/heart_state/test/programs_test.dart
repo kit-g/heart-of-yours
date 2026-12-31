@@ -1555,6 +1555,27 @@ void main() {
       expect(local.owed, isEmpty);
     });
 
+    test('a join holds the program edit naming an exercise an owed update waits for (#917)', () async {
+      final followed = await follow(
+        Program(
+          id: 'p1',
+          name: 'Getting stronger',
+          sessions: const ['s1', 's2'],
+          rules: {
+            bench: const AddWeight(step: 2.5),
+            'own-fly': const AddWeight(step: 2.5),
+          },
+          createdAt: DateTime.utc(2025, 3),
+        ),
+      );
+      // an exercise made offline, the program's rules naming it
+      programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);
+
+      await programs.join(followed, extra('s3', exercises: [press]));
+
+      expect(remote.calls, isNot(contains('editProgram p1')), reason: "it would name one the server hasn't got");
+    });
+
     test('a program without a working-weight rule is left as it was', () async {
       final followed = await follow(program());
 

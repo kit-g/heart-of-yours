@@ -153,11 +153,13 @@ Future<void> undoAccountDeletion() async {
 - **SQL is a constant in `heart_db`'s `sql.dart`**, written as a multi-line
   string with one column or condition per line, and read as `sql.name`. Never
   a query built from adjacent string fragments inside a method.
-  The one exception is `sql.upsertExercise`: an exercise row is written by
-  three writers with three column sets (the catalog, an own exercise, one
-  made or numbered here), so its statement is built from the row's keys, in
-  `sql.dart`, beside the constants. A new write of an exercise row takes it
-  and adds its own constant for anything beyond the row (`markExerciseMade`,
+  What a constant can't carry is a function in `sql.dart` itself, beside
+  the constants, never in a method: a fragment for an alias the caller names
+  (`setMultiplier`, `timeLeftOut`, `leaveOutDiscarded`), a list of
+  placeholders as long as the ids (`heldExercises`), or a row's own columns
+  (`upsertExercise`: an exercise row is written by three writers with three
+  column sets). A new write of an exercise row takes `upsertExercise` and
+  adds its own constant for anything beyond the row (`markExerciseMade`,
   `numberExercise`); it doesn't build another.
 
 ## State

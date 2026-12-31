@@ -1084,9 +1084,10 @@ WHERE id = ? AND user_id = ?
 /// An exercise row, written over the one with its id: every column given
 /// but the id is updated.
 ///
-/// Built, not a constant, and the one statement here that is: its columns
-/// are the row's, which differ by who writes it (the catalog, an own
-/// exercise, one made or numbered here, #917).
+/// Built, not a constant, as the few statements here that take a part are
+/// (`setMultiplier`, `timeLeftOut`, `leaveOutDiscarded`, `heldExercises`):
+/// its columns are the row's, which differ by who writes it (the catalog,
+/// an own exercise, one made or numbered here, #917).
 String upsertExercise(Iterable<String> columns) {
   final names = columns.toList();
   final values = List.filled(names.length, '?').join(', ');

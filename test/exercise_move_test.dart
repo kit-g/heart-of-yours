@@ -20,7 +20,7 @@ void main() {
       'name': name,
       'category': category,
       'target': 'Chest',
-      'isMine': mine,
+      'own': mine ? 1 : 0,
     });
   }
 
@@ -37,6 +37,7 @@ void main() {
   late _Moves moves;
   late RemoteAccess access;
   late Exercises exercises;
+  late Exercises Function(_Pending pending) build;
   late Workouts workouts;
   late Preferences preferences;
 
@@ -70,7 +71,7 @@ void main() {
     when(remote.makeExercise(any)).thenThrow(Exception('Connection failed'));
     final preferenceService = MockRemoteExercisePreferenceService();
     when(preferenceService.getExercisePreferences()).thenAnswer((_) async => []);
-    exercises = Exercises(
+    build = (pending) => Exercises(
       remoteService: remote,
       service: service,
       libraryService: library,
@@ -78,8 +79,9 @@ void main() {
       preferenceService: preferenceService,
       moveService: moves,
       remote: access,
-      pendingService: _Pending({owed.id: .created, refused.id: .refused}),
+      pendingService: pending,
     )..userId = 'u1';
+    exercises = build(_Pending({owed.id: .created, refused.id: .refused}));
     await exercises.init();
     // the library behind what the device held (#915)
     await exercises.refreshing;
@@ -282,6 +284,27 @@ void main() {
     }
   });
 
+  testWidgets("one the device can't yet tell is on the account is greyed for that, not as unsaved (#917)", (tester) async {
+    exercises = build(_Pending({})..fails = true);
+    await exercises.init();
+    await exercises.refreshing;
+    await pump(tester, bench);
+    final l = copy(tester);
+
+    await tester.tap(find.byTooltip(l.exerciseOptions));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.moveHistory));
+    await tester.pumpAndSettle();
+
+    final row = find.ancestor(of: find.text(custom.name), matching: find.byType(ExerciseItem));
+    expect(tester.widget<ExerciseItem>(row).enabled, isFalse);
+    await tester.tap(find.text(custom.name));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text(l.moveHistoryNotKnown(custom.name)), findsOneWidget);
+    expect(find.text(l.moveHistoryNotSaved(custom.name)), findsNothing);
+    await tester.pumpAndSettle(const Duration(seconds: 2));
+  });
+
   testWidgets('an exercise the account has yet to have offers no move of its own (#917)', (tester) async {
     await pump(tester, owed);
     final l = copy(tester);
@@ -373,8 +396,14 @@ class _Pending implements PendingExerciseEditService {
 
   final Map<String, PendingExerciseEdit> marked;
 
+  /// Whether reading the marks fails: the store busy.
+  bool fails = false;
+
   @override
-  Future<Map<String, PendingExerciseEdit>> read(String userId) async => {...marked};
+  Future<Map<String, PendingExerciseEdit>> read(String userId) async {
+    if (fails) throw StateError('locked');
+    return {...marked};
+  }
 
   @override
   Future<void> mark(String exerciseId, String userId, PendingExerciseEdit? edit) async {
