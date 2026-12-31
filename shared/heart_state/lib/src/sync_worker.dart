@@ -97,7 +97,9 @@ class SyncWorker {
   /// joined.
   int _outGeneration = 0;
 
-  /// Queues [body] under [key], for [row]'s backoff. Answers once the job
+  /// Queues [body] under [key], for [row]'s backoff: the key's own, with no
+  /// row given, so a job that keeps failing backs off further each time,
+  /// whatever it is. Answers once the job
   /// has had its attempt, whatever it came to, or was let go ([drain],
   /// [remove]). [fresh]: the row was written again, and its backoff starts
   /// over. [read]: a read, which still goes while the worker is stopped: a
@@ -114,7 +116,8 @@ class SyncWorker {
     bool background = false,
   }) {
     if (_disposed) return Future.value();
-    if (fresh && row != null) _tries.remove(row);
+    final backsOff = row ?? key;
+    if (fresh) _tries.remove(backsOff);
     final queued = _queue[key];
     final attempt = Completer<void>();
     // asked again while it is out, with nothing new: the one out answers
@@ -135,7 +138,7 @@ class SyncWorker {
       queued.body = body;
       if (fresh) queued.due = null;
     } else {
-      final job = _Job(key, row, body, read: read, background: background);
+      final job = _Job(key, backsOff, body, read: read, background: background);
       if (!waits) job.attempts.add(attempt);
       _queue[key] = job;
     }
@@ -290,10 +293,10 @@ class SyncWorker {
       case .parked when job.joined:
         // asked for again while it was out (what it waited on may have
         // landed meanwhile): queued again, not let go
-        if (row != null) _tries.remove(row);
+        _tries.remove(row);
         _requeue(job, front: false);
       case .done || .parked:
-        if (row != null) _tries.remove(row);
+        _tries.remove(row);
       case .again:
         _requeue(job, front: false);
       case .offline when _woken:
@@ -313,10 +316,7 @@ class SyncWorker {
           each.attempts.clear();
         }
       case .later:
-        final tries = switch (row) {
-          final String row => _tries[row] = (_tries[row] ?? 0) + 1,
-          null => 0,
-        };
+        final tries = _tries[row] = (_tries[row] ?? 0) + 1;
         final wait = switch (backoff) {
           [] => Duration.zero,
           _ => backoff[(tries - 1).clamp(0, backoff.length - 1)],
@@ -367,7 +367,9 @@ final class _Job {
 
   /// A walk no one waits on: behind every other job ([SyncWorker.enqueue]).
   final bool background;
-  final String? row;
+
+  /// What its backoff is counted under: its row, or its key.
+  final String row;
   Future<JobOutcome> Function(SyncSession session) body;
   final attempts = <Completer<void>>[];
 
