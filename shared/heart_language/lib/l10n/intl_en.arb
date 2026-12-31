@@ -6948,5 +6948,9 @@
   "bodyNotANumber": "Not a number",
   "@bodyNotANumber": {"description": "A body form field holds something that isn't a number (#910)", "type": "text", "placeholders": {}},
   "bodyGoalClearBy": "Clear date",
-  "@bodyGoalClearBy": {"description": "Goal dialog: clears the date to reach it by, a tooltip naming the action (#910)", "type": "text", "placeholders": {}}
+  "@bodyGoalClearBy": {"description": "Goal dialog: clears the date to reach it by, a tooltip naming the action (#910)", "type": "text", "placeholders": {}},
+  "bodyGoalUnder": "{left} left",
+  "@bodyGoalUnder": {"description": "Under a day's ceiling, such as calories eaten: how much of it is left today, with its unit (#937)", "type": "text", "placeholders": {"left": {"type": "String"}}},
+  "bodyGoalOver": "{over} over",
+  "@bodyGoalOver": {"description": "Past a day's ceiling, such as calories eaten: by how much today, with its unit (#937)", "type": "text", "placeholders": {"over": {"type": "String"}}}
 }

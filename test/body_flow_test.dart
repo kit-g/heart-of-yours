@@ -884,7 +884,8 @@ void main() {
     await open(tester, '/profile/body/calories');
     await settle(tester);
     expect(find.text('Reached'), findsNothing);
-    expect(find.textContaining('to go'), findsOneWidget);
+    // #937w4-6: a ceiling, so what is left of it
+    expect(find.textContaining('left'), findsOneWidget);
   });
 
   testWidgets('#937r10-11 how near a goal counts as reached is in the unit shown', (tester) async {
@@ -935,6 +936,28 @@ void main() {
     expect(find.textContaining('0 kcal to go'), findsNothing);
   });
 
+  testWidgets("#937w4-6 a day's calories eaten are a ceiling: what is left while under, what is over once past", (
+    tester,
+  ) async {
+    await pump(tester);
+    await goal(tester, calories, 2000);
+    await logged(tester, calories, today(), 2300);
+    await open(tester, '/profile/body/calories');
+    await settle(tester);
+    expect(find.text('Reached'), findsNothing);
+    expect(find.text('300 kcal over'), findsOneWidget);
+  });
+
+  testWidgets('#937w4-6 protein is a floor: what is still to go', (tester) async {
+    await pump(tester);
+    const protein = KnownField(.protein);
+    await goal(tester, protein, 120);
+    await logged(tester, protein, today(), 80);
+    await open(tester, '/profile/body/protein');
+    await settle(tester);
+    expect(find.textContaining('to go'), findsOneWidget);
+  });
+
   testWidgets('#937r11-2 a weight typed with a comma is a decimal, never thousands', (tester) async {
     await pump(tester);
     await logGroup(tester, 'weight');
@@ -943,14 +966,15 @@ void main() {
     expect(body(tester).latest(weight)?.value, 62.5);
   });
 
-  testWidgets("#937r11-3 a day's total goal reads today's alone: none today is the whole of it to go", (tester) async {
+  testWidgets("#937r11-3 a day's total goal reads today's alone: none today is the whole of it left", (tester) async {
     await pump(tester);
     await goal(tester, calories, 2000);
     await logged(tester, calories, today().subtract(const Duration(days: 2)), 2100);
     await open(tester, '/profile/body/calories');
     await settle(tester);
     expect(find.text('Reached'), findsNothing);
-    expect(find.textContaining('2,000 kcal to go'), findsOneWidget);
+    // #937w4-6: a ceiling, the whole of it left
+    expect(find.text('2,000 kcal left'), findsOneWidget);
   });
 
   testWidgets('#937w1-4 Save follows the day picked, the text the same', (tester) async {
