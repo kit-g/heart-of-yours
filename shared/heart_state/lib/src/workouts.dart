@@ -141,6 +141,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     _latestMarkedSet = null;
     _progress.clear();
     _healChecked.clear();
+    _healAsking.clear();
     _refreshedAt = null;
     _refusals.clear();
     _untold.clear();
@@ -1273,14 +1274,27 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// back. Answers once the worker has nothing it can run now. Nothing is
   /// ever deleted here: the server keeps the id it is sent, so a confirmed
   /// copy lands on the row it came from.
-  Future<void> syncPendingWorkouts() async {
-    if (!_remote.allowed) return;
+  Future<void> syncPendingWorkouts() async => _sentOwed(await _queueOwed());
+
+  /// [_queueOwed]'s sends, landed or let go, and what they wrote said.
+  Future<void> _sentOwed(({String id, bool any, Future<void> planning})? queued) async {
+    if (queued == null) return;
+    await _worker.settled;
+    await queued.planning;
+    if (userId == queued.id && queued.any) _historyWritten();
+  }
+
+  /// What the device owes the server, queued as jobs of the worker, which is
+  /// woken first: answers once it is queued, never waiting on the network.
+  /// Null when nothing is asked.
+  Future<({String id, bool any, Future<void> planning})?> _queueOwed() async {
+    if (!_remote.allowed) return null;
     if (userId case String id) {
       _worker.wake();
       final asked = _asked();
       final local = await _localService.getWorkoutHistory(id);
       if (local != null) _merge(local, asked, id);
-      if (userId != id) return;
+      if (userId != id) return null;
       final pending = [
         for (final workout in _workouts.values)
           if (workout.isCompleted && _owedHere.contains(workout.id)) workout.id,
@@ -1288,20 +1302,23 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       for (final workoutId in pending) {
         unawaited(_queueSend(workoutId));
       }
+      // the moves of stripped copies held while the remote leg was closed
+      for (final workoutId in [..._stripMoves.keys]) {
+        unawaited(_sendStripMove(workoutId, id).catchError((Object _) {}));
+      }
       final owed = _owed;
       if (owed != null) {
         for (final workoutId in await owed.owedWorkoutDeletes(id)) {
-          if (userId != id) return;
+          if (userId != id) return null;
           unawaited(_queueDelete(workoutId));
         }
       }
       // its store read first: the plans' jobs queued before settling is
       // waited for
       final planning = _queuePlans();
-      await _worker.settled;
-      await planning;
-      if (userId == id && pending.isNotEmpty) _historyWritten();
+      return (id: id, any: pending.isNotEmpty, planning: planning);
     }
+    return null;
   }
 
   /// The edit lands in memory and the mirror first, owed to the server
@@ -1312,6 +1329,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     final uid = userId;
     _workouts[workout.id] = workout;
     _owedHere.add(workout.id);
+    // a time move still to go is the edit's to carry now: owed whole, the
+    // move's echo lands only its times, never the edit's rest over it
+    if (_timesBefore[workout.id] case final before?) {
+      _timesBefore[workout.id] = (start: before.start, end: before.end, pauses: before.pauses, owedBefore: true);
+    }
     _wrote(workout.id);
     notifyListeners();
 
@@ -1372,36 +1394,22 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     analytics?.workoutEdited(field: .times);
     if (start == null && end == null) return null;
     final uid = userId;
-    if (_workouts[workoutId] case final Workout held when _isStripped(held) && _remote.allowed && uid != null) {
+    if (_workouts[workoutId] case final Workout held when _isStripped(held) && uid != null) {
       // the move kept with the row, never in the job: one made before the
       // job runs goes with it (rule 1)
       final asked = _stripMoves[workoutId];
       _stripMoves[workoutId] = (start: start ?? asked?.start, end: end ?? asked?.end);
-      // the editor waits on it, as on a read: never held by a stop over what
-      // is owed, and the user acting is a moment to try. Fresh: after one of
-      // it out, never joined to it
-      _worker.wake();
+      // a stripped copy is never owed: a PUT of it would send no exercises.
+      // With the remote leg closed (a launch before sign-in is done), the
+      // move is held as a PATCH, shown here, and sent once the leg opens
+      if (!_remote.allowed) {
+        if (start != null) held.start = start;
+        if (end != null) held.end = end;
+        notifyListeners();
+        return held;
+      }
       try {
-        await _worker.enqueue(
-          'patch:$workoutId',
-          (session) async {
-            if (_stripMoves.remove(workoutId) case final move?) {
-              _stripAnswers[workoutId] = await _patchStripped(
-                workoutId,
-                uid,
-                session,
-                start: move.start,
-                end: move.end,
-              );
-            }
-            return .done;
-          },
-          read: true,
-          fresh: true,
-          // the editor waits on it: told it is still going at the deadline,
-          // its answer applied as it lands, never sent twice
-          onDeadline: .carriesOn,
-        );
+        await _sendStripMove(workoutId, uid);
       } on JobStillGoing {
         // still out: what the device holds now, the server's times to come
         return _workouts[workoutId];
@@ -1600,6 +1608,27 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// The times of a stripped copy, the server's way: its answer replaces it.
+  /// [workoutId]'s held time move ([_stripMoves]) as a PATCH, a job the
+  /// editor waits on, as on a read: never held by a stop over what is owed,
+  /// and the user acting is a moment to try. Fresh: after one of it out,
+  /// never joined to it. Past the deadline it throws [JobStillGoing], its
+  /// answer applied as it lands, never sent twice.
+  Future<void> _sendStripMove(String workoutId, String uid) {
+    _worker.wake();
+    return _worker.enqueue(
+      'patch:$workoutId',
+      (session) async {
+        if (_stripMoves.remove(workoutId) case final move?) {
+          _stripAnswers[workoutId] = await _patchStripped(workoutId, uid, session, start: move.start, end: move.end);
+        }
+        return .done;
+      },
+      read: true,
+      fresh: true,
+      onDeadline: .carriesOn,
+    );
+  }
+
   Future<Workout?> _patchStripped(
     String workoutId,
     String uid,
@@ -2241,7 +2270,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _shown();
 
       // heal workouts stranded locally by an earlier failed network save
-      await _step(syncPendingWorkouts);
+      // queued, never waited on: the launch waits on no send
+      await _step(() async => unawaited(_sentOwed(await _queueOwed()).catchError(_reportOf)));
       if (userId != id) return;
       notifyListeners();
 
@@ -2649,7 +2679,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     for (var offset = 0; offset < due.length; offset += _healBatch) {
       if (userId != id) return;
       final chunk = due.skip(offset).take(_healBatch).toList();
-      var going = true;
+      // a batch let go at its deadline ends the walk: the next launch's goes on
+      var going = false;
       await _worker.enqueue(
         'outdated:${_readJobs++}',
         (session) async {
@@ -2758,6 +2789,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   /// Runs one step of [initHistory], reporting what it throws instead of
   /// letting it cost the steps after it.
+  /// [error], reported: what a send nobody waits on threw.
+  void _reportOf(Object error, StackTrace stacktrace) => onError?.call(error, stacktrace: stacktrace);
+
   Future<void> _step(Future<void> Function() body) async {
     try {
       await body();
@@ -2771,6 +2805,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// stripped in memory, and [initHistory] runs on every visit to History,
   /// so without this it would be asked for again on each.
   final _healChecked = <String>{};
+
+  /// The stripped workouts a heal batch is asking for now: no other walk
+  /// asks for them meanwhile.
+  final _healAsking = <String>{};
 
   /// Requests in flight at once during the repair pass: enough that a mirror
   /// stripped across a hundred workouts heals in seconds rather than a
@@ -2792,12 +2830,13 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _healStrippedHistory(String id) async {
     final stripped = [
       for (final workout in _workouts.values)
-        if (_isStripped(workout) && !_healChecked.contains(workout.id)) workout.id,
+        if (_isStripped(workout) && !_healChecked.contains(workout.id) && !_healAsking.contains(workout.id)) workout.id,
     ];
     for (var offset = 0; offset < stripped.length; offset += _healBatch) {
       if (userId != id) return;
       final chunk = stripped.skip(offset).take(_healBatch).toList();
-      var going = true;
+      // a batch let go at its deadline ends the walk: the next visit's goes on
+      var going = false;
       await _worker.enqueue(
         'heal:${_readJobs++}',
         (session) async {
@@ -2813,9 +2852,18 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
 
   /// One batch of [_healStrippedHistory]: answers whether the pass goes on.
   Future<bool> _healBatchOf(List<String> chunk, String id, SyncSession session) async {
+    _healAsking.addAll(chunk);
+    try {
+      return await _healAnswered(chunk, id, session);
+    } finally {
+      _healAsking.removeAll(chunk);
+    }
+  }
+
+  /// [_healBatchOf]'s asking and taking.
+  Future<bool> _healAnswered(List<String> chunk, String id, SyncSession session) async {
     // the gate as it runs (rule 4)
     if (!_remote.allowed || !session.current) return false;
-    _healChecked.addAll(chunk);
     final writtenAt = _writtenAt();
     final List<Workout?> answers;
     try {
@@ -2824,14 +2872,16 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       onError?.call(error, stacktrace: stacktrace);
       // not answered, so not checked: a later visit to History, once the
       // network is back, should ask again
-      _healChecked.removeAll(chunk);
       return false;
     }
     // what the mirror says the device owes (an edit unsent, a delete): the
     // device's, as a page leaves it ([_take])
     final owed = await _owedIds(id);
-    // signed out mid-pass: whatever came back is the previous user's
+    // signed out mid-pass, or let go at the deadline: whatever came back
+    // applies to nothing, and is asked again
     if (userId != id || !session.current) return false;
+    // answered: checked, and never asked again this session
+    _healChecked.addAll(chunk);
     final healed = [
       for (final answer in answers)
         if (answer != null && _carriesDetail(answer) && !owed.contains(answer.id) && !_heldHere(answer.id)) answer,
@@ -2894,6 +2944,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       // worker is stopped (a valid page is a possibly-empty list) — surfaced
       // so the tail can offer a retry
       final taken = await _ask('page', (session) async {
+        // read as it runs: a page that went while this waited may have been
+        // the last, and a null cursor would ask for the first again
+        if (!_hasMoreHistory) return true;
         final asked = _writtenAt();
         final workouts = await _getRemoteHistory(id, since: _historyCursor);
         if (workouts == null || !session.current) return null;
@@ -2928,6 +2981,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (userId case String id) {
       // a read of the worker's
       final stored = await _ask('page', (session) async {
+        // read as it runs: none left is an empty page, never the first again
+        if (!_hasMoreHistory) return 0;
         final asked = _writtenAt();
         final page = await _getRemoteHistory(id, since: _historyCursor);
         if (page == null || !session.current) return null;

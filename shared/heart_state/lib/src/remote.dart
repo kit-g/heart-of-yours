@@ -306,17 +306,28 @@ bool _never() => false;
 
 bool _never1(Object _) => false;
 
+/// A send held back because what it names, an exercise or a folder made
+/// offline, is not on the server yet (#917). Read as no answer: the row
+/// stays owed, and goes with a later send.
+class NamedNotYetSent implements Exception {
+  const new();
+
+  @override
+  String toString() => 'NamedNotYetSent';
+}
+
 /// What the answer to an owed write says of it (#917): see
 /// [RemoteAccess.owedAnswerOf]. Success is the write taken, and needs no name.
 enum OwedAnswer {
-  /// Nothing reaches the server: no answer, a timeout, a dropped socket, a
+  /// Nothing reaches the server: no answer, a dropped socket, a
   /// sign-in a reauth could not mend (401), a session it would not take, a
   /// build it no longer serves (426). The row stays owed, uncounted, and the
   /// pass stops: the rest would fare the same.
   offline,
 
   /// An answer that may differ next time, or none of the row: the server
-  /// failing or throttling (5xx, 408, 425, 429), or the gateway's own answer
+  /// failing or throttling (5xx, 408, 425, 429), a request that ran out its
+  /// time (network_utils' abort: proof of nothing), or the gateway's own answer
   /// (`route_not_found`, `gateway_rejected`, a 4xx with no code but those
   /// [refused] names). The row stays owed, uncounted, and the pass goes on
   /// to the next: one row the server or the gateway keeps answering must not

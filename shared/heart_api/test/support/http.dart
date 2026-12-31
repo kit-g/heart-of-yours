@@ -33,9 +33,10 @@ class MockClient extends MockHttpVerbs {
       _ => throw UnsupportedError(method),
     };
     final aborted = switch (request) {
-      http.Abortable(:final abortTrigger?) => abortTrigger.then<http.Response>(
-        (_) => throw http.RequestAbortedException(url),
-      ),
+      http.Abortable(:final abortTrigger?) => () async {
+        await abortTrigger;
+        throw http.RequestAbortedException(url);
+      }(),
       _ => null,
     };
     final response = await Future.any([answer, ?aborted]);

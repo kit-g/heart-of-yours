@@ -122,9 +122,9 @@ class SyncWorker {
   bool _running = false;
   bool _stopped = false;
 
-  /// Woken while the job out was out ([wake]): its *offline* answer stops
-  /// nothing.
-  bool _woken = false;
+  /// How many times the worker was woken ([wake]): a job woken over while
+  /// out, past its deadline too, stops nothing with an *offline* answer.
+  int _wakes = 0;
   Timer? _timer;
 
   /// The deadline of the job out ([deadline]).
@@ -219,7 +219,7 @@ class SyncWorker {
   void wake() {
     // a wake while a job is out outlives that job's answer: one that comes
     // back offline was asked before the server was back
-    if (_running) _woken = true;
+    _wakes++;
     _stopped = false;
     _pump();
   }
@@ -279,24 +279,36 @@ class SyncWorker {
 
   void _pump() {
     if (_running || _disposed) return;
-    // what someone waits on first, then the walks behind it
+    // what someone waits on first (a read a screen shows, then the sends
+    // owed), then the walks behind it: a page scrolled to never waits out
+    // every slow send queued before it
     final runnable = _queue.values.where(_runnable);
-    final next = runnable.where((each) => !each.background).firstOrNull ?? runnable.firstOrNull;
+    final next =
+        runnable.where((each) => each.read && !each.background).firstOrNull ??
+        runnable.where((each) => !each.background).firstOrNull ??
+        runnable.firstOrNull;
     if (next == null) {
       _arm();
       return _settle();
     }
     _queue.remove(next.key);
     _running = true;
-    _woken = false;
+    next.wakesAt = _wakes;
     _outGeneration = _generation;
     _outJob = next;
     unawaited(_run(next));
   }
 
+  /// Whether a job is queued, out, or still settling past its deadline,
+  /// under [key].
+  bool has(String key) => _queue.containsKey(key) || _outJob?.key == key || _busy.contains(key);
+
   /// Whether [job] can go now: due, the worker going (or a read), and no
   /// request of its row or key still out past its deadline.
-  bool _runnable(_Job job) => _due(job) && _goes(job) && !_busy.contains(job.row) && !_busy.contains(job.key);
+  bool _runnable(_Job job) => _due(job) && _goes(job) && !_isBusy(job);
+
+  /// Whether a request of [job]'s row or key is still out past its deadline.
+  bool _isBusy(_Job job) => _busy.contains(job.row) || _busy.contains(job.key);
 
   /// The rows and keys whose job ran out its deadline with its request still
   /// out: none of theirs runs until it settles.
@@ -320,7 +332,8 @@ class SyncWorker {
     _timer = null;
     final dues = [
       for (final job in _queue.values)
-        if (job.due case final Duration due when _goes(job)) due,
+        // a row still busy past its deadline is pumped as it settles
+        if (job.due case final Duration due when _goes(job) && !_isBusy(job)) due,
     ];
     if (dues.isEmpty) return;
     final soonest = dues.reduce((a, b) => a < b ? a : b);
@@ -418,7 +431,7 @@ class SyncWorker {
         _tries.remove(row);
       case .again:
         _requeue(job, front: false);
-      case .offline when _woken:
+      case .offline when job.wakesAt != _wakes:
         // asked before the wake: tried again first, the worker going on, and
         // whoever waits on it waits for that try
         _requeue(job, front: true, attempts: [...job.attempts]);
@@ -502,4 +515,7 @@ final class _Job {
 
   /// Not before: a *later* answer's backoff.
   Duration? due;
+
+  /// The worker's wakes as it went out ([SyncWorker._wakes]).
+  int wakesAt = 0;
 }
