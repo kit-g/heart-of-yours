@@ -633,6 +633,16 @@ void main() {
     expect(server.puts, puts, reason: 'its backoff stands');
   });
 
+  test("#940w2-18 a check-in's news read out of reach reads nothing, and says it is offline", () async {
+    await given(due: const ['2027-01-04']);
+    access.account = false;
+    final feeds = server.feedReads;
+    await checkIns.readFeed(connection);
+    expect(server.feedReads, feeds);
+    expect(checkIns.offline, isTrue);
+    expect(checkIns.feedFailed(connection), isFalse);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();

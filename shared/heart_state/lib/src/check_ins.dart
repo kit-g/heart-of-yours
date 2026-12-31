@@ -1127,11 +1127,23 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// Reads [connectionId]'s check-ins again, and nothing else: news of one
   /// that came. Queued behind a read of it already out, which may be past
   /// it; joined by one asked for while this one waits.
+  ///
+  /// Never throws: what fails is said through onError. With the server out
+  /// of reach it reads nothing, and says so as a load would.
   Future<void> readFeed(String connectionId) async {
     if (_userId == null) return;
-    _worker.wake();
-    await _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true);
-    await _show();
+    if (!_remote.allowed) {
+      _offline = true;
+      notifyListeners();
+      return;
+    }
+    try {
+      _worker.wake();
+      await _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true);
+      await _show();
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
   }
 
   void _feedRead(String connectionId) {
