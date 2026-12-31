@@ -33,15 +33,20 @@ extension ScaffoldMessengerStateExtension on ScaffoldMessengerState {
   }
 
   /// [snack] around a widget of its own, for words that need more than text.
+  ///
+  /// [width] caps it, floating, to the pane it speaks for rather than the
+  /// whole window.
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason> snackOf(
     Widget content, {
     SnackBarAction? action,
     Duration? duration,
+    double? width,
   }) {
     return showSnackBar(
       SnackBar(
         content: content,
         action: action,
+        width: width,
         // see `snack` above: never persist, action or not
         persist: false,
         duration: duration ?? const Duration(seconds: 4),

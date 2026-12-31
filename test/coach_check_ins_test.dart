@@ -1109,6 +1109,63 @@ void main() {
     );
   });
 
+  testWidgets("#940d-3 Stopped's Undo stays up long enough to reach, and as wide as a dialog", (tester) async {
+    tester.view.physicalSize = const Size(2732, 2048);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) async => null);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await tester.pump();
+    final bar = tester.widget<SnackBar>(find.widgetWithText(SnackBar, 'Check-ins stopped'));
+    expect(bar.duration, const Duration(seconds: 8));
+    expect(bar.width, 560);
+  });
+
+  testWidgets("#940d-4 opening a client's page reads their check-ins", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    GoRouter.of(contextOf(tester)).go('/coaching/clients');
+    await settle(tester);
+    clearInteractions(api);
+    await client(tester);
+    verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(greaterThan(0));
+  });
+
+  testWidgets("#940d-2 a client's pause reaches their page on coming back to the app", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    when(api.getConnections()).thenAnswer((_) async => [paused()]);
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.coachingCheckInEdit), findsNothing);
+  });
+
+  testWidgets("#940d-2 a client's pause reaches their page with a pull to refresh", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    expect(find.byKey(AppKeys.coachingCheckInEdit), findsOneWidget);
+    when(api.getConnections()).thenAnswer((_) async => [paused()]);
+    await tester.fling(find.byType(ListView).first, const Offset(0, 400), 1000);
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.coachingCheckInEdit), findsNothing);
+  });
+
   testWidgets('#940w4-3 a schedule changed elsewhere while its editor is open: no Stop either', (tester) async {
     await pump(tester);
     await client(tester);

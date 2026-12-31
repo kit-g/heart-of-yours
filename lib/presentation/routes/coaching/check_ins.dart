@@ -209,7 +209,14 @@ class _StoppedSnack {
 void _sayStopped(ScaffoldMessengerState messenger, String connectionId, String said, SnackBarAction? action) {
   final stopped = _StoppedSnack();
   _stopped[connectionId] = stopped;
-  final controller = stopped.controller = messenger.snackOf(_WhenUp(stopped, child: Text(said)), action: action);
+  final controller = stopped.controller = messenger.snackOf(
+    _WhenUp(stopped, child: Text(said)),
+    action: action,
+    // its Undo there long enough to reach, and as wide as a dialog, not the
+    // window over the rail
+    duration: const Duration(seconds: 8),
+    width: min(dialogWidth, MediaQuery.sizeOf(messenger.context).width - 32),
+  );
   // gone, however it went: nothing left to close
   unawaited(
     controller.closed.then((_) {

@@ -1385,7 +1385,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   ///
   /// Never throws: what fails is said through onError. With the server out
   /// of reach it reads nothing, and says so as a load would.
-  Future<void> readFeed(String connectionId) async {
+  ///
+  /// [joining]: a read of it already out answers this one too, as opening a
+  /// page that shows it would; otherwise a page read after the ask does.
+  Future<void> readFeed(String connectionId, {bool joining = false}) async {
     if (_userId == null) return;
     final session = _session;
     if (!_remote.allowed) {
@@ -1396,7 +1399,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     try {
       _worker.wake();
       final before = _feedReadsDone[connectionId] ?? 0;
-      await _readFeedOf(connectionId, fresh: true);
+      await _readFeedOf(connectionId, fresh: !joining);
       // this read through to the server: no longer out of reach, once the
       // schedules were read too; never read, they are read now
       final through = (_feedReadsDone[connectionId] ?? 0) > before;

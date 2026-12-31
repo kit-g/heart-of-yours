@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/widgets.dart';
+import 'package:heart/core/utils/lifecycle.dart';
 import 'package:heart/presentation/navigation/pushes.dart' show coachingSpaceRuns;
 import 'package:heart_models/heart_models.dart' show User;
 import 'package:heart_state/heart_state.dart';
@@ -48,6 +49,18 @@ class _CoachingPresenterState extends State<CoachingPresenter> {
   /// A flip being followed, so another doesn't start over it.
   bool _following = false;
 
+  /// Back in the app: the connections read again, as a pause or an end made
+  /// meanwhile on the other side is news nothing else brings.
+  late final AppReturns _returns;
+
+  @override
+  void initState() {
+    super.initState();
+    _returns = AppReturns(() {
+      if (_read != null && mounted && RemoteAccess.of(context).allowed) unawaited(Coaching.of(context).load());
+    });
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -76,6 +89,7 @@ class _CoachingPresenterState extends State<CoachingPresenter> {
 
   @override
   void dispose() {
+    _returns.dispose();
     _preferences?.removeListener(_sync);
     _auth?.removeListener(_sync);
     _coaching?.removeListener(_reportRole);
