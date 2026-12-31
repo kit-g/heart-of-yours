@@ -104,6 +104,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     this.analytics,
     RemoteAccess? remote,
     @visibleForTesting this._backoff = SyncWorker.defaultBackoff,
+    @visibleForTesting this._deadline = SyncWorker.defaultDeadline,
   }) : _localService = service,
        _remote = remote ?? RemoteAccess(),
        stopwatch = stopwatch ?? SetStopwatch() {
@@ -515,7 +516,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       // the server's copy, a read of the worker's: nothing of the area lands
       // while it is out
       bool? resolved;
-      await _worker.enqueue('fetch:${_readJobs++}', (session) async {
+      // one read of a workout however many ask while it is queued or out:
+      // the joined fall back on what the first read put in memory
+      await _worker.enqueue('fetch:${ownerId ?? id}:$workoutId', (session) async {
         // the gate as it runs (rule 4)
         if (!_remote.allowed) return .done;
         // what is held as the request goes: a write here since is newer
@@ -904,11 +907,15 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// workouts goes through it, one at a time.
   late final _worker = SyncWorker(
     backoff: _backoff,
+    deadline: _deadline,
     onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace),
   );
 
   /// The worker's waits after each failure that may pass ([SyncWorker.backoff]).
   final List<Duration> _backoff;
+
+  /// How long each job of the worker may take ([SyncWorker.deadline]).
+  final Duration _deadline;
 
   /// Each row's mirror writes still going, the last of them
   /// (docs/owed-writes.md, rule 2).
@@ -1620,10 +1627,15 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
               }
               // owed: the next sync asks again, once
               return .parked;
-            case .skip || .later:
+            case .later:
               // said once a launch: the same answer comes at every pass
               if (_reportedDeletes.add(workoutId)) onError?.call(error, stacktrace: stacktrace);
               return .later;
+            // this build's own failure, the same at every try: held for the
+            // next sync, owed
+            case .skip:
+              if (_reportedDeletes.add(workoutId)) onError?.call(error, stacktrace: stacktrace);
+              return .parked;
             case .offline:
               if (_reportedDeletes.add(workoutId)) onError?.call(error, stacktrace: stacktrace);
               return .offline;
@@ -1668,7 +1680,15 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (userId != uid || uid == null) return;
     // owed in the mirror as it is made, for an account: a session that ends
     // before the worker reaches it still owes it (docs/owed-writes.md)
-    if (_remote.account) await _owed?.oweWorkoutDelete(workoutId, uid);
+    // A mirror that won't keep the mark costs the delete nothing: it is
+    // reported, and goes this session all the same
+    if (_remote.account) {
+      try {
+        await _owed?.oweWorkoutDelete(workoutId, uid);
+      } catch (error, stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+      }
+    }
     if (userId != uid) return;
     _worker.wake();
     // in place of a send of it still queued; one out goes first, its answer
@@ -2193,10 +2213,15 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// session's pass holds it by then.
   Future<void> _heal(String id) {
     late final Future<void> heal;
-    heal = _healStrippedHistory(id).whenComplete(() {
-      if (identical(_healing, heal)) _healing = null;
-    });
-    return heal;
+    Future<void> healing() async {
+      try {
+        await _healStrippedHistory(id);
+      } finally {
+        if (identical(_healing, heal)) _healing = null;
+      }
+    }
+
+    return heal = healing();
   }
 
   /// Follows the server's workout change feed from where this device left
@@ -2425,10 +2450,14 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (copies.isEmpty) return;
     final owed = await _owedIds(id);
     if (userId != id) return;
-    // one a mirror write of is still going is asked again, never let go
-    await _askAgain(copies.map((workout) => workout.id).where(_mirroring), feed, id);
+    // one a mirror write of is still going is asked again, never let go:
+    // marked after memory is changed, nothing awaited before it (rule 1)
+    final mirroring = copies.map((workout) => workout.id).where(_mirroring).toList();
     final taken = copies.where((workout) => !owed.contains(workout.id) && !_heldHere(workout.id)).toList();
-    if (taken.isEmpty) return;
+    if (taken.isEmpty) {
+      await _askAgain(mirroring, feed, id);
+      return;
+    }
     // one written here since the feed was asked for is the device's, and
     // stays. The rest are stored in one write
     // checked and taken in one step, the mirror after (rule 1)
@@ -2443,14 +2472,16 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       }
       if (differs) changed();
       // what it throws is the page's: refused, it is taken again piecewise
-      await _mirror(settled.map((workout) => workout.id), () async {
+      final storing = _mirror(settled.map((workout) => workout.id), () async {
         for (final workout in settled.where((workout) => !_carriesDetail(workout))) {
           await _localService.deleteWorkout(workout.id);
         }
         await _localService.storeWorkoutHistory(settled, id);
       });
+      await storing;
     }
     if (userId != id) return;
+    await _askAgain(mirroring, feed, id);
     await feed.settleOutdatedWorkouts(settled.map((workout) => workout.id), id);
     // one written here since stays the device's for now, and the server's
     // word on it is asked again ([_rereadOutdated]), never let go of
@@ -2603,7 +2634,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       // dropped, it is settled there; one with an edit owed is its send's
       // to hear of, and asked no more. One written since is asked again
       await _dropDeleted(gone, feed, id, changed: changed, writtenAt: asked);
-      await feed.settleOutdatedWorkouts(gone.where(_editedHere), id);
+      // kept for an edit the device owes, this launch's or an earlier one's
+      final owed = await _owedIds(id);
+      await feed.settleOutdatedWorkouts(gone.where((each) => _editedHere(each) || owed.contains(each)), id);
     }
     // still not readable here
     final unreadable = chunk.where((workoutId) => !readable.contains(workoutId) && !gone.contains(workoutId)).toList();
@@ -2734,11 +2767,14 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _healChecked.removeAll(chunk);
       return false;
     }
+    // what the mirror says the device owes (an edit unsent, a delete): the
+    // device's, as a page leaves it ([_take])
+    final owed = await _owedIds(id);
     // signed out mid-pass: whatever came back is the previous user's
     if (userId != id || !session.current) return false;
     final healed = [
       for (final answer in answers)
-        if (answer != null && _carriesDetail(answer)) answer,
+        if (answer != null && _carriesDetail(answer) && !owed.contains(answer.id) && !_heldHere(answer.id)) answer,
     ];
     // checked and taken in one step, against a write made here since it was
     // asked; the mirror after (rule 1)
@@ -3188,7 +3224,15 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (cred != null) {
       // upload file
       final upload = ('file', image.$1, contentType: image.mimeType, filename: image.name);
-      final uploaded = await _ask('upload', (_) => _remoteService.uploadFile(cred, upload)) ?? false;
+      // straight to the bucket, never a job of the worker: slow by nature,
+      // and naming no row of the area, it would hold every job behind it
+      bool uploaded;
+      try {
+        uploaded = await _remoteService.uploadFile(cred, upload);
+      } catch (error, stacktrace) {
+        onError?.call(error, stacktrace: stacktrace);
+        uploaded = false;
+      }
       if (uploaded && destinationUrl != null) {
         // we'll continue working with the local image for now, by parsing the URL for the data we need
         final local = WorkoutImage.local(destinationUrl, workout.id, image.$1);

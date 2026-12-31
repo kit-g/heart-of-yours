@@ -51,8 +51,10 @@ A job is a small value naming what to do, never carrying a copy of a row:
 
 Enqueuing is idempotent per (kind, id): a `send(X)` already queued is the one
 job however many writes ask for it, and runs once, sending whatever X is by
-then. A `delete(X)` takes any queued `send(X)` off the queue, and goes in its
-place. A read already queued is not queued twice.
+then. A `delete(X)` takes any queued `send(X)` (and time move) off the
+queue, and goes at its back. A fetch of a workout already queued or out is
+not queued twice: the asker joins it. Walk pages and batches are each their
+own.
 
 ### The loop
 
