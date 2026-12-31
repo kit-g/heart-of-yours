@@ -747,4 +747,6 @@ abstract final class AppKeys {
   static Key checkInCard(String connectionId) => Key('CheckIn.card.$connectionId');
 
   static Key checkInSent(String id) => Key('CheckIn.sent.$id');
+
+  static Key checkInRetry(String id) => Key('CheckIn.retry.$id');
 }

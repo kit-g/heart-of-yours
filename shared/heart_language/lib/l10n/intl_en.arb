@@ -6990,5 +6990,9 @@
   "invitationNeverListCheckIns": "Your health data, except what you send them in a check-in, progress photos, why you skipped, or your email address",
   "@invitationNeverListCheckIns": {"description": "Under invitationNever with Body on (#910): health data never reaches a coach but for what the client sends in a check-in", "type": "text", "placeholders": {}},
   "bodyCheckInOffline": "Opens once you're online",
-  "@bodyCheckInOffline": {"description": "A coach's check-in not yet read on this device, which is offline (#910)", "type": "text", "placeholders": {}}
+  "@bodyCheckInOffline": {"description": "A coach's check-in not yet read on this device, which is offline (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInWaiting": "Waiting to send",
+  "@bodyCheckInWaiting": {"description": "A check-in written here that the coach hasn't got yet (#910)", "type": "text", "placeholders": {}},
+  "bodyCheckInNotSent": "Not sent",
+  "@bodyCheckInNotSent": {"description": "A check-in the server refused: it waits for a try again or a take back (#910)", "type": "text", "placeholders": {}}
 }

@@ -898,6 +898,68 @@ void main() {
     expect(errors, hasLength(1));
   });
 
+  test('#939r8-1 a schedule stopped while it was being sealed again stays stopped', () async {
+    var minute = 0;
+    checkIns = CheckIns(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+      threadOf: (id) async => 't1',
+      heldThreadOf: (id) => 't1',
+      connections: () => [connection],
+      now: () => DateTime.utc(2027, 1, 4, 18, minute++),
+    )..userId = coach;
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    cipher.session++;
+    cipher.asking = Completer();
+    final hold = cipher.asking!;
+    final loading = checkIns.load();
+    await pumpEventQueue(times: 50);
+    await checkIns.stopSchedule(connection);
+    hold.complete();
+    await loading;
+    expect(server.schedules[connection], isNull);
+    expect(checkIns.requests, isEmpty);
+  });
+
+  test("#939r8-3 a draft isn't sealed while the server can't be reached: no thread asked for", () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    threadHeld = false;
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    threadAsks = 0;
+    await checkIns.send(connection, values: {weight: 63});
+    await checkIns.flush();
+    expect(threadAsks, 0);
+  });
+
+  test('#939r8-4 with Body off, a client\'s check-ins are neither opened nor sent', () async {
+    await given(due: const ['2027-01-04']);
+    access.account = false;
+    await checkIns.send(connection, values: {weight: 63});
+    checkIns.dispose();
+    checkIns = build(client);
+    checkIns.valuesAllowed = false;
+    access.account = true;
+    await checkIns.load();
+    await checkIns.flush();
+    expect(server.checkIns, isEmpty, reason: 'owed, not sent while Body is off');
+    expect(checkIns.sentOn(connection).single.opened, isA<StillLocked<CheckInValues>>());
+  });
+
+  test('#939r8-5 sealing a schedule again hands its key over once', () async {
+    checkIns = build(coach);
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+    cipher.session++;
+    cipher.shared.clear();
+    await checkIns.load();
+    expect(cipher.shared, ['t1 $client']);
+  });
+
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
@@ -926,12 +988,21 @@ class _Server implements RemoteCheckInService {
   }
 
   @override
-  Future<CheckInSchedule> putCheckInSchedule(CheckInSchedule schedule) async =>
-      schedules[schedule.connectionId] = schedule;
+  Future<CheckInSchedule> putCheckInSchedule(CheckInSchedule schedule) async {
+    // the later change stands: one older than a stop doesn't bring it back
+    if (stoppedAt[schedule.connectionId] case final DateTime at when !schedule.updatedAt.isAfter(at)) {
+      throw refusedAs({'code': 'stale_change'}, status: 409);
+    }
+    return schedules[schedule.connectionId] = schedule;
+  }
+
+  /// When each schedule was stopped, as the server keeps it.
+  final stoppedAt = <String, DateTime>{};
 
   @override
   Future<CheckInSchedule?> deleteCheckInSchedule(String connectionId, {required DateTime at}) async {
     schedules.remove(connectionId);
+    stoppedAt[connectionId] = at;
     return null;
   }
 
@@ -1178,8 +1249,15 @@ class _Cipher implements CheckInCipher {
 
   @override
   Future<bool> sealsAnew(String threadId, String content, {required String userId, String? fingerprint}) async {
+    if (asking case final Completer<void> waiting) {
+      asking = null;
+      await waiting.future;
+    }
     return content.split(':')[1] != '$session';
   }
+
+  /// Holds the next ask whether to seal again until a test lets it go.
+  Completer<void>? asking;
 
   @override
   Future<List<OpenedEntry>> openForTwo(String threadId, String kind, List<SealedForTwo> items) async {

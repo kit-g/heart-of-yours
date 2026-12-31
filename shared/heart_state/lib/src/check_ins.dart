@@ -194,7 +194,11 @@ class SentCheckIn {
   /// Sent here, and not yet on the server.
   final bool pending;
 
-  const new({required this.checkIn, required this.opened, required this.pending});
+  /// Refused by the server, or held back: it waits for a try again or a take
+  /// back, and the coach hasn't got it.
+  final bool refused;
+
+  const new({required this.checkIn, required this.opened, required this.pending, this.refused = false});
 
   String get id => checkIn.id;
 }
@@ -340,6 +344,10 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   Set<String>? _scheduleTouched;
 
   bool? _allowed;
+
+  /// Whether a client's check-ins may be opened and sent here: Body on. Off,
+  /// they stay as they are, sealed and owed, and a coach's side reads on.
+  bool valuesAllowed = true;
 
   /// Whether the server may remind this client at all: Body and Your coach
   /// both on. Off, every reminder goes off on the server, owed until it
@@ -617,21 +625,28 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         )) {
           continue;
         }
-        await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
+        // changed or stopped since it was read: that change stands
+        if (!identical(_schedules[schedule.connectionId], schedule)) continue;
         final content = await _sealSchedule(peers, schedule.connectionId, opened.value);
         if (_cipher.sameKey(content, schedule.content)) continue;
+        // the key, to the client's devices, once: then what is sealed under it
         await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
+        if (!identical(_schedules[schedule.connectionId], schedule)) continue;
+        // stamped just after the copy sealed again, never now: a change made
+        // since, here or on another of the coach's devices, is later and wins
         final saved = await _service.putCheckInSchedule(
           CheckInSchedule(
             connectionId: schedule.connectionId,
             every: schedule.every,
             startsOn: schedule.startsOn,
             content: content,
-            updatedAt: _now().toUtc(),
+            updatedAt: schedule.updatedAt.add(const Duration(milliseconds: 1)),
           ),
         );
         if (userId != _userId) return;
+        // in its turn, read again: one changed meanwhile keeps that change
         await _inTurn(userId, () async {
+          if (!identical(_schedules[schedule.connectionId], schedule)) return;
           _schedules[schedule.connectionId] = saved;
           _openedSchedules[schedule.connectionId] = (saved.content, opened);
           await _keepOpened(userId, saved, opened.value);
@@ -924,6 +939,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// check-in like any other.
   Future<void> _sealDrafts(String userId) async {
     for (final draft in [..._drafts.values]) {
+      if (!valuesAllowed) break;
       final CheckIn? sealed;
       try {
         sealed = await _sealed(
@@ -965,6 +981,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       ],
       if (note case final String note when note.trim().isNotEmpty) 'n': note.trim(),
     };
+  }
+
+  /// Tries [id] again, one the server refused: owed as it was.
+  Future<void> retry(String id) {
+    _refused.remove(id);
+    return flush();
   }
 
   /// Takes back the check-in [id]: gone here at once, and from the coach's
@@ -1026,10 +1048,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   Future<void> _flushOnce() async {
     final userId = _userId;
     if (userId == null) return;
-    // sealing needs no network, only the thread and the keys
+    // nothing asks the server while it can't be reached: drafts are sealed
+    // once it can, with the thread it gives
+    if (!_remote.allowed) return;
     await _sealDrafts(userId);
-    if (!_remote.allowed || userId != _userId) return;
-    final waiting = _stored.values.where((each) => each.pending && !_refused.contains(each.checkIn.id)).toList();
+    if (userId != _userId) return;
+    final waiting = _stored.values
+        .where((each) => each.pending && !_refused.contains(each.checkIn.id))
+        // a client's own wait while Body is off
+        .where((each) => valuesAllowed || _sideFor(each.checkIn.connectionId)?.coachId == userId)
+        .toList();
     final blocked = <String>{};
     for (final (:checkIn, pending: _, :deleted) in waiting) {
       try {
@@ -1331,6 +1359,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       if (_openedCheckIns[checkIn.id]?.$1 == checkIn.content) continue;
       final peers = _heldPeersFor(checkIn.connectionId);
       if (peers == null) continue;
+      // a client's own numbers open only with Body on
+      if (!valuesAllowed && peers.coachId != userId) continue;
       try {
         final [opened] = await _cipher.openForTwo(peers.threadId, checkInKind, [
           (id: checkIn.id, connectionId: checkIn.connectionId, senderId: checkIn.clientId, content: checkIn.content),
@@ -1392,6 +1422,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         SentCheckIn(
           checkIn: checkIn,
           pending: pending,
+          refused: pending && _refused.contains(checkIn.id),
           opened: switch (_openedCheckIns[checkIn.id]) {
             (final String content, final opened) when content == checkIn.content => opened,
             _ => const StillLocked(),

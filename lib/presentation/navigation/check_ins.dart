@@ -13,8 +13,12 @@ class CheckInsPresenter extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final allowed = bodyRuns(context, listen: true) && Preferences.watch(context).isOn(.yourCoach);
-    CheckIns.of(context).remindersAllowed = allowed;
+    final body = bodyRuns(context, listen: true);
+    final allowed = body && Preferences.watch(context).isOn(.yourCoach);
+    CheckIns.of(context)
+      ..remindersAllowed = allowed
+      // a client's own numbers open, and go, only with Body on
+      ..valuesAllowed = body;
     return child;
   }
 }

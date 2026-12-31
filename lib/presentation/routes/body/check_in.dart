@@ -104,7 +104,13 @@ class CheckInCard extends StatelessWidget {
                   key: AppKeys.checkInSent(each.id),
                   contentPadding: const .only(left: 36),
                   dense: true,
-                  title: Text(l.bodyCheckInSent(bodyDayLabel(l, each.checkIn.sentAt.toLocal()))),
+                  // sent only once the coach has it: before, it waits, or it was
+                  // refused and waits for a try again
+                  title: Text(switch ((each.pending, each.refused)) {
+                    (true, true) => l.bodyCheckInNotSent,
+                    (true, false) => l.bodyCheckInWaiting,
+                    (false, _) => l.bodyCheckInSent(bodyDayLabel(l, each.checkIn.sentAt.toLocal())),
+                  }),
                   subtitle: switch (each.opened) {
                     OpenedTo(:final value) => Text(
                       [
@@ -116,10 +122,22 @@ class CheckInCard extends StatelessWidget {
                     ),
                     StillLocked() || NeverOpens() => null,
                   },
-                  trailing: IconButton(
-                    tooltip: l.bodyCheckInTakeBack,
-                    onPressed: () => _takeBack(context, each.id),
-                    icon: const Icon(Icons.undo_rounded),
+                  trailing: Row(
+                    mainAxisSize: .min,
+                    children: [
+                      if (each.refused)
+                        IconButton(
+                          key: AppKeys.checkInRetry(each.id),
+                          tooltip: l.retry,
+                          onPressed: () => unawaited(checkIns.retry(each.id)),
+                          icon: const Icon(Icons.refresh_rounded),
+                        ),
+                      IconButton(
+                        tooltip: l.bodyCheckInTakeBack,
+                        onPressed: () => _takeBack(context, each.id),
+                        icon: const Icon(Icons.undo_rounded),
+                      ),
+                    ],
                   ),
                 ),
             ],
