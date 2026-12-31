@@ -274,6 +274,24 @@ class Templates with ChangeNotifier, Iterable<Template>, TemplateDrafting implem
     await _read(id);
   }
 
+  /// Something a template waited on landed (#917): a read after any already
+  /// in flight, which may have passed over the template it held. Never
+  /// joined to that one.
+  Future<void> readAgain() async {
+    final id = userId;
+    if (id == null || !_ownLoaded || !_remote.allowed) return;
+    if (_reading case (final String uid, final Future<void> read, _) when uid == id) {
+      try {
+        await read;
+      } catch (_) {
+        // its own to report
+      }
+    }
+    if (userId != id) return;
+    _readAt = DateTime.now();
+    await _read(id);
+  }
+
   Future<void> _read(String id, {bool launch = false}) {
     if (_reading case (final String uid, final Future<void> read, final bool whole) when uid == id) {
       // a launch's read takes what a later one leaves alone: joined to one of

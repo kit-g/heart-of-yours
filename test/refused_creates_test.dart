@@ -50,7 +50,7 @@ void main() {
     });
   }
 
-  Widget app({required bool messenger, Key? key}) {
+  Widget app({required bool messenger, Key? key, bool screen = true}) {
     final child = MultiProvider(
       providers: [
         ChangeNotifierProvider<Exercises>.value(value: exercises),
@@ -59,6 +59,11 @@ void main() {
       child: RefusedCreatesPresenter(key: key, child: const SizedBox.shrink()),
     );
     return switch (messenger) {
+      true when !screen => MaterialApp(
+        localizationsDelegates: localizationsDelegates,
+        supportedLocales: L.supportedLocales,
+        home: child,
+      ),
       true => MaterialApp(
         localizationsDelegates: localizationsDelegates,
         supportedLocales: L.supportedLocales,
@@ -90,6 +95,34 @@ void main() {
     await tester.pumpWidget(app(messenger: false));
     await tester.pump();
     expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(app(messenger: true));
+    await tester.pump();
+
+    expect(find.text("Cable Fly couldn't be saved to your account. It stays on this device."), findsOneWidget);
+  });
+
+  testWidgets('a notice with a messenger but no screen under it yet waits, quietly (#917)', (tester) async {
+    final reported = <Object>[];
+    exercises =
+        Exercises(
+            onError: (error, {stacktrace}) => reported.add(error as Object),
+            remoteService: remote,
+            service: MockExerciseService(),
+            libraryService: MockExerciseLibraryService(),
+            catalogService: MockLocalCatalogService(),
+            preferenceService: MockRemoteExercisePreferenceService(),
+            pendingService: _Pending(),
+          )
+          ..userId = 'u1'
+          ..isInitialized = true;
+    await refuse(tester);
+    reported.clear();
+
+    await tester.pumpWidget(app(messenger: true, screen: false));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(reported, isEmpty, reason: 'nothing to say yet is no fault');
 
     await tester.pumpWidget(app(messenger: true));
     await tester.pump();

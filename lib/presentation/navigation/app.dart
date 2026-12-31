@@ -316,7 +316,8 @@ class HeartApp extends StatelessWidget {
             // one signal (#917): whatever owed thing lands, what may have
             // waited on it goes
             void somethingLanded() {
-              unawaited(templates.refresh());
+              // a read after any in flight, which may have passed it over
+              unawaited(templates.readAgain());
               unawaited(
                 workouts
                     .syncPendingWorkouts()

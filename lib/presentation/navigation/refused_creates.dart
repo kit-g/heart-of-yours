@@ -80,9 +80,27 @@ class _RefusedCreatesState extends State<RefusedCreatesPresenter> {
   bool _say(String Function(L copy) text) {
     if (!mounted) return false;
     final messenger = ScaffoldMessenger.maybeOf(context);
-    if (messenger == null) return false;
+    // a messenger with no screen under it yet (the app starting) has
+    // nowhere to show it: it waits, quietly, for one
+    if (messenger == null || !_hasScreen(messenger.context)) return false;
     messenger.snack(text(L.of(context)));
     return true;
+  }
+
+  /// Whether a [Scaffold] is under [messenger]: what a snack is shown on.
+  static bool _hasScreen(BuildContext messenger) {
+    var found = false;
+    void visit(Element element) {
+      if (found) return;
+      if (element is StatefulElement && element.state is ScaffoldState) {
+        found = true;
+        return;
+      }
+      element.visitChildren(visit);
+    }
+
+    messenger.visitChildElements(visit);
+    return found;
   }
 
   bool _refused(Exercise exercise) => _say((copy) => copy.exerciseCreateRefused(exercise.name));

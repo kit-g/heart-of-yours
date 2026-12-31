@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/utils/scrolls.dart';
 import 'package:heart/presentation/routes/exercises/exercises.dart';
@@ -239,7 +241,6 @@ void main() {
   testWidgets('a move the session ended before says nothing of a failure (#917)', (tester) async {
     await pump(tester, custom);
     final l = copy(tester);
-    moves.notAsked = true;
 
     await tester.tap(find.byTooltip(l.exerciseOptions));
     await tester.pumpAndSettle();
@@ -247,9 +248,20 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text(bench.name).last);
     await tester.pumpAndSettle();
+    // another preview out, slow: the move waits its turn behind it
+    final slow = moves.held = Completer<void>();
+    final out = exercises.previewMove(custom, bench);
+    await tester.pump();
     await tester.tap(find.text(l.moveHistoryAction));
+    await tester.pump();
+
+    // the session ends while the move waits: it is never asked
+    exercises.onSignOut();
+    slow.complete();
+    await out;
     await tester.pumpAndSettle();
 
+    expect(moves.calls.where((each) => !each.$3), isEmpty);
     expect(find.text(l.moveHistoryFailed), findsNothing);
     expect(find.text(l.moveHistoryDone(bench.name)), findsNothing);
   });
@@ -382,14 +394,18 @@ class _Moves implements ExerciseMoveService {
   final mirrored = <String>[];
   ExerciseMoveRefusal? refuse;
 
-  /// The move itself never asked: the session ended while it waited.
-  bool notAsked = false;
+  /// Holds the next preview until completed: the server slow to answer.
+  Completer<void>? held;
 
   @override
   Future<ExerciseMoveReport> move(String sourceId, String targetId, {bool dryRun = false}) async {
     calls.add((sourceId, targetId, dryRun));
     if (refuse case final reason?) throw ExerciseMoveRefused(reason);
-    if (notAsked && !dryRun) throw const MoveNotAsked();
+    if (dryRun && held != null) {
+      final gate = held!;
+      held = null;
+      await gate.future;
+    }
     return ExerciseMoveReport(
       sourceId: sourceId,
       targetId: targetId,

@@ -567,6 +567,47 @@ void main() {
         expect(owed.owed, isEmpty);
       });
 
+      test('a template held for an exercise goes once it lands, a read for it in flight or not (#917)', () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        var landed = false;
+        templates.namedFirst = (_) async => landed;
+        when(
+          local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+        ).thenAnswer((_) async => Template.empty(id: 'e1', order: 1));
+        when(local.getTemplates('u1')).thenAnswer((_) async => <Template>[]);
+        when(remote.getTemplates()).thenAnswer((_) async => <Template>[]);
+        await templates.init();
+        await templates.add(ex('Push Up'));
+        await templates.saveEditable();
+        when(remote.saveTemplate(any)).thenAnswer((inv) async => inv.positionalArguments.first as Template);
+        // a read in flight that has passed the template over, not landed
+        // yet, and reads the folders still
+        final folders = Completer<List<TemplateFolder>>();
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) => folders.future);
+        final reading = templates.refresh();
+        await pumpEventQueue();
+        verifyNever(remote.saveTemplate(any));
+
+        // the exercise lands while the read is out
+        landed = true;
+        final again = templates.readAgain();
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => <TemplateFolder>[]);
+        folders.complete(<TemplateFolder>[]);
+        await (reading, again).wait;
+
+        verify(remote.saveTemplate(any)).called(1);
+        expect(owed.owed, isEmpty);
+      });
+
       test("a change of the server's template, held for an exercise, whose copy can't be read is not owed from itself (#917)", () async {
         final owed = _Owed();
         templates = Templates(
