@@ -81,7 +81,22 @@ class SyncWorker {
     this.offlineRetry = defaultOfflineRetry,
     this.onError,
     Duration Function()? clock,
-  }) : _now = clock ?? _monotonic();
+    NetworkSignal? network,
+  }) : _now = clock ?? _monotonic(),
+       network = network ?? NetworkSignal.shared {
+    this.network._subscribe(_heardBack);
+  }
+
+  /// The signal every area's worker shares (#917): one that hears the
+  /// server again tells the rest, so each stopped offline goes now rather
+  /// than at its own next try.
+  final NetworkSignal network;
+
+  /// Another worker heard the server: a stopped one goes again.
+  void _heardBack() {
+    if (_disposed || !_stopped) return;
+    wake();
+  }
 
   /// How long a worker stopped offline waits before it tries again on its
   /// own, each time it is still offline (#917).
@@ -94,6 +109,10 @@ class SyncWorker {
 
   /// The offline stops in a row, for [offlineRetry].
   int _offlineStops = 0;
+
+  /// Stopped offline since the server last answered: its next answer is
+  /// the network back, for every worker ([network]).
+  bool _offline = false;
   Timer? _offlineTimer;
 
   /// Stopped offline with writes owed: tried again after the next wait.
@@ -295,6 +314,7 @@ class SyncWorker {
 
   void dispose() {
     _disposed = true;
+    network._unsubscribe(_heardBack);
     _deadline?.cancel();
     _deadline = null;
     drain();
@@ -520,8 +540,15 @@ class SyncWorker {
       return _pump();
     }
     final row = job.row;
-    // an answer: the network is there
-    if (outcome != .offline) _offlineStops = 0;
+    // an answer: the network is there, and every worker stopped offline
+    // hears of it
+    if (outcome != .offline) {
+      _offlineStops = 0;
+      if (_offline) {
+        _offline = false;
+        network.back(from: _heardBack);
+      }
+    }
     switch (outcome) {
       case .parked when job.joined:
         // asked for again while it was out (what it waited on may have
@@ -539,6 +566,7 @@ class SyncWorker {
         job.attempts.clear();
       case .offline:
         _stopped = true;
+        _offline = true;
         if (!job.read) _requeue(job, front: true);
         // the writes queued behind it would fare the same: their attempt is
         // had (whoever waits on it goes on); they stay queued for the wake,
@@ -630,4 +658,35 @@ final class _Job {
 
   /// What it holds busy past its deadline.
   Set<String> get busy => {row, key, ...held};
+}
+
+/// The network back, as any one area heard it (#917): every worker
+/// subscribed (each [SyncWorker], by default on [shared]) that is stopped
+/// offline goes again at once. An area with no [SyncWorker] subscribes its
+/// own wake with [listen]; anything that hears the server (a request that
+/// answered, a resume) may say so with [back].
+final class NetworkSignal {
+  new();
+
+  /// The one the app's areas share.
+  static final shared = NetworkSignal();
+
+  final _listeners = <void Function()>[];
+
+  void _subscribe(void Function() listener) => _listeners.add(listener);
+
+  void _unsubscribe(void Function() listener) => _listeners.remove(listener);
+
+  /// [onBack] told whenever the network is heard back; the answer stops it.
+  void Function() listen(void Function() onBack) {
+    _subscribe(onBack);
+    return () => _unsubscribe(onBack);
+  }
+
+  /// The server answered again: every subscriber but [from] hears it.
+  void back({void Function()? from}) {
+    for (final each in [..._listeners]) {
+      if (each != from) each();
+    }
+  }
 }
