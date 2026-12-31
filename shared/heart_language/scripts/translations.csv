@@ -2157,6 +2157,6 @@ bodyCheckInWaiting,A check-in written here that the coach hasn't got yet (#910),
 bodyCheckInNotSent,A check-in the server refused: it waits for a try again or a take back (#910),Not sent,Not sent,Не отправлено,No enviado,Non envoyé
 bodyCheckInNotTakenBack,"A check-in the client took back that the server refused to remove: the coach still has it, with a try again beside it (#910)",Not taken back,Not taken back,Не отозвано,No se retiró,Non retiré
 bodyCheckInNeverOpens,A coach's check-in schedule sealed so this device can never open it: the coach has to set it again (#910),Ask your coach to set it again,Ask your coach to set it again,Попросите тренера задать его заново,Pide a tu entrenador que lo vuelva a configurar,Demandez à votre coach de le redéfinir
-bodyCheckInSentToday,A check-in sent today (#910),Sent today,Sent today,Отправлено сегодня,Enviado hoy,Envoyé aujourd'hui
+bodyCheckInSentToday,A check-in sent today (#910),Sent today,Sent today,Отправлено сегодня,Enviado hoy,Envoyé aujourd’hui
 bodyCheckInSentYesterday,A check-in sent yesterday (#910),Sent yesterday,Sent yesterday,Отправлено вчера,Enviado ayer,Envoyé hier
 bodyCheckInDueYesterday,"A check-in was due yesterday, with nothing sent (#910)",Due yesterday,Due yesterday,Нужно было вчера,Era para ayer,Attendu hier

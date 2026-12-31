@@ -332,7 +332,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       _show().then((_) async {
         if (_allowed == null) return;
         await _settleAllowed(userId);
-        _written();
+        // queued, as owed, not fresh: news of the connections is no news of
+        // the server, so nothing backed off goes before its time
+        _oweJobs(fresh: false);
       }),
     );
   }
@@ -809,21 +811,21 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   ///
   /// Each fresh: one whose job is out goes again after it, as what it sends
   /// may have changed since that job read it.
-  void _oweJobs() {
+  void _oweJobs({bool fresh = true}) {
     for (final id in _drafts.keys) {
-      if (!_refused.contains(id)) unawaited(_job('seal:$id', (job) => _sealJob(job, id), fresh: true));
+      if (!_refused.contains(id)) unawaited(_job('seal:$id', (job) => _sealJob(job, id), fresh: fresh));
     }
     for (final each in _stored.values) {
       final id = each.checkIn.id;
       if (each.pending && !_refused.contains(id)) {
-        unawaited(_job('send:$id', (job) => _sendJob(job, id), fresh: true));
+        unawaited(_job('send:$id', (job) => _sendJob(job, id), fresh: fresh));
       }
     }
     for (final connectionId in _owedSchedules.keys) {
-      unawaited(_job('schedule:$connectionId', (job) => _scheduleJob(job, connectionId), fresh: true));
+      unawaited(_job('schedule:$connectionId', (job) => _scheduleJob(job, connectionId), fresh: fresh));
     }
     for (final connectionId in _reminders.keys) {
-      unawaited(_job('remind:$connectionId', (job) => _remindJob(job, connectionId), fresh: true));
+      unawaited(_job('remind:$connectionId', (job) => _remindJob(job, connectionId), fresh: fresh));
     }
   }
 
@@ -947,8 +949,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await _inTurn(userId, () async {
         if (!identical(_schedules[connectionId], schedule)) return;
         _schedules[connectionId] = saved;
-        _openedSchedules[connectionId] = (saved.content, opened);
-        await _keepOpened(userId, saved, opened.value);
+        // what went is what it asks for; another device's later one opens as
+        // itself
+        if (saved.content == content) {
+          _openedSchedules[connectionId] = (saved.content, opened);
+          await _keepOpened(userId, saved, opened.value);
+        }
         await _saveSchedules(userId);
       });
       await _show();
@@ -1761,6 +1767,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (!_remote.allowed) return .offline;
     final owed = _owedSchedules[connectionId];
     if (owed == null) return .done;
+    // what goes, as it went: an answer with other content is another
+    // device's later schedule, which opens as itself
+    CheckInSchedule? sent;
     try {
       final CheckInSchedule? stands;
       switch (owed.put) {
@@ -1769,7 +1778,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           if (!job.current) return .done;
           if (peers == null) return .parked;
           // kept unsealed, no thread held when it was set: sealed now
-          final schedule = switch ((asked.content, owed.fields)) {
+          final schedule = sent = switch ((asked.content, owed.fields)) {
             ('', final List<BodyField> fields) => _withContent(
               asked,
               await _sealSchedule(peers, connectionId, fields),
@@ -1777,8 +1786,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             _ => asked,
           };
           if (!job.current) return .done;
-          // the client's devices open it only with the key
-          await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
+          // the client's devices open it only with the key: until it can go
+          // to them, it waits
+          try {
+            await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
+          } on Object catch (error, stacktrace) {
+            if (error is! KeyFailure && error is! KeyMismatch && error is! StateError) rethrow;
+            if (job.current) _parkedSaid('schedule:$connectionId', error, stacktrace);
+            return .parked;
+          }
           if (!job.current) return .done;
           stands = await _service.putCheckInSchedule(schedule);
         case null:
@@ -1793,12 +1809,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         switch ((owed.put, stands)) {
           case (final CheckInSchedule put, final CheckInSchedule saved):
             _schedules[connectionId] = saved;
+            // its fields are this one's only when it is what went
+            final went = saved.content == sent?.content;
             if (_openedSchedules[connectionId] case (final String content, final OpenedTo<List<BodyField>> fields)
-                when content == put.content) {
+                when went && content == put.content) {
               _openedSchedules[connectionId] = (saved.content, fields);
               await _keepOpened(userId, saved, fields.value);
             }
-            if (owed.fields case final List<BodyField> fields when put.content.isEmpty) {
+            if (owed.fields case final List<BodyField> fields when went && put.content.isEmpty) {
               _openedSchedules[connectionId] = (saved.content, OpenedTo(fields));
               await _keepOpened(userId, saved, fields);
             }
@@ -1812,22 +1830,21 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       });
     } catch (error, stacktrace) {
       if (!job.current) return .done;
-      if (error is KeyFailure || error is KeyMismatch || error is StateError) {
-        // the keys can't go to the client's devices yet: it waits
-        _parkedSaid('schedule:$connectionId', error, stacktrace);
-        return .parked;
-      }
-      if (_passing(error) case final JobOutcome passing) return passing;
-      // refused: said to the coach once, and the server's copy back
+      // a seal that failed is no news of the network: it never goes
+      final sealing = error is KeyFailure || error is KeyMismatch;
+      if (sealing ? null : _passing(error) case final JobOutcome passing) return passing;
+      // refused, or never sealed: said to the coach once, and the server's
+      // copy back; none, where the server says it was removed
       onError?.call(error, stacktrace: stacktrace);
+      final removed = error is ServerRefusal && error.code == 'schedule_removed';
       await _inTurn(userId, () async {
         if (!identical(_owedSchedules[connectionId], owed)) return;
         _forgetHere('owedSchedules', connectionId);
         await _saveOwedSchedules(userId);
         switch (owed.previous) {
-          case final CheckInSchedule previous:
+          case final CheckInSchedule previous when !removed:
             _schedules[connectionId] = previous;
-          case null:
+          case _:
             _schedules.remove(connectionId);
         }
         await _saveSchedules(userId);
@@ -2199,27 +2216,30 @@ class _Draft {
     };
   }
 
+  /// [fields] as a draft, or null for one that no longer reads.
   static _Draft? parse(Map<String, dynamic> fields) {
     return switch (fields) {
-      {'id': final String id, 'c': final String connectionId, 'v': final List values, 'at': final String at} => _Draft(
-        id: id,
-        connectionId: connectionId,
-        dueOn: switch (fields['d']) {
-          final String day => DateTime.tryParse(day),
-          _ => null,
-        },
-        values: {
-          for (final each in values)
-            if (each is Map)
-              if ((BodyField.parse(each.cast<String, dynamic>()), each['v']) case (
-                final BodyField field,
-                final num value,
-              ))
-                field: value.toDouble(),
-        },
-        note: fields['n'] as String?,
-        at: DateTime.parse(at),
-      ),
+      {'id': final String id, 'c': final String connectionId, 'v': final List values, 'at': final String at}
+          when DateTime.tryParse(at) != null =>
+        _Draft(
+          id: id,
+          connectionId: connectionId,
+          dueOn: switch (fields['d']) {
+            final String day => DateTime.tryParse(day),
+            _ => null,
+          },
+          values: {
+            for (final each in values)
+              if (each is Map)
+                if ((BodyField.parse(each.cast<String, dynamic>()), each['v']) case (
+                  final BodyField field,
+                  final num value,
+                ))
+                  field: value.toDouble(),
+          },
+          note: fields['n'] as String?,
+          at: DateTime.parse(at),
+        ),
       _ => null,
     };
   }
