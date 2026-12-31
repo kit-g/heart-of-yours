@@ -1,4 +1,8 @@
+import 'dart:async';
+
+import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
+import 'package:heart_language/heart_language.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -19,6 +23,42 @@ class CheckInsPresenter extends StatelessWidget {
       ..remindersAllowed = allowed
       // a client's own numbers open, and go, only with Body on
       ..valuesAllowed = body;
-    return child;
+    return _ScheduleRefusals(child: child);
   }
+}
+
+/// Says a coach's schedule change the server refused, as the refusal lands,
+/// wherever the coach is: once, in place of a Stopped with its Undo, which
+/// no longer says what is so. The server's copy is back on the page.
+class _ScheduleRefusals extends StatefulWidget {
+  final Widget child;
+
+  const new({required this.child});
+
+  @override
+  State<_ScheduleRefusals> createState() => _ScheduleRefusalsState();
+}
+
+class _ScheduleRefusalsState extends State<_ScheduleRefusals> {
+  StreamSubscription<String>? _refusals;
+
+  @override
+  void initState() {
+    super.initState();
+    _refusals = CheckIns.of(context).scheduleRefusals.listen((_) {
+      if (!mounted) return;
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..snack(L.of(context).bodyCheckInScheduleFailed);
+    });
+  }
+
+  @override
+  void dispose() {
+    unawaited(_refusals?.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }

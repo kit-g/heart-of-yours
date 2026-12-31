@@ -954,6 +954,41 @@ void main() {
     reading.complete(const CheckInSchedules(schedules: []));
     await settle(tester);
   });
+
+  testWidgets("#940w1-19 a refusal is said as it lands, off the client's page too", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    final stopping = Completer<CheckInSchedule?>();
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) => stopping.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await settle(tester);
+    // the coach has moved on
+    await open(tester, '/coaching/clients');
+    stopping.completeError(
+      const ServerRefusal(status: 400, code: 'bad_request', method: 'DELETE', route: '/v1/check-in-schedules/{id}'),
+    );
+    await settle(tester, 20);
+    expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
+  });
+
+  testWidgets("#940w1-20 a coach's own field added and then unchecked stays to be checked again", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    await tapIn(tester, AppKeys.coachingCheckInAddField);
+    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+    await tester.pump();
+    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+    await settle(tester);
+    final grip = find.ancestor(of: find.text('Grip'), matching: find.byType(CheckboxListTile));
+    await tester.ensureVisible(grip);
+    await tester.tap(grip);
+    await settle(tester);
+    expect(find.text('Grip'), findsOneWidget, reason: 'unchecked, still there');
+  });
 }
 
 /// Sam's phone's server, as far as their keys start: what they publish, kept.

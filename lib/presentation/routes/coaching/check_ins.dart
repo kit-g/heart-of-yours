@@ -16,18 +16,6 @@ class _CheckInsSection extends StatelessWidget {
     final sent = checkIns.sentOn(connectionId);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final quiet = textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
-    // a change of the coach's the server refused: said once, the server's
-    // copy back on the page
-    if (checkIns.takeScheduleRefusal(connectionId)) {
-      final messenger = ScaffoldMessenger.of(context);
-      final failed = l.bodyCheckInScheduleFailed;
-      // in place of a Stopped with its Undo, which no longer says what is so
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        messenger
-          ..hideCurrentSnackBar()
-          ..snack(failed);
-      });
-    }
     // never read on this launch: read now
     if (checkIns.status == .idle) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -432,6 +420,10 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
   /// What failed last, said in the sheet: a snack would go under it.
   final _failed = ValueNotifier(false);
 
+  /// The coach's own fields added in this editor: rows to check or uncheck,
+  /// whatever the schedule asks for so far.
+  final _added = <CustomField>[];
+
   /// A field added again under a name already asked for, kept as it was:
   /// said in the sheet, which a snack would go under.
   final _kept = ValueNotifier<({String name, String? unit})?>(null);
@@ -487,6 +479,8 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     }
     // a name already asked for here, or kept before, is that field again
     final field = checkIns.newField(named.name, unit: named.unit, among: _fields.value.whereType<CustomField>());
+    // a row of its own from here on, checked or not
+    if (!_added.contains(field)) _added.add(field);
     _toggle(field, true);
     // kept as it was: its unit stays, or its having none, and that is said
     _kept.value = field.unit == named.unit ? null : (name: field.name, unit: field.unit);
@@ -626,7 +620,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
                 OpenedTo(value: final fields) => fields.whereType<CustomField>(),
                 _ => const <CustomField>[],
               };
-              final custom = {...own, ...asked, ...chosen.whereType<CustomField>()}.toList();
+              final custom = {...own, ...asked, ..._added, ...chosen.whereType<CustomField>()}.toList();
               return Column(
                 children: [
                   for (final field in [...known, ...custom])
