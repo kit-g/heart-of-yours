@@ -364,10 +364,10 @@ void main() {
   test('a backed-off job whose due passes before its timer is set still runs', () async {
     // each look at the clock a millisecond on: the due is ahead when the
     // queue is looked at, and passed when the timer is set
-    var now = DateTime(2026);
+    var now = Duration.zero;
     final stepped = SyncWorker(
       backoff: const [Duration(microseconds: 1500)],
-      clock: () => now = now.add(const Duration(milliseconds: 1)),
+      clock: () => now += const Duration(milliseconds: 1),
     );
     addTearDown(stepped.dispose);
     var tries = 0;
