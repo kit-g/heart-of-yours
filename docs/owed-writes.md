@@ -22,12 +22,16 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
   401 a reauth couldn't mend, 426). The row stays owed, uncounted; the pass
   stops.
 - *later*: an answer that may differ next time (5xx, 408, 425, 429), the
-  gateway's own (`route_not_found`, `gateway_rejected`, or a 4xx with no code
-  but 400, 409, 413, 422). The row stays owed, uncounted; the pass goes on. A
-  gateway outage never refuses anything, and one row it always answers
-  holds none behind it. A 2xx this build couldn't read reads so too, but is
-  the server having the write: its owner lands it as sent, reported once,
-  never sending it again.
+  gateway's own and the router's (`route_not_found`, `method_not_allowed`,
+  `gateway_rejected`, or a 4xx with no code but 400, 409, 413, 422), or a
+  2xx that names no row. The row stays owed, uncounted; the pass goes on. A
+  gateway outage, or a deploy that drops a route, never refuses anything,
+  and one row it always answers holds none behind it. A 2xx this build
+  couldn't read, its body a JSON object naming the row (its `id`), reads so
+  too, but is the server having the write: its owner lands it as sent,
+  reported once, never sending it again. Any other 2xx body (empty, `{}`,
+  a proxy's or the edge's page, another row) says nothing: heart_api throws
+  `UnplacedAnswer`, and the write is sent again, the server keeping its id.
 - *skip*: this build's own failure: a body it couldn't build, an answer it
   couldn't parse. The row stays owed and the pass goes on, but it is
   counted, once a launch (`owed_tries`), and refused on the third.
@@ -60,10 +64,13 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 Whether the server has a workout, or is owed it, is read from the mirror's
 flag and kept in memory as `_onServer` and `_owedHere`, from the mirror's rows
 and the server's answers; never from a workout's own `synced`, which a copy
-made for an editor always says. A 2xx this build couldn't read is the server
-having it: the row lands as the device holds it, and the next read
-reconciles. A refusal counts against the row only in its turn, and only when
-the copy refused is the one there.
+made for an editor always says. A 2xx this build couldn't read, naming the
+row, is the server having it: the row lands as the device holds it, and the
+next read reconciles. A refusal counts against the row only in its turn, and
+only when the copy refused is the one there; only where the app tells of it
+(`hearsRefusals`), and an `unknown_exercise` only where something answers
+for what the workout names (`namedFirst`): otherwise it stays owed, and goes
+again.
 
 A read of the mirror taken in after it was asked for (the pass's and
 History's mirror reads, a reread, a fetch) is checked against the row's
@@ -79,9 +86,12 @@ owing a fuller edit takes only its times.
 
 A count of skipped launches (`owed_tries`) is forgotten when the row lands, is
 deleted, or is written again here; a count still being written is waited for
-first. Counts are the build's that kept them, a refusal for skips with them:
-a skip is this build's bug, and a new build starts again on what an older one
-couldn't send.
+first. Counts are the build's that kept them, a refusal for skips with them
+(`workout refused for its skips`): a skip is this build's bug, and a new
+build starts again on what an older one couldn't send. The server's own
+refusal (`workout refused`) is kept whatever the build
+(`RemoteAccess.lastingKinds`): an update never sends it again to be refused
+and announced again.
 
 A delete made while the server is closed to the account for now (a token on
 its way, a replay running) is owed, as one the server couldn't be reached

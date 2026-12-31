@@ -65,6 +65,8 @@ void main() {
       ('the gateway timing out', 504, coded('timeout'), .later),
       ('a path the gateway has no route for', 404, coded('route_not_found'), .later),
       ('any other refusal of the gateway', 403, coded('gateway_rejected'), .later),
+      ("the router's verb the path doesn't serve", 405, coded('method_not_allowed'), .later),
+      ('a 2xx naming no row', 200, '{}', .later),
       ('a path outside the API', 403, jsonEncode({'message': 'Forbidden'}), .later),
       ('a gateway 404 with no code', 404, jsonEncode({'message': 'Not Found'}), .later),
       ('a 2xx this build could not read: the server has it', 200, 'not json', .later),

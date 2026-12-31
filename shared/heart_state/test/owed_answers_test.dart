@@ -23,6 +23,7 @@ void main() {
     // the pass goes on
     ('a path the gateway has no route for', refusedAs({'code': 'route_not_found'}, status: 404), .later),
     ('any other refusal of the gateway', refusedAs({'code': 'gateway_rejected'}, status: 403), .later),
+    ("the router's verb the path doesn't serve", refusedAs({'code': 'method_not_allowed'}, status: 405), .later),
     ('a 403 with no code: a path outside the API', const ServerFailed(403), .later),
     ('a 404 with no code: {message: Not Found}', const ServerFailed(404), .later),
     ('a 405 with no code', const ServerFailed(405), .later),

@@ -6,7 +6,7 @@ mixin _WorkoutRoutes on Requests, _ExerciseNaming implements RemoteWorkoutServic
   /// True once deleted; a failure is thrown.
   @override
   Future<bool> deleteWorkout(String workoutId) async {
-    await delete(Router.workout(workoutId));
+    await _placed(delete(Router.workout(workoutId)));
     return true;
   }
 
@@ -52,10 +52,12 @@ mixin _WorkoutRoutes on Requests, _ExerciseNaming implements RemoteWorkoutServic
   /// its "n uploaded, n already there" line; the everyday paths only want the
   /// row and read it off this.
   Future<({Workout row, bool created})> replayWorkout(Workout workout) async {
-    final response = await post(Router.workouts, body: workout.toMap());
+    final response = await _placed(post(Router.workouts, body: workout.toMap()));
     final (json, created) = _created(response);
     final row = _readAnswer(
       () => Workout.fromJson(_named(json)),
+      json: json,
+      rowId: workout.id,
       status: response.$2,
       method: 'POST',
       from: Router.workouts,
@@ -65,9 +67,11 @@ mixin _WorkoutRoutes on Requests, _ExerciseNaming implements RemoteWorkoutServic
 
   @override
   Future<Workout> editWorkout(Workout updated) async {
-    final (json, status) = await put(Router.workout(updated.id), body: updated.toMap());
+    final (json, status) = await _placed(put(Router.workout(updated.id), body: updated.toMap()));
     return _readAnswer(
       () => Workout.fromJson(_named(json)),
+      json: json,
+      rowId: updated.id,
       status: status,
       method: 'PUT',
       from: Router.workout(updated.id),
@@ -76,16 +80,20 @@ mixin _WorkoutRoutes on Requests, _ExerciseNaming implements RemoteWorkoutServic
 
   @override
   Future<Workout> patchWorkout(String workoutId, {DateTime? start, DateTime? end, String? name}) async {
-    final (json, status) = await patch(
-      Router.workout(workoutId),
-      body: {
-        'name': ?name,
-        'start': ?start?.toIso8601String(),
-        'end': ?end?.toIso8601String(),
-      },
+    final (json, status) = await _placed(
+      patch(
+        Router.workout(workoutId),
+        body: {
+          'name': ?name,
+          'start': ?start?.toIso8601String(),
+          'end': ?end?.toIso8601String(),
+        },
+      ),
     );
     return _readAnswer(
       () => Workout.fromJson(_named(json)),
+      json: json,
+      rowId: workoutId,
       status: status,
       method: 'PATCH',
       from: Router.workout(workoutId),
