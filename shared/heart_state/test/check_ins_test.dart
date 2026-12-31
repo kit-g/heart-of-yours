@@ -492,6 +492,57 @@ void main() {
     expect(errors, contains(isA<StateError>()));
   });
 
+  CheckInRequest asked({required List<Map<String, dynamic>> due, Set<DateTime> answered = const {}}) {
+    return CheckInRequest(
+      schedule: CheckInSchedule.fromJson({
+        'connectionId': connection,
+        'every': 'week',
+        'startsOn': '2027-01-04',
+        'content': 'sealed',
+        'updatedAt': '2027-01-01T00:00:00Z',
+        'due': due,
+      }),
+      fields: const OpenedTo([weight]),
+      asCoach: false,
+      answered: answered,
+    );
+  }
+
+  test('#939r11-7 a missed date older than the latest answered is past, never open', () {
+    checkIns = build(client);
+    final request = asked(
+      due: [
+        {'dueOn': '2027-01-11', 'checkInId': 'k2'},
+        {'dueOn': '2027-01-04'},
+      ],
+    );
+    expect(request.openDue(DateTime(2027, 1, 12)), isNull);
+  });
+
+  test('#939r11-8 a date that came since the last read is open, offline too', () {
+    checkIns = build(client);
+    // read last on the 5th, when the 4th was answered; today is the 11th
+    final request = asked(
+      due: [
+        {'dueOn': '2027-01-04', 'checkInId': 'k1'},
+      ],
+    );
+    expect(request.openDue(DateTime(2027, 1, 11)), DateTime(2027, 1, 11));
+  });
+
+  test('#939r11-8 a date the server says fell in a pause is never open', () {
+    checkIns = build(client);
+    // the 11th came and is not in the list the server gave after it: paused
+    final request = asked(
+      due: [
+        {'dueOn': '2027-01-18'},
+        {'dueOn': '2027-01-04', 'checkInId': 'k1'},
+      ],
+    );
+    expect(request.openDue(DateTime(2027, 1, 18)), DateTime(2027, 1, 18));
+    expect(request.openDue(DateTime(2027, 1, 12)), isNull, reason: 'the 11th was paused');
+  });
+
   test('#940r2-2 switched off offline, reminders go off once the server can be reached', () async {
     await given(due: const ['2027-01-04']);
     checkIns.remindersAllowed = true;

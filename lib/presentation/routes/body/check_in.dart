@@ -405,11 +405,12 @@ class _NoteFits extends TextInputFormatter {
   @override
   TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
     if (CheckIns.noteFits(newValue.text)) return newValue;
-    var kept = '';
-    for (final each in newValue.text.characters) {
-      if (!CheckIns.noteFits('$kept$each')) break;
-      kept += each;
-    }
+    // the longest run of whole characters from the start that fits
+    final characters = newValue.text.characters.toList();
+    final fitting = Iterable<int>.generate(
+      characters.length,
+    ).takeWhile((count) => CheckIns.noteFits(characters.take(count + 1).join())).length;
+    final kept = characters.take(fitting).join();
     return TextEditingValue(
       text: kept,
       selection: .collapsed(offset: kept.length),

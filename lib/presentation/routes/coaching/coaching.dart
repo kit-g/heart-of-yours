@@ -15,6 +15,7 @@ import 'package:heart/core/utils/lifecycle.dart';
 import 'package:heart/core/utils/records.dart';
 import 'package:heart/core/utils/plates.dart';
 import 'package:heart/core/utils/visual.dart';
+import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
 import 'package:heart/presentation/navigation/pushes.dart';
 import 'package:heart/presentation/routes/messages/messages.dart';
 import 'package:heart/presentation/widgets/avatar.dart';

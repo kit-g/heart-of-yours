@@ -146,21 +146,46 @@ class CheckInRequest {
 
   bool _answeredHere(DateTime due) => answered.contains(DateTime(due.year, due.month, due.day));
 
+  /// The days answered: here, early ones among them, and as the server last
+  /// said.
+  Set<DateTime> get _answeredDays => {
+    ...answered,
+    for (final each in schedule.due)
+      if (each.checkInId != null) DateTime(each.dueOn.year, each.dueOn.month, each.dueOn.day),
+  };
+
   /// The latest due date that has come and has nothing sent for it, by the
-  /// device's own calendar: late once its day is over. Null when every date
-  /// that came is answered.
+  /// device's own calendar: late once its day is over. Only a date after the
+  /// latest one answered is open: an older one missed is past, and nothing is
+  /// filed against it. The dates come from the schedule itself, so one that
+  /// came since the last read is open offline too; the server's list says
+  /// only which were answered, and, by leaving it out, which fell in a pause.
+  /// Null when nothing is open.
   DateTime? openDue(DateTime today) {
     final day = DateTime(today.year, today.month, today.day);
-    return schedule.due
-        .where(
-          (each) =>
-              each.checkInId == null &&
-              !_answeredHere(each.dueOn) &&
-              !DateTime(each.dueOn.year, each.dueOn.month, each.dueOn.day).isAfter(day),
-        )
-        .map((each) => each.dueOn)
-        .firstOrNull;
+    final answeredDays = _answeredDays;
+    final known = {for (final each in schedule.due) DateTime(each.dueOn.year, each.dueOn.month, each.dueOn.day)};
+    // the span the server's list covers: a date in it that the list leaves
+    // out fell in a pause
+    final (oldest, newest) = (known.fold<DateTime?>(null, _earlier), known.fold<DateTime?>(null, _later));
+    final from = switch (answeredDays.fold<DateTime?>(null, _later)) {
+      final DateTime last => last.add(const Duration(days: 1)),
+      null => schedule.startsOn,
+    };
+    bool paused(DateTime due) => switch ((oldest, newest)) {
+      (final DateTime oldest, final DateTime newest) =>
+        !due.isBefore(oldest) && !due.isAfter(newest) && !known.contains(due),
+      _ => false,
+    };
+    return schedule
+        .dueDates(from: from, to: day)
+        .where((due) => !answeredDays.contains(due) && !paused(due))
+        .lastOrNull;
   }
+
+  static DateTime? _earlier(DateTime? a, DateTime b) => a == null || b.isBefore(a) ? b : a;
+
+  static DateTime? _later(DateTime? a, DateTime b) => a == null || b.isAfter(a) ? b : a;
 
   /// The next date one is due, today or after, that nothing answers yet.
   DateTime? nextDue(DateTime today) {
@@ -1487,14 +1512,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           },
         ),
     };
-    final sent = <String, List<SentCheckIn>>{};
     // and a take-back the server refused: the coach still has it, so it
     // stays, said, until a try again lands
     final unremoved = _stored.values.where(
       (each) => each.deleted && each.pending && _refused.contains(each.checkIn.id),
     );
-    for (final (:checkIn, :pending, :deleted) in [...kept, ...unremoved]) {
-      (sent[checkIn.connectionId] ??= []).add(
+    final all = [
+      for (final (:checkIn, :pending, :deleted) in [...kept, ...unremoved])
         SentCheckIn(
           checkIn: checkIn,
           pending: pending,
@@ -1505,11 +1529,8 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
             _ => const StillLocked(),
           },
         ),
-      );
-    }
-    // written here and not sealed yet: sent, as far as its writer is concerned
-    for (final draft in _drafts.values) {
-      (sent[draft.connectionId] ??= []).add(
+      // written here and not sealed yet: sent, as far as its writer is concerned
+      for (final draft in _drafts.values)
         SentCheckIn(
           checkIn: CheckIn(
             id: draft.id,
@@ -1525,11 +1546,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           refused: _refused.contains(draft.id),
           opened: OpenedTo((values: draft.values, note: draft.note)),
         ),
-      );
-    }
-    for (final list in sent.values) {
-      list.sort((a, b) => b.checkIn.sentAt.compareTo(a.checkIn.sentAt));
-    }
+    ]..sort((a, b) => b.checkIn.sentAt.compareTo(a.checkIn.sentAt));
+    // by connection, newest first in each
+    final sent = {
+      for (final connectionId in {for (final each in all) each.checkIn.connectionId})
+        connectionId: [
+          for (final each in all)
+            if (each.checkIn.connectionId == connectionId) each,
+        ],
+    };
     _sent = sent;
     notifyListeners();
   }

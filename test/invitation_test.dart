@@ -134,6 +134,16 @@ void main() {
     );
   });
 
+  testWidgets("#939r11-10 with Body on where it can't run, what a coach never sees says nothing of check-ins", (
+    tester,
+  ) async {
+    // Body on, on a device that keeps no keys: Body isn't there
+    await pump(tester, prefs: {'feature-body': 'on'});
+    router.openInvitation(token, fingerprint: 'fp22chars');
+    await tester.pumpTimes();
+    expect(find.textContaining('check-in', skipOffstage: false), findsNothing);
+  });
+
   testWidgets('a link that is no longer good says so, and offers no answer', (tester) async {
     when(api.previewInvitation('gone')).thenAnswer((_) async => InvitationPreview.fromJson({'good': false}));
     await pump(tester);
