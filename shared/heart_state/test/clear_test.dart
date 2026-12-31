@@ -350,6 +350,9 @@ class _NoCheckInCipher implements CheckInCipher {
   Stream<String> get threadKeys => const Stream.empty();
 
   @override
+  bool get keysRunning => false;
+
+  @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
 }
 
