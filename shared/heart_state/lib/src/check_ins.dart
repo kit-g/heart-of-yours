@@ -649,7 +649,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   /// Every server call of check-ins, one at a time (#917): see
   /// docs/2026-12-29.body.md, "Check-ins on the wire".
-  final _worker = SyncWorker();
+  late final _worker = SyncWorker(onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace));
 
   /// The device's own stores, one write after another: a job's answer and a
   /// write made here never interleave on disk. No server call runs in one.
@@ -790,8 +790,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     String? row,
     bool fresh = false,
     bool read = false,
+    bool background = false,
   }) {
-    return _worker.enqueue(key, body, row: row ?? key, fresh: fresh, read: read);
+    return _worker.enqueue(key, body, row: row ?? key, fresh: fresh, read: read, background: background);
   }
 
   /// Something was written here, or let go: a worker stopped offline goes
@@ -1146,7 +1147,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (_walks[connectionId] case final Completer<void> walk when !fresh) return walk.future;
     final walk = _walks[connectionId] ??= Completer<void>();
     unawaited(
-      _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: fresh, read: true).then((_) {
+      _job(
+        'feed:$connectionId',
+        (job) => _readFeedJob(job, connectionId),
+        fresh: fresh,
+        read: true,
+        background: true,
+      ).then((_) {
         // let go without running, as a drain does: the walk is over
         if (identical(_walks[connectionId], walk) && !_worker.has('feed:$connectionId')) _walked(connectionId);
       }),
@@ -1156,7 +1163,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   JobOutcome _nextPage(SyncSession job, String connectionId) {
     if (job.current) {
-      unawaited(_job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true));
+      unawaited(
+        _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true, background: true),
+      );
     }
     return .done;
   }
