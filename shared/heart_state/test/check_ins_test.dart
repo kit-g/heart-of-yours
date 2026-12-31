@@ -429,6 +429,7 @@ void main() {
     await checkIns.flush();
     access.account = false;
     await checkIns.stopSchedule(connection);
+    await checkIns.flush();
     expect(checkIns.requests, isEmpty);
     expect(server.schedules.keys, [connection]);
     access.account = true;
@@ -1212,6 +1213,7 @@ void main() {
     checkIns = build(coach);
     final grip = checkIns.newField('Grip', unit: 'kg');
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, grip]);
+    await checkIns.flush();
     checkIns.dispose();
 
     // the coach's other device: its own store
@@ -1237,6 +1239,7 @@ void main() {
 
   test("#940r8-4 an again from a session that ended neither clears the next one's nor reads for it", () async {
     await given(due: const ['2027-01-04']);
+    final before = server.reads;
     // a load and an again on their way when the account signs out
     server.holdRead = Completer();
     final oldHold = server.holdRead!;
@@ -1244,26 +1247,19 @@ void main() {
     final oldAgain = checkIns.load(again: true);
     await pumpEventQueue();
     checkIns.onSignOut();
-    // another account signs in, and asks for a load and an again
     checkIns.userId = 'dana';
-    server.holdRead = Completer();
-    final newHold = server.holdRead!;
-    final fresh = checkIns.load();
-    final freshAgain = checkIns.load(again: true);
-    await pumpEventQueue();
-    newHold.complete();
-    await fresh;
-    await freshAgain;
-    final reads = server.reads;
-    // the old session's read ends now
+    // one worker: the new session's reads go after the one out, whose answer
+    // is applied to nothing
     oldHold.complete();
     await old;
     await oldAgain;
     await pumpEventQueue();
-    expect(server.reads, reads, reason: "the old session's again reads nothing for the new one");
-    // and the new one's again still works as one
+    expect(server.reads, before + 1, reason: "the old session's again read nothing");
+    // the new one's load and again each read as one
+    await checkIns.load();
+    expect(server.reads, before + 2);
     await checkIns.load(again: true);
-    expect(server.reads, reads + 1);
+    expect(server.reads, before + 3);
   });
 
   test("#940r10-3 a schedules read failing for a session that ended leaves the next one's read standing", () async {
@@ -1276,10 +1272,12 @@ void main() {
     await pumpEventQueue();
     checkIns.onSignOut();
     checkIns.userId = client;
-    await checkIns.load();
-    expect(checkIns.hasRead, isTrue);
+    // one worker: the new session's read goes after the one out, whose
+    // failure is the old session's own
+    final fresh = checkIns.load();
     hold.complete();
     await old;
+    await fresh;
     await pumpEventQueue();
     expect(checkIns.hasRead, isTrue, reason: "the old session's failure is its own");
   });
@@ -1293,6 +1291,7 @@ void main() {
       // the client, added since
       known = {connection};
       await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+      await checkIns.flush();
       expect(checkIns.feedRead(connection), isTrue, reason: 'nothing can have come before it asked');
     },
   );
@@ -1308,6 +1307,7 @@ void main() {
 
   test("#940r9-10 an again from a session that ended, the same account's, reads nothing for the next", () async {
     await given(due: const ['2027-01-04']);
+    final before = server.reads;
     // a load and an again on their way when the account signs out
     server.holdRead = Completer();
     final oldHold = server.holdRead!;
@@ -1315,26 +1315,15 @@ void main() {
     final oldAgain = checkIns.load(again: true);
     await pumpEventQueue();
     checkIns.onSignOut();
-    // another account signs in, and asks for a load and an again
+    // the same account, again
     checkIns.userId = client;
-    server.holdRead = Completer();
-    final newHold = server.holdRead!;
-    final fresh = checkIns.load();
-    final freshAgain = checkIns.load(again: true);
-    await pumpEventQueue();
-    newHold.complete();
-    await fresh;
-    await freshAgain;
-    final reads = server.reads;
-    // the old session's read ends now
     oldHold.complete();
     await old;
     await oldAgain;
     await pumpEventQueue();
-    expect(server.reads, reads, reason: "the old session's again reads nothing for the new one");
-    // and the new one's again still works as one
+    expect(server.reads, before + 1, reason: "the old session's again read nothing");
     await checkIns.load(again: true);
-    expect(server.reads, reads + 1);
+    expect(server.reads, before + 2);
   });
 
   test("#940r7-1 one client's feed failing still leaves the schedules read", () async {
@@ -1358,6 +1347,7 @@ void main() {
     checkIns = build(coach);
     final grip = checkIns.newField('Grip', unit: 'kg');
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, grip]);
+    await checkIns.flush();
     checkIns.dispose();
     checkIns = build(client);
     await checkIns.load();
@@ -1367,6 +1357,7 @@ void main() {
     checkIns = build(coach);
     await checkIns.load();
     await checkIns.stopSchedule(connection);
+    await checkIns.flush();
     expect(checkIns.ownFields, [grip], reason: 'what was sent with it still has it');
     expect(checkIns.newField('grip'), grip, reason: 'the same name is the same field');
   });

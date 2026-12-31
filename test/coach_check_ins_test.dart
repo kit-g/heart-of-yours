@@ -301,7 +301,7 @@ void main() {
     expect(find.byKey(AppKeys.coachingCheckInAsk), findsNothing);
   });
 
-  testWidgets('#940-3 a stop that lands after the editor was closed closes nothing else', (tester) async {
+  testWidgets('#940-3 a stop closes the editor at once, and its landing later closes nothing else', (tester) async {
     await pump(tester);
     await client(tester);
     await scheduled(tester, const [weight]);
@@ -309,8 +309,9 @@ void main() {
     when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) => stopping.future);
     await editor(tester);
     await tapIn(tester, AppKeys.coachingCheckInStop);
-    Navigator.of(tester.element(find.byKey(AppKeys.coachingCheckInEditor))).pop();
-    await settle(tester);
+    // stopped here at once: the editor closes on it
+    expect(find.byKey(AppKeys.coachingCheckInEditor), findsNothing);
+    expect(find.byKey(AppKeys.coachingCheckInSchedule), findsNothing);
     stopping.complete(null);
     await settle(tester);
     expect(find.byType(ClientPage), findsOneWidget);
@@ -354,28 +355,31 @@ void main() {
     );
   });
 
-  testWidgets('#940-5 stopping that fails says so', (tester) async {
+  testWidgets('#940-5 a stop the server refuses says so once, and the schedule comes back', (tester) async {
     await pump(tester);
     await client(tester);
     await scheduled(tester, const [weight]);
-    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenThrow(Exception('offline'));
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenThrow(
+      const ServerRefusal(status: 400, code: 'bad_request', method: 'DELETE', route: '/v1/check-in-schedules/{id}'),
+    );
     await editor(tester);
     await tapIn(tester, AppKeys.coachingCheckInStop);
+    await settle(tester, 20);
     expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
+    expect(find.byKey(AppKeys.coachingCheckInSchedule), findsOneWidget, reason: "the server's copy, back");
   });
 
-  testWidgets('#940-5 while a save runs, Stop waits', (tester) async {
+  testWidgets('#910 a schedule saved offline shows on its row as waiting to send', (tester) async {
     await pump(tester);
     await client(tester);
     await scheduled(tester, const [weight]);
-    // the save waits on the client's devices
-    final devices = Completer<CryptoDevices>();
-    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) => devices.future);
+    when(api.putCheckInSchedule(any)).thenThrow(Exception('offline'));
     await editor(tester);
     await tapIn(tester, AppKeys.coachingCheckInSave);
-    expect(tester.widget<QuietButton>(find.byKey(AppKeys.coachingCheckInStop)).onPressed, isNull);
-    devices.complete(const CryptoDevices([]));
-    await settle(tester);
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.coachingCheckInEditor), findsNothing, reason: 'closed on the save here');
+    final row = find.byKey(AppKeys.coachingCheckInSchedule);
+    expect(find.descendant(of: row, matching: find.textContaining('Waiting to send')), findsOneWidget);
   });
 
   testWidgets("#940-7 a coach's own field waits for its name", (tester) async {
@@ -437,25 +441,6 @@ void main() {
     expect(find.text("Can't be opened on this device: stop it and ask again"), findsOneWidget);
   });
 
-  testWidgets('#940r3-2 while a save runs, nothing in the editor changes', (tester) async {
-    await pump(tester);
-    await client(tester);
-    await scheduled(tester, const [weight]);
-    final devices = Completer<CryptoDevices>();
-    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) => devices.future);
-    await editor(tester);
-    await tapIn(tester, AppKeys.coachingCheckInSave);
-    final waist = find.byKey(AppKeys.coachingCheckInField(const KnownField(.waist).key));
-    await tester.ensureVisible(waist);
-    await tester.tap(waist, warnIfMissed: false);
-    await tester.pump();
-    final checkbox = tester.widget<CheckboxListTile>(waist);
-    expect(checkbox.value, isFalse);
-    expect(checkbox.onChanged, isNull);
-    devices.complete(const CryptoDevices([]));
-    await settle(tester);
-  });
-
   testWidgets('#940r6-7 #940r3-5 a read again that fails offers Retry, never Ask over what the server may hold', (
     tester,
   ) async {
@@ -490,16 +475,20 @@ void main() {
     verifyNever(db.storeSealedEntries(any, any));
   });
 
-  testWidgets('#940r4-14 an Undo that fails says so', (tester) async {
+  testWidgets('#940r4-14 an Undo puts the schedule back at once, waiting to send', (tester) async {
     await pump(tester);
     await client(tester);
     await scheduled(tester, const [weight]);
     when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) async => null);
     await editor(tester);
     await tapIn(tester, AppKeys.coachingCheckInStop);
+    await settle(tester, 20);
+    expect(find.byKey(AppKeys.coachingCheckInSchedule), findsNothing);
     await tester.tap(find.byKey(AppKeys.coachingCheckInUndoStop));
     await settle(tester, 20);
-    expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
+    final row = find.byKey(AppKeys.coachingCheckInSchedule);
+    expect(row, findsOneWidget, reason: 'back here at once');
+    expect(find.descendant(of: row, matching: find.textContaining('Waiting to send')), findsOneWidget);
   });
 
   testWidgets('#940r5-2 #940r4-11 the server out of reach: said, no Ask, and read again on Retry', (tester) async {
@@ -512,20 +501,6 @@ void main() {
     await tester.tap(find.byKey(AppKeys.coachingCheckInRetry));
     await settle(tester);
     expect(find.byKey(AppKeys.coachingCheckInAsk), findsOneWidget);
-  });
-
-  testWidgets('#940r5-5 while a change runs, how often says it is off, not only that it is still', (tester) async {
-    await pump(tester);
-    await client(tester);
-    await scheduled(tester, const [weight]);
-    final devices = Completer<CryptoDevices>();
-    when(api.getCryptoDevices(userId: anyNamed('userId'))).thenAnswer((_) => devices.future);
-    await editor(tester);
-    await tapIn(tester, AppKeys.coachingCheckInSave);
-    final semantics = find.ancestor(of: find.byKey(AppKeys.coachingCheckInCadence), matching: find.byType(Semantics));
-    expect(tester.widgetList<Semantics>(semantics).any((each) => each.properties.enabled == false), isTrue);
-    devices.complete(const CryptoDevices([]));
-    await settle(tester);
   });
 
   testWidgets("#940r5-6 pulling a client's page down reads the check-ins again", (tester) async {
@@ -879,6 +854,7 @@ void main() {
       ],
     );
     when(api.getCheckInSchedules()).thenThrow(Exception('offline'));
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenThrow(Exception('offline'));
     await pump(tester);
     await client(tester);
     expect(find.byKey(AppKeys.coachingCheckInSchedule), findsOneWidget);

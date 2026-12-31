@@ -16,6 +16,18 @@ class _CheckInsSection extends StatelessWidget {
     final sent = checkIns.sentOn(connectionId);
     final ThemeData(:textTheme, :colorScheme) = Theme.of(context);
     final quiet = textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant);
+    // a change of the coach's the server refused: said once, the server's
+    // copy back on the page
+    if (checkIns.takeScheduleRefusal(connectionId)) {
+      final messenger = ScaffoldMessenger.of(context);
+      final failed = l.bodyCheckInScheduleFailed;
+      // in place of a Stopped with its Undo, which no longer says what is so
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        messenger
+          ..hideCurrentSnackBar()
+          ..snack(failed);
+      });
+    }
     // never read on this launch: read now
     if (checkIns.status == .idle) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -38,6 +50,13 @@ class _CheckInsSection extends StatelessWidget {
                 leading: const Icon(Icons.assignment_outlined),
                 title: Text(_coachEvery(l, request.schedule.every)),
                 subtitle: switch (request.fields) {
+                  // saved here, not yet on the server: said the quiet way a
+                  // check-in says it
+                  OpenedTo(value: final fields) when checkIns.scheduleOwed(connectionId) => Text(
+                    '${[for (final field in fields) field.label(l)].join(', ')} · ${l.bodyCheckInWaiting}',
+                    maxLines: 2,
+                    overflow: .ellipsis,
+                  ),
                   OpenedTo(value: final fields) => Text(
                     [for (final field in fields) field.label(l)].join(', '),
                     maxLines: 2,
