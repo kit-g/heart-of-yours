@@ -695,7 +695,6 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-
   Future<void> resume() async {
     if (_status != .idle) await load(again: true);
   }
