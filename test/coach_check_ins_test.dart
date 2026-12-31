@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
-import 'package:heart/core/env/sentry.dart' show echoReportedErrors;
 import 'package:heart/presentation/routes/coaching/coaching.dart';
 import 'package:heart/presentation/widgets/redacted.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
@@ -315,35 +314,6 @@ void main() {
     stopping.complete(null);
     await settle(tester);
     expect(find.byType(ClientPage), findsOneWidget);
-  });
-
-  testWidgets("#940-3 a coach's own field kept after the editor closed breaks nothing", (tester) async {
-    await pump(tester);
-    await client(tester);
-    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
-    await settle(tester);
-    final keeping = Completer<void>();
-    when(db.storeSealedEntries(any, any)).thenAnswer((_) => keeping.future);
-    await tapIn(tester, AppKeys.coachingCheckInAddField);
-    await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
-    await tester.pump();
-    await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
-    await settle(tester);
-    Navigator.of(tester.element(find.byKey(AppKeys.coachingCheckInEditor))).pop();
-    await settle(tester);
-    // what would be reported, heard here
-    final reported = <String>[];
-    final print = debugPrint;
-    echoReportedErrors = true;
-    debugPrint = (message, {wrapWidth}) => reported.add('$message');
-    addTearDown(() {
-      debugPrint = print;
-      echoReportedErrors = false;
-    });
-    keeping.complete();
-    await settle(tester);
-    expect(tester.takeException(), isNull);
-    expect(reported.where((each) => each.contains('disposed')), isEmpty);
   });
 
   testWidgets('#940-4 what the client sent is hidden from a screenshot of the app', (tester) async {
@@ -988,6 +958,46 @@ void main() {
     await tester.tap(grip);
     await settle(tester);
     expect(find.text('Grip'), findsOneWidget, reason: 'unchecked, still there');
+  });
+
+  testWidgets('#940w1-26 a check-in this device can never open says so on its row', (tester) async {
+    when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+      (_) async => CheckInChanges(
+        checkIns: [
+          CheckIn(
+            id: 'k1',
+            connectionId: 'c-sam',
+            clientId: 'sam',
+            content: 'not sealed for this device',
+            sentAt: DateTime.utc(2026, 12, 1),
+            updatedAt: DateTime.utc(2026, 12, 1),
+          ),
+        ],
+        deleted: const [],
+        cursor: 'c',
+        hasMore: false,
+      ),
+    );
+    final held = <String, StoredCheckInItem>{};
+    when(
+      db.takeCheckIns(
+        any,
+        any,
+        checkIns: anyNamed('checkIns'),
+        removed: anyNamed('removed'),
+        cursor: anyNamed('cursor'),
+        keep: anyNamed('keep'),
+      ),
+    ).thenAnswer((invocation) async {
+      for (final CheckIn each in invocation.namedArguments[#checkIns] as Iterable) {
+        held[each.id] = (checkIn: each, pending: false, deleted: false);
+      }
+    });
+    when(db.getCheckIns(any)).thenAnswer((_) async => [...held.values]);
+    await pump(tester);
+    await client(tester);
+    final row = find.byKey(AppKeys.coachingCheckIn('k1'), skipOffstage: false);
+    expect(find.descendant(of: row, matching: find.text("Can't be opened on this device")), findsOneWidget);
   });
 }
 

@@ -585,8 +585,9 @@ class _PushPresenterState extends State<PushPresenter> {
         }
       // read behind the note, never waited on, and only for what the app
       // would say; again, as a read on its way may be past it already
+      // the named client's check-ins alone; all of them where it names none
       case .checkInReceived when _space() && DeviceKeys.of(context).supported:
-        unawaited(CheckIns.of(context).load(again: true));
+        _readCheckIns(push);
       case .checkInDue when _reminds():
         unawaited(CheckIns.of(context).load(again: true));
       case .checkInReceived || .checkInDue:
@@ -595,6 +596,16 @@ class _PushPresenterState extends State<PushPresenter> {
       case .workoutDigest || .commentCreated || null:
         break;
     }
+  }
+
+  /// Reads what a check-in's push is news of: its client's check-ins, or all
+  /// of them when it names none.
+  void _readCheckIns(Push push) {
+    final checkIns = CheckIns.of(context);
+    unawaited(switch (push.connectionId) {
+      final String connectionId => checkIns.readFeed(connectionId),
+      null => checkIns.load(again: true),
+    });
   }
 
   /// A tap on a push: where its news is read. One with nowhere in this build
@@ -640,8 +651,9 @@ class _PushPresenterState extends State<PushPresenter> {
         }
       // a check-in is read on the client's page (#910)
       case .checkInReceived when space:
-        // read only where keys run; the page is where it is said either way
-        if (DeviceKeys.of(context).supported) unawaited(CheckIns.of(context).load(again: true));
+        // read only where keys run, joined by the arrival's own read when it
+        // is still waiting; the page is where it is said either way
+        if (DeviceKeys.of(context).supported) _readCheckIns(push);
         // the client's page, or the clients when the push names none
         switch (push.connectionId) {
           case final String connectionId:

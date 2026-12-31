@@ -739,11 +739,14 @@ void main() {
       final running = CheckIns.of(app(tester)).load();
       await tester.pump();
       await arrive(tester, received, title: 'Sam sent a check-in');
+      // nothing of its client's check-ins read yet: the read on its way holds
+      clearInteractions(api);
       reading!.complete();
       reading = null;
       await tester.pumpTimes();
       await running;
-      verify(api.getCheckInSchedules()).called(greaterThan(1));
+      // its client's check-ins, read after the news
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(greaterThan(0));
     });
 
     testWidgets('#940r10-4 a due reminder tapped while a read is on its way is read again after it', (tester) async {
@@ -761,6 +764,21 @@ void main() {
       await running;
       await tester.pumpTimes();
       verify(api.getCheckInSchedules()).called(greaterThan(0));
+    });
+
+    testWidgets("#940w1-21 a check-in's push reads its client's check-ins alone, once for the note and its tap", (
+      tester,
+    ) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      verifyNever(api.getCheckInSchedules());
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(lessThanOrEqualTo(2));
     });
 
     testWidgets('#940r5-3 a check-in push that names no client opens the clients', (tester) async {

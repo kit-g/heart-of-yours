@@ -187,13 +187,22 @@ Future<void> _showAll(BuildContext context, String connectionId) {
     isScrollControlled: true,
     useSafeArea: true,
     constraints: const BoxConstraints(maxWidth: dialogWidth),
-    builder: (context) => RedactedInCapture(
-      child: SingleChildScrollView(
-        padding: const .symmetric(vertical: 16),
-        child: Column(
-          mainAxisSize: .min,
-          // as they are now, whatever arrives while it is open
-          children: [for (final each in CheckIns.watch(context).sentOn(connectionId)) _SentRow(sent: each)],
+    // still their page in view while it is open: no note says one came
+    builder: (context) => InView(
+      subject: (.client, connectionId),
+      child: RedactedInCapture(
+        child: Builder(
+          builder: (context) {
+            // as they are now, whatever arrives while it is open; built as
+            // each scrolls in, however many there are
+            final sent = CheckIns.watch(context).sentOn(connectionId);
+            return ListView.builder(
+              shrinkWrap: true,
+              padding: const .symmetric(vertical: 16),
+              itemCount: sent.length,
+              itemBuilder: (context, index) => _SentRow(sent: sent[index]),
+            );
+          },
         ),
       ),
     ),
@@ -224,7 +233,8 @@ class _SentRow extends StatelessWidget {
           overflow: .ellipsis,
         ),
         StillLocked() => Text(l.bodyCheckInWaitingKey),
-        NeverOpens() => null,
+        // sealed so this device never opens it: said, not left blank
+        NeverOpens() => Text(l.bodyCheckInNeverOpensHere),
       },
       // the way into one this device can read, and only that
       trailing: switch (each.opened) {
@@ -318,62 +328,66 @@ Future<void> _showCheckIn(BuildContext context, SentCheckIn shown) {
     context,
     title: Text(l.bodyCheckInFrom(bodyDayLabel(l, shown.checkIn.sentAt.toLocal()))),
     scrollable: true,
-    content: RedactedInCapture(
-      // as wide as a dialog gets, which the dialog narrows on a phone
-      child: SizedBox(
-        width: dialogWidth,
-        // as it is now, and what came before it: whatever arrives while open
-        child: Builder(
-          builder: (context) {
-            final checkIns = CheckIns.watch(context);
-            final all = checkIns.sentOn(connectionId);
-            final checkIn = all.where((each) => each.id == shown.id).firstOrNull ?? shown;
-            final opened = switch (checkIn.opened) {
-              OpenedTo(:final value) => value,
-              StillLocked() || NeverOpens() => null,
-            };
-            if (opened == null) return const SizedBox.shrink();
-            // oldest first, as a chart reads
-            final history = [
-              for (final each in all.reversed)
-                if (each.opened case OpenedTo(:final value)) (at: each.checkIn.sentAt.toLocal(), values: value.values),
-            ];
-            return Column(
-              key: AppKeys.coachingCheckInDetail,
-              mainAxisSize: .min,
-              crossAxisAlignment: .stretch,
-              spacing: 8,
-              children: [
-                for (final MapEntry(key: field, value: number) in opened.values.entries) ...[
-                  Text(field.label(l), style: Theme.of(context).textTheme.titleSmall),
-                  // from the nearest earlier check-in that has it
-                  Text(switch (checkIns.movedFrom(checkIn.checkIn.connectionId, checkIn.id, field)) {
-                    final double earlier => l.bodyChange(
-                      field.number(earlier, preferences, l),
-                      field.format(number, preferences, l),
-                    ),
-                    null => field.format(number, preferences, l),
-                  }),
-                  if (history.where((each) => each.values.containsKey(field)).length > 1)
-                    TimelineChart(
-                      height: 140,
-                      firstWeekday: preferences.firstWeekday,
-                      semanticName: field.label(l),
-                      getTooltip: (y) => field.format(field.stored(y, preferences), preferences, l),
-                      series: [
-                        for (final each in history)
-                          if (each.values[field] case final double value)
-                            (at: each.at, value: field.shown(value, preferences)),
-                      ],
-                    ),
+    content: InView(
+      subject: (.client, connectionId),
+      child: RedactedInCapture(
+        // as wide as a dialog gets, which the dialog narrows on a phone
+        child: SizedBox(
+          width: dialogWidth,
+          // as it is now, and what came before it: whatever arrives while open
+          child: Builder(
+            builder: (context) {
+              final checkIns = CheckIns.watch(context);
+              final all = checkIns.sentOn(connectionId);
+              final checkIn = all.where((each) => each.id == shown.id).firstOrNull ?? shown;
+              final opened = switch (checkIn.opened) {
+                OpenedTo(:final value) => value,
+                StillLocked() || NeverOpens() => null,
+              };
+              if (opened == null) return const SizedBox.shrink();
+              // oldest first, as a chart reads
+              final history = [
+                for (final each in all.reversed)
+                  if (each.opened case OpenedTo(:final value))
+                    (at: each.checkIn.sentAt.toLocal(), values: value.values),
+              ];
+              return Column(
+                key: AppKeys.coachingCheckInDetail,
+                mainAxisSize: .min,
+                crossAxisAlignment: .stretch,
+                spacing: 8,
+                children: [
+                  for (final MapEntry(key: field, value: number) in opened.values.entries) ...[
+                    Text(field.label(l), style: Theme.of(context).textTheme.titleSmall),
+                    // from the nearest earlier check-in that has it
+                    Text(switch (checkIns.movedFrom(checkIn.checkIn.connectionId, checkIn.id, field)) {
+                      final double earlier => l.bodyChange(
+                        field.number(earlier, preferences, l),
+                        field.format(number, preferences, l),
+                      ),
+                      null => field.format(number, preferences, l),
+                    }),
+                    if (history.where((each) => each.values.containsKey(field)).length > 1)
+                      TimelineChart(
+                        height: 140,
+                        firstWeekday: preferences.firstWeekday,
+                        semanticName: field.label(l),
+                        getTooltip: (y) => field.format(field.stored(y, preferences), preferences, l),
+                        series: [
+                          for (final each in history)
+                            if (each.values[field] case final double value)
+                              (at: each.at, value: field.shown(value, preferences)),
+                        ],
+                      ),
+                  ],
+                  if (opened.note case final String note) ...[
+                    const Divider(),
+                    Text(note),
+                  ],
                 ],
-                if (opened.note case final String note) ...[
-                  const Divider(),
-                  Text(note),
-                ],
-              ],
-            );
-          },
+              );
+            },
+          ),
         ),
       ),
     ),
