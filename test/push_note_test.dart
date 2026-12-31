@@ -783,7 +783,27 @@ void main() {
       );
     }
 
-    testWidgets("#940w1-21 a check-in's push reads its client's check-ins alone, once for the note and its tap", (
+    testWidgets("#940w1-21 a check-in's push tapped while its read is out joins it: one read", (tester) async {
+      coach();
+      samAsked();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      // the arrival's read, held out
+      final feed = Completer<CheckInChanges>();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer((_) => feed.future);
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      feed.complete(const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false));
+      await tester.pumpTimes();
+      verifyNever(api.getCheckInSchedules());
+      // the tap, and the client's page it opens, join the arrival's read
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(1);
+    });
+
+    testWidgets("#940w1-21 a check-in's push tapped just after its read reads nothing more", (
       tester,
     ) async {
       coach();
@@ -793,11 +813,14 @@ void main() {
       await tester.pumpTimes();
       clearInteractions(api);
       await arrive(tester, received, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(1);
       client.taps.add(Push.of(received)!);
       await tester.pumpTimes();
       verifyNever(api.getCheckInSchedules());
-      // the push's once, and the client's page it opens once (#940d-4)
-      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(lessThanOrEqualTo(2));
+      // the tap reads nothing within the minute, and the page it opens takes
+      // the read that got through moments ago as news enough
+      verifyNever(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit')));
     });
 
     testWidgets("#940w4-9 a check-in's due push heard twice, as on arrival and on the drain, reads once", (
@@ -854,10 +877,14 @@ void main() {
         (_) async => const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false),
       );
       clearInteractions(api);
+      // the tap's read, held out: the page it opens joins it
+      final feed = Completer<CheckInChanges>();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer((_) => feed.future);
       client.taps.add(Push.of(received)!);
       await tester.pumpTimes();
-      // the tap's read, and the page it opens reads them too (#940d-4)
-      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(greaterThan(0));
+      feed.complete(const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false));
+      await tester.pumpTimes();
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(1);
     });
 
     testWidgets('#940r5-3 a check-in push that names no client opens the clients', (tester) async {

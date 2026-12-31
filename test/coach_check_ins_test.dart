@@ -1131,6 +1131,8 @@ void main() {
     await scheduled(tester, const [weight]);
     GoRouter.of(contextOf(tester)).go('/coaching/clients');
     await settle(tester);
+    // a while later: the read before is no longer news enough
+    await tester.pump(const Duration(seconds: 31));
     clearInteractions(api);
     await client(tester);
     verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(greaterThan(0));

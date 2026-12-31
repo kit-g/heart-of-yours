@@ -1369,7 +1369,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     return .done;
   }
 
+  /// A read of a connection's feed that got through this long ago is news
+  /// enough for a page opened on it.
+  static const _justRead = Duration(seconds: 30);
+
+  /// When each connection's feed last got through to its end.
+  final _feedReadAt = <String, DateTime>{};
+
   void _feedRead(String connectionId) {
+    _feedReadAt[connectionId] = _now();
     _feedsRead.add(connectionId);
     _feedsFailed.remove(connectionId);
     _feedReadsDone[connectionId] = (_feedReadsDone[connectionId] ?? 0) + 1;
@@ -1387,9 +1395,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// of reach it reads nothing, and says so as a load would.
   ///
   /// [joining]: a read of it already out answers this one too, as opening a
-  /// page that shows it would; otherwise a page read after the ask does.
+  /// page that shows it would, and so does one that got through moments ago;
+  /// otherwise a page read after the ask does.
   Future<void> readFeed(String connectionId, {bool joining = false}) async {
     if (_userId == null) return;
+    if (joining) {
+      if (_feedReadAt[connectionId] case final DateTime at when _now().difference(at) < _justRead) return;
+    }
     final session = _session;
     if (!_remote.allowed) {
       _offline = true;
@@ -2476,6 +2488,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _pagesBegun.clear();
     _feedPagesOut.clear();
     _feedReadsDone.clear();
+    _feedReadAt.clear();
     _readOn = null;
     _elsewhere.clear();
     _fieldsBefore.clear();
