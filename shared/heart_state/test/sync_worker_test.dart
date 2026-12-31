@@ -168,4 +168,27 @@ void main() {
 
     expect(ran, isEmpty);
   });
+
+  test('#910 a wake while a job is out outlives that job answering offline', () async {
+    final out = Completer<void>();
+    var online = false;
+    Future<JobOutcome> send(SyncSession _) async {
+      ran.add('send');
+      if (!online) {
+        await out.future;
+        return .offline;
+      }
+      return .done;
+    }
+
+    unawaited(worker.enqueue('send:a', send, row: 'a'));
+    await pumpEventQueue();
+    // back while it was out, which then answers from before
+    online = true;
+    worker.wake();
+    out.complete();
+    await worker.settled;
+    expect(ran, ['send', 'send']);
+    expect(worker.stopped, isFalse);
+  });
 }

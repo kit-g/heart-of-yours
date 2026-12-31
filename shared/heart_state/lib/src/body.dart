@@ -8,6 +8,7 @@ import 'coaching.dart' show CoachingStatus;
 import 'device_keys.dart';
 import 'refusals.dart';
 import 'remote.dart';
+import 'sync_worker.dart';
 
 /// What the server does with body entries (heart-of-yours#910,
 /// heart-api#564): the app's view of three routes, which the app adapts `Api`
@@ -323,6 +324,9 @@ class Body with ChangeNotifier implements SignOutStateSentry {
           if (!_disposed) return _show();
         }),
       );
+      // and what was parked for them goes
+      _worker.wake();
+      _owe();
     }
   }
 
@@ -373,16 +377,18 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// Which call to [_show] is the latest.
   var _shows = 0;
 
-  /// Changes to [_stored] and the store, one after another.
-  Future<void>? _turn;
-
-  Future<void>? _flushing;
-  var _again = false;
+  /// Every server call of Body's entries, one at a time (#917): see
+  /// docs/2026-12-29.body.md, "Entries on the wire".
+  final _worker = SyncWorker();
 
   Future<void>? _loading;
 
-  /// Entries changed here since the read on its way began.
-  Set<String>? _touched;
+  /// Whether the account's other devices were handed the note keys since
+  /// the last load: a send goes only once they were.
+  var _shared = false;
+
+  /// Whether the last read of the feed failed.
+  var _readFailed = false;
 
   /// Entries the server refused for good since the app started: each waits
   /// here until it is changed again.
@@ -468,53 +474,61 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       return;
     }
     _status = .loading;
-    final touched = _touched = {};
+    _shared = false;
     notifyListeners();
-    try {
-      await flush();
-      await _readFeed(userId, touched);
-      if (userId != _userId) return;
-      _status = .loaded;
-    } catch (error, stacktrace) {
-      if (userId != _userId) return;
-      _status = .failed;
-      onError?.call(error, stacktrace: stacktrace);
-    } finally {
-      if (identical(_touched, touched)) _touched = null;
-    }
+    // what waits here goes first, then the feed: one job after another
+    _worker.wake();
+    _owe();
+    _readFailed = true;
+    await _worker.enqueue('feed', _readFeedJob);
+    if (userId != _userId) return;
+    _status = _readFailed ? .failed : .loaded;
     await _show();
     unawaited(_shareKeys());
   }
 
-  /// Reads the feed from where this device stands. A read from the beginning
+  /// Queues a send for every entry that waits here.
+  void _owe() {
+    for (final each in _stored.values) {
+      if (each.pending && !_refused.contains(each.entry.id)) _queue(each.entry.id);
+    }
+  }
+
+  void _queue(String id) => unawaited(_worker.enqueue('send:$id', (session) => _sendJob(session, id), row: id));
+
+  /// The feed, read from where this device stands. A read from the beginning
   /// (a first one, or after `stale_cursor`) that reaches the end also forgets
   /// what the server no longer lists: until then, every row stays, so a read
   /// cut short loses nothing.
   ///
   /// A page with entries this build can't read is taken, and the feed stops
   /// short of it: moving past would lose them, and a later build reads them.
-  Future<void> _readFeed(String userId, Set<String> touched) async {
-    var cursor = await _local.getSealedEntriesCursor(userId);
-    // from the beginning: what the server lists, to forget the rest after
-    Set<String>? listed = switch (cursor) {
-      null => {},
-      String() => null,
-    };
-    while (true) {
-      final SealedEntryChanges page;
-      try {
-        page = await _service.getSealedEntries(since: cursor, limit: _page);
-      } on ServerRefusal catch (refusal) {
-        // a database moved: everything again, from the beginning
-        if (refusal.code != 'stale_cursor' || cursor == null) rethrow;
-        await _inTurn(userId, () => _local.forgetSealedEntriesCursor(userId));
-        cursor = null;
-        listed = {};
-        continue;
-      }
-      final unread = page.unread.isNotEmpty;
-      if (unread) onError?.call(const FormatException('unread_entries'));
-      await _inTurn(userId, () async {
+  Future<JobOutcome> _readFeedJob(SyncSession session) async {
+    final userId = _userId;
+    if (userId == null) return .done;
+    try {
+      var cursor = await _local.getSealedEntriesCursor(userId);
+      // from the beginning: what the server lists, to forget the rest after
+      Set<String>? listed = switch (cursor) {
+        null => {},
+        String() => null,
+      };
+      while (true) {
+        final SealedEntryChanges page;
+        try {
+          page = await _service.getSealedEntries(since: cursor, limit: _page);
+        } on ServerRefusal catch (refusal) {
+          // a database moved: everything again, from the beginning
+          if (refusal.code != 'stale_cursor' || cursor == null) rethrow;
+          if (!session.current) return .done;
+          await _local.forgetSealedEntriesCursor(userId);
+          cursor = null;
+          listed = {};
+          continue;
+        }
+        if (!session.current) return .done;
+        final unread = page.unread.isNotEmpty;
+        if (unread) onError?.call(const FormatException('unread_entries'));
         await _local.takeSealedEntries(
           userId,
           entries: page.entries,
@@ -524,21 +538,32 @@ class Body with ChangeNotifier implements SignOutStateSentry {
             false => page.cursor ?? cursor,
           },
         );
-        final stored = await _local.getSealedEntries(userId);
-        if (userId == _userId) _replace(stored);
-      });
-      listed?.addAll(page.entries.map((each) => each.id));
-      if (userId != _userId || unread) return;
-      if (!page.hasMore || page.cursor == null) break;
-      cursor = page.cursor;
-    }
-    // whole: what this device changed while it read stays too
-    if (listed case final Set<String> listed) {
-      await _inTurn(userId, () async {
-        await _local.keepListedSealedEntries(userId, {...listed, ...touched});
-        final stored = await _local.getSealedEntries(userId);
-        if (userId == _userId) _replace(stored);
-      });
+        if (!session.current) return .done;
+        _adopt(await _local.getSealedEntries(userId));
+        listed?.addAll(page.entries.map((each) => each.id));
+        if (unread) {
+          _readFailed = false;
+          return .done;
+        }
+        if (!page.hasMore || page.cursor == null) break;
+        cursor = page.cursor;
+      }
+      // whole: what waits here stays too
+      if (listed case final Set<String> listed) {
+        final waiting = {
+          for (final each in _stored.values)
+            if (each.pending) each.entry.id,
+        };
+        await _local.keepListedSealedEntries(userId, {...listed, ...waiting});
+        if (!session.current) return .done;
+        _adopt(await _local.getSealedEntries(userId));
+      }
+      _readFailed = false;
+      return .done;
+    } catch (error, stacktrace) {
+      if (!session.current) return .done;
+      onError?.call(error, stacktrace: stacktrace);
+      return .done;
     }
   }
 
@@ -563,6 +588,19 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _stored
       ..clear()
       ..addAll({for (final each in entries) each.entry.id: each});
+  }
+
+  /// What the store holds now, read after a page was taken; a change made
+  /// here meanwhile, its store write still on its way, stays as it is here.
+  void _adopt(List<StoredEntry> entries) {
+    final waiting = [
+      for (final each in _stored.values)
+        if (each.pending) each,
+    ];
+    _replace(entries);
+    for (final each in waiting) {
+      _stored[each.entry.id] = each;
+    }
   }
 
   /// Logs [value] of [field] on [day], in the field's stored unit: in place
@@ -630,17 +668,14 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     final content = await _cipher.sealEntry(id, fields);
     if (userId != _userId) return;
     final entry = SealedEntry(id: id, content: content, updatedAt: _now().toUtc());
-    await _inTurn(userId, () async {
-      final stored = (entry: entry, pending: true, deleted: false);
-      await _local.storeSealedEntries(userId, [stored]);
-      if (userId != _userId) return;
-      _stored[id] = stored;
-      _touched?.add(id);
-      _refused.remove(id);
-      _opened[id] = (content, ReadEntry(fields));
-    });
+    // here at once: in memory, then the store, in the order they were made
+    final stored = (entry: entry, pending: true, deleted: false);
+    _stored[id] = stored;
+    _refused.remove(id);
+    _opened[id] = (content, ReadEntry(fields));
+    await _local.storeSealedEntries(userId, [stored]);
     await _show();
-    unawaited(flush());
+    _written(id);
   }
 
   /// Removes the entry [id], and any older one of the same day or goal it
@@ -655,131 +690,137 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   Future<void> _removeOne(String id) async {
     final userId = _userId;
     if (userId == null) return;
-    await _inTurn(userId, () async {
-      final stored = _stored[id];
-      if (stored == null) return;
-      final removing = (
-        entry: SealedEntry(id: id, content: stored.entry.content, updatedAt: _now().toUtc()),
-        pending: true,
-        deleted: true,
-      );
-      await _local.storeSealedEntries(userId, [removing]);
-      if (userId != _userId) return;
-      _stored[id] = removing;
-      _touched?.add(id);
-      _refused.remove(id);
-    });
+    final stored = _stored[id];
+    if (stored == null) return;
+    final removing = (
+      entry: SealedEntry(id: id, content: stored.entry.content, updatedAt: _now().toUtc()),
+      pending: true,
+      deleted: true,
+    );
+    _stored[id] = removing;
+    _refused.remove(id);
+    await _local.storeSealedEntries(userId, [removing]);
     await _show();
-    unawaited(flush());
+    _written(id);
   }
 
-  /// Sends what waits here. One run at a time: a call during a run gets one
-  /// more after it.
+  /// [id] written here: its send queued afresh, and a worker stopped offline
+  /// woken, as a write is news the person is about.
+  void _written(String id) {
+    _worker.wake();
+    unawaited(_worker.enqueue('send:$id', (session) => _sendJob(session, id), row: id, fresh: true));
+  }
+
+  /// Sends what waits here, and completes once nothing more can go now.
   Future<void> flush() {
-    if (_flushing case final Future<void> running) {
-      _again = true;
-      return running;
-    }
-    return _flushing = _flushAll().whenComplete(() => _flushing = null);
+    if (_userId == null || !_remote.allowed) return Future.value();
+    _worker.wake();
+    _owe();
+    return _worker.settled;
   }
 
-  Future<void> _flushAll() async {
-    do {
-      _again = false;
-      await _flushOnce();
-    } while (_again);
-  }
-
-  Future<void> _flushOnce() async {
+  /// Sends [id] as it is here when the job starts: its change, or its
+  /// removal; nothing, if it no longer waits.
+  Future<JobOutcome> _sendJob(SyncSession session, String id) async {
     final userId = _userId;
-    if (userId == null || !_remote.allowed) return;
-    final waiting = _stored.values.where((each) => each.pending && !_refused.contains(each.entry.id)).toList();
-    if (waiting.isEmpty) return;
-    // the account's other devices read what goes up only with the key
-    if (waiting.any((each) => !each.deleted)) await _shareKeys();
-    for (final (:entry, pending: _, :deleted) in waiting) {
-      try {
-        switch (deleted) {
-          case true:
-            await _sendRemoval(userId, entry);
-          case false:
-            await _send(userId, entry);
+    if (userId == null) return .done;
+    if (!_remote.allowed) return .offline;
+    final held = _stored[id];
+    if (held == null || !held.pending || _refused.contains(id)) return .done;
+    final entry = held.entry;
+    try {
+      if (held.deleted) {
+        await _sendRemoval(session, userId, entry);
+      } else {
+        // the account's other devices read what goes up only with the key
+        if (!_cipher.keysRunning) return .parked;
+        if (!_shared) {
+          _shared = true;
+          await _shareKeys();
+          if (!session.current) return .done;
         }
-      } catch (error, stacktrace) {
-        final failure = _remote.failureOf(error);
-        if (error is ServerRefusal && error.code == 'entry_removed') {
-          // removed on another device after this change was made: gone, unless
-          // it was changed here again while this one travelled
-          try {
-            await _drop(userId, entry);
-          } catch (error, stacktrace) {
-            onError?.call(error, stacktrace: stacktrace);
-          }
-          continue;
-        }
-        if (error is! ServerRefusal || !error.isThrottle) onError?.call(error, stacktrace: stacktrace);
-        if (failure case .unanswered || .transient) break;
-        _refused.add(entry.id);
+        await _send(session, userId, entry);
       }
-      if (userId != _userId) return;
+      return .done;
+    } catch (error, stacktrace) {
+      if (!session.current) return .done;
+      if (error is ServerRefusal && error.code == 'entry_removed') {
+        // removed on another device after this change was made: gone, unless
+        // it was changed here again while this one travelled
+        await _drop(userId, entry);
+        return .done;
+      }
+      if (error is! ServerRefusal || !error.isThrottle) onError?.call(error, stacktrace: stacktrace);
+      switch (_remote.failureOf(error)) {
+        case .unanswered:
+          return .offline;
+        case .transient:
+          return .later;
+        case .gone || .answered:
+          // refused for good: it waits here until changed again
+          _refused.add(id);
+          return .done;
+      }
+    } finally {
+      if (session.current) await _show();
     }
-    await _show();
   }
 
-  Future<void> _send(String userId, SealedEntry entry) async {
+  Future<void> _send(SyncSession session, String userId, SealedEntry entry) async {
     final saved = await _service.putSealedEntry(entry);
-    await _inTurn(userId, () async {
-      final current = _stored[entry.id];
-      // changed again, or removed, while this one travelled: that goes next
-      if (current == null || current.deleted || current.entry.content != entry.content) return;
-      final sent = (entry: saved, pending: false, deleted: false);
-      await _local.storeSealedEntries(userId, [sent]);
-      if (userId != _userId) return;
-      _stored[entry.id] = sent;
-      _touched?.add(entry.id);
-    });
+    if (!session.current) return;
+    final current = _stored[entry.id];
+    // changed again, or removed, while this one travelled: that goes next
+    if (current == null || current.deleted || current.entry.content != entry.content) return;
+    final sent = (entry: saved, pending: false, deleted: false);
+    _stored[entry.id] = sent;
+    await _keep(() => _local.storeSealedEntries(userId, [sent]));
   }
 
-  Future<void> _sendRemoval(String userId, SealedEntry entry) async {
+  Future<void> _sendRemoval(SyncSession session, String userId, SealedEntry entry) async {
     final SealedEntry? stands;
     try {
       stands = await _service.deleteSealedEntry(entry.id, at: entry.updatedAt);
     } catch (error) {
       // the server no longer has it: gone either way
       if (!_remote.isGone(error)) rethrow;
-      await _drop(userId, entry);
+      if (session.current) await _drop(userId, entry);
       return;
     }
-    await _inTurn(userId, () async {
-      if (_stored[entry.id] case (pending: _, deleted: true, entry: _)) {
-        switch (stands) {
-          // changed later on another device: that change stands
-          case final SealedEntry later:
-            final kept = (entry: later, pending: false, deleted: false);
-            await _local.storeSealedEntries(userId, [kept]);
-            if (userId != _userId) return;
-            _stored[entry.id] = kept;
-          case null:
-            await _local.deleteSealedEntry(userId, entry.id);
-            if (userId != _userId) return;
-            _stored.remove(entry.id);
-            _opened.remove(entry.id);
-        }
-        _touched?.add(entry.id);
+    if (!session.current) return;
+    // written again while the removal travelled: that goes next
+    if (_stored[entry.id] case (pending: _, deleted: true, entry: final held) when held.content == entry.content) {
+      switch (stands) {
+        // changed later on another device: that change stands
+        case final SealedEntry later:
+          final kept = (entry: later, pending: false, deleted: false);
+          _stored[entry.id] = kept;
+          await _keep(() => _local.storeSealedEntries(userId, [kept]));
+        case null:
+          _stored.remove(entry.id);
+          _opened.remove(entry.id);
+          await _keep(() => _local.deleteSealedEntry(userId, entry.id));
       }
-    });
+    }
   }
 
-  /// Forgets [entry], while what is stored of it is still what was sent.
-  Future<void> _drop(String userId, SealedEntry entry) {
-    return _inTurn(userId, () async {
-      if (_stored[entry.id]?.entry.content != entry.content) return;
-      await _local.deleteSealedEntry(userId, entry.id);
-      if (userId != _userId) return;
-      _stored.remove(entry.id);
-      _opened.remove(entry.id);
-      _touched?.add(entry.id);
-    });
+  /// Forgets [entry], while what is held of it is still what was sent.
+  Future<void> _drop(String userId, SealedEntry entry) async {
+    if (_stored[entry.id]?.entry.content != entry.content) return;
+    _stored.remove(entry.id);
+    _opened.remove(entry.id);
+    await _keep(() => _local.deleteSealedEntry(userId, entry.id));
+  }
+
+  /// Keeps on the device what the server already took: a write that fails
+  /// is said, never taken for the server being out of reach, and what the
+  /// server holds stands in memory either way.
+  Future<void> _keep(Future<void> Function() write) async {
+    try {
+      await write();
+    } catch (error, stacktrace) {
+      onError?.call(error, stacktrace: stacktrace);
+    }
   }
 
   Future<void> _shareKeys() async {
@@ -920,20 +961,15 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
-  Future<void> _inTurn(String userId, Future<void> Function() step) {
-    final turn = (_turn ?? Future<void>.value()).then((_) async {
-      if (userId == _userId) await step();
-    });
-    _turn = turn.then((_) {}, onError: (_) {});
-    return turn;
-  }
-
   void _forget() {
+    // the session's worker drained: what it had queued stays owed, on the
+    // device, for the next load of that account
+    _worker.drain();
     _stored.clear();
     _opened.clear();
     _refused.clear();
     _loading = null;
-    _touched = null;
+    _shared = false;
     _values = {};
     _goals = {};
     _locked = 0;
@@ -954,6 +990,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _keysRunning?.removeListener(_keysChanged);
     _keys.cancel();
     _forget();
+    _worker.dispose();
     super.dispose();
   }
 }

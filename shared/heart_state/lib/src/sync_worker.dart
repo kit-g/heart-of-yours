@@ -67,6 +67,7 @@ class SyncWorker {
   bool _disposed = false;
   bool _running = false;
   bool _stopped = false;
+  bool _woken = false;
   Timer? _timer;
   final _settled = <Completer<void>>[];
 
@@ -121,6 +122,8 @@ class SyncWorker {
   /// worker goes again, and no row waits out an old backoff.
   void wake() {
     _stopped = false;
+    // a wake while a job is out outlives that job's own offline answer
+    if (_running) _woken = true;
     _tries.clear();
     for (final job in _queue.values) {
       job.due = null;
@@ -181,6 +184,7 @@ class SyncWorker {
     }
     _queue.remove(next.key);
     _running = true;
+    _woken = false;
     _out = next.key;
     unawaited(_run(next));
   }
@@ -221,6 +225,10 @@ class SyncWorker {
         if (row != null) _tries.remove(row);
       case .again:
         _requeue(job, front: false, due: null);
+      case .offline when _woken:
+        // woken while it was out: the news of being back is newer than its
+        // answer, so it goes again rather than stopping the queue
+        _requeue(job, front: true, due: null);
       case .offline:
         _stopped = true;
         _requeue(job, front: true, due: null);
