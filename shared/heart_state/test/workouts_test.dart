@@ -1011,6 +1011,118 @@ void main() {
       verify(remote.saveWorkout(any)).called(1);
     });
 
+    test('a refusal of an older copy, with nobody to tell, holds none of the newer one (#917)', () async {
+      final sut = _built(
+        Workouts(service: local, remoteService: remote, remote: testAccess(), onError: (_, {stacktrace}) {}),
+      )..userId = 'u1';
+      final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      await sut.syncPendingWorkouts();
+      final refused = Completer<Workout>();
+      final sent = <String>[];
+      when(remote.editWorkout(any)).thenAnswer((i) {
+        final workout = i.positionalArguments.first as Workout;
+        sent.add(workout.name ?? '');
+        return switch (sent.length) {
+          1 => refused.future,
+          _ => Future.value(workout),
+        };
+      });
+      await sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'first'}));
+      await pumpEventQueue();
+
+      // edited again while the first is out, which the server then refuses
+      await sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'second'}));
+      refused.completeError(refusedAs({'code': 'invalid_workout'}));
+      await sut.sending;
+
+      expect(sent, ['first', 'second']);
+    });
+
+    test('an exercise it names unknown, with nothing to answer for it, is held and said once (#917)', () async {
+      // the file's mocks: counted from here
+      clearInteractions(remote);
+      final errors = <Object?>[];
+      final sut =
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(),
+                onError: (error, {stacktrace}) => errors.add(error),
+                backoff: const [Duration.zero],
+              ),
+            )
+            ..userId = 'u1'
+            ..hearsRefusals = true;
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'unknown_exercise'}));
+
+      await sut.syncPendingWorkouts();
+      await sut.syncPendingWorkouts();
+
+      expect(errors, hasLength(1));
+      verify(remote.saveWorkout(any)).called(1);
+    });
+
+    test('a refusal said as the row is edited again is not told: the edit is the answer (#917)', () async {
+      final counts = _HeldCount();
+      final told = <String?>[];
+      final sut =
+          _built(
+              Workouts(
+                service: local,
+                remoteService: remote,
+                remote: testAccess(tries: counts),
+              ),
+            )
+            ..userId = 'u1'
+            ..hearsRefusals = true
+            ..onWorkoutRefused = (workout) {
+              told.add(workout.name);
+              return true;
+            };
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
+      final counting = counts.countGate = Completer<void>();
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+
+      // edited while the refusal is counted
+      when(remote.saveWorkout(any)).thenAnswer((i) async => i.positionalArguments.first as Workout);
+      final editing = sut.editWorkout(Workout.fromJson({...a.toMap(), 'name': 'fixed'}));
+      counting.complete();
+      await (syncing, editing).wait;
+      await sut.sending;
+
+      expect(told, isEmpty);
+    });
+
+    test("a workout this build can't send is held for the next sync, never tried again behind (#917)", () async {
+      // the file's mocks: counted from here
+      clearInteractions(remote);
+      final sut = _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(),
+          onError: (_, {stacktrace}) {},
+          // no wait after a failure that may pass: one read as such would be
+          // tried again at once, for good
+          backoff: const [Duration.zero],
+        ),
+      )..userId = 'u1';
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(TypeError());
+
+      await sut.syncPendingWorkouts();
+
+      verify(remote.saveWorkout(any)).called(1);
+    });
+
     test('a send the remote leg closed on while it waited is held, and goes once it opens (#917)', () async {
       final access = testAccess();
       final sut = _built(Workouts(service: local, remoteService: remote, remote: access))..userId = 'u1';
@@ -5356,6 +5468,20 @@ class _LaunchCounts implements OwedTryService {
     for (final (k, row, user) in counts.keys)
       if (k == kind && user == userId) row,
   };
+}
+
+/// Counts whose next count is held until [countGate] completes.
+class _HeldCount extends _LaunchCounts {
+  Completer<void>? countGate;
+
+  @override
+  Future<int> countTry(String kind, String rowId, String userId) async {
+    if (countGate case final held?) {
+      countGate = null;
+      await held.future;
+    }
+    return super.countTry(kind, rowId, userId);
+  }
 }
 
 /// Counts whose next forgetting is held until [gate] completes.

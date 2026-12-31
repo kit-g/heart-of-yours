@@ -144,7 +144,9 @@ The classifier is the same (below), and its readings move the queue:
   each resume, of what was written since. Offline needs none: it waits for
   a wake.
 - **skip**: counted against the row once a launch on this build
-  (`owed_tries`); the job goes to the back. On the third launch the row is
+  (`owed_tries`); the job is parked till the next sync (a resume, a launch)
+  queues it, as the same build fails it the same way at every try. On the
+  third launch the row is
   refused (below), unless giving up would put the account's copy back over
   the user's: then it stays owed and is reported once.
 - **refused**: the area's rule for a refusal, applied in step 5: a workout

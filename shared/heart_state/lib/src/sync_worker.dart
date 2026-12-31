@@ -44,13 +44,20 @@ final class SyncSession {
 /// Jobs are queued by key: one queued under a key is the one job however
 /// many ask, and runs once. One asked for while its key is out goes after it.
 class SyncWorker {
-  new({this.backoff = defaultBackoff, this.onError, DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+  new({this.backoff = defaultBackoff, this.onError, Duration Function()? clock}) : _now = clock ?? _monotonic();
+
+  /// Time since the worker was made, on a clock that only goes forward: a
+  /// wall clock set back would leave a row waiting out a day's backoff.
+  static Duration Function() _monotonic() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
 
   /// Told what a job's body threw: a job never fails silently.
   final void Function(dynamic error, {dynamic stacktrace})? onError;
 
   /// Now, for the backoffs.
-  final DateTime Function() _now;
+  final Duration Function() _now;
 
   /// The backoff after each *later* of a row, the last repeated: capped.
   static const defaultBackoff = [
@@ -245,7 +252,7 @@ class SyncWorker {
   bool _goes(_Job job) => !_stopped || job.read;
 
   bool _due(_Job job) => switch (job.due) {
-    final DateTime due => !due.isAfter(_now()),
+    final Duration due => due <= _now(),
     null => true,
   };
 
@@ -259,11 +266,11 @@ class SyncWorker {
     _timer = null;
     final dues = [
       for (final job in _queue.values)
-        if (job.due case final DateTime due when _goes(job)) due,
+        if (job.due case final Duration due when _goes(job)) due,
     ];
     if (dues.isEmpty) return;
-    final soonest = dues.reduce((a, b) => a.isBefore(b) ? a : b);
-    final wait = soonest.difference(_now());
+    final soonest = dues.reduce((a, b) => a < b ? a : b);
+    final wait = soonest - _now();
     _timer = Timer(wait.isNegative ? Duration.zero : wait, _pump);
   }
 
@@ -319,7 +326,7 @@ class SyncWorker {
           [] => Duration.zero,
           _ => backoff[(tries - 1).clamp(0, backoff.length - 1)],
         };
-        _requeue(job, front: false, due: _now().add(wait));
+        _requeue(job, front: false, due: _now() + wait);
     }
     for (final each in job.attempts) {
       each.complete();
@@ -333,7 +340,7 @@ class SyncWorker {
   void _requeue(
     _Job job, {
     required bool front,
-    DateTime? due,
+    Duration? due,
     List<Completer<void>> attempts = const [],
   }) {
     if (_queue[job.key] case final queued?) {
@@ -375,5 +382,5 @@ final class _Job {
   bool joined = false;
 
   /// Not before: a *later* answer's backoff.
-  DateTime? due;
+  Duration? due;
 }

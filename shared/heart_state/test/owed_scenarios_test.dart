@@ -18,6 +18,11 @@ void main() {
   late _World world;
 
   setUp(() => world = _World(uid, offline));
+  // its workers' timers end with the test
+  tearDown(() {
+    world.workouts.dispose();
+    world.exercises.dispose();
+  });
 
   Exercise exercise(String id, String name) {
     return Exercise.fromJson({'id': id, 'name': name, 'category': 'Machine', 'target': 'Chest', 'own': 1});
