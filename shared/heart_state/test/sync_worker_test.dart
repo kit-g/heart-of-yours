@@ -109,6 +109,35 @@ void main() {
     expect(calls, 1);
   });
 
+  test(
+    'a worker stopped offline tries again on its own: the network back with the app open sends what is owed (#917)',
+    () {
+      fakeAsync((async) {
+        final worker = SyncWorker(clock: () => async.elapsed);
+        var online = false;
+        final tries = <Duration>[];
+        unawaited(
+          worker.enqueue('send:a', (_) async {
+            tries.add(async.elapsed);
+            return online ? .done : .offline;
+          }, row: 'a'),
+        );
+        async.flushMicrotasks();
+        expect(worker.stopped, isTrue);
+
+        // still offline at its first try of its own; back before the next
+        async.elapse(const Duration(seconds: 16));
+        expect(tries, hasLength(2));
+        online = true;
+        async.elapse(const Duration(minutes: 1));
+
+        expect(tries, hasLength(3), reason: 'the waits grow: 15 s, then a minute');
+        expect(worker.stopped, isFalse);
+        worker.dispose();
+      });
+    },
+  );
+
   test('#910 a wake while a job is out outlives that job answering offline', () async {
     final out = Completer<void>();
     var tries = 0;
