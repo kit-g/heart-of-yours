@@ -790,8 +790,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         _schedulesFailed || reading.any((each) => !_feedsRead.contains(each.$1) || _feedsFailed.contains(each.$1));
     _status = failed ? .failed : .loaded;
     // the threads to open with, from the server where the device has none:
-    // here, never while showing
-    if (_status == .loaded) {
+    // here, never while showing; once the schedules were read, whichever
+    // connection's feed failed
+    if (!_schedulesFailed) {
       await Future.wait([
         for (final connectionId in {..._schedules.keys, for (final each in _stored.values) each.checkIn.connectionId})
           if (!_ownWaiting(connectionId, userId) &&
@@ -813,10 +814,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       await _settleAllowed(userId);
       _written();
     }
-    if (_status == .loaded && session == _session) {
+    // each connection whose reads went through: one failing holds back no
+    // other
+    if (!_schedulesFailed && session == _session) {
       await Future.wait([
         for (final request in [..._requests.values.where((each) => each.asCoach ?? false)])
-          _job('reseal:${request.connectionId}', (job) => _resealJob(job, request.connectionId)),
+          if (!_feedsFailed.contains(request.connectionId))
+            _job('reseal:${request.connectionId}', (job) => _resealJob(job, request.connectionId)),
       ]);
     }
   }
@@ -968,6 +972,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (request == null || !(request.asCoach ?? false)) return .done;
     final CheckInRequest(:schedule, fields: opened) = request;
     if (opened is! OpenedTo<List<BodyField>>) return .done;
+    // only fields opened from this very schedule: an older copy, shown while
+    // a newer one is opened, would go over the newer one
+    if (request.stale || _openedSchedules[connectionId]?.$1 != schedule.content) return .done;
     try {
       final peers = await _peersFor(connectionId);
       if (peers == null || !job.current) return .done;
@@ -1363,8 +1370,22 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         at: _now().toUtc(),
       );
       await _inTurn(userId, () async {
+        final before = _drafts[checkInId];
         _drafts[checkInId] = draft;
-        await _saveDrafts(userId);
+        try {
+          await _saveDrafts(userId);
+        } catch (_) {
+          // not kept: not sent either, or a try again would send two
+          if (identical(_drafts[checkInId], draft)) {
+            switch (before) {
+              case final _Draft before:
+                _drafts[checkInId] = before;
+              case null:
+                _drafts.remove(checkInId);
+            }
+          }
+          rethrow;
+        }
       });
       await _show();
       _written(fresh: {'seal:$checkInId'});
@@ -1431,10 +1452,15 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       _refused.remove(checkIn.id);
       _openedCheckIns[checkIn.id] = (checkIn.content, OpenedTo<CheckInValues>((values: values, note: note)));
       // answered here at once, and so after a relaunch too: the date is never
-      // offered again for a second one
+      // offered again for a second one. The check-in is kept and goes: a date
+      // whose answering couldn't be kept is said, never a send that failed
       if (_schedules[checkIn.connectionId] case final CheckInSchedule schedule) {
         _schedules[checkIn.connectionId] = _answered(schedule, checkIn);
-        await _saveSchedules(userId);
+        try {
+          await _saveSchedules(userId);
+        } catch (error, stacktrace) {
+          onError?.call(error, stacktrace: stacktrace);
+        }
       }
     }
   }
@@ -1940,7 +1966,13 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           if (!job.current) return .done;
           stands = await _service.putCheckInSchedule(schedule);
         case null:
-          stands = await _service.deleteCheckInSchedule(connectionId, at: owed.at);
+          stands = await _service
+              .deleteCheckInSchedule(connectionId, at: owed.at)
+              .catchError(
+                // the server no longer has it: a stop that landed
+                (Object _) => null,
+                test: _remote.isGone,
+              );
       }
       if (!job.current) return .done;
       await _inTurn(userId, () async {
@@ -2119,7 +2151,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           },
           unreached: _unreachable.contains(schedule.connectionId) && _openedSchedules[schedule.connectionId] == null,
           answered: {
-            for (final (:checkIn, pending: _, deleted: _) in kept)
+            // and one taken back whose removal the server refused: the coach
+            // still has it, so its date is not open again
+            for (final (:checkIn, pending: _, deleted: _) in [
+              ...kept,
+              ..._stored.values.where((each) => each.deleted && _refused.contains(each.checkIn.id)),
+            ])
               if ((checkIn.connectionId, checkIn.dueOn) case (final id, final DateTime due)
                   when id == schedule.connectionId)
                 DateTime(due.year, due.month, due.day),
@@ -2346,9 +2383,9 @@ class _Draft {
   const new({
     required this.id,
     required this.connectionId,
-    required this.dueOn,
+    this.dueOn,
     required this.values,
-    required this.note,
+    this.note,
     required this.at,
   });
 

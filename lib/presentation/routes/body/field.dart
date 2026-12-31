@@ -205,9 +205,11 @@ class _GoalRow extends StatelessWidget {
                 ),
                 if (current case final double current)
                   Text(
-                    switch (_bodyGoalLeft(goal, current, preferences, start: start)) {
+                    switch (_bodyGoalStanding(goal, current, preferences, start: start)) {
                       null => l.bodyGoalReached,
-                      final left => l.bodyGoalLeft(field.format(left, preferences, l)),
+                      (standing: .toGo, :final by) => l.bodyGoalLeft(field.format(by, preferences, l)),
+                      (standing: .left, :final by) => l.bodyGoalUnder(field.format(by, preferences, l)),
+                      (standing: .over, :final by) => l.bodyGoalOver(field.format(by, preferences, l)),
                     },
                     style: textTheme.bodySmall?.copyWith(color: colorScheme.onSurfaceVariant),
                   ),

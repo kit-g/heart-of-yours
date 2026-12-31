@@ -7066,5 +7066,9 @@
   "bodyCheckInScheduleChanged": "Changed on another device. Open it again to change it.",
   "@bodyCheckInScheduleChanged": {"description": "Said in the coach's check-in editor when the schedule was changed on another device while it was open: Save is off until it is opened again", "type": "text", "placeholders": {}},
   "bodyCustomFieldKnown": "{name} is one Heart knows, in {unit}",
-  "@bodyCustomFieldKnown": {"description": "A coach adds a field under the name of one Heart knows, with a unit typed: Heart's own field is asked for, in its own unit (#910)", "type": "text", "placeholders": {"name": {"type": "String"}, "unit": {"type": "String"}}}
+  "@bodyCustomFieldKnown": {"description": "A coach adds a field under the name of one Heart knows, with a unit typed: Heart's own field is asked for, in its own unit (#910)", "type": "text", "placeholders": {"name": {"type": "String"}, "unit": {"type": "String"}}},
+  "bodyGoalUnder": "{left} left",
+  "@bodyGoalUnder": {"description": "Under a day's ceiling, such as calories eaten: how much of it is left today, with its unit (#937)", "type": "text", "placeholders": {"left": {"type": "String"}}},
+  "bodyGoalOver": "{over} over",
+  "@bodyGoalOver": {"description": "Past a day's ceiling, such as calories eaten: by how much today, with its unit (#937)", "type": "text", "placeholders": {"over": {"type": "String"}}}
 }
