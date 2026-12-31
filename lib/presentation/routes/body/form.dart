@@ -283,7 +283,7 @@ class _BodyLogState extends State<_BodyLog> {
       for (final MapEntry(key: field, value: controller) in _controllers.entries)
         if (controller.text.trim().isEmpty) ?body.on(field, day)?.id,
     ];
-    final navigator = Navigator.of(context);
+    final route = ModalRoute.of(context);
     final host = Navigator.of(context, rootNavigator: true).context;
     _saving.value = true;
     _failed.value = false;
@@ -294,7 +294,9 @@ class _BodyLogState extends State<_BodyLog> {
       }
       // what the device holds is worth a way back: the recovery key, once,
       // after the first save, as after a first message
-      navigator.pop();
+      // this sheet, if it is still there, whatever is over it; never what is
+      // under it
+      if (mounted && route != null && route.isActive) Navigator.of(context).removeRoute(route);
       if (host.mounted && values.isNotEmpty) unawaited(offerRecoveryKey(host, onError: reportHealthFailure));
     } catch (error, stacktrace) {
       reportHealthFailure(error, stacktrace: stacktrace);

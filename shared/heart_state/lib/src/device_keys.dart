@@ -459,7 +459,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
       // vault holds. Said after the asking, which a build may be doing
       final run = _run;
       scheduleMicrotask(() {
-        if (identical(_run, run)) notifyListeners();
+        if (!_disposed && identical(_run, run)) notifyListeners();
       });
     }
     // a start already on its way is the one asked for again
@@ -467,6 +467,10 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   }
 
   Future<void>? _starting;
+
+  /// Whether the app let go of these keys: a start's word after it goes
+  /// nowhere.
+  var _disposed = false;
 
   /// A switch went off: forgets what is in memory and stops talking to the
   /// server. Everything on the device stays.
@@ -480,6 +484,7 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
 
   @override
   void dispose() {
+    _disposed = true;
     _threadKeys.close();
     _noteKeys.close();
     approval.dispose();
