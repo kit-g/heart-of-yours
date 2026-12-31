@@ -753,12 +753,18 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     final uid = userId;
     if (uid == null) return active;
     active.removeEmptySets();
-    await _localService.finishWorkout(active, uid);
-    if (plan != null) await _keepPlan(active.id, uid, plan);
-
-    _workouts[active.id] = active;
-    final written = _wrote(active.id);
-    _historyWritten();
+    // in the row's turn (docs/owed-writes.md): after any answer of it still
+    // being applied, and before the next
+    final written = await _turns.run(active.id, () async {
+      await _localService.finishWorkout(active, uid);
+      if (plan != null) await _keepPlan(active.id, uid, plan);
+      _workouts[active.id] = active;
+      final written = _wrote(active.id);
+      _historyWritten();
+      // written here again: what was counted of it before is past
+      await _forgetCounts(active.id, uid);
+      return written;
+    });
 
     if (!_remote.allowed) return active;
     _behind(active.id, _push(active, uid, written));
@@ -780,13 +786,18 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       await _noteAnswer(active, error, stacktrace, uid);
       return;
     }
+    // the answer in a turn of its own, the row read again: a write made
+    // since wins, and stays owed
+    await _turns.run(active.id, () async {
+      if (userId != uid) return;
+      if (_isLast(active.id, written) && _workouts.containsKey(active.id)) {
+        _absorb([saved]);
+        _historyWritten();
+        await _localService.storeWorkoutHistory([saved], uid);
+      }
+      await _forgetCounts(active.id, uid);
+    });
     if (userId != uid) return;
-    if (_isLast(active.id, written)) {
-      _absorb([saved]);
-      _historyWritten();
-      await _localService.storeWorkoutHistory([saved], uid);
-    }
-    await _forgetCounts(active.id, uid);
     // the workout is there now, so its plan can follow
     await sendWorkoutPlans();
   }
@@ -806,6 +817,25 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   @visibleForTesting
   Future<void> get sending => Future.wait<void>([for (final out in _sendingOf.values) ...out]);
   final _sendingOf = <String, Set<Future<void>>>{};
+
+  /// Each row's turn (docs/owed-writes.md).
+  final _turns = RowTurns();
+
+  /// The resend pass's place for each workout it listed and has yet to send
+  /// (#917): a delete cancels it, rather than waiting for the pass to reach
+  /// it.
+  final _queuedPass = <String, Completer<void>>{};
+
+  /// Lets go of [out], [workoutId]'s place in what is out.
+  void _release(String workoutId, Completer<void> out) {
+    if (identical(_queuedPass[workoutId], out)) _queuedPass.remove(workoutId);
+    if (out.isCompleted) return;
+    out.complete();
+    final sends = _sendingOf[workoutId];
+    if (sends == null) return;
+    sends.remove(out.future);
+    if (sends.isEmpty) _sendingOf.remove(workoutId);
+  }
 
   /// [write] of [workoutId], to the server, behind the device's copy. What it
   /// throws is reported: nobody awaits it.
@@ -866,41 +896,48 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       final local = await _localService.getWorkoutHistory(id);
       if (local != null) _merge(local);
 
-      // one whose own write is out is that write's to send (#916)
+      // one whose own write is out is that write's to send (#916); one the
+      // server refused stays the device's until it is written again (#917)
+      final refused = await _remote.counted(_refusedKind, id);
+      if (userId != id) return;
       final pending = _workouts.values
-          .where((workout) => workout.isCompleted && !workout.synced && !_sendingOf.containsKey(workout.id))
+          .where(
+            (workout) =>
+                workout.isCompleted &&
+                !workout.synced &&
+                !_sendingOf.containsKey(workout.id) &&
+                !refused.contains(workout.id),
+          )
+          .map((workout) => workout.id)
           .toList();
-      // each one's write as listed, and out from now (#917): an edit made in
-      // History while the pass runs waits for it ([_pushEdit]), and a copy
-      // written again meanwhile is the edit's to send, not this pass's
-      final listed = [
-        for (final workout in pending)
-          (
-            workout: workout,
-            written: _writes[workout.id] ?? 0,
-            out: Completer<void>(),
-          ),
-      ];
-      for (final (:workout, written: _, :out) in listed) {
-        _sendingOf.putIfAbsent(workout.id, () => {}).add(out.future);
-      }
-      void release(String workoutId, Completer<void> out) {
-        if (out.isCompleted) return;
-        out.complete();
-        final sends = _sendingOf[workoutId];
-        if (sends == null) return;
-        sends.remove(out.future);
-        if (sends.isEmpty) _sendingOf.remove(workoutId);
+      // each out from now (#917): an edit made in History while the pass
+      // runs waits for it ([_pushEdit]); a delete cancels it ([deleteWorkout])
+      final listed = [for (final workoutId in pending) (id: workoutId, out: Completer<void>())];
+      for (final (id: workoutId, :out) in listed) {
+        _sendingOf.putIfAbsent(workoutId, () => {}).add(out.future);
+        _queuedPass[workoutId] = out;
       }
 
       var stopped = false;
+      var landedAny = false;
       try {
-        for (final (:workout, :written, :out) in listed) {
+        for (final (id: workoutId, :out) in listed) {
           if (stopped || userId != id) break;
-          // written again since it was listed: the device's copy as it is now
-          // goes, through the create, as no edit or move can make it
-          final sending = (_writes[workout.id] ?? 0) == written ? workout : _workouts[workout.id] ?? workout;
-          final sentAt = _writes[workout.id] ?? 0;
+          // cancelled by a delete meanwhile
+          if (out.isCompleted) continue;
+          // the row as it is now, read in its turn: never the copy listed
+          final read = await _turns.run(workoutId, () {
+            return switch (_workouts[workoutId]) {
+              final Workout now => (now, _writes[workoutId] ?? 0),
+              null => null,
+            };
+          });
+          // deleted since it was listed: nothing to send, nothing to bring back
+          if (read == null) {
+            _release(workoutId, out);
+            continue;
+          }
+          final (sending, sentAt) = read;
           final Workout saved;
           try {
             saved = await _sendPending(sending);
@@ -913,38 +950,40 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
               case .later || .skip || .refused || null:
                 break;
             }
-            release(workout.id, out);
+            _release(workoutId, out);
             continue;
           }
-          if (userId != id) break;
-          // the server's answer is had; what the device does with it is the
-          // device's, and a failure of its own store no answer of the server's
+          landedAny = true;
+          // the answer in a turn of its own, the row read again: a write made
+          // since wins, and stays owed. The device's own store failing is no
+          // answer of the server's
           try {
-            await _forgetCounts(workout.id, id);
-            // written again while this was out: the newer write is owed still
-            if ((_writes[workout.id] ?? 0) == sentAt) {
+            await _turns.run(workoutId, () async {
+              if (userId != id) return;
+              await _forgetCounts(workoutId, id);
+              if ((_writes[workoutId] ?? 0) != sentAt || !_workouts.containsKey(workoutId)) return;
               _absorb([saved]);
               await _localService.storeWorkoutHistory([saved], id);
-            }
+            });
           } catch (error, stacktrace) {
             onError?.call(error, stacktrace: stacktrace);
           }
-          release(workout.id, out);
+          _release(workoutId, out);
         }
       } finally {
         // every one still out, whatever ended the pass: what waits on it
         // ([landed], an edit, a delete) must not wait for good
-        for (final (:workout, written: _, :out) in listed) {
-          release(workout.id, out);
+        for (final (id: workoutId, :out) in listed) {
+          _release(workoutId, out);
         }
       }
+      // the session ended meanwhile: what is left is the next one's
+      if (userId != id) return;
       if (pending.isNotEmpty) _historyWritten();
-      // the session ended meanwhile, or nothing reaches the server: what is
-      // left is for the next pass
-      if (userId != id || stopped) return;
-      await _sendOwedDeletes(id);
-      // the workouts just sent, and any earlier one whose plan never made it
-      await sendWorkoutPlans();
+      // nothing reaches the server: the deletes would fare the same
+      if (!stopped) await _sendOwedDeletes(id);
+      // the workouts sent, and any earlier one whose plan never made it
+      if (!stopped || landedAny) await sendWorkoutPlans();
     }
   }
 
@@ -972,19 +1011,25 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// [syncPendingWorkouts] sends it if this one doesn't land.
   Future<void> editWorkout(Workout workout) async {
     analytics?.workoutEdited(field: .sets);
-    _workouts[workout.id] = workout;
-    final written = _wrote(workout.id);
-    notifyListeners();
+    // in the row's turn (docs/owed-writes.md)
+    final written = await _turns.run(workout.id, () async {
+      _workouts[workout.id] = workout;
+      final written = _wrote(workout.id);
+      notifyListeners();
 
-    // The one empty copy that is authoritative: the user took every set out.
-    // The mirror keeps a workout's exercises whenever a copy arrives without
-    // any — that is what stops a shallow payload stripping it
-    // (heart-of-yours#85) — so an edit that emptied it has to say so by
-    // dropping the row, children and all, before the empty one is written.
-    if (userId != null && !_carriesDetail(workout)) {
-      await _localService.deleteWorkout(workout.id);
-    }
-    await _storeLocally(workout);
+      // The one empty copy that is authoritative: the user took every set out.
+      // The mirror keeps a workout's exercises whenever a copy arrives without
+      // any — that is what stops a shallow payload stripping it
+      // (heart-of-yours#85) — so an edit that emptied it has to say so by
+      // dropping the row, children and all, before the empty one is written.
+      if (userId != null && !_carriesDetail(workout)) {
+        await _localService.deleteWorkout(workout.id);
+      }
+      await _storeLocally(workout);
+      // written here again: what was counted of it before is past
+      if (userId case final String uid) await _forgetCounts(workout.id, uid);
+      return written;
+    });
 
     if (!_remote.allowed) return;
     final uid = userId;
@@ -1013,17 +1058,18 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       return;
     }
 
-    // the server's answer is had, whatever the device keeps of it
-    if (userId == uid) await _forgetCounts(workout.id, uid);
-    if (userId != uid || !_isLast(workout.id, written)) return;
-    // into memory before anything is awaited: a newer edit or another
-    // session can't come between the check and the copy
-    _absorb([edited]);
-    if (edited.id != workout.id) {
-      _workouts.remove(workout.id);
-    }
-    _historyWritten();
-    await _localService.storeWorkoutHistory([edited], uid);
+    // the answer in a turn of its own, the row read again
+    await _turns.run(workout.id, () async {
+      // the server's answer is had, whatever the device keeps of it
+      if (userId == uid) await _forgetCounts(workout.id, uid);
+      if (userId != uid || !_isLast(workout.id, written) || !_workouts.containsKey(workout.id)) return;
+      _absorb([edited]);
+      if (edited.id != workout.id) {
+        _workouts.remove(workout.id);
+      }
+      _historyWritten();
+      await _localService.storeWorkoutHistory([edited], uid);
+    });
   }
 
   /// Throws [NamedNotYetSent] while an exercise [workout] names is not on
@@ -1072,24 +1118,31 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<Workout?> editWorkoutTimes(String workoutId, {DateTime? start, DateTime? end}) async {
     analytics?.workoutEdited(field: .times);
     if (start == null && end == null) return null;
-    final workout = _workouts[workoutId];
     final uid = userId;
-    if (workout == null) return null;
-    if (_isStripped(workout) && _remote.allowed && uid != null) {
+    if (_workouts[workoutId] case final Workout held when _isStripped(held) && _remote.allowed && uid != null) {
       return _patchStripped(workoutId, uid, start: start, end: end);
     }
-    // as it was, should the server refuse the move
-    final before = (start: workout.start, end: workout.end, pauses: workout.pauses);
-    // a fuller write of it still owed stays owed when the PATCH lands
-    final owedBefore = !workout.synced;
-    if (start != null) workout.start = start;
-    if (end != null) workout.end = end;
-    // what the server does to a PATCH that moves either end
-    if (workout.end case DateTime end) {
-      workout.pauses = _clipPauses(workout.pauses, workout.start, end);
-    }
-    final written = _wrote(workoutId);
-    await _storeLocally(workout);
+    // in the row's turn (docs/owed-writes.md), the row read there
+    final moved = await _turns.run(workoutId, () async {
+      final workout = _workouts[workoutId];
+      if (workout == null) return null;
+      // as it was, should the server refuse the move
+      final before = (start: workout.start, end: workout.end, pauses: workout.pauses);
+      // a fuller write of it still owed stays owed when the PATCH lands
+      final owedBefore = !workout.synced;
+      if (start != null) workout.start = start;
+      if (end != null) workout.end = end;
+      // what the server does to a PATCH that moves either end
+      if (workout.end case DateTime end) {
+        workout.pauses = _clipPauses(workout.pauses, workout.start, end);
+      }
+      final written = _wrote(workoutId);
+      await _storeLocally(workout);
+      if (uid != null) await _forgetCounts(workoutId, uid);
+      return (workout: workout, before: before, owedBefore: owedBefore, written: written);
+    });
+    if (moved == null) return null;
+    final (:workout, :before, :owedBefore, :written) = moved;
     if (!_remote.allowed || uid == null) return workout;
     _behind(
       workoutId,
@@ -1122,22 +1175,29 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       // refused: the server's word on the times stands, and the move is
       // taken back rather than owed for ever. Anything else: owed
       if (_remote.owedAnswerOf(error) != .refused) return;
-      if (userId != uid || !_isLast(workout.id, written)) return;
-      workout
-        ..start = before.start
-        ..end = before.end
-        ..pauses = before.pauses;
-      _wrote(workout.id);
-      await _storeLocally(workout);
+      // in a turn of its own, the row read again: taken back only if nothing
+      // was written of it since
+      await _turns.run(workout.id, () async {
+        final now = _workouts[workout.id];
+        if (userId != uid || !_isLast(workout.id, written) || now == null) return;
+        now
+          ..start = before.start
+          ..end = before.end
+          ..pauses = before.pauses;
+        _wrote(now.id);
+        await _storeLocally(now);
+      });
       return;
     }
-    if (userId != uid || !_isLast(workout.id, written)) return;
-    _absorb([patched]);
-    _historyWritten();
-    // the times are the server's now, but an edit of the sets owed before
-    // them is not: the row stays owed, and the next sync sends it whole
-    if (owedBefore) return;
-    await _localService.storeWorkoutHistory([patched], uid);
+    await _turns.run(workout.id, () async {
+      if (userId != uid || !_isLast(workout.id, written) || !_workouts.containsKey(workout.id)) return;
+      _absorb([patched]);
+      _historyWritten();
+      // the times are the server's now, but an edit of the sets owed before
+      // them is not: the row stays owed, and the next sync sends it whole
+      if (owedBefore) return;
+      await _localService.storeWorkoutHistory([patched], uid);
+    });
   }
 
   /// The times of a stripped copy, the server's way: its answer replaces it.
@@ -1229,12 +1289,21 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         // the API's 404 of it is what a delete asks for: done, and nothing
         // to say. A gateway's, or one with no code, says nothing of the row
         // (#917)
+        // a delete never gives up: let go, the workout would come back with
+        // the next read. One skipped three launches is reported once, and
+        // stays owed: a request a launch is cheap
         final answer = await _remote.owedAnswerFor(error, kind: _owedDeleteKind, rowId: workoutId, userId: id);
+        final spent = answer == .refused && _remote.owedAnswerOf(error) == .skip;
         switch (answer) {
-          case .refused when _remote.isGone(error):
+          case .refused when _remote.isGone(error) && !spent:
             break;
-          case .refused:
+          case .refused when !spent:
             onError?.call(error, stacktrace: stacktrace);
+          case .refused:
+            if (await _remote.firstTime(kind: _deleteSpentKind, rowId: workoutId, userId: id)) {
+              onError?.call(error, stacktrace: stacktrace);
+            }
+            continue;
           case .skip || .later:
             onError?.call(error, stacktrace: stacktrace);
             continue;
@@ -1243,6 +1312,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         }
       }
       await _remote.answered(kind: _owedDeleteKind, rowId: workoutId, userId: id);
+      await _remote.answered(kind: _deleteSpentKind, rowId: workoutId, userId: id);
       await _forgetCounts(workoutId, id);
       await owed.settleWorkoutDelete(workoutId, id);
     }
@@ -1252,20 +1322,26 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// that refuses keeps it: it comes back to memory as it was, and the error
   /// goes to the caller to say so.
   Future<void> deleteWorkout(String workoutId) async {
-    // an answer for a write still out must not bring it back
-    _wrote(workoutId);
-    final removed = _workouts.remove(workoutId);
-    final images = _progress.where((image) => image.workoutId == workoutId).toList();
-    _progress.removeWhere((image) => image.workoutId == workoutId);
-    try {
-      await _localService.deleteWorkout(workoutId);
-    } catch (_) {
-      if (removed != null) _workouts[workoutId] = removed;
-      _progress.addAll(images);
+    // a resend still queued for it is cancelled, never waited on: local
+    // first (docs/owed-writes.md). One already out goes first
+    if (_queuedPass[workoutId] case final out?) _release(workoutId, out);
+    // in the row's turn: an answer applied after it finds the row gone
+    await _turns.run(workoutId, () async {
+      // an answer for a write still out must not bring it back
+      _wrote(workoutId);
+      final removed = _workouts.remove(workoutId);
+      final images = _progress.where((image) => image.workoutId == workoutId).toList();
+      _progress.removeWhere((image) => image.workoutId == workoutId);
+      try {
+        await _localService.deleteWorkout(workoutId);
+      } catch (_) {
+        if (removed != null) _workouts[workoutId] = removed;
+        _progress.addAll(images);
+        _historyWritten();
+        rethrow;
+      }
       _historyWritten();
-      rethrow;
-    }
-    _historyWritten();
+    });
     return _deleteWorkout(workoutId);
   }
 
@@ -2469,6 +2545,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   static const _owedKind = 'workout';
   static const _owedDeleteKind = 'workout delete';
   static const _refusedKind = 'workout refused';
+  static const _deleteSpentKind = 'workout delete spent';
 
   /// [workoutId] landed, or is gone: its skips and its refusal are forgotten,
   /// so a refusal after a later write is a new one, and reported.

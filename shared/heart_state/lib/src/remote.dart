@@ -121,6 +121,17 @@ class RemoteAccess {
     return tries >= _skipLaunches ? .refused : .skip;
   }
 
+  /// The rows of [kind] counted for [userId] (#917): for a kind that marks a
+  /// state (a workout refused), the rows in it. Empty when the store can't
+  /// say.
+  Future<Set<String>> counted(String kind, String userId) async {
+    try {
+      return await _tries.counted(kind, userId);
+    } catch (_) {
+      return const {};
+    }
+  }
+
   /// [rowId] of [kind] has had its answer, landed or refused: its skips are
   /// forgotten.
   ///
@@ -176,18 +187,23 @@ class RemoteAccess {
   /// owed write's row. [transient] is the client's own reading of the status
   /// (its retry policy's), so the two never disagree.
   ///
-  /// The gateway's own answers ([_gatewayCodes], or a 403 or 404 with no code:
-  /// a path outside the API) say nothing of the row: later.
+  /// The gateway's own answers ([_gatewayCodes], or a 4xx with no code: a
+  /// path outside the API) say nothing of the row, and the same next time:
+  /// skip, counted.
   static OwedAnswer owedAnswerOfStatus(int status, {String? code, required bool transient}) {
     return switch ((status, code)) {
       _ when transient => .later,
-      // a 2xx this build could not read: it will not read it next time either
-      (>= 200 && < 300, _) => .skip,
+      // a 2xx this build could not read: the server has it, and the next
+      // read says how. Never refused for it
+      (>= 200 && < 300, _) => .later,
       // the session's answer, or the build's: nothing more will be answered
       (401 || 426, _) => .offline,
-      (_, final String code) when _gatewayCodes.contains(code) => .later,
+      // the same next time, and nothing of the row: counted, as this build's
+      // own failure is
+      (_, final String code) when _gatewayCodes.contains(code) => .skip,
       (>= 400 && < 500, String()) => .refused,
       (400 || 409 || 413 || 422, null) => .refused,
+      (>= 400 && < 500, null) => .skip,
       _ => .later,
     };
   }
@@ -263,16 +279,16 @@ enum OwedAnswer {
   /// the rest would fare the same.
   offline,
 
-  /// The server answered, but nothing of the row: failing or throttling
-  /// (5xx, 408, 425, 429), or the gateway's own answer. The row stays owed,
-  /// uncounted, and the pass goes on to the next: one row the server keeps
-  /// failing must not hold every other.
+  /// An answer that may differ next time: the server failing or throttling
+  /// (5xx, 408, 425, 429), or a 2xx this build couldn't read, which is the
+  /// server having it. The row stays owed, uncounted, and the pass goes on
+  /// to the next: one row the server keeps failing must not hold every other.
   later,
 
-  /// This build could not build the row's body, or read its answer: what
-  /// fails is the row, and would fail the same way next time. It stays owed,
-  /// the pass goes on to the next, and after
-  /// three launches it is refused.
+  /// An answer that will be the same next time and says nothing of the row:
+  /// a body this build couldn't build, the gateway's own answer, a 4xx with
+  /// no code but those [refused] names. It stays owed, the pass goes on, and
+  /// it is counted, once a launch: on the third it is refused.
   skip,
 
   /// The server answered of the row and rejects it: a 4xx naming the row's
@@ -288,6 +304,34 @@ abstract interface class OwedTryService {
 
   /// Forgets the count.
   Future<void> forgetTries(String kind, String rowId, String userId);
+
+  /// The rows of [kind] with a count.
+  Future<Set<String>> counted(String kind, String userId);
+}
+
+/// One turn at a time for each row (#917): every read-modify-write of a row
+/// (a user's write, a delete, a pass applying the server's answer) runs in
+/// its turn, after every turn of that row before it. A turn reads the row
+/// afresh; nothing it read is carried into the next. See
+/// docs/owed-writes.md.
+class RowTurns {
+  final _lines = <String, Future<void>>{};
+
+  /// Runs [body] in [rowId]'s turn, once every turn of it before is done.
+  Future<T> run<T>(String rowId, FutureOr<T> Function() body) {
+    final before = _lines[rowId];
+    final turn = () async {
+      if (before != null) await before;
+      return body();
+    }();
+    // what the turn throws is its caller's; the line goes on regardless
+    final done = turn.then<void>((_) {}, onError: (Object _) {});
+    _lines[rowId] = done;
+    done.whenComplete(() {
+      if (identical(_lines[rowId], done)) _lines.remove(rowId);
+    });
+    return turn;
+  }
 }
 
 /// Counts held for this launch only: what a build without a store keeps.
@@ -301,4 +345,10 @@ class _LaunchTries implements OwedTryService {
 
   @override
   Future<void> forgetTries(String kind, String rowId, String userId) async => _counts.remove((kind, rowId, userId));
+
+  @override
+  Future<Set<String>> counted(String kind, String userId) async => {
+    for (final (k, row, user) in _counts.keys)
+      if (k == kind && user == userId) row,
+  };
 }

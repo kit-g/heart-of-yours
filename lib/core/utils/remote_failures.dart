@@ -59,4 +59,7 @@ class OwedTries implements OwedTryService {
 
   @override
   Future<void> forgetTries(String kind, String rowId, String userId) => _db.forgetOwedTries(kind, rowId, userId);
+
+  @override
+  Future<Set<String>> counted(String kind, String userId) => _db.getOwedTryRows(kind, userId);
 }

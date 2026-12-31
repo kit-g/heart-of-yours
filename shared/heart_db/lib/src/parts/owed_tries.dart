@@ -21,4 +21,15 @@ mixin _OwedTries on _LocalDatabase {
   Future<void> forgetOwedTries(String kind, String rowId, String userId) {
     return _db.delete(_owedTries, where: 'user_id = ? AND kind = ? AND row_id = ?', whereArgs: [userId, kind, rowId]);
   }
+
+  /// The rows of [kind] with a count for [userId].
+  Future<Set<String>> getOwedTryRows(String kind, String userId) async {
+    final rows = await _db.query(
+      _owedTries,
+      columns: ['row_id'],
+      where: 'user_id = ? AND kind = ?',
+      whereArgs: [userId, kind],
+    );
+    return {for (final row in rows) row['row_id'] as String};
+  }
 }

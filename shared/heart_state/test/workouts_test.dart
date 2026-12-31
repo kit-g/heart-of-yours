@@ -7,6 +7,7 @@ import 'package:heart_state/src/analytics.dart';
 import 'package:heart_state/src/owed_workouts.dart';
 import 'package:heart_state/src/remote.dart';
 import 'package:heart_state/src/workout_feed.dart';
+import 'package:heart_state/src/workout_plans.dart';
 import 'package:heart_state/src/workouts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
@@ -744,6 +745,178 @@ void main() {
       await sut.sending;
 
       expect(sent, contains('B $moved'), reason: 'the create carries the move, which a PATCH alone could not make');
+    });
+
+    Workout two(String name, int day) => Workout(name: name)
+      ..start = DateTime.utc(2026, 1, day)
+      ..end = DateTime.utc(2026, 1, day, 1);
+
+    test('deleted while the pass ran, it is not brought back (#917)', () async {
+      final a = two('A', 1);
+      final b = two('B', 2);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      final gate = Completer<void>();
+      final sent = <String?>[];
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        sent.add(each.name);
+        if (each.name == 'A') await gate.future;
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      when(remote.deleteWorkout(any)).thenAnswer((_) async => true);
+      clearInteractions(local);
+
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      // A on its way; deleted meanwhile, it must stay gone
+      await sut.deleteWorkout(a.id).timeout(const Duration(seconds: 1), onTimeout: () {});
+      gate.complete();
+      await syncing;
+      await sut.sending;
+
+      expect(sut.lookup(a.id), isNull);
+      verifyNever(local.storeWorkoutHistory(argThat(contains(predicate<Workout>((w) => w.id == a.id))), any));
+    });
+
+    test('a workout deleted while queued for the pass is never sent, and its delete waits on nothing (#917)', () async {
+      final a = two('A', 1);
+      final b = two('B', 2);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      final gate = Completer<void>();
+      final sent = <String?>[];
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        sent.add(each.name);
+        if (each.name == 'A') await gate.future;
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      when(remote.deleteWorkout(any)).thenAnswer((_) async => true);
+
+      final syncing = sut.syncPendingWorkouts();
+      await pumpEventQueue();
+      // B, queued behind A: its delete goes without waiting for the pass
+      await sut.deleteWorkout(b.id).timeout(const Duration(seconds: 1));
+      gate.complete();
+      await syncing;
+
+      expect(sent, ['A'], reason: 'B was never sent');
+      expect(sut.lookup(b.id), isNull, reason: 'nor brought back');
+    });
+
+    test('a resend answered with a 2xx this build cannot read is owed still, never refused (#917)', () async {
+      final tries = _LaunchCounts();
+      final a = two('A', 1);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(const ServerFailed(200));
+
+      for (final _ in Iterable<void>.generate(4)) {
+        await (Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+        )..userId = 'u1').syncPendingWorkouts();
+      }
+
+      expect(tries.counts.keys.where((key) => key.$1 == 'workout refused'), isEmpty);
+      expect(tries.counts.keys.where((key) => key.$1 == 'workout'), isEmpty, reason: 'never counted');
+    });
+
+    test('a workout written here again forgets what was counted of it (#917)', () async {
+      final tries = _LaunchCounts();
+      final sut = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(tries: tries),
+      )..userId = 'u1';
+      await sut.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(TypeError());
+      final done = (await sut.finishActiveWorkout())!;
+      await sut.sending;
+      expect(tries.counts, isNotEmpty);
+      when(remote.editWorkout(any)).thenThrow(Exception('offline'));
+
+      await sut.editWorkout(done);
+      await sut.sending;
+
+      expect(tries.counts.keys.where((key) => key.$2 == done.id), isEmpty);
+    });
+
+    test('a refused workout is the device\'s: no pass sends it until it is written again (#917)', () async {
+      final tries = _LaunchCounts();
+      Workouts launch() => Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(tries: tries),
+      )..userId = 'u1';
+      final first = launch();
+      await first.startWorkout(source: .blank, name: 'Legs');
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
+      final done = (await first.finishActiveWorkout())!;
+      await first.sending;
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [done]);
+      clearInteractions(remote);
+
+      await launch().syncPendingWorkouts();
+      verifyNever(remote.saveWorkout(any));
+
+      final again = launch();
+      await again.syncPendingWorkouts();
+      when(remote.editWorkout(any)).thenThrow(Exception('offline'));
+      await again.editWorkout(again.lookup(done.id) ?? done);
+      await again.sending;
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      await launch().syncPendingWorkouts();
+
+      verify(remote.saveWorkout(any)).called(1);
+    });
+
+    test('a pass that outlives its session moves no history (#917)', () async {
+      final a = two('A', 1);
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        sut.userId = 'u2';
+        final each = i.positionalArguments.first as Workout;
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      await sut.syncPendingWorkouts().then((_) {});
+      final before = sut.historyRevision;
+      sut.userId = 'u1';
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        sut.userId = 'u2';
+        final each = i.positionalArguments.first as Workout;
+        return Workout.fromJson({...each.toMap(), 'synced': false});
+      });
+
+      await sut.syncPendingWorkouts();
+
+      expect(sut.historyRevision, before);
+    });
+
+    test('a pass that found the server gone still sends the plans of those that landed before (#917)', () async {
+      final a = two('A', 1);
+      final b = two('B', 2);
+      final plans = _Plans();
+      final sut = Workouts(
+        service: local,
+        remoteService: remote,
+        remote: testAccess(),
+        localPlans: plans,
+        remotePlans: plans,
+      )..userId = 'u1';
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
+      when(remote.saveWorkout(any)).thenAnswer((i) async {
+        final each = i.positionalArguments.first as Workout;
+        if (each.name == 'B') throw Exception('offline');
+        return Workout.fromJson({...each.toMap(), 'synced': true});
+      });
+      plans.unsent.add(a.id);
+
+      await sut.syncPendingWorkouts();
+
+      expect(plans.sent, [a.id]);
     });
 
     test('a resend with no answer stops the pass: the rest would fare the same (#917)', () async {
@@ -2121,6 +2294,24 @@ void main() {
         expect(owed.deletes, isEmpty);
       });
 
+      test('an owed delete never gives up: skipped three launches, it is said once and stays owed (#917)', () async {
+        final tries = _LaunchCounts();
+        owed.deletes.add('02');
+        when(remote.deleteWorkout('02')).thenThrow(const ServerFailed(405));
+        for (final _ in Iterable<void>.generate(5)) {
+          await (Workouts(
+            service: local,
+            remoteService: remote,
+            owed: owed,
+            remote: testAccess(tries: tries),
+            onError: (e, {stacktrace}) => errors.add(e),
+          )..userId = 'u1').syncPendingWorkouts();
+        }
+
+        expect(owed.deletes, {'02'}, reason: 'let go, the workout would come back with the next read');
+        expect(errors.whereType<ServerFailed>(), hasLength(3), reason: 'two skips, then said once more, then quiet');
+      });
+
       test('an owed delete the server keeps failing waits alone: the next still goes (#917)', () async {
         owed.deletes.addAll({'01', '02'});
         when(remote.deleteWorkout('01')).thenThrow(const ServerFailed(503));
@@ -2132,7 +2323,7 @@ void main() {
       });
 
       test(
-        'an owed delete this build cannot send is skipped, the next goes, and the third launch lets it go (#917)',
+        'an owed delete this build cannot send is skipped, the next goes, and it is never let go (#917)',
         () async {
           final tries = _LaunchCounts();
           Workouts launch() => Workouts(
@@ -2151,7 +2342,7 @@ void main() {
           await launch().syncPendingWorkouts();
           expect(owed.deletes, {'01'});
           await launch().syncPendingWorkouts();
-          expect(owed.deletes, isEmpty, reason: 'three launches: refused, and let go');
+          expect(owed.deletes, {'01'}, reason: 'three launches: said once, and owed still');
         },
       );
 
@@ -3621,6 +3812,12 @@ class _LaunchCounts implements OwedTryService {
 
   @override
   Future<void> forgetTries(String kind, String rowId, String userId) async => counts.remove((kind, rowId, userId));
+
+  @override
+  Future<Set<String>> counted(String kind, String userId) async => {
+    for (final (k, row, user) in counts.keys)
+      if (k == kind && user == userId) row,
+  };
 }
 
 /// A store of counts that cannot write.
@@ -3630,4 +3827,28 @@ class _BrokenCounts implements OwedTryService {
 
   @override
   Future<void> forgetTries(String kind, String rowId, String userId) async => throw StateError('locked');
+
+  @override
+  Future<Set<String>> counted(String kind, String userId) async => throw StateError('locked');
+}
+
+/// The plans kept for the server, and what reached it.
+class _Plans implements LocalWorkoutPlanService, RemoteWorkoutPlanService {
+  final unsent = <String>{};
+  final sent = <String>[];
+
+  @override
+  Future<void> storeWorkoutPlan(String workoutId, String userId, Map<String, dynamic> plan) async =>
+      unsent.add(workoutId);
+
+  @override
+  Future<List<({String workoutId, Map<String, dynamic> plan})>> getUnsentWorkoutPlans(String userId) async => [
+    for (final each in unsent) (workoutId: each, plan: const <String, dynamic>{}),
+  ];
+
+  @override
+  Future<void> markWorkoutPlanSent(String workoutId) async => unsent.remove(workoutId);
+
+  @override
+  Future<void> saveWorkoutPlan(String workoutId, WorkoutPlan plan) async => sent.add(workoutId);
 }
