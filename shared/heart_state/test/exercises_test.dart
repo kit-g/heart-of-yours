@@ -1942,7 +1942,7 @@ void main() {
       verify(remote.saveUnitPreference(mine.id, .imperial)).called(2);
     });
 
-    test("a catch-up joined to a read that failed is no catch-up: the next goes (#917)", () async {
+    test('a catch-up joined to a read that failed is no catch-up: the next goes (#917)', () async {
       final list = Completer<List<Exercise>>();
       var reads = 0;
       when(remote.getOwnExercises()).thenAnswer((_) {
@@ -1982,7 +1982,7 @@ void main() {
       expect(reads, 2, reason: 'the failed read caught nothing up');
     });
 
-    test("an edit that lands as it is saved forgets that it was ever stuck (#917)", () async {
+    test('an edit that lands as it is saved forgets that it was ever stuck (#917)', () async {
       final tries = _Tries();
       final sut =
           Exercises(
