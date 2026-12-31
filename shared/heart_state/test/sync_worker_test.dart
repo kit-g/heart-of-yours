@@ -1,0 +1,194 @@
+// One worker per area (#917): see docs/owed-writes.md.
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:heart_state/heart_state.dart';
+
+void main() {
+  late SyncWorker worker;
+  late List<String> ran;
+
+  setUp(() {
+    worker = SyncWorker(backoff: const [Duration(milliseconds: 20), Duration(milliseconds: 40)]);
+    ran = [];
+  });
+
+  tearDown(() => worker.dispose());
+
+  Future<JobOutcome> Function(SyncSession) does(String name, [JobOutcome outcome = .done]) {
+    return (_) async {
+      ran.add(name);
+      return outcome;
+    };
+  }
+
+  test('runs one job at a time, in order, and one queued twice runs once', () async {
+    final out = Completer<void>();
+    var running = 0;
+    var most = 0;
+    Future<JobOutcome> Function(SyncSession) slow(String name) => (_) async {
+      running++;
+      most = running > most ? running : most;
+      ran.add(name);
+      if (name == 'a') await out.future;
+      running--;
+      return .done;
+    };
+
+    unawaited(worker.enqueue('send:a', slow('a'), row: 'a'));
+    unawaited(worker.enqueue('send:b', slow('b'), row: 'b'));
+    unawaited(worker.enqueue('send:b', slow('b'), row: 'b'));
+    await pumpEventQueue();
+    expect(ran, ['a']);
+    out.complete();
+    await worker.settled;
+
+    expect(ran, ['a', 'b']);
+    expect(most, 1);
+  });
+
+  test('a job asked for while its key is out goes after it', () async {
+    final out = Completer<void>();
+    unawaited(
+      worker.enqueue('send:a', (_) async {
+        ran.add('first');
+        await out.future;
+        return .done;
+      }, row: 'a'),
+    );
+    await pumpEventQueue();
+    unawaited(worker.enqueue('send:a', does('second'), row: 'a'));
+    out.complete();
+    await worker.settled;
+
+    expect(ran, ['first', 'second']);
+  });
+
+  test('offline stops the worker, the job first in line, until woken', () async {
+    unawaited(worker.enqueue('send:a', does('a', .offline), row: 'a'));
+    unawaited(worker.enqueue('send:b', does('b'), row: 'b'));
+    await worker.settled;
+    expect(ran, ['a']);
+    expect(worker.stopped, isTrue);
+
+    var calls = 0;
+    unawaited(
+      worker.enqueue('send:a', (_) async {
+        calls++;
+        ran.add('a again');
+        return .done;
+      }, row: 'a'),
+    );
+    worker.wake();
+    await worker.settled;
+
+    expect(ran, ['a', 'a again', 'b']);
+    expect(calls, 1);
+  });
+
+  test("later goes to the back, after its row's backoff; the rest go on", () async {
+    var tries = 0;
+    unawaited(
+      worker.enqueue('send:a', (_) async {
+        tries++;
+        ran.add('a$tries');
+        return tries == 1 ? .later : .done;
+      }, row: 'a'),
+    );
+    unawaited(worker.enqueue('send:b', does('b'), row: 'b'));
+    await worker.settled;
+    expect(ran, ['a1', 'b'], reason: 'a waits out its backoff');
+
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await worker.settled;
+    expect(ran, ['a1', 'b', 'a2']);
+  });
+
+  test("a wake, or the row written again, doesn't wait out an old backoff", () async {
+    var tries = 0;
+    Future<JobOutcome> body(SyncSession _) async {
+      tries++;
+      return tries == 1 ? .later : .done;
+    }
+
+    final worker = SyncWorker(backoff: const [Duration(minutes: 5)]);
+    addTearDown(worker.dispose);
+    unawaited(worker.enqueue('send:a', body, row: 'a'));
+    await worker.settled;
+    expect(tries, 1);
+
+    unawaited(worker.enqueue('send:a', body, row: 'a', fresh: true));
+    await worker.settled;
+    expect(tries, 2, reason: 'written again, it goes now');
+  });
+
+  test('a drain lets go of what is queued, and the answer out is for no one', () async {
+    final out = Completer<void>();
+    late SyncSession seen;
+    unawaited(
+      worker.enqueue('send:a', (session) async {
+        seen = session;
+        await out.future;
+        return .done;
+      }, row: 'a'),
+    );
+    unawaited(worker.enqueue('send:b', does('b'), row: 'b'));
+    await pumpEventQueue();
+
+    worker.drain();
+    out.complete();
+    await worker.settled;
+
+    expect(seen.current, isFalse);
+    expect(ran, isEmpty, reason: 'b was let go');
+  });
+
+  test('parked is off the queue, not tried again until queued again', () async {
+    unawaited(worker.enqueue('send:a', does('a', .parked), row: 'a'));
+    await worker.settled;
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    await worker.settled;
+
+    expect(ran, ['a']);
+  });
+
+  test('a job removed before its turn never runs', () async {
+    final out = Completer<void>();
+    unawaited(
+      worker.enqueue('send:x', (_) async {
+        await out.future;
+        return .done;
+      }),
+    );
+    final removed = worker.enqueue('send:a', does('a'), row: 'a');
+    worker.remove('send:a');
+    await removed;
+    out.complete();
+    await worker.settled;
+
+    expect(ran, isEmpty);
+  });
+
+  test('#910 a wake while a job is out outlives that job answering offline', () async {
+    final out = Completer<void>();
+    var online = false;
+    Future<JobOutcome> send(SyncSession _) async {
+      ran.add('send');
+      if (!online) {
+        await out.future;
+        return .offline;
+      }
+      return .done;
+    }
+
+    unawaited(worker.enqueue('send:a', send, row: 'a'));
+    await pumpEventQueue();
+    // back while it was out, which then answers from before
+    online = true;
+    worker.wake();
+    out.complete();
+    await worker.settled;
+    expect(ran, ['send', 'send']);
+    expect(worker.stopped, isFalse);
+  });
+}
