@@ -156,10 +156,33 @@ The classifier is the same (below), and its readings move the queue:
   told once; a delete is never let go (owed, said once); an exercise's
   create is kept, marked refused, and holds what names it. A refusal counts
   only where the app tells of it (`hearsRefusals`); with nobody to tell, it
-  is reported once and the row parked until the next launch's sync, or
-  until it is written again.
+  is reported once (once while it stands, across launches: `workout
+  unheard` in `owed_tries`) and the row parked until the next launch's
+  sync, or until it is written again.
 - **landed**, or a 2xx naming the row that this build couldn't read: the row
   is the server's, the job is done, and its counts are forgotten.
+
+### The deadline
+
+Every request ends: network_utils aborts one at `requestTimeout` (60 s),
+closing its connection, and throws `TimeoutException` (*later*, below). A
+body may still outlast the worker's own deadline (30 s), and what the worker
+does then frees the queue, never the row:
+
+- **The row stays busy until its body settles.** Other rows go meanwhile;
+  no job of the same row or key runs until the late body's future settles,
+  and its outcome then moves the queue as any would. No delete or newer PUT
+  overtakes an older request of its row.
+- **A read** (`OnDeadline.gives`) answers its callers "not answered" (they
+  fall back on what is held) and is done: never backed off, never asked
+  again, and what it brings late applies to nothing (`session.current`).
+- **A job its caller waits on** (`OnDeadline.carriesOn`: a stripped copy's
+  move) tells the caller `JobStillGoing`, and the body's answer is applied
+  as it settles. It is never sent a second time.
+- What a body throws after its deadline is reported.
+
+Every retry is safe against a copy that landed late: a create goes as the
+same row, its id the device's.
 
 ### Dependencies between areas
 
@@ -221,10 +244,12 @@ counter per row (`_touches`), compared as the rows are put in memory.
 
 The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 
-- *offline*: nothing reaches the server (no answer, a timeout, a socket, a
-  401 a reauth couldn't mend, 426). The row stays owed, uncounted; the worker
+- *offline*: nothing reaches the server (no answer, a socket, a 401 a
+  reauth couldn't mend, 426). The row stays owed, uncounted; the worker
   stops.
-- *later*: an answer that may differ next time (5xx, 408, 425, 429), the
+- *later*: an answer that may differ next time (5xx, 408, 425, 429, or a
+  request network_utils aborted at its timeout: that proves nothing of the
+  network, and the server may have read it), the
   gateway's own and the router's (`route_not_found`, `method_not_allowed`,
   `gateway_rejected`, or a 4xx with no code but 400, 409, 413, 422), or a
   2xx that names no row. The row stays owed, uncounted; the worker goes on. A

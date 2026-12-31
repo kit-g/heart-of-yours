@@ -10,6 +10,7 @@ import 'package:heart_state/src/owed_workouts.dart';
 import 'package:heart_state/src/remote.dart';
 import 'package:heart_state/src/workout_feed.dart';
 import 'package:heart_state/src/workout_plans.dart';
+import 'package:heart_state/src/sync_worker.dart';
 import 'package:heart_state/src/workouts.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mockito/mockito.dart';
@@ -1051,7 +1052,7 @@ void main() {
                 remoteService: remote,
                 remote: testAccess(),
                 onError: (error, {stacktrace}) => errors.add(error),
-                backoff: const [Duration.zero],
+                worker: SyncWorker(backoff: const [Duration.zero]),
               ),
             )
             ..userId = 'u1'
@@ -1112,7 +1113,7 @@ void main() {
           onError: (_, {stacktrace}) {},
           // no wait after a failure that may pass: one read as such would be
           // tried again at once, for good
-          backoff: const [Duration.zero],
+          worker: SyncWorker(backoff: const [Duration.zero]),
         ),
       )..userId = 'u1';
       final a = two('A', 1)..add(ex('Bench Press'));
@@ -1124,7 +1125,7 @@ void main() {
       verify(remote.saveWorkout(any)).called(1);
     });
 
-    test('a create that runs out its time and lands late is sent again as the same row, once (#917)', () {
+    test('a create out past the deadline holds its row, other rows go, and its late landing settles it (#917)', () {
       fakeAsync((async) {
         final server = <String, Workout>{};
         final asked = <String>[];
@@ -1135,13 +1136,9 @@ void main() {
             remoteService: remote,
             remote: testAccess(),
             onError: (_, {stacktrace}) {},
-            // tried again at once once its time runs out
-            backoff: const [Duration.zero, Duration(hours: 1)],
-            deadline: const Duration(seconds: 30),
-            // the server keeps the id it is sent: a create it has already
-            // had answers its copy, and makes no other
+            worker: SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed),
             replay: (workout) async {
-              asked.add(workout.id);
+              asked.add(workout.name ?? '');
               if (asked.length == 1) await late.future;
               final created = !server.containsKey(workout.id);
               server[workout.id] ??= workout;
@@ -1149,23 +1146,61 @@ void main() {
             },
           ),
         )..userId = 'u1';
-        when(remote.editWorkout(any)).thenAnswer((i) async => i.positionalArguments.first as Workout);
         final a = two('A', 1)..add(ex('Bench Press'));
-        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+        final b = two('B', 2)..add(ex('Bench Press'));
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a, b]);
         unawaited(sut.syncPendingWorkouts());
         async.flushMicrotasks();
 
-        // no answer in its time: the worker goes on, the create backs off
+        // A's create out past its deadline: B goes meanwhile
         async.elapse(const Duration(seconds: 31));
-        // and the first lands, late, its answer applied to nothing
+        expect(asked, ['A', 'B']);
+        // and A lands, late: its answer settles it
         late.complete();
         async.flushMicrotasks();
-        async.elapse(const Duration(seconds: 2));
+        async.elapse(const Duration(minutes: 10));
 
-        expect(asked, [a.id, a.id], reason: 'sent again as the same row');
-        expect(server.keys, [a.id], reason: 'one row on the server');
+        expect(asked, ['A', 'B'], reason: 'sent once, never again for its deadline');
+        expect(server.keys, unorderedEquals([a.id, b.id]));
       });
     });
+
+    test(
+      'a create the HTTP layer aborts after the server read it is sent again as the same row, once there (#917)',
+      () {
+        fakeAsync((async) {
+          final server = <String, Workout>{};
+          final asked = <String>[];
+          final sut = _built(
+            Workouts(
+              service: local,
+              remoteService: remote,
+              remote: testAccess(),
+              onError: (_, {stacktrace}) {},
+              // tried again at once after its timeout
+              worker: SyncWorker(backoff: const [Duration.zero, Duration(hours: 1)], clock: () => async.elapsed),
+              replay: (workout) async {
+                asked.add(workout.id);
+                final created = !server.containsKey(workout.id);
+                server[workout.id] ??= workout;
+                // the first: read and kept by the server, its answer lost to the abort
+                if (asked.length == 1) throw TimeoutException('aborted');
+                return (row: server[workout.id]!, created: created);
+              },
+            ),
+          )..userId = 'u1';
+          when(remote.editWorkout(any)).thenAnswer((i) async => i.positionalArguments.first as Workout);
+          final a = two('A', 1)..add(ex('Bench Press'));
+          when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+
+          unawaited(sut.syncPendingWorkouts());
+          async.elapse(const Duration(seconds: 1));
+
+          expect(asked, [a.id, a.id], reason: 'a timeout is later: sent again, as the same row');
+          expect(server.keys, [a.id], reason: 'one row on the server');
+        });
+      },
+    );
 
     test("a delete whose mark the mirror won't keep still goes to the server (#917)", () async {
       final owed = _Owed()..deleteMarkFails = true;
@@ -1200,7 +1235,7 @@ void main() {
           onError: (_, {stacktrace}) {},
           // no wait after a failure that may pass: one read as such would be
           // tried again at once, for good
-          backoff: const [Duration.zero],
+          worker: SyncWorker(backoff: const [Duration.zero]),
         ),
       )..userId = 'u1';
       final a = Workout.fromJson({...(two('A', 1)..add(ex('Bench Press'))).toMap(), 'synced': true});
@@ -1259,7 +1294,8 @@ void main() {
       final second = sut.fetchWorkout('elsewhere');
       await pumpEventQueue();
       answer.complete(Workout.fromJson({...(two('E', 3)..add(ex('Bench Press'))).toMap(), 'id': 'elsewhere'}));
-      await (first, second).wait;
+
+      expect(await (first, second).wait, (true, true), reason: 'each hears the one answer');
 
       verify(
         remote.getTargetWorkout(
@@ -1268,6 +1304,27 @@ void main() {
           workoutId: 'elsewhere',
         ),
       ).called(1);
+    });
+
+    test('a refusal with nobody to tell is said once across launches, not at each (#917)', () async {
+      final tries = _LaunchCounts();
+      final errors = <Object?>[];
+      Workouts launch() => _built(
+        Workouts(
+          service: local,
+          remoteService: remote,
+          remote: testAccess(tries: tries),
+          onError: (error, {stacktrace}) => errors.add(error),
+        ),
+      )..userId = 'u1';
+      final a = two('A', 1)..add(ex('Bench Press'));
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [a]);
+      when(remote.saveWorkout(any)).thenThrow(refusedAs({'code': 'invalid_workout'}));
+
+      await launch().syncPendingWorkouts();
+      await launch().syncPendingWorkouts();
+
+      expect(errors, hasLength(1));
     });
 
     test('a send the remote leg closed on while it waited is held, and goes once it opens (#917)', () async {
@@ -1831,7 +1888,7 @@ void main() {
           remoteService: remote,
           remote: testAccess(),
           onError: (e, {stacktrace}) => errors.add(e),
-          backoff: const [Duration(milliseconds: 10)],
+          worker: SyncWorker(backoff: const [Duration(milliseconds: 10)]),
         ),
       )..userId = 'u1';
       final a = two('A', 1)..add(ex('Bench Press'));
@@ -3250,6 +3307,51 @@ void main() {
       expect(errors, hasLength(2));
     });
 
+    test(
+      "a stripped copy's move out past the deadline tells the editor it is still going, and is sent once (#917)",
+      () {
+        fakeAsync((async) {
+          final sut = _built(
+            Workouts(
+              service: local,
+              remoteService: remote,
+              remote: testAccess(),
+              worker: SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed),
+            ),
+          )..userId = 'u1';
+          when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [patched()]);
+          when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+          unawaited(sut.initHistory());
+          async.flushMicrotasks();
+          final slow = Completer<Workout>();
+          when(
+            remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+          ).thenAnswer((_) => slow.future);
+          // the mocks are the file's: count this test's calls alone
+          clearInteractions(remote);
+          Workout? returned;
+          var answered = false;
+          unawaited(
+            sut.editWorkoutTimes('w1', end: end).then((workout) {
+              returned = workout;
+              answered = true;
+            }),
+          );
+          async.flushMicrotasks();
+
+          async.elapse(const Duration(seconds: 31));
+          expect(answered, isTrue, reason: 'the editor is let go at the deadline');
+          expect(returned?.id, 'w1', reason: 'with what the device holds, not "failed"');
+
+          slow.complete(patched());
+          async.elapse(const Duration(minutes: 10));
+          verify(
+            remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+          ).called(1);
+        });
+      },
+    );
+
     test('two moves of a stripped copy made while its PATCH is out both reach the server (#917)', () async {
       final stripped = patched();
       when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [stripped]);
@@ -3325,6 +3427,18 @@ void main() {
       await sut.sending;
 
       expect(sut.lookup('w1')?.start, firstStart);
+    });
+
+    test('a move of one end sends that end alone, never the other put back (#917)', () async {
+      await held(sut);
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((_) async => patched());
+
+      await sut.editWorkoutTimes('w1', end: end);
+      await sut.sending;
+
+      verify(remote.patchWorkout('w1', start: null, end: end, name: anyNamed('name'))).called(1);
     });
 
     test('nothing held by that id is nothing to move', () async {
@@ -3706,7 +3820,7 @@ void main() {
             owed: owed,
             remote: testAccess(),
             onError: (error, {stacktrace}) => errors.add(error),
-            backoff: const [Duration(milliseconds: 10)],
+            worker: SyncWorker(backoff: const [Duration(milliseconds: 10)]),
           ),
         )..userId = 'u1';
         // the next try, once the backoff is waited out: a resume waits it

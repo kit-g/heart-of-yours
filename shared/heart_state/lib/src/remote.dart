@@ -184,9 +184,13 @@ class RemoteAccess {
   /// skips ([lastingKinds]).
   static const workoutRefusedKind = 'workout refused';
 
+  /// The kind a refusal of a workout with nobody to tell of it is said
+  /// under (#917): once, across launches, while it stands.
+  static const workoutUnheardKind = 'workout unheard';
+
   /// The kinds whose rows outlast an update ([OwedTryService]): the
   /// server's refusals. Every other count is the build's that kept it.
-  static const lastingKinds = {workoutRefusedKind};
+  static const lastingKinds = {workoutRefusedKind, workoutUnheardKind};
 
   /// The launches a row is skipped on before it is read as refused.
   static const _skipLaunches = 3;
@@ -196,9 +200,11 @@ class RemoteAccess {
   final _triedThisLaunch = <(String, String, String), Future<int>>{};
 
   /// [error] read by what this package can see of it: a [ServerRefusal] by
-  /// its status and code ([owedAnswerOfStatus]), a deadline or no answer as
-  /// [OwedAnswer.offline], a body this build could not build or read as
-  /// [OwedAnswer.skip].
+  /// its status and code ([owedAnswerOfStatus]), a request that ran out its
+  /// time ([TimeoutException], the HTTP layer's abort) as [OwedAnswer.later]
+  /// (a timeout proves nothing of the network, and the server may have read
+  /// it), no answer at all as [OwedAnswer.offline], a body this build could
+  /// not build or read as [OwedAnswer.skip].
   static OwedAnswer owedAnswerByType(Object error) {
     return switch (error) {
       ServerRefusal(:final status, :final code) => owedAnswerOfStatus(
@@ -207,6 +213,8 @@ class RemoteAccess {
         transient: status == 408 || status == 425 || status == 429 || status >= 500,
       ),
       UpgradeRequired() || AccountDeleted() => .offline,
+      // out of time: it may pass, and may even have landed
+      TimeoutException() => .later,
       // this build's own failure, building the body or reading the answer:
       // every Error is a bug, and the same next time
       FormatException() || Error() => .skip,
@@ -297,16 +305,6 @@ bool _always() => true;
 bool _never() => false;
 
 bool _never1(Object _) => false;
-
-/// A send held back because what it names, an exercise or a folder made
-/// offline, is not on the server yet (#917). Read as no answer: the row
-/// stays owed, and goes with a later send.
-class NamedNotYetSent implements Exception {
-  const new();
-
-  @override
-  String toString() => 'NamedNotYetSent';
-}
 
 /// What the answer to an owed write says of it (#917): see
 /// [RemoteAccess.owedAnswerOf]. Success is the write taken, and needs no name.

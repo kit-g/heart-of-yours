@@ -1218,11 +1218,11 @@ packages:
     dependency: transitive
     description:
       path: "."
-      ref: main
-      resolved-ref: cb3404f3ef77c43c6458e2e95784ab1748e9a815
+      ref: "35fbd88e4efa2870031d0c96bbc600640b172fe4"
+      resolved-ref: "35fbd88e4efa2870031d0c96bbc600640b172fe4"
       url: "https://github.com/kit-g/dart-network-utils.git"
     source: git
-    version: "0.7.0"
+    version: "0.8.0"
   node_preamble:
     dependency: transitive
     description:

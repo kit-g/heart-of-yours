@@ -15,7 +15,6 @@ void main() {
   final table = <(String, Object, OwedAnswer)>[
     // nothing reaches the server: the pass stops
     ('no answer at all', Exception('Connection failed'), .offline),
-    ('a timeout', TimeoutException('slow'), .offline),
     ('a socket that closed', const SocketException('closed'), .offline),
     ('a 401 a reauth could not mend', const ServerFailed(401), .offline),
     ('a 426, this build refused', const ServerFailed(426), .offline),
@@ -35,6 +34,9 @@ void main() {
     ('a 500', const ServerFailed(), .later),
     ('a 503', const ServerFailed(503), .later),
     ('a 504, the gateway timed out', const ServerFailed(504), .later),
+    // out of time, the request aborted: proves nothing of the network, and
+    // the server may have read it (#917)
+    ('a request that ran out its time', TimeoutException('slow'), .later),
     ('a 2xx this build could not read: the server has it', const ServerFailed(200), .later),
     // what fails is this build's, and would fail the same next time
     ('a reply that would not parse', const FormatException('unreadable'), .skip),
