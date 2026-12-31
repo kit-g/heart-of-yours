@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
+import 'package:heart/presentation/routes/coaching/coaching.dart' show closeStoppedSnack;
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
@@ -45,11 +46,11 @@ class _ScheduleRefusalsState extends State<_ScheduleRefusals> {
   @override
   void initState() {
     super.initState();
-    _refusals = CheckIns.of(context).scheduleRefusals.listen((_) {
+    _refusals = CheckIns.of(context).scheduleRefusals.listen((connectionId) {
       if (!mounted) return;
-      ScaffoldMessenger.maybeOf(context)
-        ?..hideCurrentSnackBar()
-        ..snack(L.of(context).bodyCheckInScheduleFailed);
+      // its Stopped closes, if up; whatever else is up stays, this behind it
+      closeStoppedSnack(connectionId);
+      ScaffoldMessenger.maybeOf(context)?.snack(L.of(context).bodyCheckInScheduleFailed);
     });
   }
 

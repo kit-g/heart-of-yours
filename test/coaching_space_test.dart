@@ -1701,7 +1701,44 @@ void main() {
     };
   }
 
-  testWidgets("#940w1-18 a push's way to a client, or to Body, asks before a template being changed goes", (
+  testWidgets(
+    "#940w1-18 #940w2-15 a push's way into Coaching asks before a template being changed goes; to Body, it needn't",
+    (
+      tester,
+    ) async {
+      account(coach: true);
+      withTemplate(Exercise(name: 'Bench Press', category: .barbell, target: .chest));
+      await pump(tester, {'feature-coachPeople': 'on'}, wide: true);
+      await readTemplates(tester);
+      await tester.tapByKey(AppKeys.workoutStack);
+      await tester.pumpTimes();
+      final card = find.ancestor(of: find.text('Push'), matching: find.byType(Card)).first;
+      await tester.tap(find.descendant(of: card, matching: find.byIcon(Icons.more_horiz)));
+      await tester.pumpTimes();
+      await tester.tap(find.text('Edit'));
+      await tester.pumpTimes();
+      final l = L.of(tester.element(find.byType(TemplateEditor)));
+      await tester.enterText(find.byType(AppBarTextField), 'Push, heavier');
+      await tester.pumpTimes();
+      final router = HeartRouter.of(tester.element(find.byType(TemplateEditor)));
+      // into Coaching: the user's own space goes off the screen, and is asked
+      // about
+      router.goToCoachingClient('c-sam');
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsOneWidget);
+      await tester.tap(find.text(l.stayHere));
+      await tester.pumpTimes();
+      expect(find.byType(TemplateEditor), findsOneWidget);
+      // #940w2-15: within it, to Body, the template's tab stays alive: nothing
+      // to ask, and the template is still there when its tab comes back
+      router.goToBody();
+      await tester.pumpTimes();
+      expect(find.text(l.changesWillBeLost), findsNothing);
+      expect(find.byType(TemplateEditor, skipOffstage: false), findsOneWidget);
+    },
+  );
+
+  testWidgets("#940w2-16 a push's way to Coaching's messages asks before a template being changed goes", (
     tester,
   ) async {
     account(coach: true);
@@ -1719,14 +1756,9 @@ void main() {
     await tester.enterText(find.byType(AppBarTextField), 'Push, heavier');
     await tester.pumpTimes();
     final router = HeartRouter.of(tester.element(find.byType(TemplateEditor)));
-    for (final go in [() => router.goToCoachingClient('c-sam'), router.goToBody]) {
-      go();
-      await tester.pumpTimes();
-      expect(find.text(l.changesWillBeLost), findsOneWidget);
-      await tester.tap(find.text(l.stayHere));
-      await tester.pumpTimes();
-      expect(find.byType(TemplateEditor), findsOneWidget);
-    }
+    router.goToCoachingMessages();
+    await tester.pumpTimes();
+    expect(find.text(l.changesWillBeLost), findsOneWidget);
   });
 
   testWidgets("the own rail's Coaching asks before a template being changed goes (#812)", (tester) async {

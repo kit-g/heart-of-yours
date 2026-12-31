@@ -175,6 +175,20 @@ class _CheckInsSection extends StatelessWidget {
   }
 }
 
+/// Each client's Stopped snack, with its Undo, while it may be up: what a
+/// refusal of that stop closes, and nothing else on screen.
+final _stopped = <String, ScaffoldFeatureController<SnackBar, SnackBarClosedReason>>{};
+
+/// Closes [connectionId]'s Stopped snack, if it is up: a refusal says what
+/// is so in its place.
+void closeStoppedSnack(String connectionId) {
+  try {
+    _stopped.remove(connectionId)?.close();
+  } on Object {
+    // gone already
+  }
+}
+
 /// How many check-ins the section lists before "All check-ins".
 const _checkInsListed = 6;
 
@@ -492,7 +506,17 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
       return;
     }
     // a name already asked for here, or kept before, is that field again
-    final field = checkIns.newField(named.name, unit: named.unit, among: _fields.value.whereType<CustomField>());
+    // among every own field this editor shows: checked, added here, or the
+    // schedule's own
+    final asked = switch (widget.request?.fields) {
+      OpenedTo(value: final fields) => fields.whereType<CustomField>(),
+      _ => const <CustomField>[],
+    };
+    final field = checkIns.newField(
+      named.name,
+      unit: named.unit,
+      among: {..._fields.value.whereType<CustomField>(), ..._added, ...asked},
+    );
     // a row of its own from here on, checked or not
     if (!_added.contains(field)) _added.add(field);
     _toggle(field, true);
@@ -549,7 +573,7 @@ class _ScheduleEditorState extends State<_ScheduleEditor> {
     await _run(() async {
       await checkIns.stopSchedule(connectionId);
       _close();
-      messenger.snack(
+      _stopped[connectionId] = messenger.snack(
         l.bodyCheckInStopped,
         action: SnackBarAction(
           key: AppKeys.coachingCheckInUndoStop,

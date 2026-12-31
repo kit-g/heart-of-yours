@@ -999,6 +999,52 @@ void main() {
     final row = find.byKey(AppKeys.coachingCheckIn('k1'), skipOffstage: false);
     expect(find.descendant(of: row, matching: find.text("Can't be opened on this device")), findsOneWidget);
   });
+
+  testWidgets("#940w2-14 a coach's own field added again after unchecking it is the same row", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await tester.tap(find.byKey(AppKeys.coachingCheckInAsk));
+    await settle(tester);
+    Future<void> add() async {
+      await tapIn(tester, AppKeys.coachingCheckInAddField);
+      await tester.enterText(find.byKey(AppKeys.coachingCheckInFieldName), 'Grip');
+      await tester.pump();
+      await tester.tap(find.byKey(AppKeys.coachingCheckInFieldSave));
+      await settle(tester);
+    }
+
+    await add();
+    final grip = find.ancestor(of: find.text('Grip'), matching: find.byType(CheckboxListTile));
+    await tester.ensureVisible(grip);
+    await tester.tap(grip);
+    await settle(tester);
+    await add();
+    expect(find.text('Grip'), findsOneWidget);
+  });
+
+  testWidgets("#940w2-17 a refusal closes its own Stopped, never another snack that is up", (tester) async {
+    await pump(tester);
+    await client(tester);
+    await scheduled(tester, const [weight]);
+    final stopping = Completer<CheckInSchedule?>();
+    when(api.deleteCheckInSchedule(any, at: anyNamed('at'))).thenAnswer((_) => stopping.future);
+    await editor(tester);
+    await tapIn(tester, AppKeys.coachingCheckInStop);
+    await settle(tester);
+    // something else said meanwhile
+    final messenger = ScaffoldMessenger.of(tester.element(find.byType(ClientPage)));
+    messenger.hideCurrentSnackBar();
+    messenger.showSnackBar(const SnackBar(content: Text('Something else'), persist: false));
+    await settle(tester);
+    stopping.completeError(
+      const ServerRefusal(status: 400, code: 'bad_request', method: 'DELETE', route: '/v1/check-in-schedules/{id}'),
+    );
+    await settle(tester, 15);
+    expect(find.text('Something else'), findsOneWidget, reason: 'still up');
+    // and the refusal, after it
+    await settle(tester, 60);
+    expect(find.text("Couldn't save the check-ins. Try again."), findsOneWidget);
+  });
 }
 
 /// Sam's phone's server, as far as their keys start: what they publish, kept.
