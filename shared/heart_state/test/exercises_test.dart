@@ -4539,7 +4539,7 @@ void main() {
       await moving;
     });
 
-    test("a launch whose session ended mid-read leaves nothing of the next one unread (#917)", () async {
+    test('a launch whose session ended mid-read leaves nothing of the next one unread (#917)', () async {
       final custom = Exercise(name: 'My Bench', category: .barbell, target: .chest).copyWith(isMine: true);
       final read = Completer<Map<String, MeasurementUnit>>();
       when(local.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, <Exercise>[]));

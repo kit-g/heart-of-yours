@@ -397,7 +397,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
 
   /// This area's one worker (docs/owed-writes.md): every server call of the
   /// own exercises, their pins and units goes through it, one at a time.
-  final _worker = SyncWorker();
+  late final _worker = SyncWorker(onError: (error, {stacktrace}) => onError?.call(error, stacktrace: stacktrace));
 
   /// What a job of [_worker] runs in: a call made from inside one is that
   /// job's own step, run then and there, never queued behind it. The value
@@ -2967,7 +2967,7 @@ const _exerciseHistoryLimit = 30;
 /// A move of history, or its preview, that the server was never asked for:
 /// the session ended, or the app went, while it waited its turn (#917).
 final class MoveNotAsked implements Exception {
-  const MoveNotAsked();
+  const new();
 
   @override
   String toString() => 'MoveNotAsked: the session ended before the move was asked for';
