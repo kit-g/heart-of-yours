@@ -643,6 +643,48 @@ void main() {
     expect(checkIns.feedFailed(connection), isFalse);
   });
 
+  test("#939rules-3 a check-in sent while its feed walks goes before the walk's next page", () async {
+    await given(due: const ['2027-01-04']);
+    for (var day = 1; day <= 3; day++) {
+      server.checkIns['old$day'] = CheckIn(
+        id: 'old$day',
+        connectionId: connection,
+        clientId: client,
+        content: 'sealed:1:check_in:old$day:',
+        sentAt: DateTime.utc(2026, 12, day),
+        updatedAt: DateTime.utc(2026, 12, day),
+      );
+    }
+    server.feedPageSize = 1;
+    server.holdFeed = Completer();
+    final page = server.holdFeed!;
+    server.order.clear();
+    final loading = checkIns.load(again: true);
+    await pumpEventQueue(times: 50);
+    await checkIns.send(connection, values: {weight: 63});
+    page.complete();
+    await loading;
+    await checkIns.flush();
+    expect(server.order.indexOf('put'), lessThan(server.order.indexOf('feed 1')), reason: 'the send ahead of the walk');
+  });
+
+  test('#939rules-4 a read finds the gate shut when its turn comes, and asks nothing', () async {
+    await given(due: const ['2027-01-04']);
+    access.account = false;
+    await checkIns.send(connection, values: {weight: 63});
+    access.account = true;
+    server.holdPut = Completer();
+    final hold = server.holdPut!;
+    final reads = (server.reads, server.feedReads);
+    final loading = checkIns.load(again: true);
+    await pumpEventQueue(times: 50);
+    // the account goes while the send is out
+    access.account = false;
+    hold.complete();
+    await loading;
+    expect((server.reads, server.feedReads), reads);
+  });
+
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
     checkIns = build(coach);
     server.holdRead = Completer();
@@ -1471,9 +1513,20 @@ class _Server implements RemoteCheckInService {
 
   var puts = 0;
 
+  /// The order puts and feed pages went in.
+  final order = <String>[];
+
+  /// The next put waits here.
+  Completer<void>? holdPut;
+
   @override
   Future<CheckIn> putCheckIn(CheckIn checkIn) async {
     puts++;
+    order.add('put');
+    if (holdPut case final Completer<void> hold) {
+      holdPut = null;
+      await hold.future;
+    }
     if (putFails case final Object failure) throw failure;
     return checkIns[checkIn.id] = checkIn;
   }
@@ -1500,10 +1553,35 @@ class _Server implements RemoteCheckInService {
   @override
   Future<CheckInChanges> getCheckIns(String connectionId, {String? since, int? limit}) async {
     feedReads++;
+    feedCalls.add(since ?? '');
+    order.add('feed ${since ?? ''}');
+    if (holdFeed case final Completer<void> hold) {
+      holdFeed = null;
+      await hold.future;
+    }
     if (ended) throw refusedAs({'code': 'forbidden'}, status: 403);
     if (feedFails[connectionId] case final Object failure) throw failure;
-    return CheckInChanges(checkIns: [...checkIns.values], deleted: const [], cursor: 'c', hasMore: false);
+    final all = [...checkIns.values];
+    final size = feedPageSize;
+    if (size == null) return CheckInChanges(checkIns: all, deleted: const [], cursor: 'c', hasMore: false);
+    final start = int.tryParse(since ?? '') ?? 0;
+    final end = (start + size).clamp(0, all.length);
+    return CheckInChanges(
+      checkIns: all.sublist(start.clamp(0, all.length), end),
+      deleted: const [],
+      cursor: '$end',
+      hasMore: end < all.length,
+    );
   }
+
+  /// The feed's pages, by where each read began.
+  final feedCalls = <String>[];
+
+  /// How many check-ins a page of the feed holds, when a test says.
+  int? feedPageSize;
+
+  /// The next read of the feed waits here.
+  Completer<void>? holdFeed;
 }
 
 class _Store implements LocalCheckInService {

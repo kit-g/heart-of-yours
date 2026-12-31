@@ -742,11 +742,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     final reading = [
       for (final connectionId in connections)
         // a client's own numbers, with Body off: neither read nor opened
-        if (!_ownWaiting(connectionId, userId))
-          (
-            connectionId,
-            _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: again, read: true),
-          ),
+        if (!_ownWaiting(connectionId, userId)) (connectionId, _readFeedOf(connectionId, fresh: again)),
     ];
     await Future.wait([for (final (_, read) in reading) read]);
     if (session != _session) return;
@@ -763,7 +759,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
               _sideFor(connectionId) != null &&
               _heldPeersFor(connectionId) == null)
             _job('thread:$connectionId', (job) async {
-              await _threadFor(connectionId);
+              if (_remote.allowed && job.current) await _threadFor(connectionId);
               return .done;
             }, read: true),
       ]);
@@ -850,6 +846,12 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   Future<JobOutcome> _readSchedulesJob(SyncSession job) async {
     final userId = _userId;
     if (userId == null || !job.current) return .done;
+    // the gate as the job runs: out of reach is no read, and no failure
+    if (!_remote.allowed) {
+      _schedulesFailed = true;
+      _outOfReach();
+      return .done;
+    }
     final CheckInSchedules read;
     try {
       read = await _service.getCheckInSchedules();
@@ -907,6 +909,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   Future<JobOutcome> _resealJob(SyncSession job, String connectionId) async {
     final userId = _userId;
     if (userId == null || !job.current) return .done;
+    if (!_remote.allowed) return .offline;
     // one changed or stopped here, not yet on the server, goes as it is
     if (_owedSchedules.containsKey(connectionId)) return .done;
     final request = _requests[connectionId];
@@ -1060,68 +1063,113 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// their own numbers, is off: what is there waits for it.
   bool _ownWaiting(String connectionId, String userId) => !valuesAllowed && _sideFor(connectionId)?.clientId == userId;
 
-  /// [connectionId]'s check-ins from the server, page by page, each applied
-  /// before the next: one that fails is reported, the others still read.
+  /// One page of [connectionId]'s check-ins from the server, applied before
+  /// the next job runs; the next page, if any, a job of its own queued behind
+  /// what is queued then (the walk, [_readFeedOf]). One that fails is
+  /// reported, and the other connections still read.
   Future<JobOutcome> _readFeedJob(SyncSession job, String connectionId) async {
     final userId = _userId;
-    if (userId == null || !job.current) return .done;
+    if (userId == null || !job.current) return _walked(connectionId);
+    // the gate as the job runs, not as it was queued
+    if (!_remote.allowed) return _walked(connectionId);
     try {
-      var cursor = await _local.getCheckInsCursor(userId, connectionId);
-      while (true) {
-        final CheckInChanges page;
-        try {
-          page = await _service.getCheckIns(connectionId, since: cursor, limit: _page);
-        } on ServerRefusal catch (refusal) {
-          if (!job.current) return .done;
-          if (refusal.code == 'stale_cursor' && cursor != null) {
-            await _inTurn(userId, () => _local.restartCheckIns(userId, connectionId));
-            cursor = null;
-            continue;
-          }
-          // ended: a coach reads nothing any more, and drops their copies
-          if (refusal.status == 403 || refusal.status == 404) {
-            await _inTurn(userId, () async {
-              await _local.restartCheckIns(userId, connectionId);
-              if (job.current) {
-                _stored.removeWhere((_, each) => each.checkIn.connectionId == connectionId && !each.pending);
-              }
-            });
-            _feedRead(connectionId);
-            return .done;
-          }
-          rethrow;
+      final cursor = await _local.getCheckInsCursor(userId, connectionId);
+      if (!job.current) return _walked(connectionId);
+      final CheckInChanges page;
+      try {
+        page = await _service.getCheckIns(connectionId, since: cursor, limit: _page);
+      } on ServerRefusal catch (refusal) {
+        if (!job.current) return _walked(connectionId);
+        if (refusal.code == 'stale_cursor' && cursor != null) {
+          await _inTurn(userId, () => _local.restartCheckIns(userId, connectionId));
+          return _nextPage(job, connectionId);
         }
-        if (!job.current) return .done;
-        await _inTurn(userId, () async {
-          await _local.takeCheckIns(
-            userId,
-            connectionId,
-            checkIns: page.checkIns,
-            removed: [for (final gone in page.deleted) gone.id],
-            cursor: page.cursor ?? cursor,
-            // what waits here stays as it is here
-            keep: {
-              for (final each in _stored.values)
-                if (each.pending) each.checkIn.id,
-            },
-          );
-          final stored = await _local.getCheckIns(userId);
-          if (!job.current) return;
-          _stored
-            ..clear()
-            ..addAll({for (final each in stored) each.checkIn.id: each});
-        });
-        if (!job.current || !page.hasMore || page.cursor == null) break;
-        cursor = page.cursor;
+        // ended: a coach reads nothing any more, and drops their copies
+        if (refusal.status == 403 || refusal.status == 404) {
+          await _inTurn(userId, () async {
+            await _local.restartCheckIns(userId, connectionId);
+            if (job.current) {
+              _stored.removeWhere((_, each) => each.checkIn.connectionId == connectionId && !each.pending);
+            }
+          });
+          _feedRead(connectionId);
+          return _walked(connectionId);
+        }
+        rethrow;
       }
-      if (job.current) _feedRead(connectionId);
-      return .done;
+      if (!job.current) return _walked(connectionId);
+      await _inTurn(userId, () async {
+        await _local.takeCheckIns(
+          userId,
+          connectionId,
+          checkIns: page.checkIns,
+          removed: [for (final gone in page.deleted) gone.id],
+          cursor: page.cursor ?? cursor,
+          // what waits here stays as it is here
+          keep: {
+            for (final each in _stored.values)
+              if (each.pending) each.checkIn.id,
+          },
+        );
+        final stored = await _local.getCheckIns(userId);
+        if (!job.current) return;
+        // what waits here, as memory holds it, over what the store read back
+        final waiting = [
+          for (final each in _stored.values)
+            if (each.pending) each,
+        ];
+        _stored
+          ..clear()
+          ..addAll({for (final each in stored) each.checkIn.id: each})
+          ..addAll({for (final each in waiting) each.checkIn.id: each});
+      });
+      if (!job.current) return _walked(connectionId);
+      // the next page behind what a person waits on
+      if (page.hasMore && page.cursor != null) return _nextPage(job, connectionId);
+      _feedRead(connectionId);
+      return _walked(connectionId);
     } catch (error, stacktrace) {
-      if (!job.current) return .done;
+      if (!job.current) return _walked(connectionId);
       _feedsFailed.add(connectionId);
       onError?.call(error, stacktrace: stacktrace);
-      return .done;
+      return _walked(connectionId);
     }
+  }
+
+  /// Each connection's walk of its feed on its way: what a read of it waits
+  /// on, page after page.
+  final _walks = <String, Completer<void>>{};
+
+  /// Reads [connectionId]'s feed, one page a job, to its end; [fresh], after
+  /// a read of it already out.
+  Future<void> _readFeedOf(String connectionId, {bool fresh = false}) {
+    if (_walks[connectionId] case final Completer<void> walk when !fresh) return walk.future;
+    final walk = _walks[connectionId] ??= Completer<void>();
+    unawaited(
+      _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: fresh, read: true).then((_) {
+        // let go without running, as a drain does: the walk is over
+        if (identical(_walks[connectionId], walk) && !_worker.has('feed:$connectionId')) _walked(connectionId);
+      }),
+    );
+    return walk.future;
+  }
+
+  JobOutcome _nextPage(SyncSession job, String connectionId) {
+    if (job.current) {
+      unawaited(_job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true));
+    }
+    return .done;
+  }
+
+  JobOutcome _walked(String connectionId) {
+    final walk = _walks.remove(connectionId);
+    if (walk != null && !walk.isCompleted) walk.complete();
+    return .done;
+  }
+
+  void _feedRead(String connectionId) {
+    _feedsRead.add(connectionId);
+    _feedsFailed.remove(connectionId);
   }
 
   /// Reads [connectionId]'s check-ins again, and nothing else: news of one
@@ -1139,16 +1187,11 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
     try {
       _worker.wake();
-      await _job('feed:$connectionId', (job) => _readFeedJob(job, connectionId), fresh: true, read: true);
+      await _readFeedOf(connectionId, fresh: true);
       await _show();
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
     }
-  }
-
-  void _feedRead(String connectionId) {
-    _feedsRead.add(connectionId);
-    _feedsFailed.remove(connectionId);
   }
 
   /// [connectionId]'s two people, with no thread asked for.
@@ -1451,14 +1494,18 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   /// [shown] whether or not that write lands, so what landed is never sent
   /// again this session. A write that fails is said, never taken for the
   /// server being out of reach.
-  Future<void> _keepLanded(String userId, Future<void> Function() write, void Function() shown) {
+  ///
+  /// [change] checks the item as it is now and changes memory in the same
+  /// step, answering whether it did; only then is the store written, in the
+  /// one queue of the device's writes.
+  Future<void> _keepLanded(String userId, bool Function() change, Future<void> Function() write) {
     return _inTurn(userId, () async {
+      if (userId != _userId || !change()) return;
       try {
         await write();
       } catch (error, stacktrace) {
         onError?.call(error, stacktrace: stacktrace);
       }
-      if (userId == _userId) shown();
     });
   }
 
@@ -1572,17 +1619,16 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
     await _keepLanded(
       userId,
-      () async {
-        if (still()) await _local.storeCheckIns(userId, [sent]);
-      },
       () {
-        if (!still()) return;
+        if (!still()) return false;
         _stored[checkIn.id] = sent;
         // the due date it answered is answered
         if (_schedules[checkIn.connectionId] case final CheckInSchedule schedule) {
           _schedules[checkIn.connectionId] = _answered(schedule, saved);
         }
+        return true;
       },
+      () => _local.storeCheckIns(userId, [sent]),
     );
   }
 
@@ -1670,28 +1716,27 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
         final kept = (checkIn: later, pending: false, deleted: false);
         await _keepLanded(
           userId,
-          () async {
-            if (removing()) await _local.storeCheckIns(userId, [kept]);
-          },
           () {
-            if (removing()) _stored[checkIn.id] = kept;
+            if (!removing()) return false;
+            _stored[checkIn.id] = kept;
+            return true;
           },
+          () => _local.storeCheckIns(userId, [kept]),
         );
       case null:
         await _keepLanded(
           userId,
-          () async {
-            if (removing()) await _local.deleteCheckIn(userId, checkIn.id);
-          },
-          () {
-            if (removing()) _stored.remove(checkIn.id);
-          },
+          () => removing() && _stored.remove(checkIn.id) != null,
+          () => _local.deleteCheckIn(userId, checkIn.id),
         );
     }
   }
 
   Future<void> _drop(String userId, String id) {
-    return _keepLanded(userId, () => _local.deleteCheckIn(userId, id), () => _stored.remove(id));
+    return _keepLanded(userId, () {
+      _stored.remove(id);
+      return true;
+    }, () => _local.deleteCheckIn(userId, id));
   }
 
   /// Sets [connectionId]'s schedule, as its coach: how often, from when, and
@@ -2115,6 +2160,9 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     _saidParked.clear();
     _feedsRead.clear();
     _feedsFailed.clear();
+    for (final connectionId in [..._walks.keys]) {
+      _walked(connectionId);
+    }
     _askedFor.clear();
     _loading = null;
     _status = .idle;
