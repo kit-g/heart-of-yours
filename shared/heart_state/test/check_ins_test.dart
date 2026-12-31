@@ -962,7 +962,7 @@ void main() {
     expect(checkIns.hasRead, isTrue);
   });
 
-  test("#940r7-2 a load that fails on its way says so, and never throws", () async {
+  test('#940r7-2 a load that fails on its way says so, and never throws', () async {
     await given(due: const ['2027-01-04']);
     sideFails = true;
     await checkIns.load();
