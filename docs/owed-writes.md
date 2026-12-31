@@ -94,11 +94,14 @@ review finding.
    copy of a row across an await, nor the change it was asked for: it reads
    the row as the device holds it when it runs. After its last await on the
    network it reads the row and its write counter again, and changes memory
-   in the same synchronous step. A read that stores what it brought does the
-   same per row: the mirror written first, then, right before memory
-   changes, the check that nothing was written here since
-   (`_writtenHereSince`, the counter), and the change, with nothing awaited
-   in between.
+   in the same synchronous step. Memory decides, and the mirror follows:
+   check (the counter, `_writtenHereSince`), change memory, then queue the
+   mirror write on the row's queue (rule 2), in that order and with nothing
+   awaited between the check and the change. A read that stores what it
+   brought (a page, the feed, a fetch, a heal) does the same per row: check,
+   memory, queued mirror write. A mirror write that fails is reported, and
+   the row stays owed: memory is the truth until the next launch reads the
+   mirror again.
 2. **A row's mirror writes go in order.** Every mirror write for a row, a
    user's or a job's, goes through one local queue per row, so the mirror
    ends as memory did. It holds local I/O only, never a call of the server,
