@@ -199,8 +199,9 @@ class RemoteAccess {
   /// (its retry policy's), so the two never disagree.
   ///
   /// The gateway's own answers ([_gatewayCodes], or a 4xx with no code: a
-  /// path outside the API) say nothing of the row: offline, the pass stops,
-  /// and nothing is counted.
+  /// path outside the API) say nothing of the row: later, never counted, so
+  /// an outage of it refuses nothing, and the pass goes on, so one row it
+  /// always answers holds none behind it.
   static OwedAnswer owedAnswerOfStatus(int status, {String? code, required bool transient}) {
     return switch ((status, code)) {
       _ when transient => .later,
@@ -209,12 +210,13 @@ class RemoteAccess {
       (>= 200 && < 300, _) => .later,
       // the session's answer, or the build's: nothing more will be answered
       (401 || 426, _) => .offline,
-      // the gateway's own answer, nothing of the row: as nothing reaching the
-      // server, never counted. An outage of it must not refuse every row
-      (_, final String code) when _gatewayCodes.contains(code) => .offline,
+      // the gateway's own answer, nothing of the row: never counted, as an
+      // outage of it must not refuse every row, and the pass goes on, as one
+      // row it always answers must not hold the rest
+      (_, final String code) when _gatewayCodes.contains(code) => .later,
       (>= 400 && < 500, String()) => .refused,
       (400 || 409 || 413 || 422, null) => .refused,
-      (>= 400 && < 500, null) => .offline,
+      (>= 400 && < 500, null) => .later,
       _ => .later,
     };
   }
