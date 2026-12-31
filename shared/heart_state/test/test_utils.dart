@@ -38,6 +38,21 @@ class ServerFailed implements Exception {
   const new([this.status = 500]);
 }
 
+/// A 2xx whose body this build couldn't read, as heart_api's
+/// `UnreadableAnswer` is: an answer with a status, and a [FormatException].
+class UnreadAnswer extends ServerFailed implements FormatException {
+  const new() : super(200);
+
+  @override
+  String get message => 'unreadable';
+
+  @override
+  int? get offset => null;
+
+  @override
+  dynamic get source => null;
+}
+
 /// The app's reading of a failure (`remoteFailure`), as these tests stand it
 /// in: a [ServerFailed] by its status, anything else by its type.
 RemoteFailure testFailures(Object error) {

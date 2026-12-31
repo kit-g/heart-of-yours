@@ -19,6 +19,14 @@ void main() {
     ('a socket that closed', const SocketException('closed'), .offline),
     ('a 401 a reauth could not mend', const ServerFailed(401), .offline),
     ('a 426, this build refused', const ServerFailed(426), .offline),
+    // the gateway's own answer, nothing of the row: the pass stops, never
+    // counted
+    ('a path the gateway has no route for', refusedAs({'code': 'route_not_found'}, status: 404), .offline),
+    ('any other refusal of the gateway', refusedAs({'code': 'gateway_rejected'}, status: 403), .offline),
+    ('a 403 with no code: a path outside the API', const ServerFailed(403), .offline),
+    ('a 404 with no code: {message: Not Found}', const ServerFailed(404), .offline),
+    ('a 405 with no code', const ServerFailed(405), .offline),
+    ('a 410 with no code', const ServerFailed(410), .offline),
     // the server answered, but nothing of the row: this row waits, the pass goes on
     ('the server throttling', refusedAs({'code': 'rate_limited'}, status: 429), .later),
     ('a 408', const ServerFailed(408), .later),
@@ -27,14 +35,6 @@ void main() {
     ('a 503', const ServerFailed(503), .later),
     ('a 504, the gateway timed out', const ServerFailed(504), .later),
     ('a 2xx this build could not read: the server has it', const ServerFailed(200), .later),
-    // the same next time, and nothing of the row: counted, and refused on
-    // the third launch
-    ('a path the gateway has no route for', refusedAs({'code': 'route_not_found'}, status: 404), .skip),
-    ('any other refusal of the gateway', refusedAs({'code': 'gateway_rejected'}, status: 403), .skip),
-    ('a 403 with no code: a path outside the API', const ServerFailed(403), .skip),
-    ('a 404 with no code: {message: Not Found}', const ServerFailed(404), .skip),
-    ('a 405 with no code', const ServerFailed(405), .skip),
-    ('a 410 with no code', const ServerFailed(410), .skip),
     // what fails is this build's, and would fail the same next time
     ('a reply that would not parse', const FormatException('unreadable'), .skip),
     ('a body that could not be built', TypeError(), .skip),

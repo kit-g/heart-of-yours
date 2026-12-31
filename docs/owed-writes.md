@@ -18,14 +18,16 @@ than waiting for it. Mirror writes that must agree are one transaction.
 
 The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 
-- *offline*: nothing reaches the server. The row stays owed; the pass stops.
+- *offline*: nothing reaches the server, or nothing past the gateway (its
+  `route_not_found`, `gateway_rejected`, or a 4xx with no code but 400, 409,
+  413, 422). The row stays owed, uncounted; the pass stops. A gateway outage
+  never refuses anything.
 - *later*: an answer that may differ next time (5xx, 408, 425, 429), or a
   2xx this build couldn't read, which is the server having it. The row stays
   owed, uncounted; the pass goes on.
-- *skip*: an answer that will be the same next time and says nothing of the
-  row: a body this build couldn't build, a gateway's answer, a code-less 4xx
-  other than 400/409/413/422. The row stays owed and the pass goes on, but
-  it is counted, once a launch (`owed_tries`), and refused on the third.
+- *skip*: this build's own failure: a body it couldn't build, an answer it
+  couldn't parse. The row stays owed and the pass goes on, but it is
+  counted, once a launch (`owed_tries`), and refused on the third.
 - *refused*: the server's word on the row (a 4xx naming it, or a code-less
   400, 409, 413, 422).
 
@@ -34,9 +36,9 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 | State | Means | Mirror |
 |---|---|---|
 | local-only | no account, or refused: kept and shown, never sent | `synced = 0`; refused: `owed_tries` (`workout refused`) |
-| owed | finished or written here, the server not told | `synced = 0` |
+| owed | finished or written here, the server not told | `synced = 0`; in memory, `_owedHere` |
 | sending | a send of it is out | `synced = 0`, in `_sendingOf` |
-| landed | the server's copy is the device's | `synced = 1` |
+| landed | the server's copy is the device's | `synced = 1`; in memory, `_onServer` |
 | deleted | gone here, owed to the server until it answers | row gone, owed delete |
 
 | From → to | Who | How | Test (`workouts_test.dart`) |
@@ -50,6 +52,14 @@ The answer to a send is read once, through `RemoteAccess.owedAnswerOf`:
 | local-only → owed | user | any new write: its counts and its refusal are forgotten | "a refused workout is the device's: no pass sends it until it is written again", "a workout written here again forgets what was counted of it" |
 | any → deleted | user | in the row's turn: removed here, then a queued send cancelled, never waited on; one the pass has read is in flight, and the delete goes after it | "deleted while the pass ran, it is not brought back", "a workout deleted while queued for the pass is never sent…" |
 | deleted → gone | server answer | done, or the API's 404; *later* or *skip*: owed still. A delete never gives up: let go, the workout would come back with the next read. Skipped three launches, it is reported once and stays owed | "a delete the API answers 404 is done, silently…", "an owed delete never gives up…" |
+
+Whether the server has a workout, or is owed it, is read from the mirror's
+flag and kept in memory as `_onServer` and `_owedHere`, from the mirror's rows
+and the server's answers; never from a workout's own `synced`, which a copy
+made for an editor always says. A 2xx this build couldn't read for a create
+is the server having it: the row lands as the device holds it, and the next
+read reconciles. A refusal counts against the row only in its turn, and only
+when the copy refused is the one there.
 
 A count of skipped launches (`owed_tries`) is forgotten when the row lands, is
 deleted, or is written again here; a count still being written is waited for
