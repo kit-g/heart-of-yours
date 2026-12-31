@@ -168,6 +168,15 @@ class RemoteAccess {
     }
   }
 
+  /// The kind a workout the server refused is kept under (#917): the
+  /// server's word, whatever the build, unlike a count of this build's own
+  /// skips ([lastingKinds]).
+  static const workoutRefusedKind = 'workout refused';
+
+  /// The kinds whose rows outlast an update ([OwedTryService]): the
+  /// server's refusals. Every other count is the build's that kept it.
+  static const lastingKinds = {workoutRefusedKind};
+
   /// The launches a row is skipped on before it is read as refused.
   static const _skipLaunches = 3;
 
@@ -221,9 +230,12 @@ class RemoteAccess {
     };
   }
 
-  /// What heart-api's gateway answers with before the API is reached: a path
-  /// with no route, and every other refusal of its own.
-  static const _gatewayCodes = {'route_not_found', 'gateway_rejected'};
+  /// What heart-api answers with before any handler of the row is reached:
+  /// the gateway's refusals of its own, and the router's, a path with no
+  /// route and a verb the path doesn't serve (`buildApp`, `core/response.dart`
+  /// there: `route_not_found`, `method_not_allowed`). A deploy that drops a
+  /// route says nothing of any row: every write of it waits, refused by none.
+  static const _gatewayCodes = {'route_not_found', 'method_not_allowed', 'gateway_rejected'};
 
   /// Whether [error] says the thing asked about is not there: a 404, named
   /// or not. For a delete, done; for a read, none.

@@ -66,14 +66,21 @@ class OwedTries implements OwedTryService {
 
   const new(this._db, {required this._build});
 
+  /// The build [kind] is counted under: none for a server's refusal, which
+  /// outlasts an update ([RemoteAccess.lastingKinds]).
+  String _buildOf(String kind) => switch (RemoteAccess.lastingKinds.contains(kind)) {
+    true => '',
+    false => _build(),
+  };
+
   @override
   Future<int> countTry(String kind, String rowId, String userId) {
-    return _db.countOwedTry(kind, rowId, userId, build: _build());
+    return _db.countOwedTry(kind, rowId, userId, build: _buildOf(kind));
   }
 
   @override
   Future<void> forgetTries(String kind, String rowId, String userId) => _db.forgetOwedTries(kind, rowId, userId);
 
   @override
-  Future<Set<String>> counted(String kind, String userId) => _db.getOwedTryRows(kind, userId, build: _build());
+  Future<Set<String>> counted(String kind, String userId) => _db.getOwedTryRows(kind, userId, build: _buildOf(kind));
 }
