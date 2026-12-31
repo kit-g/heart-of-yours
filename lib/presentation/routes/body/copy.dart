@@ -62,26 +62,42 @@ extension BodyFieldCopy on BodyField {
     };
   }
 
+  /// How many decimals it reads to: none for energy, one for the rest.
+  int get _digits {
+    return switch (measure) {
+      .energy => 0,
+      .mass || .length || .grams || .count => 1,
+    };
+  }
+
+  /// Whether it is typed in thousands, grouped as the locale groups them:
+  /// energy and counts can reach them; a weight or a length never does, and
+  /// a comma in one is its decimal mark.
+  bool get _grouped {
+    return switch (measure) {
+      .energy || .count => true,
+      .mass || .length || .grams => false,
+    };
+  }
+
+  /// Whether [stored] reads as nothing, to the places it is shown to.
+  bool _readsAsNone(double stored, Preferences preferences) {
+    return shown(stored, preferences).abs() < .5 / math.pow(10, _digits);
+  }
+
   /// [stored] as it reads, to one decimal at most, with no unit.
   String number(double stored, Preferences preferences, L l) {
     final value = shown(stored, preferences);
     return NumberFormat.decimalPatternDigits(
       locale: l.localeName,
-      decimalDigits: switch (measure) {
-        .energy => 0,
-        .mass || .length || .grams || .count => 1,
-      },
+      decimalDigits: _digits,
     ).format(value).replaceAll(RegExp(r'[.,]0$'), '');
   }
 
   /// [stored] as a form starts it, to be typed over: never grouped, so
   /// [_parseBodyNumber] reads it back, with the locale's own decimal mark.
   String input(double stored, Preferences preferences, L l) {
-    final digits = switch (measure) {
-      .energy => 0,
-      .mass || .length || .grams || .count => 1,
-    };
-    final written = shown(stored, preferences).toStringAsFixed(digits).replaceAll(RegExp(r'\.0$'), '');
+    final written = shown(stored, preferences).toStringAsFixed(_digits).replaceAll(RegExp(r'\.0$'), '');
     final mark = NumberFormat.decimalPattern(l.localeName).symbols.DECIMAL_SEP;
     return written.replaceAll('.', mark);
   }
@@ -213,9 +229,10 @@ double? _bodyGoalLeft(BodyGoal goal, double current, Preferences preferences, {d
     },
   };
   final left = down ? current - goal.target : goal.target - current;
-  return switch (goal.field.shown(left, preferences)) {
-    < .05 => null,
-    _ => left,
+  // reached once what is left is past, or reads as nothing where it shows
+  return switch (left <= 0 || goal.field._readsAsNone(left, preferences)) {
+    true => null,
+    false => left,
   };
 }
 

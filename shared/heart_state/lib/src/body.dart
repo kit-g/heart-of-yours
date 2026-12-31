@@ -316,7 +316,22 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _ran = runs;
     // whatever showed, or is showing still, opened without them: shown again
     // once that ends, as a show on its way may yet come back locked
-    if (started && _userId != null) unawaited(_showing.then((_) => _show()));
+    if (started && _userId != null) {
+      unawaited(
+        _showing.then((_) {
+          // gone meanwhile: nobody left to show it to
+          if (!_disposed) return _show();
+        }),
+      );
+    }
+  }
+
+  var _disposed = false;
+
+  @override
+  void notifyListeners() {
+    // a show or a save still on its way when Body went
+    if (!_disposed) super.notifyListeners();
   }
 
   static Body of(BuildContext context) => Provider.of<Body>(context, listen: false);
@@ -935,6 +950,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
 
   @override
   void dispose() {
+    _disposed = true;
     _keysRunning?.removeListener(_keysChanged);
     _keys.cancel();
     _forget();

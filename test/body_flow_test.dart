@@ -916,6 +916,42 @@ void main() {
     await settle(tester);
     expect(tester.takeException(), isNull);
   });
+
+  Future<void> goal(WidgetTester tester, BodyField field, double target) async {
+    var done = false;
+    unawaited(body(tester).setGoal(field, target).whenComplete(() => done = true));
+    for (var i = 0; i < 50 && !done; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
+  testWidgets('#937r11-1 a goal is reached once what is left rounds to nothing as it reads', (tester) async {
+    await pump(tester);
+    await goal(tester, calories, 2000);
+    await logged(tester, calories, today(), 1999.6);
+    await open(tester, '/profile/body/calories');
+    await settle(tester);
+    expect(find.text('Reached'), findsOneWidget);
+    expect(find.textContaining('0 kcal to go'), findsNothing);
+  });
+
+  testWidgets('#937r11-2 a weight typed with a comma is a decimal, never thousands', (tester) async {
+    await pump(tester);
+    await logGroup(tester, 'weight');
+    await tester.enterText(field(weight), '62,500');
+    await save(tester);
+    expect(body(tester).latest(weight)?.value, 62.5);
+  });
+
+  testWidgets("#937r11-3 a day's total goal reads today's alone: none today is the whole of it to go", (tester) async {
+    await pump(tester);
+    await goal(tester, calories, 2000);
+    await logged(tester, calories, today().subtract(const Duration(days: 2)), 2100);
+    await open(tester, '/profile/body/calories');
+    await settle(tester);
+    expect(find.text('Reached'), findsNothing);
+    expect(find.textContaining('2,000 kcal to go'), findsOneWidget);
+  });
 }
 
 /// Keys kept in memory, slow to read when a test says so: a launch whose keys
