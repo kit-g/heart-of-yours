@@ -599,7 +599,7 @@ void main() {
     expect(body(tester).on(weight, today())?.value, 63);
   });
 
-  testWidgets("#937r6-11 a goal reached stays reached when only its date changes", (tester) async {
+  testWidgets('#937r6-11 a goal reached stays reached when only its date changes', (tester) async {
     await pump(tester);
     await logged(tester, weight, today().subtract(const Duration(days: 10)), 65);
     unawaited(body(tester).setGoal(weight, 60));
