@@ -133,6 +133,38 @@ void main() {
     expect(ran, ['a1', 'a2', 'b']);
   });
 
+  test('#910 whoever waits on a job woken while out waits for the try after its offline answer', () async {
+    final first = Completer<void>();
+    final second = Completer<void>();
+    var tries = 0;
+    var answered = false;
+    unawaited(
+      worker
+          .enqueue('send:a', (_) async {
+            tries++;
+            await switch (tries) {
+              1 => first.future,
+              _ => second.future,
+            };
+            return switch (tries) {
+              1 => JobOutcome.offline,
+              _ => JobOutcome.done,
+            };
+          }, row: 'a')
+          .then((_) => answered = true),
+    );
+    await pumpEventQueue();
+    worker.wake();
+    first.complete();
+    await pumpEventQueue();
+
+    expect(tries, 2);
+    expect(answered, isFalse, reason: 'its answer is the try under way');
+    second.complete();
+    await pumpEventQueue();
+    expect(answered, isTrue);
+  });
+
   test("later goes to the back, after its row's backoff; the rest go on", () async {
     var tries = 0;
     unawaited(
@@ -234,6 +266,51 @@ void main() {
     // stopped: the same, and it waits for the wake
     await expectLater(worker.enqueue('send:c', does('c'), row: 'c').timeout(const Duration(seconds: 1)), completes);
     expect(ran, ['a', 'b']);
+  });
+
+  test('a stopped worker holding a backed-off job arms no timer once its due has passed', () async {
+    var timers = 0;
+    final counting = ZoneSpecification(
+      createTimer: (self, parent, zone, duration, callback) {
+        timers++;
+        return parent.createTimer(zone, duration, callback);
+      },
+    );
+    await runZoned(() async {
+      final spun = SyncWorker(backoff: const [Duration(milliseconds: 10)]);
+      addTearDown(spun.dispose);
+      unawaited(spun.enqueue('send:a', (_) async => .later, row: 'a'));
+      unawaited(spun.enqueue('send:b', (_) async => .offline, row: 'b'));
+      await pumpEventQueue();
+      expect(spun.stopped, isTrue);
+      final before = timers;
+      // a's due passes while the worker is stopped
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+
+      expect(timers - before, lessThan(5), reason: 'nothing can run: no timer fires at once, again and again');
+    }, zoneSpecification: counting);
+  });
+
+  test('a parked job asked for again while it was out is queued again', () async {
+    var tries = 0;
+    final out = Completer<void>();
+    Future<JobOutcome> send(SyncSession _) async {
+      tries++;
+      if (tries == 1) await out.future;
+      return switch (tries) {
+        1 => JobOutcome.parked,
+        _ => JobOutcome.done,
+      };
+    }
+
+    unawaited(worker.enqueue('send:a', send, row: 'a'));
+    await pumpEventQueue();
+    // what it waited for landed while it was out: asked again, joining it
+    unawaited(worker.enqueue('send:a', send, row: 'a'));
+    out.complete();
+    await worker.settled;
+
+    expect(tries, 2);
   });
 
   test('parked is off the queue, not tried again until queued again', () async {
