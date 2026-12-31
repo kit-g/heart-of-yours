@@ -242,13 +242,19 @@ is told once.
 
 ## Own exercises
 
-Every read-modify-write of an own exercise runs in its turn
-(`Exercises._turns`): made, edited (renamed, archived), numbered, its
-create's answer applied, its refusal marked, the copy an owed edit settled on
-applied, its edit's mark settled, a mark the account's list lets go of, the
-list's copy taken; its unit (set here, the list's, the preferences', owed or
-settled) and its pin (set here, the preferences' copy stored). A refusal of a
-copy the user has since edited is no refusal: the edit goes.
+Every server call of the own exercises is a job of their worker
+(`Exercises._worker`): the pass over the creates (`creates`), an edit sent at
+once (`edit:id`), a pin's send (`pin:id`), a unit's (`unit:id`), a resume's
+resend (`resend`), the account's list (`list`) and preferences (`prefs`), a
+move of history and its preview. A call made from inside a job is a step of
+that job, run there (a resend's list, the pins and units it sends, a create's
+unit); one made from elsewhere is queued. A launch queues its two reads at
+once, ahead of the creates the list's read asks for, so it never waits on what
+it owes. A write never waits on another job: an edit is sent at once only
+when the worker is idle (so the editor hears of a name taken); behind another
+job it is owed, and goes with the next resend. A unit's or a pin's send is
+never waited on by the screen that set it. A refusal of a copy the user has
+since edited is no refusal: the edit goes.
 
 | State | Means | Mirror |
 |---|---|---|

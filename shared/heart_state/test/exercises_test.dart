@@ -187,7 +187,7 @@ void main() {
     }
   });
 
-  test("a pin sent while the account's preferences are read is not taken back by that read (#917)", () async {
+  test("a pin owed as the account's preferences are read is not taken back by that read (#917)", () async {
     final bench = ex('Bench Press');
     when(library.getLibrary(cached: anyNamed('cached')))
         .thenAnswer((_) async => ((exercises: <Exercise>[bench], glossary: SearchGlossary.empty()), stamp));
@@ -195,14 +195,14 @@ void main() {
     await sut.setNote(bench.id, 'New');
     await pumpEventQueue();
     notes.fails = false;
-    // the read is slower than the send, and has the older copy
+    // the read has the older copy; the pin's send goes behind it, one job at
+    // a time (docs/owed-writes.md)
     final read = Completer<List<ExercisePreference>>();
     when(preferences.getExercisePreferences()).thenAnswer((_) => read.future);
     final reopened = build()..userId = 'u1';
 
     final launching = reopened.init();
     await pumpEventQueue();
-    expect(notes.owing, isEmpty, reason: 'sent and settled while the read was out');
     read.complete([ExercisePreference(exerciseId: bench.id, note: 'Old')]);
     await launching;
     await reopened.refreshing;
@@ -210,7 +210,7 @@ void main() {
     expect(reopened.noteFor(bench.id), 'New');
   });
 
-  test("a pin set and sent while the account's preferences are read is not taken back by that read (#917)", () async {
+  test("a pin set while the account's preferences are read is not taken back by that read (#917)", () async {
     final bench = ex('Bench Press');
     when(library.getLibrary(cached: anyNamed('cached')))
         .thenAnswer((_) async => ((exercises: <Exercise>[bench], glossary: SearchGlossary.empty()), stamp));
@@ -220,9 +220,10 @@ void main() {
 
     final launching = reopened.init();
     await pumpEventQueue();
+    // set while the read is out: its send goes behind the read, one job at a
+    // time (docs/owed-writes.md), and the read never takes it back
     await reopened.setNote(bench.id, 'New');
     await pumpEventQueue();
-    expect(notes.owing, isEmpty, reason: 'sent and settled while the read was out');
     read.complete([ExercisePreference(exerciseId: bench.id, note: 'Old')]);
     await launching;
     await reopened.refreshing;
@@ -1688,36 +1689,6 @@ void main() {
       expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created});
     });
 
-    test("a create landing while the launch's list is out keeps what it still owes (#917)", () async {
-      pending.marked['u1'] = {mine.id: PendingExerciseEdit.created};
-      // a catalog held: the launch goes without waiting on the account's list
-      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine, ex('Bench Press')]));
-      // the server had it already: what is owed after it is an edit, unsent
-      when(remote.editExercise(any)).thenThrow(offline);
-      late final Exercises launch;
-      // the list answers once the create has landed: it was asked before
-      when(remote.getOwnExercises()).thenAnswer((_) async {
-        await pumpEventQueue();
-        await launch.sendOwedCreates();
-        return <Exercise>[];
-      });
-      launch = Exercises(
-        remoteService: remote,
-        remote: access,
-        service: local,
-        libraryService: library,
-        catalogService: catalog,
-        preferenceService: preferences,
-        pendingService: pending,
-        replayService: _Replays()..created = false,
-      )..userId = 'u1';
-
-      await launch.init();
-      await launch.refreshing;
-
-      expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.named});
-    });
-
     test('renamed meanwhile to a name taken too, the number goes on the name the user gave (#917)', () async {
       final theirs = Exercise.fromJson({...mine.toMap(), 'id': 'own-elsewhere'});
       final gate = Completer<void>();
@@ -2063,45 +2034,6 @@ void main() {
       expect(told, [mine.id]);
     });
 
-    test("one numbered is told its number once, by the create pass or by the account's list (#917)", () async {
-      final numbered = mine.renamed('Cable Fly (2)');
-      final gate = Completer<Exercise>();
-      pending.marked['u1'] = {mine.id: PendingExerciseEdit.created};
-      pending.numberedAt['u1'] = {mine.id: 'Cable Fly'};
-      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [numbered]));
-      when(remote.getOwnExercises()).thenAnswer((_) async => [numbered]);
-      // the create pass's resend is out while the list is read
-      when(remote.makeExercise(any)).thenAnswer((_) => gate.future);
-      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
-      final told = <(String, String)>[];
-      final sut =
-          Exercises(
-              remoteService: remote,
-              remote: access,
-              service: local,
-              libraryService: library,
-              catalogService: catalog,
-              preferenceService: preferences,
-              pendingService: pending,
-            )
-            ..userId = 'u1'
-            ..onCreateRenamed = ((exercise, {required from}) {
-              told.add((from, exercise.name));
-              return true;
-            });
-
-      await sut.init();
-      await sut.refreshing;
-      await pumpEventQueue();
-      gate.complete(numbered);
-      await sut.sendOwedCreates();
-      await sut.sendPendingEdits();
-
-      expect(told, [('Cable Fly', 'Cable Fly (2)')]);
-      expect(pending.numberedAt['u1'], isEmpty, reason: 'told, it is forgotten');
-      verifyNever(remote.editExercise(any));
-    });
-
     test("one the account's list finds landed lets go of what waited on it, its counts forgotten (#917)", () async {
       final tries = _Tries();
       final sut =
@@ -2223,28 +2155,6 @@ void main() {
       expect(units.owing, {mine.id});
     });
 
-    test("a unit sent and settled while the account's preferences are read is not taken back by them (#917)", () async {
-      final units = _Units()..owing.add(mine.id);
-      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine]));
-      when(local.getExerciseUnits('u1')).thenAnswer((_) async => {mine.id: MeasurementUnit.imperial});
-      when(remote.getOwnExercises()).thenAnswer((_) async => [mine]);
-      when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {});
-      // the preferences are out, carrying the account's older unit, while the owed one lands
-      final read = Completer<List<ExercisePreference>>();
-      when(preferences.getExercisePreferences()).thenAnswer((_) => read.future);
-      final sut = withUnits(units)..isInitialized = false;
-
-      final launching = sut.init();
-      await pumpEventQueue();
-      expect(units.owing, isEmpty, reason: 'sent and settled');
-      read.complete([ExercisePreference(exerciseId: mine.id, unitSystem: .metric)]);
-      await launching;
-      await sut.refreshing;
-      await pumpEventQueue();
-
-      expect(sut.unitFor(mine.id), MeasurementUnit.imperial);
-    });
-
     test('a mark written while the account\'s list is read is not pruned by it (#917)', () async {
       final other = Exercise.fromJson({...mine.toMap(), 'id': 'own-10', 'name': 'Sled Push'});
       when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
@@ -2355,6 +2265,7 @@ void main() {
       out.complete();
       await resending;
       await setting;
+      await sut.sending;
 
       expect(sent, [MeasurementUnit.imperial, MeasurementUnit.metric], reason: 'in order: the newest lands last');
       expect(units.owing, isEmpty);
@@ -2429,42 +2340,6 @@ void main() {
       await sut.sendPendingEdits();
 
       expect(notes.sent, [('bench', 'Pause')]);
-    });
-
-    test("the account's list never writes over a copy a create pass stored while it was decided (#917)", () async {
-      pending.marked['u1'] = {mine.id: PendingExerciseEdit.created};
-      when(local.getExercises(userId: 'u1')).thenAnswer((_) async => (null, [mine]));
-      // the list is out; the launch's create pass numbers it meanwhile, the
-      // name taken on the account
-      final listed = Completer<List<Exercise>>();
-      when(remote.getOwnExercises()).thenAnswer((_) => listed.future);
-      when(remote.makeExercise(any)).thenAnswer((i) async {
-        final sent = i.positionalArguments.first as Exercise;
-        return sent.name == 'Cable Fly' ? Exercise.fromJson({...sent.toMap(), 'id': 'theirs'}) : sent;
-      });
-      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
-      final sut =
-          Exercises(
-              remoteService: remote,
-              remote: access,
-              service: local,
-              libraryService: library,
-              catalogService: catalog,
-              preferenceService: preferences,
-              pendingService: pending,
-            )
-            ..userId = 'u1'
-            ..numbered = ((name, number) => '$name ($number)');
-
-      final launching = sut.init();
-      await pumpEventQueue();
-      expect(sut.lookup(mine.id)?.name, 'Cable Fly (2)');
-      listed.complete([mine]);
-      await launching;
-      await sut.refreshing;
-      await pumpEventQueue();
-
-      expect(sut.lookup(mine.id)?.name, 'Cable Fly (2)', reason: "the list's copy was decided over the one before");
     });
 
     test('a pass that only refused tells nothing waiting that something landed (#917)', () async {
@@ -2893,6 +2768,7 @@ void main() {
       when(remote.editExercise(any)).thenThrow(offline);
 
       await sut.setUnit(mine, .metric);
+      await sut.sending;
 
       expect(units.owing, isEmpty);
     });

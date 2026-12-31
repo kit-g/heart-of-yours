@@ -81,6 +81,9 @@ class SyncWorker {
   /// The session jobs queued now run for.
   SyncSession get session => SyncSession._(this, _generation);
 
+  /// Whether nothing is out, and nothing queued that could run now.
+  bool get idle => !_running && !_queue.values.any(_runnable);
+
   /// Whether a job is queued, or out, under [key].
   bool has(String key) => _queue.containsKey(key) || _out == key;
 

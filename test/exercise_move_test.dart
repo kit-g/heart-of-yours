@@ -85,6 +85,8 @@ void main() {
     await exercises.init();
     // the library behind what the device held (#915)
     await exercises.refreshing;
+    // and the worker done with the launch's jobs, before the test's own
+    await exercises.sending;
 
     workouts = Workouts(service: MockWorkoutService(), remoteService: MockRemoteWorkoutService())..userId = 'u1';
   });
@@ -290,6 +292,7 @@ void main() {
     exercises = build(_Pending({})..fails = true);
     await exercises.init();
     await exercises.refreshing;
+    await exercises.sending;
     await pump(tester, bench);
     final l = copy(tester);
 
