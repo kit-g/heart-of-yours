@@ -824,7 +824,13 @@ class Analytics {
   /// no, the Settings switch either way, or an ask that lapsed into a no.
   /// Only a change: an answer repeated is not counted again. Generic, but it
   /// is how the coaching switches' reach is read.
+  ///
+  /// Body's in-context answers send nothing: its offer reaches only people
+  /// whose Health holds a weighing, or whose coach asked for check-ins, so an
+  /// ask or a lapse would say they have health data (CLAUDE.md, Health data).
+  /// Its Settings switch, open to anyone with an account, still says.
   void featureSwitched({required Feature feature, required bool on, required FeatureSwitchSource source}) {
+    if ((feature, source) case (.body, .ask || .lapsed)) return;
     _log(_featureSwitched, {_feature: feature.value, _on: _flag(on), _source: source.id});
   }
 

@@ -707,11 +707,19 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     final standing = goalOf(field);
     final id = standing?.id ?? _newId();
     final older = [...?_shadowed[id]];
-    // where the way to it starts: kept from the first setting on, or, for
-    // one that never kept it, where it started as shown
+    // where the way to it starts: kept from the first setting on while the
+    // way stays the same (the target unchanged, or where it stands now and
+    // where it started on the same side of the new one); otherwise from
+    // where it stands now
+    final now = latest(field)?.value;
     final start = switch (standing) {
-      final BodyGoal goal => startOf(goal),
-      null => latest(field)?.value,
+      null => now,
+      final BodyGoal goal => switch ((startOf(goal), now)) {
+        (final double kept, _) when goal.target == target => kept,
+        (final double kept, final double now) when (kept - target).sign == (now - target).sign => kept,
+        (_, final double now) => now,
+        (final double? kept, null) => kept,
+      },
     };
     await _seal(id, {
       'k': 'goal',
@@ -744,7 +752,11 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   Future<void> _seal(String id, Map<String, dynamic> fields) async {
     final userId = _userId;
     if (userId == null) throw StateError('no account');
+    final made = _cipher.noteKeysMade;
     final content = await _cipher.sealEntry(id, fields);
+    // sealed under a note key just made: the account's other devices are
+    // handed the keys again before it goes; once a load otherwise
+    if (_cipher.noteKeysMade != made) _shared = false;
     if (userId != _userId) return;
     final entry = SealedEntry(id: id, content: content, updatedAt: _now().toUtc());
     // here at once: in memory, then the store, in the order they were made
@@ -824,9 +836,6 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// [id] written here: its send queued afresh, and a worker stopped offline
   /// woken, as a write is news the person is about.
   void _written(String id) {
-    // a change may be the first under a note key just made: the account's
-    // other devices are handed the keys again before it goes
-    _shared = false;
     _worker.wake();
     unawaited(_worker.enqueue('send:$id', (session) => _sendJob(session, id), row: id, fresh: true));
   }

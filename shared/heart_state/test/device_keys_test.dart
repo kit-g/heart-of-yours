@@ -2749,6 +2749,21 @@ void main() {
       expect(errors, isEmpty);
     });
 
+    test('#937w6-2 on a cold launch, the keys open what this device holds before talking to the server', () async {
+      final vault = _Vault();
+      final phone = device('dana', vault: vault);
+      await phone.start('dana');
+      final fields = {'k': 'value', 'f': 'waist', 'd': '2026-12-29', 'v': 71.5};
+      final content = await phone.sealEntry('e1', fields);
+      phone.stop();
+      // the next launch: nothing asked of the server yet
+      final calls = server.calls.length;
+      final again = device('dana', vault: vault)..openHere('dana');
+      expect(again.keysRunning, isTrue);
+      expect(((await again.openEntries([stored('e1', content)])).single as ReadEntry).fields, fields);
+      expect(server.calls.length, calls, reason: 'no network for what the device holds');
+    });
+
     test('a longer entry takes the next length, and one past the longest is refused here', () async {
       final phone = device('dana');
       await phone.start('dana');

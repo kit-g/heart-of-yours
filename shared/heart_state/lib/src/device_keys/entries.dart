@@ -40,6 +40,10 @@ abstract interface class EntryCipher {
   /// Whether the device's keys run: what opens can open.
   bool get keysRunning;
 
+  /// How many note keys this device made since it started: one more after a
+  /// seal says the account's other devices don't hold its key yet.
+  int get noteKeysMade;
+
   /// Hands the account's keys to each of its devices this one trusts that
   /// doesn't hold them yet.
   Future<void> shareNoteKeys();

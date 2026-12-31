@@ -113,13 +113,35 @@ void main() {
     });
   });
 
-  test("#937w5-1 a change is sent only after the account's devices were handed the keys again", () async {
+  test('#937w6-1 a goal moved past where it stands starts again from there: its way is the new one', () async {
+    await body.log(weight, DateTime.utc(2026, 12, 1), 80);
+    await body.setGoal(weight, 95);
+    await body.log(weight, monday, 90);
+    // now to lose: from 90, not from the 80 the old one started at
+    await body.setGoal(weight, 85);
+    expect(body.startOf(body.goalOf(weight)!), 90);
+  });
+
+  test('#937w6-1 a goal moved on the same side keeps where it started', () async {
+    await body.log(weight, DateTime.utc(2026, 12, 1), 90);
+    await body.setGoal(weight, 85);
+    await body.log(weight, monday, 88);
+    await body.setGoal(weight, 84);
+    expect(body.startOf(body.goalOf(weight)!), 90);
+  });
+
+  test('#937w6-4 the keys are handed over again only after a seal made a new one, once a load otherwise', () async {
     await body.load();
     await body.flush();
     final shares = cipher.shares;
+    // the first entry makes the account's note key: handed over before it goes
     await body.log(weight, monday, 64);
     await body.flush();
-    expect(cipher.shares, greaterThan(shares), reason: 'its key may be new: handed over again');
+    expect(cipher.shares, shares + 1);
+    // the next is under the same key: nothing more to hand over
+    await body.log(weight, DateTime.utc(2026, 12, 22), 65);
+    await body.flush();
+    expect(cipher.shares, shares + 1);
   });
 
   test("#937w5-2 a change sent while a whole read walks stays, whatever the walk's last page lists", () async {
@@ -1012,7 +1034,20 @@ class _Cipher implements EntryCipher {
   Stream<void> get noteKeys => _arrivals.stream;
 
   @override
-  Future<String> sealEntry(String entryId, Map<String, dynamic> fields) async => sealed(entryId, fields);
+  Future<String> sealEntry(String entryId, Map<String, dynamic> fields) async {
+    // the account's first entry makes its note key, as the real keys do
+    if (!madeKey) {
+      madeKey = true;
+      noteKeysMade++;
+    }
+    return sealed(entryId, fields);
+  }
+
+  /// Whether a note key was made yet.
+  var madeKey = false;
+
+  @override
+  var noteKeysMade = 0;
 
   /// The next opening waits here; the ones after it don't.
   Completer<void>? hold;

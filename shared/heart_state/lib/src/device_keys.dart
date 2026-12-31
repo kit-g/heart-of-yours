@@ -283,6 +283,10 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   bool get keysRunning => _run != null;
 
   @override
+  int get noteKeysMade => _noteKeysMade;
+  var _noteKeysMade = 0;
+
+  @override
   Future<String> sealNote(String noteId, {required String connectionId, required String text}) {
     return _sealNote(noteId, connectionId, text);
   }
@@ -467,6 +471,19 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
   }
 
   Future<void>? _starting;
+
+  /// Runs the keys on what this device holds alone, before any network: what
+  /// is sealed opens at once on a cold launch, while the launch's own reads
+  /// still go first (#676). [start] then talks to the server as ever.
+  void openHere(String userId) {
+    final vault = _vault;
+    if (vault == null || _run?.userId == userId) return;
+    _end();
+    final run = _run = _Run(userId, _service, vault);
+    scheduleMicrotask(() {
+      if (!_disposed && identical(_run, run)) notifyListeners();
+    });
+  }
 
   /// Whether the app let go of these keys: a start's word after it goes
   /// nowhere.

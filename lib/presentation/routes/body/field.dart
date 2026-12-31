@@ -124,8 +124,9 @@ class _BodyFieldPageState extends State<BodyFieldPage> {
                 for (final value in values.reversed)
                   ListTile(
                     key: AppKeys.bodyValue(value.id),
+                    // inside the page's margins: rounded, not cut square, and
+                    // the text 8pt in from the rounding so it never touches it
                     contentPadding: const .symmetric(horizontal: 8),
-                    // inside the page's margins: rounded, not cut square
                     shape: const RoundedRectangleBorder(borderRadius: .all(.circular(12))),
                     title: Text(field.format(value.value, preferences, l)),
                     subtitle: Text(_bodyDayLabel(l, value.day)),
@@ -178,11 +179,11 @@ class _GoalRow extends StatelessWidget {
     return switch (goal) {
       null => Align(
         alignment: .centerLeft,
-        child: QuietButton(
+        child: IconButton(
           key: AppKeys.bodySetGoal,
-          icon: Icons.flag_outlined,
+          tooltip: l.bodySetGoal,
           onPressed: () => _editGoal(context),
-          child: Text(l.bodySetGoal),
+          icon: const Icon(Icons.flag_outlined),
         ),
       ),
       final BodyGoal goal => Row(
