@@ -239,6 +239,32 @@ void main() {
       expect(pending.bases, isEmpty);
     });
 
+    test("a change edited in place, the mirror's copy unread, is owed all the same: never dropped (#917)", () async {
+      final templates = await launched([_template('t1', 'Push')]);
+      server.down = true;
+      mirror.readFails = true;
+
+      await rename(templates, 't1', 'Push, heavier');
+
+      expect(pending.bases.keys, contains('t1'));
+    });
+
+    test("closed for now, the mirror's copy unread, a change is owed from the copy held before it (#917)", () async {
+      final access = RemoteAccess();
+      server.rows['t1'] = _template('t1', 'Push');
+      final templates = build(remote: access)..userId = uid;
+      await templates.init();
+      access.replaying = true;
+      mirror.readFails = true;
+
+      // edited on a copy, as the editor does, not on the one held
+      final copy = Template.fromJson(templates.lookup('t1')!.toMap())..name = 'Push, heavier';
+      templates.editable = copy;
+      await templates.saveEditable();
+
+      expect(pending.bases['t1']?.name, 'Push', reason: 'owed from what it started from, never from itself');
+    });
+
     test('an account whose server is closed for now owes it', () async {
       final access = RemoteAccess();
       server.rows['t1'] = _template('t1', 'Push');
@@ -923,8 +949,12 @@ class _Mirror implements TemplateService {
   /// How many times templates were stored whole.
   var stores = 0;
 
+  /// Whether the next reads fail: the store busy.
+  bool readFails = false;
+
   @override
   Future<Iterable<Template>> getTemplates(String? userId) async {
+    if (readFails) throw StateError('locked');
     return switch (userId) {
       null => const [],
       _ => rows.values.map(_copy).toList(),

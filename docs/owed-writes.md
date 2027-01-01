@@ -2,7 +2,7 @@
 
 What the device owes the account, row by row: the states a row can be in,
 what moves it between them, and who may. `docs/local-first.md` says why; this
-says how. Workouts are below; #943 adds own exercises, pins and units.
+says how: workouts, then own exercises, pins and units.
 
 This is the model #942 and #943 are rebuilt on (one worker per area). The
 tests named in the tables are today's; the rebuild keeps them as its net, and
@@ -192,16 +192,31 @@ does then frees the queue, never the row:
 Every retry is safe against a copy that landed late: a create goes as the
 same row, its id the device's.
 
+A job that sends many rows (exercises' resend, the passes over owed pins
+and units) holds each row as it sends it (`SyncWorker.hold`): past its
+deadline those rows are busy too. And before it sends a row, it asks
+whether another job has one of that row out (`SyncWorker.busy`): the job
+running now, or one still settling. If so the row is left for later (the
+pass backs off), never sent over a request still on the wire.
+
 ### Dependencies between areas
 
-A workout, a template or a program's row can name an own exercise the
+A workout, a template, a program's row, a goal or a coach's library
+program can name an own exercise the
 server has yet to have. Its `send` checks that as a precondition, against
 the exercises area's state (made here and not landed, or refused). Not
 there yet, the job is **parked**: off the queue, nothing sent, no request
 made, and never counted as an attempt. When the exercises worker lands a create it signals the area that
 named it, and the parked jobs naming that exercise go back on the queue. No
 polling, and no job waits inside another. A refused exercise holds
-what names it parked until the user fixes it and it lands.
+what names it parked until the user fixes it and it lands. A goal waits
+unsynced and goes with the goals' next push, once the landed signal comes;
+a server's `unknown_exercise` for a goal is no refusal of it while the
+exercise is owed, and a refusal once the server should have it (one
+deleted, say). A coach's
+library program that names one stays unsaved, for a retry. What else names
+an exercise is the device's alone (charts, timers, rest and side defaults),
+or replays its exercises first (the anonymous store's upsync).
 
 ### Sessions
 
@@ -323,3 +338,135 @@ server's copy back over something the user did here, the row never gives up:
 it stays owed and is reported once (a delete). Where letting go keeps the
 device's copy (a create the server never took, kept as the device's), the user
 is told once.
+
+## Own exercises
+
+Every server call of the own exercises is a job of their worker
+(`Exercises._worker`): each owed create (`create:id`), an edit
+(`edit:id`), a pin's send (`pin:id`), a unit's (`unit:id`), a resume's
+resend (`resend`), the account's list (`list`) and preferences (`prefs`), a
+move of history and its preview. A call made from inside a job is a step of
+that job, run there (a resend's list, the pins and units it sends, a create's
+unit); one made from elsewhere is queued. A launch queues its two reads at
+once, ahead of the creates the list's read asks for, so it never waits on what
+it owes.
+
+The sends report their real outcome through the shared classifier: *offline*
+stops the worker, *later* backs that row off, as for workouts. Nothing on a
+screen waits on the server: an edit lands on the device, owed, and its job
+tells the server behind it, first as the user just saw it; tried again, it
+goes with the resend, under the account's name as its list has it (an edit
+that kept the name never undoes a rename made elsewhere). A name the account
+already has is the editor's to say before it saves, a rename's or a
+create's, against the account's own names on the device; one that slips
+through (taken on another device meanwhile) costs the rename only: the rest
+of the edit goes under the account's name, and the user is told once that
+the name wasn't kept (`onRenameRefused`). A unit's or a pin's send is never
+waited on by the screen that set it, and a pass over the owed pins or units
+stops where nothing answers. A refusal of a copy the user has since edited
+is no refusal: the edit goes. What the user waits on by its nature (a move
+of history, a send with nowhere on the device to owe it) runs as a read
+does: never held, or let go, by a stop over what is owed; one the session
+ended before says so (`MoveNotAsked`).
+
+Each row's local writes, a user's or a job's, take that row's turn
+(`_inRow`): the row checked, changed in memory and written to the mirror
+with no other write of it between (rules 1 and 2). A turn holds local I/O
+only, never a call of the server. Inside a turn the mirror may be written
+before memory: nothing else of the row runs until the turn ends, and a
+mirror write that fails leaves memory as it was, which agrees with it. What a job tells the app (a listener, a
+notice, `onOwnRenamed`) runs outside the job, so what the app asks then is
+queued as anything it asks, never taken for a step of that job; and
+`onCreatesLanded` is told once for the creates that land before the worker
+has nothing left to run.
+
+| State | Means | Mirror |
+|---|---|---|
+| local-only | no account | the row |
+| owed create | made here, the server not told | the row and `pending_edit = created`, one write |
+| numbered | the account had its name: the device's takes the next free number of the user's name | the numbered row and `numbered_from`, one write |
+| landed | the server has it | no mark |
+| owed edit | edited, renamed or archived here, not sent | `pending_edit` edited / renamed |
+| refused | the server refused its create | `pending_edit = refused`: kept, shown, never sent until edited |
+
+| From → to | Who | How | Test (`exercises_test.dart`) |
+|---|---|---|---|
+| — → owed create | user | the row and its mark in one write | "made for an account, the row and its mark are one write" |
+| owed create → landed | server answer | applied in a new turn; an edit made while it was out is owed after it, and sent. Only a pass that landed something tells what waits (`onCreatesLanded`) | "a create the server already had answers its older copy, and the edit goes after it", "a pass that only refused tells nothing waiting…" |
+| owed create → landed | the account's list has it | its answer lost: sent as the edit it is, and landed as a create would, its counts forgotten, its number told, and what waited on it let go (`onCreatesLanded`); one refused there too. One a create pass is sending is that pass's | "one numbered is told its number once…", "one the account's list finds landed lets go of what waited on it…" |
+| owed create → numbered | server answer (name taken) | in a turn: the row read there, numbered from the name the user last gave it, written with `numbered_from`; an edit saved meanwhile is the copy numbered | "an edit saved while the number is written is kept…", "renamed while the server has yet to have it, the next number goes on the new name" |
+| numbered → read again | the pass | once it is done with the row, landed or not: what holds a copy reads the number | "numbered, then refused: what holds it reads the number…" |
+| numbered → told | server answer | once it lands, at whichever launch, and once: `numbered_from` is forgotten once it is said, so one no screen could show is said at the next; the number cut to fit the server's 200 code units; only then is there a history to move; never for a number the user's rename replaced. Move history is offered for no exercise owed or refused (`canMoveHistoryOf`), and its picker greys one as a target | "numbered for a name taken, it is read again at once, and told once the resend lands…", "renamed by the user mid-pass, no number is told that was never kept" |
+| owed create → refused | *refused*, or *skip* on a third launch | kept, and so is what names it: owed, never sent to be refused for it (`namedFirst` answers false); told once | "a refusal of another kind keeps it on the device… and holds what names it" |
+| refused → owed create | user | an edit asks again; landed, what names it goes (`onCreatesLanded`) | "an exercise the server refuses stays on the device, what names it stays owed, and both go once it is fixed" (`owed_scenarios_test.dart`) |
+| owed edit → landed | server answer | in a turn: settled unless edited again since | "an edit owed when the create lands that gets no answer stays owed" |
+| owed edit → server's copy | *refused* | the account's copy is back, and the user told once (`onEditRefused`) | "an edit the server refuses is told once: the account's copy is back" |
+| owed rename → landed, the name not kept | a name taken | the rest of the edit sent under the account's name; the user told once (`onRenameRefused`) | "a rename refused for a name taken costs the name only…", "a rename refused later for a name taken goes under the name the account has…" |
+| owed edit → owed | *skip* on a third launch | never given up: owed still, reported once | "an edit skipped three launches is never given up…" |
+| owed edit → held | *skip*, this build's own failure | held for the next resume, never tried again behind within the launch | "an edit this build can't send is held for the next resume…" |
+
+A launch that can't read the marks (`pending_edit`) can't tell an own
+exercise made here from the account's: nothing of its own exercises goes up
+(no create, edit, pin or unit), what names one waits, and the account's list
+writes over none of them, until a later read (by a send, an account's edit
+or a resume, which asks whatever is owed or not) has them. Move history is
+offered for the library meanwhile. The numbers (`numbered_from`) are a read of their own: one
+unread costs no marks. A mark written or settled while a read is out is
+newer than the read, which leaves it be. A mark changing tells listeners:
+an open page's Move history comes up as its create lands. A launch that
+can't read its own exercises keeps the account's list off a row it holds a
+mark for. What a launch couldn't read is that session's: a session that
+ended mid-launch marks nothing of the next one unread, and a sign-out
+forgets it.
+
+A notice the app couldn't show waits, and is tried again after each pass, on
+a resume and when a teller is set; one no longer so (the exercise fixed, or
+renamed since) is never said.
+
+*offline* stops the worker; *later* waits that row alone, backing off, and
+*skip* parks it for the next resume (this build fails it the same at every
+try: never backed off and tried behind), as an edit's, a pin's and a unit's
+are too. What names it is answered from its last attempt rather than
+starting one of its own. One
+create's mirror failing never stops the next, and what waited still hears of
+those that landed.
+
+## Units
+
+A unit saved straight to the account is owed no more. One owed with nothing
+else is sent on a resume (`hasPendingEdits` counts it). A unit is owed on
+its own, never as an edit: marking one to carry it would send this device's
+whole copy over the account's. An edit that lands is settled whatever its
+unit fares. One owed with an edit the server refuses still goes, alone. A
+unit goes in line, one send of it at a time, so the newest lands last, and
+is settled only if it wasn't set again while out. One set while the marks are
+unread, while the server is closed to the account, or failing with nothing
+said (or this build's own failure), is owed. While the device's units are
+unread, an owed one isn't sent (it would go as none and take the account's
+off) until a resume reads them. A unit set as the session changes is owed to
+none. A launch that can't read which units, or
+pins, it owes takes none of the account's over the device's.
+
+A unit set on an exercise made here is owed (`exercise_details.unit_owed`)
+until it reaches the account, across launches, and sent with whatever edit is
+owed, or alone. A unit is never given up: let go, the account's would come
+back over the user's with the next read. Refused, or skipped three launches,
+it is reported once and stays owed. A read of the account's list asked for
+before a unit was set here never takes it back.
+
+## Pins
+
+A pin is owed once the mirror has it (`exercise_details.note_owed`), sent as
+the device last wrote it, and a read of the account's preferences keeps every
+pin owed or set while it was out. A pin on an exercise the server never took
+is never sent. A pin the server refuses is told once (`onNoteRefused`), and
+the account's copy read back over it, the device's owed pins read or not:
+given up, the user knows.
+
+## Notices
+
+What the user is to be told waits in the model until the app can show it: a
+listener answers whether it could, and one that couldn't leaves the notice
+waiting for the next. The app sets its listeners after the frame, so a notice
+is never shown during a build (`refused_creates_test.dart`).
+

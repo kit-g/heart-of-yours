@@ -529,6 +529,94 @@ void main() {
     });
   });
 
+  test('a row a job of many rows sent stays busy past its deadline: its own job waits for it (#917)', () {
+    fakeAsync((async) {
+      final worker = SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed);
+      final ran = <String>[];
+      final out = Completer<void>();
+      // a resend: sends row a among others, and outruns its deadline
+      unawaited(
+        worker.enqueue('resend', (_) async {
+          worker.hold('a');
+          ran.add('resend sends a');
+          await out.future;
+          ran.add('resend landed');
+          return .done;
+        }),
+      );
+      async.flushMicrotasks();
+      unawaited(
+        worker.enqueue('edit:a', (_) async {
+          ran.add('edit a');
+          return .done;
+        }, row: 'a'),
+      );
+      async.elapse(const Duration(seconds: 31));
+      expect(ran, ['resend sends a'], reason: "nothing of a overtakes the resend's request");
+
+      out.complete();
+      async.elapse(const Duration(seconds: 1));
+      expect(ran, ['resend sends a', 'resend landed', 'edit a']);
+      worker.dispose();
+    });
+  });
+
+  test('a job of many rows asks, past its deadline, whether another job has a row out: and leaves it (#917)', () {
+    fakeAsync((async) {
+      final worker = SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed);
+      final list = Completer<void>();
+      final edit = Completer<void>();
+      bool? seen;
+      // the resend's list is slow: it outruns its deadline
+      unawaited(
+        worker.enqueue('resend', (_) async {
+          await list.future;
+          seen = worker.busy('a');
+          return .done;
+        }),
+      );
+      async.flushMicrotasks();
+      // meanwhile a's own edit goes, and is out
+      unawaited(
+        worker.enqueue('edit:a', (_) async {
+          worker.hold('a');
+          await edit.future;
+          return .done;
+        }, row: 'a'),
+      );
+      async.elapse(const Duration(seconds: 31));
+      list.complete();
+      async.flushMicrotasks();
+
+      expect(seen, isTrue, reason: "a's edit is out: the resend leaves a for later");
+      edit.complete();
+      async.elapse(const Duration(seconds: 1));
+      expect(worker.busy('a'), isFalse);
+      worker.dispose();
+    });
+  });
+
+  test('a row held again by the job whose row it is, past its deadline, is let go with it (#917)', () {
+    fakeAsync((async) {
+      final worker = SyncWorker(deadline: const Duration(seconds: 30), clock: () => async.elapsed);
+      final out = Completer<void>();
+      unawaited(
+        worker.enqueue('edit:a', (_) async {
+          await out.future;
+          // its second request of a, after the deadline
+          worker.hold('a');
+          return .done;
+        }, row: 'a'),
+      );
+      async.elapse(const Duration(seconds: 31));
+      out.complete();
+      async.elapse(const Duration(seconds: 1));
+
+      expect(worker.busy('a'), isFalse, reason: 'never left busy for good');
+      worker.dispose();
+    });
+  });
+
   test('a read a screen waits on goes ahead of the sends queued before it (found by the slow-network run)', () async {
     final worker = SyncWorker();
     addTearDown(worker.dispose);

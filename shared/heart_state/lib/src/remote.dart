@@ -306,6 +306,16 @@ bool _never() => false;
 
 bool _never1(Object _) => false;
 
+/// A send held back because what it names, an exercise or a folder made
+/// offline, is not on the server yet (#917). Read as no answer: the row
+/// stays owed, and goes with a later send.
+class NamedNotYetSent implements Exception {
+  const new();
+
+  @override
+  String toString() => 'NamedNotYetSent';
+}
+
 /// What the answer to an owed write says of it (#917): see
 /// [RemoteAccess.owedAnswerOf]. Success is the write taken, and needs no name.
 enum OwedAnswer {
