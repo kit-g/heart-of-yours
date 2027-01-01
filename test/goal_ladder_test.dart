@@ -6,6 +6,8 @@ import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'support/zones.dart';
+
 /// The rung list — where a ladder is actually built.
 ///
 /// Its rules are the ones a row could never express: which rung you are on,
@@ -60,6 +62,24 @@ void main() {
     expect(find.text('100 kg'), findsOneWidget);
     expect(find.text('140 kg'), findsOneWidget);
   });
+
+  // an achievedAt is UTC, as stored and as sent (#949): a rung that fell on
+  // an evening west of Greenwich fell on that day, not the UTC one
+  testWidgets(
+    'states the day a rung fell on the user\'s clock (#949)',
+    (tester) async {
+      await pump(
+        tester,
+        ladder([
+          GoalStage(id: 's0', target: 100, achievedAt: DateTime(2026, 12, 8, 23, 30).toUtc()),
+        ]),
+      );
+
+      expect(find.textContaining('Reached Dec 8, 2026'), findsOneWidget);
+      expect(find.textContaining('Dec 9'), findsNothing);
+    },
+    skip: !behindUtc,
+  );
 
   testWidgets('states when a rung fell rather than when it was due', (tester) async {
     // once a target has been met its old deadline stops being the useful fact

@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart' hide Page;
 import 'package:mockito/mockito.dart';
 
 import 'support/exercise_detail_test_helpers.dart';
+import 'support/zones.dart';
 
 void main() {
   final bench = Exercise(name: 'Bench Press', category: .barbell, target: .chest);
@@ -186,4 +187,37 @@ void main() {
     expect(lines.where((text) => text.startsWith('1.')).single, endsWith('12 x 10 → 8 x 8 / 12 x 9 (L/R)'));
     expect(lines.where((text) => text.startsWith('2.')), isEmpty);
   });
+
+  // Starts are UTC (#949): an evening west of Greenwich is already the next
+  // day there, and the card's date read it while the line under it read the
+  // user's weekday and time. Only a zone behind UTC shows it: `make
+  // test-zones` runs this file under TZ=America/Toronto
+  testWidgets(
+    "the card's date is the day it started on the user's clock (#949)",
+    (tester) async {
+      final state = await buildExerciseDetailState();
+      // Tuesday, Dec 8, 11:30 p.m. here: Dec 9 in UTC
+      final start = DateTime(2026, 12, 8, 23, 30).toUtc();
+      when(
+        state.exerciseService.getExerciseHistory(any, any, pageSize: anyNamed('pageSize'), anchor: anyNamed('anchor')),
+      ).thenAnswer(
+        (_) async => [
+          TestExerciseAct(
+            workoutId: 'w-late',
+            workoutName: 'Late Push',
+            start: start,
+            sets: [ExerciseSet(bench, weight: 100.0, reps: 5)],
+          ),
+        ],
+      );
+
+      await pumpExerciseDetail(tester, bench, initialTab: 'history', state: state);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Dec 8, 2026'), findsOneWidget);
+      expect(find.text('Dec 9, 2026'), findsNothing);
+      expect(find.text('Tuesday, 11:30 PM'), findsOneWidget);
+    },
+    skip: !behindUtc,
+  );
 }

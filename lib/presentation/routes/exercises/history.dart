@@ -158,7 +158,7 @@ class _Card extends StatelessWidget {
                     ),
                     if (start != null)
                       Text(
-                        DateFormat.yMMMd(L.of(context).localeName).format(start),
+                        DateFormat.yMMMd(L.of(context).localeName).format(start.toLocal()),
                         style: textTheme.bodySmall,
                       ),
                   ],
