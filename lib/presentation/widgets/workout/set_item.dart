@@ -244,18 +244,20 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     _shownUnits = units;
     if (before == null || before == units) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _reshowInUnits();
+      if (mounted) _reshowInUnits(weight: before.weight != units.weight, distance: before.distance != units.distance);
     });
   }
 
   /// Writes the set's weight and distance into their fields in the units now
-  /// in force, silently: the set already holds them, in metric.
+  /// in force, silently: the set already holds them, in metric. Only a field
+  /// whose unit changed: the other may be mid-keystroke, and "60." rewritten
+  /// as "60" would eat the point.
   ///
   /// A field being typed in is rewritten too. Each keystroke was stored as it
   /// came, read in the old unit, so the text holds nothing the set does not;
   /// left alone it would sit under the new unit's label, and the next
   /// keystroke would be read in that unit.
-  void _reshowInUnits() {
+  void _reshowInUnits({required bool weight, required bool distance}) {
     final prefs = Preferences.of(context);
     void reshow(TextEditingController field, VoidCallback listener, String? shown) {
       if (shown == null || field.text == shown) return;
@@ -268,14 +270,25 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
         ..addListener(listener);
     }
 
-    reshow(_weightController, _weightListener, switch (set.weight) {
+    if (weight) {
+      reshow(_weightController, _weightListener, _shownWeight(prefs));
+      // the plate calculator reads the field in the unit it was handed
+      if (_weightFocus.hasFocus) _onWeightFocus();
+    }
+    if (distance) {
+      reshow(_distanceController, _distanceListener, switch (set.distance) {
+        double distance => _shownDistance(prefs, distance),
+        null => null,
+      });
+    }
+  }
+
+  /// The set's stored weight as its field shows it, in the unit in force.
+  String? _shownWeight(Preferences prefs) {
+    return switch (set.weight) {
       double weight => prefs.weight(weight, unit: _unitOverride),
       null => null,
-    });
-    reshow(_distanceController, _distanceListener, switch (set.distance) {
-      double distance => _shownDistance(prefs, distance),
-      null => null,
-    });
+    };
   }
 
   @override
@@ -1195,16 +1208,28 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     // `Workouts` needs the difference to know what a finish may keep
     Workouts.of(context).markEdited(set);
 
+    // a field that still shows what the set holds keeps it: its text is the
+    // stored value rounded for display, and read back it would log another
+    // load or distance (#954: 100 kg shown as "220.5" lb came back 100.02)
+    final keepsWeight = _weightController.text == _shownWeight(prefs);
+    final keepsDistance = switch (set.distance) {
+      double stored => _distanceController.text == _shownDistance(prefs, stored),
+      null => false,
+    };
+
     // we're storing in metric, converting from the exercise's effective unit
     set.setMeasurements(
       duration: duration,
-      weight: switch (override ?? weightUnit) {
-        .imperial => weight?.asKilograms,
-        .metric => weight,
+      weight: switch ((weight, override ?? weightUnit)) {
+        (null, _) => null,
+        (double _, _) when keepsWeight => set.weight,
+        (double w, .imperial) => w.asKilograms,
+        (double w, .metric) => w,
       },
       reps: reps,
       distance: switch ((distance, set.category, override ?? distanceUnit)) {
         (null, _, _) => null,
+        (double _, _, _) when keepsDistance => set.distance,
         // a carry is typed in metres or yards
         (double d, .weightedDistance, final unit) => prefs.shortDistanceStored(d, unit: unit),
         (double d, _, .imperial) => d.asKilometers,

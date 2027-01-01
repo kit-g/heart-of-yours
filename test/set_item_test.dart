@@ -865,6 +865,108 @@ void main() {
     });
   });
 
+  group('a tick after a unit switch (#954)', () {
+    setUp(() {
+      when(
+        db.setExerciseUnit(exerciseName: anyNamed('exerciseName'), userId: anyNamed('userId'), unit: anyNamed('unit')),
+      ).thenAnswer((_) async {});
+      when(api.saveUnitPreference(any, any)).thenAnswer((_) async {});
+    });
+
+    Future<void> tick(WidgetTester tester, Exercise exercise) async {
+      await tester.tapByKey(WorkoutDetailKeys.doneFor(exercise.id, 1));
+      await tester.pumpTimes();
+    }
+
+    testWidgets('keeps the stored load, never its rounding read back', (tester) async {
+      final exercise = Exercise(name: 'Bench', category: .barbell, target: .chest);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(weight: 100, reps: 5);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      await tick(tester, exercise);
+
+      expect(set.isCompleted, isTrue);
+      expect(set.weight, 100, reason: '"220.5" lb read back is 100.02 kg: a heavier load than was lifted');
+    });
+
+    testWidgets('keeps the stored distance of a run', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .cardio);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(distance: 5, duration: 1500);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      await tick(tester, exercise);
+
+      expect(set.isCompleted, isTrue);
+      expect(set.distance, 5, reason: '"3.1" mi read back is 4.99 km');
+    });
+
+    testWidgets("keeps a carry's stored load and distance", (tester) async {
+      final exercise = Exercise(name: "Farmer's Walk", category: .weightedDistance, target: .fullBody);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(weight: 40, distance: .03);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      await tick(tester, exercise);
+
+      expect(set.isCompleted, isTrue);
+      expect(set.weight, 40);
+      expect(set.distance, .03);
+    });
+
+    testWidgets('a number changed after the switch is read in the new unit', (tester) async {
+      final exercise = Exercise(name: 'Bench', category: .barbell, target: .chest);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(weight: 100, reps: 5);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      await tester.enterTextAndWait(find.byKey(WorkoutDetailKeys.weightFor(exercise.id, 1)), '225');
+      await tick(tester, exercise);
+
+      expect(set.weight, closeTo(102.06, .01));
+    });
+  });
+
+  testWidgets('a unit that did not change leaves its field alone: a typed "2." keeps its point', (tester) async {
+    final exercise = Exercise(name: "Farmer's Walk", category: .weightedDistance, target: .fullBody);
+    final workout = Workout(name: 'W')..add(exercise);
+    workout.first.first.setMeasurements(weight: 40);
+    final context = await startWorkoutOn(tester, workout);
+    final distance = find.byKey(WorkoutDetailKeys.distanceFor(exercise.id, 1));
+
+    await tester.enterText(distance, '2');
+    await tester.pump();
+    await tester.enterText(distance, '2.');
+    await tester.pump();
+    // the weight's unit moves; a carry's distance goes by the distance setting
+    Preferences.of(context).setWeightUnit(.imperial);
+    await tester.pumpTimes();
+
+    final field = find.descendant(of: distance, matching: find.byType(EditableText));
+    expect(tester.widget<EditableText>(field).controller.text, '2.');
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(WorkoutDetailKeys.weightFor(exercise.id, 1)),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .controller
+          .text,
+      '88.2',
+    );
+  });
+
   group('cardio category', () {
     testWidgets('entering distance and duration completes the set', (tester) async {
       final exercise = Exercise(name: 'Running', category: .cardio, target: .cardio);
