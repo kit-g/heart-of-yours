@@ -2885,7 +2885,7 @@
     "type": "text",
     "placeholders": {}
   },
-  "exportNoHealthData": "Your health data is not included — it never leaves this device.",
+  "exportNoHealthData": "Your health data is not included.",
   "@exportNoHealthData": {
     "description": "Export page, the device-only health promise restated: no health data is in the file",
     "type": "text",

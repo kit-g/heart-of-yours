@@ -241,4 +241,7 @@ const _migrations = <int, List<String>>{
     addExerciseNumberedFrom,
     createOwedTries,
   ],
+  43: [
+    createSealedEntries,
+  ],
 };

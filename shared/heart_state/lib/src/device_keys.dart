@@ -15,6 +15,7 @@ part 'device_keys/arrivals.dart';
 part 'device_keys/backup.dart';
 part 'device_keys/notes.dart';
 part 'device_keys/boundary.dart';
+part 'device_keys/entries.dart';
 part 'device_keys/own_keys.dart';
 part 'device_keys/peers.dart';
 part 'device_keys/threads.dart';
@@ -128,7 +129,7 @@ enum DeviceKeysStatus {
 ///
 /// What arrives is kept on the device until a handler for its kind takes it
 /// ([on]): messages (#556) bring the first one, thread keys.
-class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher, NoteCipher {
+class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher, NoteCipher, EntryCipher {
   final RemoteKeyService _service;
   final KeyVault? _vault;
   final RemoteAccess _remote;
@@ -285,6 +286,12 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
 
   @override
   Future<List<OpenedNote>> openNotes(List<CoachNote> notes) => _openNotes(notes);
+
+  @override
+  Future<String> sealEntry(String entryId, Map<String, dynamic> fields) => _sealEntry(entryId, fields);
+
+  @override
+  Future<List<OpenedEntry>> openEntries(List<SealedEntry> entries) => _openEntries(entries);
 
   @override
   Future<void> shareNoteKeys() async {

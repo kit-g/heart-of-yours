@@ -2680,6 +2680,70 @@ void main() {
     });
   });
 
+  group('body entries (#910)', () {
+    SealedEntry stored(String id, String content) {
+      return SealedEntry(id: id, content: content, updatedAt: DateTime.utc(2026, 12, 29));
+    }
+
+    /// What heart-api takes as sealed: one of the lengths, the shape, and
+    /// bytes that look random.
+    bool looksSealed(String content) {
+      final shape = RegExp(
+        r'^(?:[a-z]\d{1,2}\.)?(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.){0,2}([A-Za-z0-9+/_-]+={0,2})$',
+      );
+      final sealed = shape.firstMatch(content)?.group(1);
+      if (sealed == null || !SealedEntry.lengths.contains(content.length)) return false;
+      return base64.decode(base64.normalize(sealed)).toSet().length >= 128;
+    }
+
+    test('an entry opens on every device of the account, at a length the server takes', () async {
+      final phone = device('dana');
+      final tablet = device('dana');
+      await phone.start('dana');
+      await tablet.start('dana');
+      await approve(phone, tablet);
+
+      final fields = {'k': 'value', 'f': 'waist', 'd': '2026-12-29', 'v': 71.5};
+      final content = await phone.sealEntry('e1', fields);
+      await phone.shareNoteKeys();
+      await tablet.receive();
+
+      expect(content, hasLength(512));
+      expect(looksSealed(content), isTrue);
+      expect(content, isNot(contains('waist')));
+      expect(server.queue.map((each) => each.content), everyElement(isNot(contains('waist'))));
+      for (final keys in [phone, tablet]) {
+        expect(((await keys.openEntries([stored('e1', content)])).single as ReadEntry).fields, fields);
+      }
+      expect(errors, isEmpty);
+    });
+
+    test('a longer entry takes the next length, and one past the longest is refused here', () async {
+      final phone = device('dana');
+      await phone.start('dana');
+
+      final long = await phone.sealEntry('e1', {'k': 'value', 'n': 'x' * 600});
+      expect(long, hasLength(1024));
+      expect(looksSealed(long), isTrue);
+      await expectLater(phone.sealEntry('e2', {'n': 'x' * 17000}), throwsA(isA<KeyFailure>()));
+    });
+
+    test('an entry passed off as another, or a note as an entry, is refused', () async {
+      final phone = device('dana');
+      await phone.start('dana');
+
+      final content = await phone.sealEntry('e1', {'k': 'value'});
+      final note = await phone.sealNote('e3', connectionId: 'c', text: 'a note');
+      final opened = await phone.openEntries([
+        stored('e2', content),
+        stored('e3', note),
+        stored('e4', 'not sealed'),
+      ]);
+
+      expect(opened, everyElement(isA<RefusedEntry>()));
+    });
+  });
+
   group('notes (#556)', () {
     const client = 'connection-sam';
 

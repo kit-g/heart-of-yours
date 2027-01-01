@@ -36,6 +36,7 @@ import 'package:heart/core/utils/day_plans.dart';
 import 'package:heart/core/utils/goals.dart';
 import 'package:heart/core/utils/program_calendar.dart';
 import 'package:heart/core/utils/programs.dart';
+import 'package:heart/core/utils/body.dart';
 import 'package:heart/core/utils/coach_notes.dart';
 import 'package:heart/core/utils/messages.dart';
 import 'package:heart/core/utils/pushes.dart';
@@ -549,6 +550,18 @@ class HeartApp extends StatelessWidget {
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
             analytics: analytics,
+          ),
+        ),
+        // Body numbers (#910): sealed for the account's own devices, kept
+        // here as ciphertext. Health-shaped, so a failure is reported by its
+        // type alone.
+        ChangeNotifierProvider<Body>(
+          create: (context) => Body(
+            service: RemoteEntries(api),
+            local: LocalEntries(db),
+            cipher: DeviceKeys.of(context),
+            remote: RemoteAccess.of(context),
+            onError: reportHealthFailure,
           ),
         ),
         // A coach's work on a client's copy (#558): server-only, read when

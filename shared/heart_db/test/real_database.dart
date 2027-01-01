@@ -197,6 +197,8 @@ const _schema = [
   addExerciseUnitOwed,
   addExerciseNumberedFrom,
   createOwedTries,
+  // v43 (#910)
+  createSealedEntries,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

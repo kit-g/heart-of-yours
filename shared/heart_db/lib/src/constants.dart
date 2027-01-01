@@ -26,5 +26,6 @@ const _goEasy = 'go_easy';
 const _threads = 'threads';
 const _threadItems = 'thread_items';
 const _coachNotes = 'coach_notes';
+const _sealedEntries = 'sealed_entries';
 const _healthSamples = 'health_samples';
 const _upsync = 'upsync';
