@@ -233,7 +233,7 @@ class _RestTimerTile extends StatelessWidget with HasHaptic {
       ..hideCurrentSnackBar()
       ..snack(
         restTimerCleared,
-        duration: undoSnackDuration,
+        duration: actionSnackDuration,
         action: SnackBarAction(
           label: undo,
           onPressed: () => timers.setRestTimer(id, seconds),

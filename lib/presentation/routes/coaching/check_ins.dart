@@ -212,7 +212,7 @@ void _sayStopped(ScaffoldMessengerState messenger, String connectionId, String s
   final controller = stopped.controller = messenger.snackOf(
     _WhenUp(stopped, child: Text(said)),
     action: action,
-    duration: undoSnackDuration,
+    duration: actionSnackDuration,
   );
   // gone, however it went: nothing left to close
   unawaited(

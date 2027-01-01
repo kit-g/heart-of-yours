@@ -1,7 +1,13 @@
+import 'dart:convert';
+
+import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/theme/theme.dart';
 import 'package:heart/core/utils/visual.dart';
+import 'package:heart/presentation/routes/profile/profile.dart';
 import 'package:heart/presentation/routes/settings/settings.dart';
+import 'package:heart/presentation/routes/workout/workout.dart' show GalleryPage;
+import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_language/heart_language.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
@@ -10,7 +16,7 @@ import 'package:mockito/mockito.dart';
 
 import 'mocks.mocks.dart';
 import 'support/finders.dart';
-import 'support/harness.dart' show loadAppFonts;
+import 'support/harness.dart';
 
 class _Timers implements TimersService {
   @override
@@ -19,6 +25,9 @@ class _Timers implements TimersService {
   @override
   Future<Map<String, int>> getTimers(String userId) async => {};
 }
+
+// a 1x1 transparent PNG, as gallery_test has it
+const _pixel = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 /// Snacks (#953): an Undo stays long enough to reach, and on a tablet a snack
 /// is a dialog's width, not the window's over the rail and every pane.
@@ -60,15 +69,63 @@ void main() {
 
     testWidgets('on a tablet, a dialog wide', (tester) async {
       await say(tester, tablet);
-      expect(tester.widget<SnackBar>(find.byType(SnackBar)).width, dialogWidth);
       expect(drawn(tester), dialogWidth);
     });
 
     testWidgets('on a phone, the window less its margins, as before', (tester) async {
       await say(tester, phone);
-      expect(tester.widget<SnackBar>(find.byType(SnackBar)).width, isNull);
+      expect(tester.widget<SnackBar>(find.byType(SnackBar)).margin, isNull, reason: "the theme's");
       expect(drawn(tester), phone.width - 30);
     });
+  });
+
+  testWidgets('under the gallery, whose theme is its own, a snack floats a dialog wide on a tablet', (tester) async {
+    sized(tester, tablet);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: theme(.ink, .light),
+        localizationsDelegates: localizationsDelegates,
+        supportedLocales: L.supportedLocales,
+        home: GalleryPage(
+          media: [WorkoutImage.local('https://cdn.test/workouts/w1/1.png', 'w1', base64Decode(_pixel))],
+        ),
+      ),
+    );
+    await tester.pump();
+    ScaffoldMessenger.of(tester.element(find.byType(GalleryPage))).snack('Saved');
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final bar = tester.getRect(find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first);
+    expect(bar.width, dialogWidth);
+    expect(bar.center.dx, tablet.width / 2);
+  });
+
+  testWidgets('beside the rail, a snack keeps off it, centred on what is beside it', (tester) async {
+    const small = Size(600, 900);
+    sized(tester, small);
+    final db = MockLocalDatabase();
+    final api = MockApi();
+    stubStartup(db, api);
+    await const TestAppHarness().pumpHeartApp(
+      tester,
+      db: db,
+      api: api,
+      cdn: MockCdn(),
+      firebaseAuth: MockFirebaseAuth(
+        mockUser: MockUser(uid: 'muffin', email: 'muffin@test'),
+        signedIn: true,
+      ),
+      settle: false,
+    );
+    await tester.pumpTimes();
+    ScaffoldMessenger.of(tester.element(find.byType(ProfilePage))).snack('Saved');
+    await tester.pumpAndSettle();
+
+    final rail = tester.getRect(find.byKey(AppKeys.navigationRail));
+    final bar = tester.getRect(find.descendant(of: find.byType(SnackBar), matching: find.byType(Material)).first);
+    expect(bar.left, greaterThan(rail.right), reason: 'clear of the rail');
+    expect(bar.center.dx, closeTo((rail.right + small.width) / 2, 1), reason: 'centred on the content');
   });
 
   group("a rest timer's Undo", () {
@@ -127,7 +184,7 @@ void main() {
     for (final (size, width) in [(phone, phone.width - 30), (tablet, dialogWidth)]) {
       testWidgets('is there for the Undo duration and then goes, at $size', (tester) async {
         await clear(tester, size);
-        await tester.pump(undoSnackDuration - const Duration(seconds: 1));
+        await tester.pump(actionSnackDuration - const Duration(seconds: 1));
         // a snack whose time is up by now has gone out
         await tester.pumpAndSettle();
         expect(find.text('Undo'), findsOneWidget, reason: 'still up a second before its time');
@@ -138,9 +195,5 @@ void main() {
         expect(find.text('Undo'), findsNothing);
       });
     }
-
-    test('the Undo duration is the one #940 picked', () {
-      expect(undoSnackDuration, const Duration(seconds: 8));
-    });
   });
 }

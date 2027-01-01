@@ -84,7 +84,7 @@ Future<void> _joinProgram(BuildContext context, Program program, Template sessio
         [] => copy.programSessionAdded(name, program.name),
         _ => copy.programSessionAddedSeeded(name, program.name, lifts.join(', ')),
       },
-      duration: undoSnackDuration,
+      duration: actionSnackDuration,
       action: SnackBarAction(
         label: copy.undo,
         onPressed: () async {
@@ -117,7 +117,7 @@ Future<void> _leaveProgram(BuildContext context, Program program, Template sessi
     ..clearSnackBars()
     ..snack(
       copy.programSessionRemoved(_sessionName(copy, session), program.name),
-      duration: undoSnackDuration,
+      duration: actionSnackDuration,
       action: SnackBarAction(
         label: copy.undo,
         onPressed: () async {

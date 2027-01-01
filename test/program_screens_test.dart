@@ -10,7 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/core/env/calendar.dart';
 import 'package:heart/core/utils/program_calendar.dart';
-import 'package:heart/core/utils/visual.dart' show undoSnackDuration;
+import 'package:heart/core/utils/visual.dart' show actionSnackDuration;
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/presentation/widgets/exercises/exercises.dart' show GoEasyRow;
 import 'package:heart/presentation/routes/workout/workout.dart' show ProgramPage;
@@ -715,7 +715,10 @@ void main() {
 
       // an action flips SnackBar's `persist` to true unless told otherwise:
       // this one stayed up through a whole workout
-      await tester.pump(undoSnackDuration);
+      await tester.pump(actionSnackDuration - const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Push sits this one out'), findsOneWidget, reason: 'still up a second before its time');
+      await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.text('Push sits this one out'), findsNothing);
     });
@@ -899,7 +902,10 @@ void main() {
       await tester.pumpTimes();
       expect(find.text('This week runs again'), findsOneWidget);
 
-      await tester.pump(undoSnackDuration);
+      await tester.pump(actionSnackDuration - const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('This week runs again'), findsOneWidget, reason: 'still up a second before its time');
+      await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
       expect(find.text('This week runs again'), findsNothing);
     });
