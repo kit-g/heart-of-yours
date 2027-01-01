@@ -1,11 +1,14 @@
 import 'dart:async';
 
+import 'package:clock/clock.dart';
+
 import 'package:heart/core/env/notifications.dart';
 import 'package:heart/core/env/push.dart';
 import 'package:heart/core/env/sentry.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/presentation/routes/messages/messages.dart' show coachNameOf, threadName;
 import 'package:heart/presentation/widgets/cheer.dart';
+import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
 import 'package:heart/presentation/widgets/in_view.dart';
 import 'package:heart/presentation/widgets/push_note.dart';
 import 'package:heart_models/heart_models.dart' show Program, Thread, User;
@@ -322,6 +325,7 @@ class _PushPresenterState extends State<PushPresenter> {
     _running = false;
     _session++;
     _cancel();
+    _checkInReads.clear();
     _held = null;
     _withdraw();
     _token = null;
@@ -399,11 +403,18 @@ class _PushPresenterState extends State<PushPresenter> {
           case .resumed || null:
             await _offer(order, push, title: title);
           case .inactive || .hidden || .paused || .detached:
-            final shown = switch ((title, widget.client)) {
-              (final String title, final PushClient client) => await client.show(push, title: title),
+            // what the app wouldn't say in front, it doesn't post either; but
+            // behind the shade nothing is on screen, so nothing is in view
+            final said = _said(push, title: title, inFront: false);
+            final shown = switch ((title, widget.client, said)) {
+              (final String title, final PushClient client, _?) => await client.show(push, title: title),
               _ => false,
             };
-            if (!shown && mounted && session == _session) _held = (order: order, push: push, title: title);
+            // held for the app's return only what it would say then: one it
+            // wouldn't leaves the one held before
+            if (!shown && mounted && session == _session && said != null) {
+              _held = (order: order, push: push, title: title);
+            }
         }
       }
     }
@@ -434,7 +445,8 @@ class _PushPresenterState extends State<PushPresenter> {
   /// [title] where it can't, and nothing for a push that shows nothing (one
   /// without a title, one silent by its topic), for what is already on
   /// screen, or for a program the switches hide.
-  (IconData, String, String?)? _said(Push push, {String? title}) {
+  (IconData, String, String?)? _said(Push push, {String? title, bool inFront = true}) {
+    bool onScreen(Shown subject) => inFront && inView(subject);
     final l = L.of(context);
     (IconData, String, String?)? titled(IconData icon) {
       return switch (title) {
@@ -451,7 +463,7 @@ class _PushPresenterState extends State<PushPresenter> {
         };
         // the conversation open in front of them shows the message itself
         if (title == null) return null;
-        if (thread?.connectionId case final String id when inView((.thread, id))) return null;
+        if (thread?.connectionId case final String id when onScreen((.thread, id))) return null;
         return switch (thread) {
           final Thread thread => (Icons.forum_outlined, l.pushNoteMessage(threadName(context, thread)), null),
           null => titled(Icons.forum_outlined),
@@ -459,7 +471,7 @@ class _PushPresenterState extends State<PushPresenter> {
       case .programReceived || .programChanged:
         final preferences = Preferences.of(context);
         final id = push.programId;
-        if (id == null || inView((.program, id))) return null;
+        if (id == null || onScreen((.program, id))) return null;
         final program = Programs.of(context).lookup(id);
         // a program the switches hide is as if never sent; one that didn't
         // arrive is judged by whether any program could show
@@ -494,6 +506,19 @@ class _PushPresenterState extends State<PushPresenter> {
       case .reactionCreated:
         // who reacted is in the server's words alone
         return titled(cheerIcon);
+      // read in the Coaching space, opened with this device's keys
+      case .checkInReceived when !_space() || !DeviceKeys.of(context).supported:
+        return null;
+      // the coach is reading that client's check-ins already
+      case .checkInReceived when onScreen((.client, push.connectionId ?? '')):
+        return null;
+      case .checkInReceived:
+        return titled(Icons.assignment_turned_in_outlined);
+      // a reminder of something this device doesn't show is a nag
+      case .checkInDue when !_reminds():
+        return null;
+      case .checkInDue:
+        return titled(Icons.assignment_outlined);
       case null:
         // one this build has never heard of: the server words it
         return titled(Icons.notifications_none_rounded);
@@ -561,18 +586,62 @@ class _PushPresenterState extends State<PushPresenter> {
         if ((push.targetType, push.targetId) case ('workout', final String workoutId)) {
           await WorkoutReactions.of(context).load(workoutId, again: true);
         }
+      // read behind the note, never waited on, and only for what the app
+      // would say; again, as a read on its way may be past it already
+      // the named client's check-ins alone; all of them where it names none
+      case .checkInReceived when _space() && DeviceKeys.of(context).supported:
+        _readCheckIns(push);
+      case .checkInDue when _reminds():
+        _readCheckIns(push, all: true);
+      case .checkInReceived || .checkInDue:
+        break;
       // nothing to fetch: the tap opens where the news is read
       case .workoutDigest || .commentCreated || null:
         break;
     }
   }
 
+  /// Reads what a check-in's push is news of: its client's check-ins, or all
+  /// of them when it names none, or [all]. Once a push: its arrival, its tap
+  /// and its drain come together, and the first one reads for them all.
+  void _readCheckIns(Push push, {bool all = false}) {
+    // a push of its own for each check-in; the same one heard again within
+    // the minute (its arrival, tap and drain) is the same news
+    final key = '${push.topic} ${push.connectionId} ${push.data['checkInId']}';
+    final now = clock.now();
+    if (_checkInReads[key] case final DateTime at when now.difference(at) < const Duration(minutes: 1)) return;
+    final checkIns = CheckIns.of(context);
+    // marked while it is on its way, and kept only once it got through: one
+    // that failed leaves the next its read
+    _checkInReads[key] = now;
+    final connectionId = push.connectionId;
+    final feed = connectionId != null && !all && checkIns.requestOf(connectionId) != null;
+    final read = switch ((connectionId, feed)) {
+      // the client's check-ins alone, where their schedule is held here; with
+      // none held, the schedules too, or Ask would show over one set elsewhere
+      (final String connectionId, true) => checkIns.readFeed(connectionId),
+      _ => checkIns.load(again: true),
+    };
+    unawaited(
+      read.whenComplete(() {
+        final through = switch ((connectionId, feed)) {
+          (final String connectionId, true) => checkIns.feedRead(connectionId) && !checkIns.feedFailed(connectionId),
+          _ => checkIns.status == .loaded,
+        };
+        if (!through && _checkInReads[key] == now) _checkInReads.remove(key);
+      }),
+    );
+  }
+
+  /// When each check-in push was last read for.
+  final _checkInReads = <String, DateTime>{};
+
   /// A tap on a push: where its news is read. One with nowhere in this build
   /// opens the app where it was.
   Future<void> _open(Push push) async {
     final router = HeartRouter.of(context);
     final preferences = Preferences.of(context);
-    final space = preferences.isOn(.coachPeople) && (Auth.of(context).user?.mayCoach ?? false);
+    final space = _space();
     switch (push.known) {
       // a push about a client opens Coaching (the design's rule)
       case .invitationAccepted || .workoutDigest when space:
@@ -608,15 +677,47 @@ class _PushPresenterState extends State<PushPresenter> {
             router.goToProgram(programId);
           }
         }
+      // a check-in is read on the client's page (#910)
+      case .checkInReceived when space:
+        // read only where keys run, joined by the arrival's own read when it
+        // is still waiting; the page is where it is said either way
+        if (DeviceKeys.of(context).supported) _readCheckIns(push);
+        // the client's page, or the clients when the push names none
+        switch (push.connectionId) {
+          case final String connectionId:
+            router.goToCoachingClient(connectionId);
+          case null:
+            router.goToCoachingClients();
+        }
+      // and filled in on Body, which is the client's to have on
+      case .checkInDue when _reminds():
+        // read again after one already on its way, which may predate the push
+        _readCheckIns(push, all: true);
+        router.goToBody();
       // a reaction is read on its workout, in History, with Your coach on
       case .reactionCreated when preferences.isOn(.yourCoach):
         router.goToHistory();
-      case .invitationAccepted || .workoutDigest || .programReceived || .programChanged || .reactionCreated:
+      case .invitationAccepted ||
+          .workoutDigest ||
+          .programReceived ||
+          .programChanged ||
+          .reactionCreated ||
+          .checkInReceived ||
+          .checkInDue:
       // nowhere to read these yet: comments have no screen in the app
       case .commentCreated || .threadCleared || .devicesChanged || .queueWaiting || null:
         break;
     }
   }
+
+  /// Whether a check-in due is this person's to hear of: Body and Your coach
+  /// both on, as the server's reminders are (#910).
+  bool _reminds() => bodyRuns(context) && Preferences.of(context).isOn(.yourCoach);
+
+  /// Whether the Coaching space is there: as [coachingSpaceRuns] says, so a
+  /// cold launch, before the server's copy of the account, goes by what it
+  /// said last time.
+  bool _space() => coachingSpaceRuns(Preferences.of(context), Auth.of(context));
 
   /// Whether [connectionId] is one where this person coaches: its thread
   /// lives in Coaching.

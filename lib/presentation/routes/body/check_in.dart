@@ -13,10 +13,10 @@ String _checkInEvery(L l, CheckInCadence every) {
 /// When a check-in went, as a sentence: today and yesterday their own words,
 /// not a label set into one.
 String _checkInSentOn(L l, DateTime at) {
-  return switch (_bodyDaysBetween(at, clock.now())) {
+  return switch (bodyDaysBetween(at, clock.now())) {
     0 => l.bodyCheckInSentToday,
     1 => l.bodyCheckInSentYesterday,
-    _ => l.bodyCheckInSent(_bodyDayLabel(l, at)),
+    _ => l.bodyCheckInSent(bodyDayLabel(l, at)),
   };
 }
 
@@ -28,9 +28,9 @@ String checkInStanding(L l, CheckInRequest request, {DateTime? today}) {
     // nothing comes due meanwhile: said once, not as how often
     _ when request.paused => l.bodyCheckInPausedHere,
     (final DateTime due, _) when due == day => l.bodyCheckInDueToday,
-    (final DateTime due, _) when _bodyDaysBetween(due, now) == 1 => l.bodyCheckInDueYesterday,
-    (final DateTime due, _) => l.bodyCheckInLate(_bodyDayLabel(l, due)),
-    (null, final DateTime next) => l.bodyCheckInNext(_bodyDayLabel(l, next)),
+    (final DateTime due, _) when bodyDaysBetween(due, now) == 1 => l.bodyCheckInDueYesterday,
+    (final DateTime due, _) => l.bodyCheckInLate(bodyDayLabel(l, due)),
+    (null, final DateTime next) => l.bodyCheckInNext(bodyDayLabel(l, next)),
     (null, null) => _checkInEvery(l, request.schedule.every),
   };
 }
@@ -196,7 +196,7 @@ Future<void> _takeBack(BuildContext context, String id) async {
 DateTime? _checkInAnswers(CheckInRequest request, DateTime today) {
   if (request.openDue(today) case final DateTime due) return due;
   return switch (request.nextDue(today)) {
-    final DateTime next when _bodyDaysBetween(today, next) <= _early => next,
+    final DateTime next when bodyDaysBetween(today, next) <= _early => next,
     _ => null,
   };
 }

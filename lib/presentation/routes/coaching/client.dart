@@ -203,6 +203,19 @@ class _ClientViewState extends State<_ClientView> {
     // notes can be sealed at all
     final notes = CoachNotes.of(context);
     if (DeviceKeys.of(context).supported && notes.status == .idle) unawaited(notes.load());
+    // check-ins are sealed for the two of them, under the same keys (#910):
+    // all of them once a session, as notes are; and this client's on every
+    // opening, joined with a read already out, so what they did since shows
+    // without a push
+    if (DeviceKeys.of(context).supported) {
+      final checkIns = CheckIns.of(context);
+      switch (checkIns.status) {
+        case .idle:
+          unawaited(checkIns.load());
+        case _:
+          unawaited(checkIns.readFeed(connectionId, joining: true));
+      }
+    }
     final messages = Messages.of(context);
     var client = roster.client(connectionId);
     if (client == null) {
@@ -306,7 +319,14 @@ class _ClientViewState extends State<_ClientView> {
         return false;
       },
       child: RefreshIndicator.adaptive(
-        onRefresh: () => roster.loadRecord(id),
+        onRefresh: () {
+          // the check-ins too, again: a read on its way may be past the news;
+          // shown as they come, never held for. And the connections, whose
+          // pause says whether a schedule can be asked for
+          if (DeviceKeys.of(context).supported) unawaited(CheckIns.of(context).load(again: true));
+          unawaited(Coaching.of(context).load());
+          return roster.loadRecord(id);
+        },
         child: ListView(
           padding: const .only(bottom: 24),
           children: [
@@ -363,6 +383,8 @@ class _ClientViewState extends State<_ClientView> {
                 onTap: () => widget.onNotes(client.connectionId),
               ),
             ],
+            // what the coach asks the client to send, and what they sent (#910)
+            if (DeviceKeys.of(context).supported) _CheckInsSection(connectionId: client.connectionId),
             for (final entry in newer)
               if (entry case _Skipped(:final skip)) _SkipTile(skip: skip),
             if (latest case final Workout latest)

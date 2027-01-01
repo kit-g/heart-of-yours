@@ -1179,7 +1179,7 @@ String _pushChannel(Push push) {
     .commentCreated => _commentsChannel,
     .reactionCreated => _reactionsChannel,
     .coachingMessage => _messagesChannel,
-    .invitationAccepted || .programReceived || .workoutDigest => _coachingChannel,
+    .invitationAccepted || .programReceived || .workoutDigest || .checkInReceived || .checkInDue => _coachingChannel,
     // a silent one has no channel of its own: what the app says of it goes
     // with coaching, as does one this build has never heard of
     .programChanged || .threadCleared || .devicesChanged || .queueWaiting || null => _coachingChannel,

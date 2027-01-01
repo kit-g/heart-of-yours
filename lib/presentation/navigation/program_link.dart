@@ -81,8 +81,8 @@ Future<void> runProgramSessionLink(
           await router.showActiveWorkout();
         }
       case _:
-        analytics.programLinkOpened(outcome: .program);
-        router.goToProgram(link.programId);
+        // said once it opened: never for a Stay here
+        router.goToProgram(link.programId, gone: () => analytics.programLinkOpened(outcome: .program));
     }
   } finally {
     _inFlight = null;

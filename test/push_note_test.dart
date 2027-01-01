@@ -100,7 +100,12 @@ void main() {
     conversation('sam', 'Sam');
   }
 
-  Future<void> pump(WidgetTester tester, Map<String, Object> prefs, {Size size = const Size(400, 860)}) async {
+  Future<void> pump(
+    WidgetTester tester,
+    Map<String, Object> prefs, {
+    Size size = const Size(400, 860),
+    bool keys = true,
+  }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -116,7 +121,7 @@ void main() {
         signedIn: true,
       ),
       pushClient: client,
-      keyVault: MemoryKeyVault(),
+      keyVault: keys ? MemoryKeyVault() : null,
       settle: false,
     );
     await tester.pumpTimes();
@@ -214,6 +219,16 @@ void main() {
 
       expect(find.byType(ThreadPage), findsOneWidget);
       expect(note(), findsNothing);
+    });
+
+    testWidgets('#940r3-4 behind the shade, a message in the conversation open still goes to the tray', (tester) async {
+      await pump(tester, on);
+      HeartRouter.of(app(tester)).openThread('c-dana');
+      await tester.pumpTimes();
+      tester.binding.handleAppLifecycleStateChanged(.inactive);
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(.resumed));
+      await arrive(tester, {'topic': 'coaching.message', 'threadId': 't-dana'}, title: 'Dana messaged you');
+      expect(client.calls, contains('show coaching.message Dana messaged you'));
     });
 
     testWidgets('no note for a message in the conversation already open', (tester) async {
@@ -603,6 +618,323 @@ void main() {
 
       await arrive(tester, {'topic': 'coaching.program_changed', 'programId': 'p1'});
 
+      expect(note(), findsNothing);
+    });
+  });
+
+  group('check-ins (#910)', () {
+    // made in the test's own zone, as a Completer from setUp would complete
+    // outside the test's clock
+    Completer<void>? reading;
+
+    setUp(() {
+      reading = null;
+      when(api.getCheckInSchedules()).thenAnswer((_) async {
+        await reading?.future;
+        return const CheckInSchedules(schedules: []);
+      });
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+        (_) async => const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false),
+      );
+      when(db.getCheckInSchedules(any)).thenAnswer((_) async => []);
+      when(db.getCheckIns(any)).thenAnswer((_) async => []);
+      when(db.getOwedReminders(any)).thenAnswer((_) async => {});
+      when(db.replaceCheckInSchedules(any, any)).thenAnswer((_) async {});
+      when(db.getCheckInsCursor(any, any)).thenAnswer((_) async => null);
+      when(
+        db.takeCheckIns(
+          any,
+          any,
+          checkIns: anyNamed('checkIns'),
+          removed: anyNamed('removed'),
+          cursor: anyNamed('cursor'),
+          keep: anyNamed('keep'),
+        ),
+      ).thenAnswer((_) async {});
+      when(db.storeCheckIns(any, any)).thenAnswer((_) async {});
+      when(db.getSealedEntries(any)).thenAnswer((_) async => []);
+      when(db.getSealedEntriesCursor(any)).thenAnswer((_) async => null);
+    });
+
+    const received = {'topic': 'coaching.check_in_received', 'connectionId': 'c-sam'};
+    const due = {'topic': 'coaching.check_in_due', 'connectionId': 'c-dana'};
+
+    testWidgets("#940-11 a coach's note that a check-in came shows without waiting on a read of them all", (
+      tester,
+    ) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      reading = Completer();
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      expect(find.text('Sam sent a check-in'), findsOneWidget);
+      reading!.complete();
+      await tester.pumpTimes();
+    });
+
+    testWidgets('#940-12 with Body off, a reminder that one is due shows nowhere, not even in the tray', (
+      tester,
+    ) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'off'});
+      tester.binding.handleAppLifecycleStateChanged(.inactive);
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(.resumed));
+      await arrive(tester, due, title: 'Your check-in is due');
+      expect(client.calls.where((each) => each.startsWith('show')), isEmpty);
+    });
+
+    testWidgets('#940r2-1 with Your coach off, a reminder that one is due says nothing', (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true, 'feature-body': 'on'});
+      await arrive(tester, due, title: 'Your check-in is due');
+      expect(note(), findsNothing);
+    });
+
+    testWidgets('#940r2-3 a push the app would not say leaves the one held for its return', (tester) async {
+      student();
+      client.posts = false;
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'off'});
+      tester.binding.handleAppLifecycleStateChanged(.inactive);
+      addTearDown(() => tester.binding.handleAppLifecycleStateChanged(.resumed));
+      await arrive(tester, {'topic': 'coaching.message', 'threadId': 't-dana'}, title: 'Dana messaged you');
+      await arrive(tester, due, title: 'Your check-in is due');
+      tester.binding.handleAppLifecycleStateChanged(.resumed);
+      await tester.pumpTimes();
+      expect(find.text('Dana messaged you'), findsOneWidget);
+    });
+
+    testWidgets("#940r2-5 a check-in that came says nothing over that client's own page", (tester) async {
+      coach();
+      final sam = ClientSummary(connectionId: 'c-sam', studentId: 'sam', name: 'Sam', status: 'active');
+      when(api.getClients(former: false, cursor: anyNamed('cursor')))
+          .thenAnswer((_) async => (items: [sam], cursor: null));
+      when(api.getClientWorkouts('sam', cursor: anyNamed('cursor')))
+          .thenAnswer((_) async => (items: <Workout>[], cursor: null));
+      when(api.getClientSkips('sam')).thenAnswer((_) async => []);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      go(tester, '/coaching/clients/c-sam');
+      await tester.pumpTimes();
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      expect(note(), findsNothing);
+    });
+
+    testWidgets('#940r3-3 on a device that keeps no keys, a check-in that came says nothing', (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, keys: false);
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      expect(note(), findsNothing);
+    });
+
+    testWidgets('#940r4-13 a push the app would say nothing of reads nothing either', (tester) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'off'});
+      clearInteractions(api);
+      await arrive(tester, due, title: 'Your check-in is due');
+      verifyNever(api.getCheckInSchedules());
+    });
+
+    testWidgets('#940r5-1 a check-in that came while a read is on its way is read again after it', (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      reading = Completer();
+      final running = CheckIns.of(app(tester)).load();
+      await tester.pump();
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      // nothing of its client's check-ins read yet: the read on its way holds
+      clearInteractions(api);
+      reading!.complete();
+      reading = null;
+      await tester.pumpTimes();
+      await running;
+      // its client's check-ins, read after the news
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(greaterThan(0));
+    });
+
+    testWidgets('#940r10-4 a due reminder tapped while a read is on its way is read again after it', (tester) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'on'});
+      reading = Completer();
+      final running = CheckIns.of(app(tester)).load();
+      await tester.pump();
+      clearInteractions(api);
+      client.taps.add(Push.of(due)!);
+      await tester.pumpTimes();
+      reading!.complete();
+      reading = null;
+      await tester.pumpTimes();
+      await running;
+      await tester.pumpTimes();
+      verify(api.getCheckInSchedules()).called(greaterThan(0));
+    });
+
+    /// Sam's schedule, as the server lists it: held here once read.
+    void samAsked() {
+      when(api.getCheckInSchedules()).thenAnswer(
+        (_) async => CheckInSchedules(
+          schedules: [
+            CheckInSchedule.fromJson({
+              'connectionId': 'c-sam',
+              'every': 'week',
+              'startsOn': '2026-12-28',
+              'content': 'sealed',
+              'updatedAt': '2026-12-01T00:00:00Z',
+            }),
+          ],
+        ),
+      );
+    }
+
+    testWidgets("#940w1-21 a check-in's push tapped while its read is out joins it: one read", (tester) async {
+      coach();
+      samAsked();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      // the arrival's read, held out
+      final feed = Completer<CheckInChanges>();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer((_) => feed.future);
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      feed.complete(const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false));
+      await tester.pumpTimes();
+      verifyNever(api.getCheckInSchedules());
+      // the tap, and the client's page it opens, join the arrival's read
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(1);
+    });
+
+    testWidgets("#940w1-21 a check-in's push tapped just after its read reads nothing more", (
+      tester,
+    ) async {
+      coach();
+      samAsked();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(1);
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      verifyNever(api.getCheckInSchedules());
+      // the tap reads nothing within the minute, and the page it opens takes
+      // the read that got through moments ago as news enough
+      verifyNever(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit')));
+    });
+
+    testWidgets("#940w4-9 a check-in's due push heard twice, as on arrival and on the drain, reads once", (
+      tester,
+    ) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-body': 'on'});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      await arrive(tester, due, title: 'A check-in is due');
+      await arrive(tester, due, title: 'A check-in is due');
+      await tester.pumpTimes();
+      verify(api.getCheckInSchedules()).called(1);
+    });
+
+    testWidgets("#940w5-14 two check-ins' pushes within the minute each read", (tester) async {
+      coach();
+      samAsked();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      await arrive(tester, {...received, 'checkInId': 'k1'}, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      await arrive(tester, {...received, 'checkInId': 'k2'}, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(2);
+    });
+
+    testWidgets("#940w5-16 a check-in's push for a client with no schedule held reads the schedules too", (
+      tester,
+    ) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      clearInteractions(api);
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      verify(api.getCheckInSchedules()).called(1);
+    });
+
+    testWidgets('#940w6-19 a check-in push whose read failed leaves its tap a read of its own', (tester) async {
+      coach();
+      samAsked();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await CheckIns.of(app(tester)).load();
+      await tester.pumpTimes();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenThrow(Exception('offline'));
+      await arrive(tester, received, title: 'Sam sent a check-in');
+      await tester.pumpTimes();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer(
+        (_) async => const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false),
+      );
+      clearInteractions(api);
+      // the tap's read, held out: the page it opens joins it
+      final feed = Completer<CheckInChanges>();
+      when(api.getCheckIns(any, since: anyNamed('since'), limit: anyNamed('limit'))).thenAnswer((_) => feed.future);
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      feed.complete(const CheckInChanges(checkIns: [], deleted: [], cursor: 'c', hasMore: false));
+      await tester.pumpTimes();
+      verify(api.getCheckIns('c-sam', since: anyNamed('since'), limit: anyNamed('limit'))).called(1);
+    });
+
+    testWidgets('#940r5-3 a check-in push that names no client opens the clients', (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      HeartRouter.of(app(tester)).goToHistory();
+      await tester.pumpTimes();
+      String at() => GoRouter.of(app(tester)).routerDelegate.currentConfiguration.uri.path;
+      expect(at(), isNot('/coaching/clients'));
+      client.taps.add(Push.of({'topic': 'coaching.check_in_received'})!);
+      await tester.pumpTimes();
+      expect(at(), '/coaching/clients');
+    });
+
+    testWidgets('#940w1-17 a check-in push tapped at a cold launch, before the account is read, opens the client', (
+      tester,
+    ) async {
+      // the server's copy of the account not here yet; last time, a coach
+      when(api.registerAccount(any)).thenAnswer((_) => Completer<User>().future);
+      when(api.getConnections()).thenAnswer((_) async => [connection('sam', role: .coach, name: 'Sam')]);
+      // a coach with a coach of their own: pushes run before the account is read
+      await pump(tester, {
+        'feature-coachPeople': 'on',
+        'feature-yourCoach': 'on',
+        'coachingSpace': true,
+        'mayCoach-muffin': true,
+      });
+      HeartRouter.of(app(tester)).goToHistory();
+      await tester.pumpTimes();
+      String at() => GoRouter.of(app(tester)).routerDelegate.currentConfiguration.uri.path;
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      expect(at(), '/coaching/clients/c-sam');
+    });
+
+    testWidgets("#940r9-11 a check-in push tapped where keys don't run still opens the client", (tester) async {
+      coach();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true}, keys: false);
+      HeartRouter.of(app(tester)).goToHistory();
+      await tester.pumpTimes();
+      String at() => GoRouter.of(app(tester)).routerDelegate.currentConfiguration.uri.path;
+      client.taps.add(Push.of(received)!);
+      await tester.pumpTimes();
+      expect(at(), '/coaching/clients/c-sam');
+    });
+
+    testWidgets('#940-13 with no Coaching space, a check-in that came says nothing', (tester) async {
+      student();
+      await pump(tester, {'feature-yourCoach': 'on', 'feature-coachPeople': 'off'});
+      await arrive(tester, received, title: 'Sam sent a check-in');
       expect(note(), findsNothing);
     });
   });

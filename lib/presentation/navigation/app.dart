@@ -587,6 +587,7 @@ class HeartApp extends StatelessWidget {
               CheckIns(
                 service: RemoteCheckIns(api),
                 local: LocalCheckIns(db),
+                now: clock.now,
                 cipher: DeviceKeys.of(context),
                 remote: RemoteAccess.of(context),
                 onError: reportHealthFailure,

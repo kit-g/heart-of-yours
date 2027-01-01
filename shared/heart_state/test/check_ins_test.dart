@@ -40,6 +40,9 @@ void main() {
   Completer<void>? threadWait;
   var threadAsks = 0;
 
+  /// Whether reading whose side a connection is on throws.
+  var sideFails = false;
+
   /// The clock every device reads: moved on by a test that needs one change
   /// to come after another.
   var minutes = 0;
@@ -55,9 +58,12 @@ void main() {
         local: store,
         cipher: cipher,
         remote: access,
-        sideOf: (id, me) => switch (known.contains(id)) {
-          true => (coachId: coach, clientId: client, fingerprint: null),
-          false => null,
+        sideOf: (id, me) {
+          if (sideFails) throw StateError('connections unreadable');
+          return switch (known.contains(id)) {
+            true => (coachId: coach, clientId: client, fingerprint: null),
+            false => null,
+          };
         },
         threadOf: (id) async {
           threadAsks++;
@@ -83,6 +89,7 @@ void main() {
     threadHeld = true;
     threadWait = null;
     threadAsks = 0;
+    sideFails = false;
     minutes = 0;
     paused.clear();
     server = _Server();
@@ -459,6 +466,7 @@ void main() {
     await checkIns.flush();
     access.account = false;
     await checkIns.stopSchedule(connection);
+    await checkIns.flush();
     expect(checkIns.requests, isEmpty);
     expect(server.schedules.keys, [connection]);
     access.account = true;
@@ -820,6 +828,16 @@ void main() {
     expect(checkIns.requestOf(connection)?.openDue(DateTime(2027, 1, 4)), isNull);
   });
 
+  test("#940w4-5 a check-in's news read once it gets through is no longer offline", () async {
+    await given(due: const ['2027-01-04']);
+    access.account = false;
+    await checkIns.readFeed(connection);
+    expect(checkIns.offline, isTrue);
+    access.account = true;
+    await checkIns.readFeed(connection);
+    expect(checkIns.offline, isFalse);
+  });
+
   /// A write that runs past its deadline and lands late, then the rest of
   /// the work it starts, on fake time: [write] starts it with the server
   /// holding it.
@@ -967,6 +985,21 @@ void main() {
     expect(server.schedules[connection]?.content, isNotEmpty);
   });
 
+  test("#940w5-15 a check-in's news read while the schedules were never read reads them too", () async {
+    await given(due: const ['2027-01-04']);
+    checkIns.dispose();
+    access.account = false;
+    checkIns = build(client);
+    await checkIns.load();
+    expect(checkIns.offline, isTrue);
+    access.account = true;
+    final reads = server.reads;
+    await checkIns.readFeed(connection);
+    await pumpEventQueue(times: 50);
+    expect(server.reads, greaterThan(reads), reason: 'the schedules, read now: other pages wait on them');
+    expect(checkIns.hasRead, isTrue);
+  });
+
   test("#939w6-9 with Coach people off, a coach's load reads no client's feed and seals nothing again", () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
@@ -987,6 +1020,22 @@ void main() {
     server.feedFails[connection] = Exception('no route to host');
     await checkIns.load(again: true);
     expect(errors, isEmpty);
+  });
+
+  test("#940w6-16 a check-in's news read that gave up at its deadline leaves offline as it was", () {
+    fakeAsync((async) {
+      unawaited(asClient(async));
+      async.elapse(const Duration(seconds: 10));
+      access.account = false;
+      unawaited(checkIns.readFeed(connection));
+      async.elapse(const Duration(seconds: 1));
+      expect(checkIns.offline, isTrue);
+      access.account = true;
+      server.holdFeed = Completer();
+      unawaited(checkIns.readFeed(connection));
+      async.elapse(const Duration(seconds: 5));
+      expect(checkIns.offline, isTrue, reason: 'nothing of it came back');
+    });
   });
 
   test('#939d-1 a check-in owed while offline goes once the network is back, with nothing done', () {
@@ -1802,6 +1851,180 @@ void main() {
     expect(cipher.shared, ['t1 $client']);
   });
 
+  test('#940r2-6 how a number moved is read from the last check-in that had it', () async {
+    var minute = 0;
+    checkIns = CheckIns(
+      service: server,
+      local: store,
+      cipher: cipher,
+      remote: access,
+      sideOf: (id, me) => (coachId: coach, clientId: client, fingerprint: null),
+      threadOf: (id) async => 't1',
+      connections: () => [connection],
+      newId: () => 'k${ids++}',
+      now: () => DateTime.utc(2027, 1, 4, 18, minute++),
+    )..userId = client;
+    final first = await checkIns.send(connection, values: {weight: 63, waist: 70});
+    await checkIns.send(connection, values: {weight: 62});
+    final last = await checkIns.send(connection, values: {weight: 61, waist: 69});
+    expect(checkIns.movedFrom(connection, last, waist), 70);
+    expect(checkIns.movedFrom(connection, last, weight), 62);
+    expect(checkIns.movedFrom(connection, first, waist), isNull);
+  });
+
+  test("#940r4-12 a coach's own field is theirs on every device that opens the schedule", () async {
+    checkIns = build(coach);
+    final grip = checkIns.newField('Grip', unit: 'kg');
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, grip]);
+    await checkIns.flush();
+    checkIns.dispose();
+
+    // the coach's other device: its own store
+    store = _Store();
+    checkIns = build(coach);
+    await checkIns.load();
+    expect(checkIns.ownFields, [grip]);
+  });
+
+  test('#940r6-6 a read that failed on its way never holds up the next one asked for again', () async {
+    await given(due: const ['2027-01-04']);
+    // a load that fails on its way, as showing what it read throws
+    sideFails = true;
+    final failing = checkIns.load();
+    final again = checkIns.load(again: true);
+    await failing.catchError((Object _) {});
+    await again.catchError((Object _) {});
+    sideFails = false;
+    final reads = server.reads;
+    await checkIns.load(again: true);
+    expect(server.reads, greaterThan(reads), reason: 'a fresh read, not the old failure');
+  });
+
+  test("#940r8-4 an again from a session that ended neither clears the next one's nor reads for it", () async {
+    await given(due: const ['2027-01-04']);
+    final before = server.reads;
+    // a load and an again on their way when the account signs out
+    server.holdRead = Completer();
+    final oldHold = server.holdRead!;
+    final old = checkIns.load();
+    final oldAgain = checkIns.load(again: true);
+    await pumpEventQueue();
+    checkIns.onSignOut();
+    checkIns.userId = 'dana';
+    // one worker: the new session's reads go after the one out, whose answer
+    // is applied to nothing
+    oldHold.complete();
+    await old;
+    await oldAgain;
+    await pumpEventQueue();
+    expect(server.reads, before + 1, reason: "the old session's again read nothing");
+    // the new one's load and again each read as one
+    await checkIns.load();
+    expect(server.reads, before + 2);
+    await checkIns.load(again: true);
+    expect(server.reads, before + 3);
+  });
+
+  test("#940r10-3 a schedules read failing for a session that ended leaves the next one's read standing", () async {
+    await given(due: const ['2027-01-04']);
+    // a read on its way, to fail, when the account signs out
+    server.holdRead = Completer();
+    final hold = server.holdRead!;
+    server.readFails = const ServerFailed(503);
+    final old = checkIns.load();
+    await pumpEventQueue();
+    checkIns.onSignOut();
+    checkIns.userId = client;
+    // one worker: the new session's read goes after the one out, whose
+    // failure is the old session's own
+    final fresh = checkIns.load();
+    hold.complete();
+    await old;
+    await fresh;
+    await pumpEventQueue();
+    expect(checkIns.hasRead, isTrue, reason: "the old session's failure is its own");
+  });
+
+  test(
+    '#940r11-13 a schedule asked of a client the last read never knew says nothing came, not that it is unread',
+    () async {
+      known = {};
+      checkIns = build(coach);
+      await checkIns.load();
+      // the client, added since
+      known = {connection};
+      await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
+      await checkIns.flush();
+      expect(checkIns.feedRead(connection), isTrue, reason: 'nothing can have come before it asked');
+    },
+  );
+
+  test('#940r11-15 offline in one session says nothing of the next', () async {
+    await given(due: const ['2027-01-04']);
+    access.account = false;
+    await checkIns.load(again: true);
+    expect(checkIns.offline, isTrue);
+    checkIns.onSignOut();
+    expect(checkIns.offline, isFalse);
+  });
+
+  test("#940r9-10 an again from a session that ended, the same account's, reads nothing for the next", () async {
+    await given(due: const ['2027-01-04']);
+    final before = server.reads;
+    // a load and an again on their way when the account signs out
+    server.holdRead = Completer();
+    final oldHold = server.holdRead!;
+    final old = checkIns.load();
+    final oldAgain = checkIns.load(again: true);
+    await pumpEventQueue();
+    checkIns.onSignOut();
+    // the same account, again
+    checkIns.userId = client;
+    oldHold.complete();
+    await old;
+    await oldAgain;
+    await pumpEventQueue();
+    expect(server.reads, before + 1, reason: "the old session's again read nothing");
+    await checkIns.load(again: true);
+    expect(server.reads, before + 2);
+  });
+
+  test("#940r7-1 one client's feed failing still leaves the schedules read", () async {
+    await schedule(connection, by: coach);
+    await schedule('c2', by: 'dana');
+    server.feedFails['c2'] = const ServerFailed(500);
+    checkIns = two(client, connections: [connection, 'c2']);
+    await checkIns.load();
+    expect(checkIns.hasRead, isTrue);
+  });
+
+  test('#940r7-2 a load that fails on its way says so, and never throws', () async {
+    await given(due: const ['2027-01-04']);
+    sideFails = true;
+    await checkIns.load();
+    sideFails = false;
+    expect(errors, isNotEmpty);
+  });
+
+  test("#940r7-4 a coach's own field outlives the schedule that asked for it, and comes back as itself", () async {
+    checkIns = build(coach);
+    final grip = checkIns.newField('Grip', unit: 'kg');
+    await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight, grip]);
+    await checkIns.flush();
+    checkIns.dispose();
+    checkIns = build(client);
+    await checkIns.load();
+    await checkIns.send(connection, values: {grip: 40});
+    await checkIns.flush();
+    checkIns.dispose();
+    checkIns = build(coach);
+    await checkIns.load();
+    await checkIns.stopSchedule(connection);
+    await checkIns.flush();
+    expect(checkIns.ownFields, [grip], reason: 'what was sent with it still has it');
+    expect(checkIns.newField('grip'), grip, reason: 'the same name is the same field');
+  });
+
   test('a stopped schedule is gone, and what was sent stays', () async {
     checkIns = build(coach);
     await checkIns.setSchedule(connection, every: .week, startsOn: DateTime(2027, 1, 4), fields: [weight]);
@@ -1823,23 +2046,22 @@ class _Server implements RemoteCheckInService {
 
   var reads = 0;
 
+  /// What the next read of the schedules throws, once it is let go.
+  Object? readFails;
+
   @override
   Future<CheckInSchedules> getCheckInSchedules() async {
     reads++;
     final read = CheckInSchedules(schedules: [...schedules.values]);
+    final fails = readFails;
+    readFails = null;
     if (holdRead case final Completer<void> hold) {
       holdRead = null;
       await hold.future;
     }
-    if (readFails case final Object failure) {
-      readFails = null;
-      throw failure;
-    }
+    if (fails != null) throw fails;
     return read;
   }
-
-  /// What the next read of the schedules throws, once it is let go.
-  Object? readFails;
 
   /// What putting a schedule throws, when a test says.
   Object? scheduleFails;

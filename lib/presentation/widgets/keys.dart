@@ -749,4 +749,26 @@ abstract final class AppKeys {
   static Key checkInSent(String id) => Key('CheckIn.sent.$id');
 
   static Key checkInRetry(String id) => Key('CheckIn.retry.$id');
+
+  static const coachingCheckInSchedule = Key('Coaching.checkIn.schedule');
+  static const coachingCheckInEdit = Key('Coaching.checkIn.edit');
+  static const coachingCheckInAsk = Key('Coaching.checkIn.ask');
+  static const coachingCheckInRetry = Key('Coaching.checkIn.retry');
+  static const coachingCheckInFeedRetry = Key('Coaching.checkIn.feedRetry');
+  static const coachingCheckInAll = Key('Coaching.checkIn.all');
+  static const coachingCheckInDetail = Key('Coaching.checkIn.detail');
+  static const coachingCheckInEditor = Key('Coaching.checkIn.editor');
+  static const coachingCheckInSave = Key('Coaching.checkIn.save');
+  static const coachingCheckInStop = Key('Coaching.checkIn.stop');
+  static const coachingCheckInUndoStop = Key('Coaching.checkIn.undoStop');
+  static const coachingCheckInStopConfirm = Key('Coaching.checkIn.stopConfirm');
+  static const coachingCheckInCadence = Key('Coaching.checkIn.cadence');
+  static const coachingCheckInAddField = Key('Coaching.checkIn.addField');
+  static const coachingCheckInFieldName = Key('Coaching.checkIn.fieldName');
+  static const coachingCheckInFieldUnit = Key('Coaching.checkIn.fieldUnit');
+  static const coachingCheckInFieldSave = Key('Coaching.checkIn.fieldSave');
+
+  static Key coachingCheckIn(String id) => Key('Coaching.checkIn.$id');
+
+  static Key coachingCheckInField(String field) => Key('Coaching.checkIn.field.$field');
 }

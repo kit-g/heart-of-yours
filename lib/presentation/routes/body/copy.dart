@@ -132,7 +132,7 @@ extension on BodyMetric {
 }
 
 /// The groups the Body page lists, each with the form that logs them.
-enum _BodyGroup {
+enum BodyGroup {
   weight([.bodyWeight]),
   measurements(BodyMetric.measurements),
   food(BodyMetric.nutrition),
@@ -175,13 +175,13 @@ enum _BodyGroup {
 
 /// Calendar days from [from] to [to], by their dates alone: in UTC, where
 /// every day is 24 hours, so a clock change never moves the count.
-int _bodyDaysBetween(DateTime from, DateTime to) {
+int bodyDaysBetween(DateTime from, DateTime to) {
   return DateTime.utc(to.year, to.month, to.day).difference(DateTime.utc(from.year, from.month, from.day)).inDays;
 }
 
 /// How old a reading is, from the person's today.
 String _bodyAge(L l, DateTime day, {DateTime? today}) {
-  final days = _bodyDaysBetween(day, today ?? clock.now());
+  final days = bodyDaysBetween(day, today ?? clock.now());
   return switch (days) {
     <= 0 => l.bodyAgeToday,
     1 => l.bodyAgeYesterday,
@@ -199,9 +199,9 @@ String _bodyFromHealth(L l, TargetPlatform platform, DateTime day) {
 }
 
 /// A day as the Body pages say it.
-String _bodyDayLabel(L l, DateTime day) {
+String bodyDayLabel(L l, DateTime day) {
   final now = clock.now();
-  return switch (_bodyDaysBetween(day, now)) {
+  return switch (bodyDaysBetween(day, now)) {
     0 => l.bodyToday,
     1 => l.bodyYesterday,
     _ when day.year == now.year => DateFormat.MMMd(l.localeName).format(day),

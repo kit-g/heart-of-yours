@@ -55,6 +55,14 @@ enum PushTopic {
   /// Once an evening, when the coach's clients trained.
   workoutDigest('coaching.workout_digest'),
 
+  /// A client sent a check-in the coach doesn't have (#910): `checkInId`,
+  /// `connectionId`, `clientId`.
+  checkInReceived('coaching.check_in_received'),
+
+  /// A client's check-in is due (#910): `connectionId`, `dueOn`. Only once
+  /// the client's app turned reminders on.
+  checkInDue('coaching.check_in_due'),
+
   /// The other person changed a managed copy, `programId`. Silent.
   programChanged('coaching.program_changed', silent: true),
 
@@ -116,6 +124,8 @@ class Push {
   String? get userId => data['userId'];
 
   String? get deviceId => data['deviceId'];
+
+  String? get connectionId => data['connectionId'];
 
   /// What a comment or a reaction is on, by the server's word for it.
   String? get targetType => data['targetType'];

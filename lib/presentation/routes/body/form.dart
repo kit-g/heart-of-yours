@@ -424,7 +424,7 @@ class _BodyLogState extends State<_BodyLog> {
                     contentPadding: .zero,
                     leading: const Icon(Icons.event_rounded),
                     title: Text(l.bodyDay),
-                    trailing: Text(_bodyDayLabel(l, day), style: textTheme.bodyLarge),
+                    trailing: Text(bodyDayLabel(l, day), style: textTheme.bodyLarge),
                     onTap: _pickDay,
                   ),
                   for (final (index, field) in widget.fields.indexed)
