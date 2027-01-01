@@ -202,6 +202,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       _timesBefore.clear();
       _movedEnds.clear();
       _stripMoves.clear();
+      _stripMoved.clear();
       _stripAnswers.clear();
       // the next session heals its own rows, never waiting on the last's
       _healing = null;
@@ -560,6 +561,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
           targetUserId: ownerId ?? id,
           workoutId: workoutId,
         );
+        _worker.heard();
       } catch (error, stacktrace) {
         onError?.call(error, stacktrace: stacktrace);
         return .done;
@@ -1026,7 +1028,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<void> _queueDelete(String workoutId) {
     _worker
       ..remove('send:$workoutId')
-      ..remove('times:$workoutId');
+      ..remove('times:$workoutId')
+      // its plan goes with it: the server would have no workout for it
+      ..remove('plan:$workoutId');
     _forgetTimes(workoutId);
     return _attempt(
       workoutId,
@@ -1095,6 +1099,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         true => await _remoteService.editWorkout(workout),
         false => await _create(workout),
       };
+      _worker.heard();
     } on Object catch (error, stacktrace) {
       if (!session.current) return .done;
       if (!_remote.landedUnread(error)) {
@@ -1399,22 +1404,22 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       // job runs goes with it (rule 1)
       final asked = _stripMoves[workoutId];
       _stripMoves[workoutId] = (start: start ?? asked?.start, end: end ?? asked?.end);
+      _stripMoved[workoutId] = (_stripMoved[workoutId] ?? 0) + 1;
       // a stripped copy is never owed: a PUT of it would send no exercises.
-      // With the remote leg closed (a launch before sign-in is done), the
-      // move is held as a PATCH, shown here, and sent once the leg opens
-      if (!_remote.allowed) {
-        if (start != null) held.start = start;
-        if (end != null) held.end = end;
-        notifyListeners();
-        return held;
-      }
+      // The move is held as a PATCH until one lands, shown here at once; with
+      // the remote leg closed (a launch before sign-in is done), sent once it
+      // opens
+      if (start != null) held.start = start;
+      if (end != null) held.end = end;
+      notifyListeners();
+      if (!_remote.allowed) return held;
       try {
         await _sendStripMove(workoutId, uid);
       } on JobStillGoing {
         // still out: what the device holds now, the server's times to come
         return _workouts[workoutId];
       }
-      return _stripAnswers[workoutId];
+      return _stripAnswers[workoutId] ?? _workouts[workoutId];
     }
     final workout = _workouts[workoutId];
     if (workout == null || uid == null) return null;
@@ -1495,17 +1500,12 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     final written = _writes[workoutId] ?? 0;
     // the ends moved here, as the device holds them now; none other
     final moved = _movedEnds[workoutId];
-    final start = switch (moved?.start) {
-      true => workout.start,
-      _ => null,
-    };
-    final end = switch (moved?.end) {
-      true => workout.end,
-      _ => null,
-    };
+    final start = (moved?.start ?? false) ? workout.start : null;
+    final end = (moved?.end ?? false) ? workout.end : null;
     Workout patched;
     try {
       patched = await _remoteService.patchWorkout(workoutId, start: start, end: end);
+      _worker.heard();
     } on Object catch (error, stacktrace) {
       if (!session.current) return .done;
       if (!_remote.landedUnread(error)) return _patchFailed(workoutId, uid, written, error, stacktrace, before: before);
@@ -1618,38 +1618,65 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     return _worker.enqueue(
       'patch:$workoutId',
       (session) async {
-        if (_stripMoves.remove(workoutId) case final move?) {
-          _stripAnswers[workoutId] = await _patchStripped(workoutId, uid, session, start: move.start, end: move.end);
+        final move = _stripMoves[workoutId];
+        if (move == null) return .done;
+        final moved = _stripMoved[workoutId];
+        final (answer, outcome) = await _patchStripped(workoutId, uid, session, start: move.start, end: move.end);
+        if (!session.current) return .done;
+        // held until one lands, or is refused: moved again meanwhile, the
+        // newer goes after it
+        final newer = _stripMoved[workoutId] != moved;
+        if (outcome == .done && !newer) {
+          _stripMoves.remove(workoutId);
+          _stripMoved.remove(workoutId);
         }
-        return .done;
+        _stripAnswers[workoutId] = answer;
+        return switch ((outcome, newer)) {
+          (.done, true) => .again,
+          _ => outcome,
+        };
       },
-      read: true,
+      row: workoutId,
       fresh: true,
       onDeadline: .carriesOn,
     );
   }
 
-  Future<Workout?> _patchStripped(
+  /// How many times each stripped copy's times were moved here ([_stripMoves]).
+  final _stripMoved = <String, int>{};
+
+  /// [workoutId]'s times PATCHed: its copy as the device holds it after, and
+  /// the job's outcome. Not reached, or an answer that may pass: held, and
+  /// tried again. Refused: the move is let go, said once (done).
+  Future<(Workout?, JobOutcome)> _patchStripped(
     String workoutId,
     String uid,
     SyncSession session, {
     DateTime? start,
     DateTime? end,
   }) async {
+    if (!_remote.allowed) return (null, JobOutcome.offline);
+    final Workout patched;
     try {
-      if (!_remote.allowed) return null;
-      final patched = await _remoteService.patchWorkout(workoutId, start: start, end: end);
-      if (!session.current || !_workouts.containsKey(workoutId)) return null;
-      // checked and taken in one step, the mirror after
-      _wrote(workoutId);
-      _absorb([patched]);
-      _historyWritten();
-      await _mirrorFromJob([workoutId], () => _localService.storeWorkoutHistory([patched], uid));
-      return _workouts[workoutId];
+      patched = await _remoteService.patchWorkout(workoutId, start: start, end: end);
+      _worker.heard();
     } catch (error, stacktrace) {
-      onError?.call(error, stacktrace: stacktrace);
-      return null;
+      final outcome = switch (_remote.owedAnswerOf(error)) {
+        .offline => JobOutcome.offline,
+        .later => JobOutcome.later,
+        .skip => JobOutcome.parked,
+        .refused => JobOutcome.done,
+      };
+      if (outcome != .offline) onError?.call(error, stacktrace: stacktrace);
+      return (_workouts[workoutId], outcome);
     }
+    if (!session.current || !_workouts.containsKey(workoutId)) return (null, JobOutcome.done);
+    // checked and taken in one step, the mirror after
+    _wrote(workoutId);
+    _absorb([patched]);
+    _historyWritten();
+    await _mirrorFromJob([workoutId], () => _localService.storeWorkoutHistory([patched], uid));
+    return (_workouts[workoutId], JobOutcome.done);
   }
 
   Future<void> cancelActiveWorkout() async {
@@ -1668,8 +1695,12 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         await _localService.deleteWorkout(id);
         // gone here: owed, and the server told behind it (#916)
         if (userId case final String uid) {
-          if (_remote.account) await _owed?.oweWorkoutDelete(id, uid);
-          if (userId == uid) unawaited(_queueDelete(id));
+          // an anonymous session owes the server nothing: its store goes
+          // up whole
+          if (_remote.account) {
+            await _owed?.oweWorkoutDelete(id, uid);
+            if (userId == uid) unawaited(_queueDelete(id));
+          }
         }
       } catch (error, stacktrace) {
         onError?.call(error, stacktrace: stacktrace);
@@ -1700,6 +1731,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     }
     try {
       await _remoteService.deleteWorkout(workoutId);
+      _worker.heard();
     } on Object catch (error, stacktrace) {
       // owed to the session it was made in, whatever came since
       if (!_remote.landedUnread(error)) {
@@ -1778,7 +1810,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         onError?.call(error, stacktrace: stacktrace);
       }
     }
-    if (userId != uid) return;
+    // an anonymous session owes the server nothing: its store goes up whole
+    if (userId != uid || !_remote.account) return;
     _worker.wake();
     // in place of a send of it still queued; one out goes first, its answer
     // applied to nothing. Never waited on: the delete is the device's now,
@@ -2208,7 +2241,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   Future<Iterable<Workout>?> _getRemoteHistory(String userId, {int pageSize = _historyPageSize, String? since}) async {
     if (!_remote.allowed) return null;
     try {
-      return await _remoteService.getWorkouts(userId, pageSize: pageSize, since: since);
+      final page = await _remoteService.getWorkouts(userId, pageSize: pageSize, since: since);
+      _worker.heard();
+      return page;
     } catch (error, s) {
       onError?.call(error, stacktrace: s);
       return null;
@@ -2418,6 +2453,7 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
             final asked = _writtenAt();
             try {
               page = await _remoteService.getWorkoutChanges(since: since);
+              _worker.heard();
             } catch (error, stacktrace) {
               if ((since, error) case (String(), ServerRefusal(status: 400, :final code))) {
                 // a cursor the server gave and now refuses, it refuses at every
@@ -2909,10 +2945,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
   /// with a code or without.
   Future<({Workout? copy, bool gone})> _readOf(String id, String workoutId) async {
     try {
-      return (
-        copy: await _remoteService.getTargetWorkout(requesterId: id, targetUserId: id, workoutId: workoutId),
-        gone: false,
-      );
+      final copy = await _remoteService.getTargetWorkout(requesterId: id, targetUserId: id, workoutId: workoutId);
+      _worker.heard();
+      return (copy: copy, gone: false);
     } catch (error) {
       switch (_remote.failureOf(error)) {
         // a 404 the API answered of the row (a code naming it): gone. The

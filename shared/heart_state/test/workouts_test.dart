@@ -1219,6 +1219,26 @@ void main() {
       slow.complete(a);
     });
 
+    test('an anonymous delete queues nothing for the server: no try, no wait after (#917)', () {
+      fakeAsync((async) {
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            remote: testAccess(allowed: false),
+            worker: SyncWorker(clock: () => async.elapsed),
+          ),
+        )..userId = 'anon';
+        when(local.deleteWorkout(any)).thenAnswer((_) async {});
+
+        unawaited(sut.deleteWorkout('w1'));
+        async.flushMicrotasks();
+
+        expect(async.pendingTimers, isEmpty, reason: 'its store goes up whole; nothing owed here');
+        verifyNever(remote.deleteWorkout(any));
+      });
+    });
+
     test("a delete whose mark the mirror won't keep still goes to the server (#917)", () async {
       final owed = _Owed()..deleteMarkFails = true;
       final errors = <Object?>[];
@@ -3329,6 +3349,39 @@ void main() {
       verify(remote.patchWorkout('w1', start: null, end: end, name: anyNamed('name'))).called(1);
       verifyNever(remote.editWorkout(any));
       verifyNever(remote.saveWorkout(any));
+    });
+
+    test("a stripped copy's move whose PATCH fails is held, and lands on the next try (#917)", () {
+      fakeAsync((async) {
+        final sut = _built(
+          Workouts(
+            service: local,
+            remoteService: remote,
+            remote: testAccess(),
+            onError: (_, {stacktrace}) {},
+            worker: SyncWorker(backoff: const [Duration(seconds: 1)], clock: () => async.elapsed),
+          ),
+        )..userId = 'u1';
+        when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [patched()]);
+        when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+        unawaited(sut.initHistory());
+        async.flushMicrotasks();
+        var tries = 0;
+        when(
+          remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+        ).thenAnswer((_) async {
+          // the server failing the first, taking the next
+          if (++tries == 1) throw const ServerFailed(503);
+          return patched();
+        });
+        clearInteractions(remote);
+
+        unawaited(sut.editWorkoutTimes('w1', end: end));
+        async.elapse(const Duration(seconds: 5));
+
+        expect(tries, 2, reason: 'held, and tried again');
+        verify(remote.patchWorkout('w1', start: null, end: end, name: anyNamed('name'))).called(2);
+      });
     });
 
     test("a stripped copy's move is answered with the worker stopped offline (#917)", () async {
