@@ -226,8 +226,61 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     super.dispose();
   }
 
+  /// The units the weight and distance fields were last written in: the
+  /// exercise's own, else the global setting's. Null before the first build.
+  ({MeasurementUnit weight, MeasurementUnit distance})? _shownUnits;
+
+  /// Watches the units the fields are written in, and rewrites the fields
+  /// after a frame when one changes (#954): from the exercise's menu, or in
+  /// Settings for an exercise with no unit of its own. Without it a switch
+  /// relabelled the column and kept the number, and 30 lb read "30 kg".
+  void _followUnits(BuildContext context) {
+    final id = exercise.exercise.id;
+    final override = context.select<Exercises, MeasurementUnit?>((exercises) => exercises.unitFor(id));
+    final weight = context.select<Preferences, MeasurementUnit>((prefs) => prefs.weightUnit);
+    final distance = context.select<Preferences, MeasurementUnit>((prefs) => prefs.distanceUnit);
+    final units = (weight: override ?? weight, distance: override ?? distance);
+    final before = _shownUnits;
+    _shownUnits = units;
+    if (before == null || before == units) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _reshowInUnits();
+    });
+  }
+
+  /// Writes the set's weight and distance into their fields in the units now
+  /// in force, silently: the set already holds them, in metric.
+  ///
+  /// A field being typed in is rewritten too. Each keystroke was stored as it
+  /// came, read in the old unit, so the text holds nothing the set does not;
+  /// left alone it would sit under the new unit's label, and the next
+  /// keystroke would be read in that unit.
+  void _reshowInUnits() {
+    final prefs = Preferences.of(context);
+    void reshow(TextEditingController field, VoidCallback listener, String? shown) {
+      if (shown == null || field.text == shown) return;
+      field
+        ..removeListener(listener)
+        ..value = TextEditingValue(
+          text: shown,
+          selection: .collapsed(offset: shown.length),
+        )
+        ..addListener(listener);
+    }
+
+    reshow(_weightController, _weightListener, switch (set.weight) {
+      double weight => prefs.weight(weight, unit: _unitOverride),
+      null => null,
+    });
+    reshow(_distanceController, _distanceListener, switch (set.distance) {
+      double distance => _shownDistance(prefs, distance),
+      null => null,
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
+    _followUnits(context);
     final ThemeData(
       :textTheme,
       colorScheme: ColorScheme(
@@ -646,44 +699,27 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
     );
   }
 
+  // a change of unit rewrites the field: see [_followUnits]
   Widget _distanceCell(Color color, {String? badge}) {
-    return Selector<Preferences, MeasurementUnit>(
-      selector: (_, provider) => provider.distanceUnit,
-      builder: (context, unit, _) {
-        final raw = set.distance;
-        if (raw != null) {
-          final rounded = _shownDistance(Preferences.of(context), raw, unit: _unitOverride ?? unit);
-
-          // a change of unit shows the same distance in the new one. After the
-          // frame (not during build), silently, and never into a field being
-          // typed in: "2." is 2 already, and rewriting it ate the point
-          WidgetsBinding.instance.addPostFrameCallback(
-            (_) {
-              if (mounted) _syncField(_distanceController, _distanceFocus, _distanceListener, rounded);
-            },
-          );
-        }
-        return _TextFieldButton(
-          key: WorkoutDetailKeys.distanceFor(exercise.exercise.id, widget.index),
-          isSetCompleted: set.isCompleted,
-          focusNode: _distanceFocus,
-          controller: _distanceController,
-          color: color,
-          errorState: _hasDistanceError,
-          formatters: _floatingPointFormatters,
-          semanticLabel: L.of(context).distanceUnit,
-          badge: badge,
-          ghost: _ghost(.distance),
-        );
-      },
+    return _TextFieldButton(
+      key: WorkoutDetailKeys.distanceFor(exercise.exercise.id, widget.index),
+      isSetCompleted: set.isCompleted,
+      focusNode: _distanceFocus,
+      controller: _distanceController,
+      color: color,
+      errorState: _hasDistanceError,
+      formatters: _floatingPointFormatters,
+      semanticLabel: L.of(context).distanceUnit,
+      badge: badge,
+      ghost: _ghost(.distance),
     );
   }
 
   /// [km] as the distance field shows it: a run in kilometres or miles, a
   /// carry in metres or yards (see [Preferences.shortDistance]).
-  String _shownDistance(Preferences prefs, num km, {MeasurementUnit? unit}) {
+  String _shownDistance(Preferences prefs, num km) {
     return switch (set.category) {
-      .weightedDistance => prefs.shortDistance(km, unit: unit ?? _unitOverride),
+      .weightedDistance => prefs.shortDistance(km, unit: _unitOverride),
       .cardio ||
       .duration ||
       .repsOnly ||
@@ -692,7 +728,7 @@ class _ExerciseSetItemState extends State<_ExerciseSetItem>
       .machine ||
       .weightedBodyWeight ||
       .assistedBodyWeight ||
-      .weightedDuration => prefs.distance(km, unit: unit ?? _unitOverride),
+      .weightedDuration => prefs.distance(km, unit: _unitOverride),
     };
   }
 

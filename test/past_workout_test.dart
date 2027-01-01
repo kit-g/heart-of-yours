@@ -403,5 +403,44 @@ void main() {
       },
       variant: TargetPlatformVariant.only(.iOS),
     );
+
+    for (final size in [phone, tablet]) {
+      testWidgets('at ${size.width.toInt()}pt a unit picked from the menu reads the typed load in it (#954)', (
+        tester,
+      ) async {
+        when(
+          db.setExerciseUnit(
+            exerciseName: anyNamed('exerciseName'),
+            userId: anyNamed('userId'),
+            unit: anyNamed('unit'),
+          ),
+        ).thenAnswer((_) async {});
+        when(api.saveUnitPreference(any, any)).thenAnswer((_) async {});
+        await launch(tester, on: true, size: size);
+        await openTab(tester, AppKeys.historyStack);
+        await tester.tapByKey(AppKeys.logPastWorkout);
+        await tester.pumpTimes();
+        await tester.tap(find.text('Next'));
+        await tester.pumpTimes();
+        await fillIn(tester);
+        final weight = find.descendant(
+          of: find.byKey(WorkoutDetailKeys.weightFor(bench.id, 1)),
+          matching: find.byType(EditableText),
+        );
+        expect(tester.widget<EditableText>(weight).controller.text, '100');
+
+        await tester.tapByKey(WorkoutDetailKeys.exerciseOptionsFor(bench.id));
+        await tester.pumpTimes();
+        await tester.tap(find.text('Weight unit'));
+        await tester.pumpTimes();
+        // this launch reads in pounds: 100 was typed as 100 lb
+        await tester.tap(find.text('Metric'));
+        await tester.pumpTimes();
+
+        expect(tester.widget<EditableText>(weight).controller.text, '45.4', reason: '100 lb in kilograms');
+        final stored = tester.widget<WorkoutEditor>(find.byType(WorkoutEditor)).copy.single.first.weight;
+        expect(stored, closeTo(45.36, .01), reason: 'a relabel stores nothing');
+      });
+    }
   });
 }
