@@ -127,11 +127,40 @@ void main() {
       final other = SyncWorker();
       addTearDown(other.dispose);
       var tries = 0;
-      unawaited(other.enqueue('other', (_) async => ++tries == 1 ? JobOutcome.offline : JobOutcome.done));
+      unawaited(
+        other.enqueue('other', (_) async {
+          if (++tries == 1) return JobOutcome.offline;
+          // its request answered
+          other.heard();
+          return JobOutcome.done;
+        }),
+      );
       async.flushMicrotasks();
       other.wake();
       async.elapse(const Duration(seconds: 2));
       expect(server.entries, hasLength(1), reason: 'woken by the other area, before its own retry');
+    });
+  });
+
+  test('#937d-2 Body hearing the server again wakes another area stopped offline', () {
+    fakeAsync((async) {
+      body.dispose();
+      body = build(elapsed: () => async.elapsed);
+      // both offline: Body with an entry owed, another area with a job of
+      // its own, which tries again only when woken
+      server.offline = true;
+      unawaited(body.log(weight, monday, 64));
+      final other = SyncWorker(offlineRetry: const []);
+      addTearDown(other.dispose);
+      var tries = 0;
+      unawaited(other.enqueue('other', (_) async => ++tries == 1 ? JobOutcome.offline : JobOutcome.done));
+      async.elapse(const Duration(seconds: 1));
+      expect(tries, 1);
+      // the network back: Body's own try is answered, and says so
+      server.offline = false;
+      async.elapse(const Duration(seconds: 16));
+      expect(server.entries, hasLength(1));
+      expect(tries, 2, reason: 'woken by Body hearing the server');
     });
   });
 
