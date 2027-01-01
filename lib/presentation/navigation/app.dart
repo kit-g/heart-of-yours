@@ -219,12 +219,6 @@ class HeartApp extends StatelessWidget {
           create: (_) => LiveRecords(without: db.getRecordWithout, onError: reportToSentry),
         ),
         ChangeNotifierProvider<LiveGoals>(create: (_) => LiveGoals(onError: reportToSentry)),
-        ChangeNotifierProvider<Stats>(
-          create: (_) => Stats(
-            onError: reportToSentry,
-            service: LocalStats(db),
-          ),
-        ),
         ChangeNotifierProvider<Workouts>(
           create: (context) => Workouts(
             stopwatch: SetStopwatch(persistent: true),
@@ -249,6 +243,15 @@ class HeartApp extends StatelessWidget {
             remote: RemoteAccess.of(context),
             analytics: analytics,
             onError: reportToSentry,
+          ),
+        ),
+        // After `Workouts`, whose edits and deletes in History move the weeks
+        // (#959)
+        ChangeNotifierProvider<Stats>(
+          create: (context) => Stats(
+            onError: reportToSentry,
+            service: LocalStats(db),
+            workouts: Workouts.of(context),
           ),
         ),
         // History's muscle-group filter (#610): for the run, never stored

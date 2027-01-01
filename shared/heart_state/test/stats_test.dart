@@ -5,8 +5,12 @@ import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/src/lens.dart';
 import 'package:heart_state/src/recaps.dart';
 import 'package:heart_state/src/stats.dart';
+import 'package:heart_state/src/workouts.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mockito/mockito.dart';
 import 'package:provider/provider.dart';
+
+import 'mocks.mocks.dart';
 
 class RecordingStatsService implements LocalStatsService {
   WorkoutAggregation workoutSummary = WorkoutAggregation.empty();
@@ -552,6 +556,62 @@ void main() {
       await tester.pump();
       expect(builds, 2);
       expect(find.text('empty=false'), findsOneWidget);
+    });
+  });
+
+  // The weeks were read at launch, after a finish or a log, and by Profile
+  // when the number of workouts changed: an edit in History changes no
+  // number, and a delete was read only with Profile on screen (#959)
+  group('Stats follows what History writes (#959)', () {
+    final bench = Exercise.fromJson({'id': 'bench', 'name': 'Bench', 'category': 'Barbell', 'target': 'Chest'});
+    final local = MockWorkoutService();
+    final remote = MockRemoteWorkoutService();
+    late RecordingStatsService service;
+    late Workouts workouts;
+    late Stats sut;
+
+    Workout logged() {
+      final workout = Workout(name: 'Push')
+        ..start = DateTime.utc(2026, 12, 8, 18)
+        ..end = DateTime.utc(2026, 12, 8, 19);
+      workout.add(bench).first
+        ..setMeasurements(weight: 20, reps: 10)
+        ..isCompleted = true;
+      return workout;
+    }
+
+    setUp(() async {
+      reset(local);
+      reset(remote);
+      when(local.finishWorkout(any, any)).thenAnswer((_) async {});
+      when(local.deleteWorkout(any)).thenAnswer((_) async {});
+      service = RecordingStatsService();
+      workouts = Workouts(service: local, remoteService: remote)..userId = 'user-1';
+      sut = Stats(onError: null, service: service, workouts: workouts)..userId = 'user-1';
+      await sut.init();
+    });
+
+    tearDown(() {
+      sut.dispose();
+      workouts.dispose();
+    });
+
+    test('an edit is read again', () async {
+      final before = sut.revision;
+
+      await workouts.editWorkout(logged());
+      await pumpEventQueue();
+
+      expect(sut.revision, greaterThan(before));
+    });
+
+    test('a delete is read again, whatever page is on screen', () async {
+      final before = sut.revision;
+
+      await workouts.deleteWorkout(logged().id);
+      await pumpEventQueue();
+
+      expect(sut.revision, greaterThan(before));
     });
   });
 }

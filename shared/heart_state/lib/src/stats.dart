@@ -6,6 +6,7 @@ import 'charts.dart';
 import 'lens.dart';
 import 'recaps.dart';
 import 'weeks.dart';
+import 'workouts.dart';
 
 /// Completed sets of one exercise in one finished workout, with when the
 /// workout started and what the exercise trains — the muscle map's unit of
@@ -75,10 +76,36 @@ class Stats with ChangeNotifier implements SignOutStateSentry {
   final LocalStatsService _service;
   final void Function(dynamic error, {dynamic stacktrace})? onError;
 
+  /// Followed for what History writes (#959): a workout finished, edited or
+  /// deleted, once the mirror holds it, moves the weeks and whatever counts
+  /// from them. Read before at launch, after a finish or a log, and by Profile
+  /// when the number of workouts changed, which an edit never does.
+  final Workouts? _workouts;
+
+  /// [Workouts.historyRevision] when last looked at.
+  int? _heldRevision;
+
   new({
     required this.onError,
     required this._service,
-  });
+    this._workouts,
+  }) : _heldRevision = _workouts?.historyRevision {
+    _workouts?.addListener(_onWorkouts);
+  }
+
+  void _onWorkouts() {
+    final revision = _workouts?.historyRevision;
+    if (revision == _heldRevision) return;
+    _heldRevision = revision;
+    // reports its own failure
+    init();
+  }
+
+  @override
+  void dispose() {
+    _workouts?.removeListener(_onWorkouts);
+    super.dispose();
+  }
 
   String? userId;
 
