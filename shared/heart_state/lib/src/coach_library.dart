@@ -309,6 +309,7 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
     _programs.clear();
     _open.clear();
     _unsaved.clear();
+    _waiting.clear();
     _saving.clear();
     _status = .idle;
     _drafting = null;
@@ -393,6 +394,7 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
       if (identical(_open[program.id], program)) {
         _open[program.id] = CoachLibraryProgram.fromCoachProgram(saved, exerciseOf: _exerciseOf);
         _unsaved.remove(program.id);
+        _waiting.remove(program.id);
         _saving.remove(program.id);
       }
       _summarize(saved);
@@ -404,9 +406,25 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
       if (identical(_open[program.id], program)) {
         _unsaved.add(program.id);
         _saving.remove(program.id);
+        if (error is NamedNotYetSent) _waiting.add(program.id);
       }
       notifyListeners();
       return false;
+    }
+  }
+
+  /// The unsaved programs that wait on an own exercise made offline (#917).
+  final _waiting = <String>{};
+
+  /// Each unsaved program that waited on an own exercise, sent again: one
+  /// landed ([Exercises.onCreatesLanded]). One still waiting stays so.
+  Future<void> retryWaiting() async {
+    for (final id in [..._waiting]) {
+      if (!_unsaved.contains(id)) {
+        _waiting.remove(id);
+        continue;
+      }
+      await retry(id);
     }
   }
 
@@ -438,6 +456,7 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
     _programs.removeWhere((each) => each.id == id);
     _open.remove(id);
     _unsaved.remove(id);
+    _waiting.remove(id);
     _saving.remove(id);
     notifyListeners();
   }

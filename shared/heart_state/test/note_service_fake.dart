@@ -58,8 +58,12 @@ class NoteStore implements ExerciseNoteService {
   /// Holds the next send open until it completes (#917).
   Completer<void>? gate;
 
+  /// Every send asked of it, answered or not.
+  int tried = 0;
+
   @override
   Future<void> sync(String exerciseId, String? note) async {
+    tried++;
     // no answer: offline, as the network failing reads
     if (fails) throw Exception('offline');
     if (failure case final Object error) throw error;

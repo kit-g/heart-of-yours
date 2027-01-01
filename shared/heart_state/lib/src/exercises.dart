@@ -1865,8 +1865,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
           _reportOnce('pin', exerciseId, error, stacktrace);
           return .later;
         case .skip:
-          // this build's to fail: owed still, and the next goes
-          return .later;
+          // this build's to fail, the same at every try: owed still, parked
+          // for the next resume, and the next goes
+          return .parked;
         case .refused:
           onError?.call(error, stacktrace: stacktrace);
           refused = true;
@@ -2279,12 +2280,18 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
             _reportOnce('create', id, error, stacktrace);
             tell();
             return .offline;
-          case .later || .skip:
+          case .later:
             // this one waits; the next goes. What names it is answered from
             // this pass, not with one of its own
             _reportOnce('create', id, error, stacktrace);
             tell();
             return .later;
+          case .skip:
+            // this build's to fail, the same at every try: parked for the
+            // next resume, never backed off and tried behind
+            _reportOnce('create', id, error, stacktrace);
+            tell();
+            return .parked;
           case .refused:
             onError?.call(error, stacktrace: stacktrace);
             // what holds it reads the number it took; the user hears of the
@@ -2477,8 +2484,12 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
           return .done;
         case .offline:
           return .offline;
-        case .later || .skip:
+        case .later:
           return .later;
+        // this build's to fail, the same at every try: parked for the next
+        // resume
+        case .skip:
+          return .parked;
       }
     }
     await _remote.answered(kind: _unitStuckKind, rowId: exerciseId, userId: owner);

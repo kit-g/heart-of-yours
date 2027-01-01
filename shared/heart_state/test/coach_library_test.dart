@@ -344,6 +344,33 @@ void main() {
     expect(server.bodies[program.id]!['name'], 'Strength block v2');
   });
 
+  test('a program waiting on an own exercise goes by itself once the exercise lands (#917)', () async {
+    final program = await written();
+    var landed = false;
+    library.namedFirst = (named) async => landed;
+    await library.save(program.copyWith(program: program.program.copyWith(name: 'Strength block v2')));
+    expect(library.unsaved(program.id), isTrue);
+
+    // the exercise lands: what waited on it is told, and goes
+    landed = true;
+    await library.retryWaiting();
+
+    expect(library.unsaved(program.id), isFalse);
+    expect(server.bodies[program.id]!['name'], 'Strength block v2');
+  });
+
+  test('a program unsaved for a failure of its own is left for its Retry, not sent when an exercise lands', () async {
+    final program = await written();
+    server.refuse = const ServerFailed();
+    await library.save(program.copyWith(program: program.program.copyWith(name: 'Strength block v2')));
+    server.refuse = null;
+    server.saves.clear();
+
+    await library.retryWaiting();
+
+    expect(server.saves, isEmpty);
+  });
+
   test("a save that doesn't arrive is kept here, unsaved, until a retry gets it there", () async {
     final program = await written();
     server.refuse = const ServerFailed();

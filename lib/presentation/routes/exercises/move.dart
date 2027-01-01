@@ -77,10 +77,14 @@ Future<void> _onMoveHistory(
 
   // what the move comes to, as it lands: said, and every reader of the
   // mirror asked again
-  Future<void> landed(Future<void> move, {required bool waited}) async {
-    // a move that was still going says what it came to over that, at once
+  Future<void> landed(
+    Future<void> move, {
+    ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? Function()? going,
+  }) async {
+    // a move that was still going says what it came to over that, at once:
+    // its own "still moving" closed if it still shows, never another snack
     void say(String text) {
-      if (!waited) messenger.hideCurrentSnackBar();
+      going?.call()?.close();
       messenger.snack(text);
     }
 
@@ -94,8 +98,11 @@ Future<void> _onMoveHistory(
       return;
     } on MoveStillGoing catch (going) {
       // out past the deadline: said so, and the rest once it lands
-      say(copy.moveHistoryStillGoing(target.name));
-      return landed(going.landed, waited: false);
+      final shown = messenger.snack(copy.moveHistoryStillGoing(target.name));
+      // closing one already gone would hide whatever shows now
+      var gone = false;
+      unawaited(shown.closed.then((_) => gone = true));
+      return landed(going.landed, going: () => gone ? null : shown);
     } catch (e, s) {
       reportToSentry(e, stacktrace: s);
       say(copy.moveHistoryFailed);
@@ -104,7 +111,7 @@ Future<void> _onMoveHistory(
 
     // before the source's page can rebuild over an exercise that may be
     // gone; a page left meanwhile has nothing to move off
-    if (waited || context.mounted) onMoved(target);
+    if (going == null || context.mounted) onMoved(target);
     say(copy.moveHistoryDone(target.name));
 
     // the mirror was re-keyed under every one of these
@@ -118,7 +125,7 @@ Future<void> _onMoveHistory(
     unawaited(programs.reread());
   }
 
-  await landed(exercises.moveHistory(source, target), waited: true);
+  await landed(exercises.moveHistory(source, target));
 }
 
 /// Why the server refused to move [source]'s history onto [target]. The app

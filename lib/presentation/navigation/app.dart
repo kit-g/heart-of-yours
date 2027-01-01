@@ -582,14 +582,25 @@ class HeartApp extends StatelessWidget {
         // of the Coaching space opens. A body names exercises by id, which
         // the coach's own catalog turns back into exercises.
         ChangeNotifierProvider<CoachLibrary>(
-          create: (context) => CoachLibrary(
-            service: RemoteCoachLibrary(api),
-            exerciseOf: (id) => Exercises.of(context).lookup(id),
-            remote: RemoteAccess.of(context),
-            onError: reportToSentry,
-            analytics: analytics,
-            snapshots: LocalSnapshots(db),
-          )..namedFirst = Exercises.of(context).sendOwedCreates,
+          create: (context) {
+            final exercises = Exercises.of(context);
+            final library = CoachLibrary(
+              service: RemoteCoachLibrary(api),
+              exerciseOf: exercises.lookup,
+              remote: RemoteAccess.of(context),
+              onError: reportToSentry,
+              analytics: analytics,
+              snapshots: LocalSnapshots(db),
+            )..namedFirst = exercises.sendOwedCreates;
+            // a program left unsaved for an own exercise made offline goes
+            // once it lands (#917), beside what else waited on it
+            final landed = exercises.onCreatesLanded;
+            exercises.onCreatesLanded = () {
+              landed?.call();
+              unawaited(library.retryWaiting());
+            };
+            return library;
+          },
         ),
         ChangeNotifierProvider<Health>(
           // No remote service, deliberately: health data never leaves the

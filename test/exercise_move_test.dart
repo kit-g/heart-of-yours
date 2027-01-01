@@ -270,6 +270,43 @@ void main() {
     expect(moves.calls.where((each) => !each.$3), hasLength(1), reason: 'asked once');
   });
 
+  testWidgets("a slow move landing closes its own 'still moving', never another snack showing (#917)", (
+    tester,
+  ) async {
+    await pump(tester, custom);
+    final l = copy(tester);
+    await tester.tap(find.byTooltip(l.exerciseOptions));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(l.moveHistory));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text(bench.name).last);
+    await tester.pumpAndSettle();
+    final slow = moves.heldMove = Completer<void>();
+    await tester.tap(find.text(l.moveHistoryAction));
+    await tester.pump();
+    await tester.pump(SyncWorker.defaultDeadline + const Duration(seconds: 1));
+    await tester.pump();
+    // its "still moving" timed out, and something else is said meanwhile
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first)).showSnackBar(
+      const SnackBar(content: Text('Rest over'), duration: Duration(seconds: 4)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text(l.moveHistoryStillGoing(bench.name)), findsNothing);
+    expect(find.text('Rest over'), findsOneWidget);
+
+    slow.complete();
+    // landed: its "done" waits its turn behind what shows
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(find.text('Rest over'), findsOneWidget, reason: 'not dismissed by the landing');
+    await tester.pumpAndSettle(const Duration(seconds: 5));
+  });
+
   testWidgets('a move the session ended before says nothing of a failure (#917)', (tester) async {
     await pump(tester, custom);
     final l = copy(tester);

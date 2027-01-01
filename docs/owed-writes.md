@@ -423,9 +423,11 @@ A notice the app couldn't show waits, and is tried again after each pass, on
 a resume and when a teller is set; one no longer so (the exercise fixed, or
 renamed since) is never said.
 
-*offline* stops the worker; *later* and *skip* wait that row alone, and what
-names it is answered from its last attempt rather than starting one of its
-own. One
+*offline* stops the worker; *later* waits that row alone, backing off, and
+*skip* parks it for the next resume (this build fails it the same at every
+try: never backed off and tried behind), as an edit's, a pin's and a unit's
+are too. What names it is answered from its last attempt rather than
+starting one of its own. One
 create's mirror failing never stops the next, and what waited still hears of
 those that landed.
 

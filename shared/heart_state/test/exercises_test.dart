@@ -1546,6 +1546,86 @@ void main() {
       clearInteractions(remote);
     });
 
+    Exercises slow(FakeAsync async) =>
+        _built(
+            Exercises(
+              worker: _worker(backoff: const [Duration(seconds: 1)], clock: () => async.elapsed),
+              onError: (_, {stacktrace}) {},
+              remoteService: remote,
+              // its own: the skips counted this launch are this test's
+              remote: testAccess(),
+              service: local,
+              libraryService: library,
+              catalogService: catalog,
+              preferenceService: preferences,
+              pendingService: pending,
+              noteService: notes,
+            ),
+          )
+          ..userId = 'u1'
+          ..isInitialized = true;
+
+    test("a create this build can't send is parked for the next resume, never tried again behind (#917)", () {
+      fakeAsync((async) {
+        final sut = slow(async);
+        var tries = 0;
+        when(remote.makeExercise(any)).thenAnswer((_) async {
+          tries++;
+          throw const FormatException('unreadable');
+        });
+
+        unawaited(sut.makeExercise(mine));
+        async.elapse(const Duration(seconds: 10));
+
+        expect(tries, 1);
+        expect(pending.marked['u1'], {mine.id: PendingExerciseEdit.created}, reason: 'owed still');
+        sut.dispose();
+      });
+    });
+
+    test("a pin this build can't send is parked for the next resume, never tried again behind (#917)", () {
+      fakeAsync((async) {
+        final sut = slow(async);
+        notes
+          ..failure = const FormatException('unreadable')
+          ..tried = 0;
+        final counting = notes.sent.length;
+
+        unawaited(sut.setNote('bench', 'Pause'));
+        async.elapse(const Duration(seconds: 10));
+
+        expect(notes.tried, 1);
+        expect(notes.owing, {'bench': 'Pause'}, reason: 'owed still');
+        expect(notes.sent, hasLength(counting));
+        sut.dispose();
+      });
+    });
+
+    test("a unit this build can't send is parked for the next resume, never tried again behind (#917)", () {
+      fakeAsync((async) {
+        final sut = slow(async);
+        when(local.getExerciseUnits('u1')).thenAnswer((_) async => {});
+        // the units read: what the device holds of them is known
+        unawaited(sut.init());
+        async.elapse(const Duration(seconds: 1));
+        when(remote.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+        unawaited(sut.makeExercise(mine));
+        async.elapse(const Duration(seconds: 1));
+        var tries = 0;
+        when(remote.saveUnitPreference(any, any)).thenAnswer((_) async {
+          tries++;
+          throw const FormatException('unreadable');
+        });
+
+        // on the server: its unit goes on its own, this build's to fail
+        unawaited(sut.setUnit(mine, .imperial));
+        async.elapse(const Duration(seconds: 30));
+
+        expect(tries, 1);
+        sut.dispose();
+      });
+    });
+
     test('shows at once, stays owed, and goes up before the next list is read', () async {
       when(remote.makeExercise(any)).thenThrow(offline);
       await sut.makeExercise(mine);
@@ -5912,8 +5992,12 @@ final _workers = Expando<SyncWorker>();
 final _made = <SyncWorker>[];
 
 /// A worker for the [Exercises] being built ([_built] pairs the two).
-SyncWorker _worker({List<Duration> backoff = SyncWorker.defaultBackoff, Duration? deadline}) {
-  final worker = SyncWorker(backoff: backoff, deadline: deadline ?? SyncWorker.defaultDeadline);
+SyncWorker _worker({
+  List<Duration> backoff = SyncWorker.defaultBackoff,
+  Duration? deadline,
+  Duration Function()? clock,
+}) {
+  final worker = SyncWorker(backoff: backoff, deadline: deadline ?? SyncWorker.defaultDeadline, clock: clock);
   _made.add(worker);
   return worker;
 }
