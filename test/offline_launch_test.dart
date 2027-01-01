@@ -144,6 +144,56 @@ void main() {
     }
     expect(sent.where((each) => each.contains('sealed-entries')), isNotEmpty);
   });
+
+  testWidgets("#939w6-8 the token's coming back reads a coached client's check-ins again", (tester) async {
+    final db = MockLocalDatabase();
+    final cdn = MockCdn();
+    var online = false;
+    final sent = <String>[];
+    final api = Api(
+      gateway: 'api.heart.test',
+      client: http_testing.MockClient((request) async {
+        if (!online) throw const SocketException('offline');
+        sent.add('${request.method} ${request.url.path}');
+        final body = switch (request.url.path) {
+          final String path when path.contains('sealed-entries') => '{"entries": [], "deleted": [], "hasMore": false}',
+          final String path when path.contains('check-in-schedules') => '{"schedules": []}',
+          _ => '{}',
+        };
+        return http.Response(body, 200, headers: const {'content-type': 'application/json'}, request: request);
+      }),
+    )..authenticate({});
+    final account = _StaleAccount();
+    stubStartupMirror(db);
+    when(cdn.getExerciseLibrary(cached: anyNamed('cached'))).thenThrow(const SocketException('offline'));
+    when(cdn.getSampleTemplates()).thenAnswer((_) async => <Template>[]);
+
+    SharedPreferences.setMockInitialValues({...pastOnboarding(), 'feature-body': 'on', 'feature-yourCoach': 'on'});
+    await const TestAppHarness().pumpHeartApp(
+      tester,
+      db: db,
+      api: api,
+      cdn: cdn,
+      firebaseAuth: MockFirebaseAuth(signedIn: true, mockUser: account),
+      keyVault: MemoryKeyVault(),
+      settle: false,
+      startUp: true,
+    );
+    for (var i = 0; i < 40; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    online = true;
+    account.online = true;
+    final context = tester.element(find.byType(MaterialApp));
+    unawaited(Auth.of(context).registerAgain());
+    final pulled = DateTime.now().add(const Duration(seconds: 20));
+    while (!sent.any((each) => each.contains('check-in-schedules')) && DateTime.now().isBefore(pulled)) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(sent.where((each) => each.contains('check-in-schedules')), isNotEmpty);
+  });
 }
 
 /// An account whose token is over an hour old, on a device with no network:

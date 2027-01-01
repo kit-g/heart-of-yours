@@ -218,6 +218,27 @@ Map<BodyField, ({_BodyStart start, String text, String? hint})> _bodyFormStarts(
   };
 }
 
+/// Whether a Body form keeps [field] as the person's own, [text] as it now
+/// reads: written or changed there; or that day's own health reading kept as
+/// it started, a weight or a measurement. A day's total so far, like today's
+/// calories spent, is never frozen by an untouched form. One rule for the log
+/// sheet and the check-in form.
+bool _bodyKeeps(
+  BodyField field,
+  ({_BodyStart start, String text, String? hint})? start,
+  String text, {
+  required DateTime day,
+}) {
+  if (text != start?.text) return true;
+  // today's total so far moves on; a past day's is whole
+  final now = clock.now();
+  final soFar = _dailyField(field) && day == DateTime(now.year, now.month, now.day);
+  return switch (start?.start) {
+    (value: _, source: String _, onDay: true) => !soFar,
+    _ => false,
+  };
+}
+
 /// Logs [fields] for a day, today unless [day] says otherwise. Each starts
 /// where [_bodyStarts] says; Save keeps only what the person wrote or changed,
 /// and a starting value from the health store they kept, so an untouched
@@ -307,17 +328,7 @@ class _BodyLogState extends State<_BodyLog> {
   /// Whether [field] is written or changed here.
   bool _changed(BodyField field) => _controllers[field]!.text != _starts.value[field]?.text;
 
-  /// Whether [field] is saved: written or changed here; or that day's own
-  /// health reading kept as it started. Today's total so far, like today's
-  /// calories spent, is never frozen by an untouched Save; a past day's is
-  /// whole, and is.
-  bool _saves(BodyField field) {
-    if (_changed(field)) return true;
-    final start = _starts.value[field]?.start;
-    final now = clock.now();
-    final soFar = _dailyField(field) && _day.value == DateTime(now.year, now.month, now.day);
-    return start?.source != null && (start?.onDay ?? false) && !soFar;
-  }
+  bool _saves(BodyField field) => _bodyKeeps(field, _starts.value[field], _controllers[field]!.text, day: _day.value);
 
   Future<void> _pickDay() async {
     final now = clock.now();

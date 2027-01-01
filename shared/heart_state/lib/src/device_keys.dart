@@ -15,6 +15,7 @@ part 'device_keys/arrivals.dart';
 part 'device_keys/backup.dart';
 part 'device_keys/notes.dart';
 part 'device_keys/boundary.dart';
+part 'device_keys/check_ins.dart';
 part 'device_keys/entries.dart';
 part 'device_keys/own_keys.dart';
 part 'device_keys/peers.dart';
@@ -129,7 +130,9 @@ enum DeviceKeysStatus {
 ///
 /// What arrives is kept on the device until a handler for its kind takes it
 /// ([on]): messages (#556) bring the first one, thread keys.
-class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher, NoteCipher, EntryCipher {
+class DeviceKeys
+    with ChangeNotifier
+    implements SignOutStateSentry, ThreadCipher, NoteCipher, EntryCipher, CheckInCipher {
   final RemoteKeyService _service;
   final KeyVault? _vault;
   final RemoteAccess _remote;
@@ -299,6 +302,49 @@ class DeviceKeys with ChangeNotifier implements SignOutStateSentry, ThreadCipher
 
   @override
   Future<List<OpenedEntry>> openEntries(List<SealedEntry> entries) => _openEntries(entries);
+
+  @override
+  Future<String> sealForTwo(
+    String threadId, {
+    required String itemId,
+    required String connectionId,
+    required String kind,
+    required Map<String, dynamic> fields,
+    required List<int> lengths,
+  }) {
+    return _sealForTwo(
+      threadId,
+      itemId: itemId,
+      connectionId: connectionId,
+      kind: kind,
+      fields: fields,
+      lengths: lengths,
+    );
+  }
+
+  @override
+  Future<List<OpenedEntry>> openForTwo(String threadId, String kind, List<SealedForTwo> items) {
+    return _openForTwo(threadId, kind, items);
+  }
+
+  @override
+  Future<void> askForTwo(String threadId, List<SealedForTwo> items, {String? fingerprint}) {
+    return _askForTwo(threadId, items, fingerprint);
+  }
+
+  @override
+  bool sameKey(String a, String b) => _ForTwo.sameKey(a, b);
+
+  @override
+  Future<bool> sealsAnew(
+    String threadId,
+    String content, {
+    required String userId,
+    String? fingerprint,
+    DateTime? sealedAt,
+  }) {
+    return _sealsAnew(threadId, content, userId, fingerprint, sealedAt);
+  }
 
   @override
   Future<void> shareNoteKeys() async {

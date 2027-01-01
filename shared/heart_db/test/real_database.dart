@@ -199,6 +199,9 @@ const _schema = [
   createOwedTries,
   // v43 (#910)
   createSealedEntries,
+  // v44 (#910)
+  createCheckInSchedules,
+  createCheckIns,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

@@ -7,6 +7,7 @@ import 'package:clock/clock.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_body_atlas/flutter_body_atlas.dart';
+import 'package:heart/core/env/sentry.dart' show reportHealthFailure;
 import 'package:heart/core/theme/state.dart';
 import 'package:heart/core/utils/goals.dart';
 import 'package:heart/core/utils/misc.dart';
@@ -15,7 +16,7 @@ import 'package:heart/core/utils/scrolls.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/core/utils/weeks.dart';
 import 'package:heart/core/utils/whats_new.dart';
-import 'package:heart/presentation/routes/body/body.dart' show BodyFieldCopy, bodyWeighed;
+import 'package:heart/presentation/routes/body/body.dart' show BodyFieldCopy, bodyWeighed, checkInStanding;
 import 'package:heart/presentation/routes/coaching/coaching.dart' show coachingSpaceOn;
 import 'package:heart/presentation/routes/messages/messages.dart'
     show UnreadBadge, coachLabel, coachesToWrite, messageCoach;

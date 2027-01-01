@@ -65,6 +65,7 @@ import 'package:heart/presentation/navigation/kept_templates.dart';
 import 'package:heart/presentation/navigation/refused_creates.dart';
 import 'package:heart/presentation/navigation/pause.dart';
 import 'package:heart/presentation/navigation/program_calendar.dart';
+import 'package:heart/presentation/navigation/check_ins.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
 import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
 import 'package:heart/presentation/navigation/device_keys.dart';
@@ -109,6 +110,9 @@ class HeartApp extends StatelessWidget {
   /// a stand-in.
   final HealthService? healthDevice;
 
+  /// Check-ins (#910): the app's own, unless a test brings a stand-in.
+  final CheckIns Function(BuildContext context)? checkIns;
+
   const new({
     super.key,
     required this.appConfig,
@@ -123,6 +127,7 @@ class HeartApp extends StatelessWidget {
     this.pushClient,
     this.keyVault,
     this.healthDevice,
+    this.checkIns,
   });
 
   @override
@@ -574,6 +579,49 @@ class HeartApp extends StatelessWidget {
             onError: reportHealthFailure,
           ),
         ),
+        // Check-ins (#910): a coach's schedule and a client's check-ins,
+        // sealed for the two of them under their conversation's thread keys.
+        ChangeNotifierProvider<CheckIns>(
+          create: (context) =>
+              checkIns?.call(context) ??
+              CheckIns(
+                service: RemoteCheckIns(api),
+                local: LocalCheckIns(db),
+                cipher: DeviceKeys.of(context),
+                remote: RemoteAccess.of(context),
+                onError: reportHealthFailure,
+                connections: () => [
+                  for (final each in Coaching.of(context).all)
+                    if ((each.status == .active || each.status == .paused) && each.role != .peer) ?each.connectionId,
+                ],
+                pausedOf: (connectionId) => Coaching.of(
+                  context,
+                ).all.any((each) => each.connectionId == connectionId && each.status == .paused),
+                // from the connections the device holds: no thread, no network
+                sides: Coaching.of(context),
+                // locked until the keys start after a cold launch: shown again then
+                keys: DeviceKeys.of(context),
+                sideOf: (connectionId, me) {
+                  final connection = Coaching.of(context).all
+                      .where((each) => each.connectionId == connectionId)
+                      .firstOrNull;
+                  // a connection to someone this account coaches is a coach's
+                  return switch (connection?.role) {
+                    .coach => (coachId: me, clientId: connection!.targetId, fingerprint: null),
+                    .student => (
+                      coachId: connection!.targetId,
+                      clientId: me,
+                      fingerprint: Preferences.of(context).coachFingerprint(connectionId),
+                    ),
+                    .peer || null => null,
+                  };
+                },
+                // the device's own copy of the thread first
+                threadOf: (connectionId) async => (await Messages.of(context).threadFor(connectionId)).id,
+                // and what showing opens with: the device's copy alone
+                heldThreadOf: (connectionId) => Messages.of(context).threadOf(connectionId)?.id,
+              ),
+        ),
         // A coach's work on a client's copy (#558): server-only, read when
         // the coach opens it.
         ChangeNotifierProvider<ClientPrograms>(
@@ -975,6 +1023,11 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     Templates.of(context).refresh(freshFor: const Duration(minutes: 1));
     // messages whose push may never have come (#556)
     if (coachingRuns(preferences, auth)) Messages.of(context).resume();
+    // a coach's schedule and a client's check-ins, once anything was read (#910)
+    // read again only for whom it's there: a client with Body, a coach
+    if ((bodyRuns(context) && preferences.isOn(.yourCoach)) || preferences.isOn(.coachPeople)) {
+      CheckIns.of(context).resume();
+    }
     // a coach's notes, only where the Coaching space is there and keys run
     if (preferences.isOn(.coachPeople) && (auth.user?.mayCoach ?? false) && DeviceKeys.of(context).supported) {
       CoachNotes.of(context).resume();
@@ -1085,7 +1138,10 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
                             child: DeviceKeysPresenter(
                               // the name of a template kept beside the one
                               // that replaced it (#448)
-                              child: KeptTemplatesPresenter(child: child ?? const SizedBox.shrink()),
+                              child: KeptTemplatesPresenter(
+                                // the server reminds of check-ins only with Body and Your coach on (#910)
+                                child: CheckInsPresenter(child: child ?? const SizedBox.shrink()),
+                              ),
                             ),
                           ),
                         ),
@@ -1732,6 +1788,13 @@ void _resync(BuildContext context, Upsync upsync, {VoidCallback? onOpened}) {
   // the session's own, on a device that keeps keys
   final body = Body.of(context);
   if (body.userId != null && preferences.isOn(.body) && DeviceKeys.of(context).supported) unawaited(body.load());
+  // and check-ins, which nothing woke either: a coached client's with Body
+  // on, or a coach's (docs/local-first.md, rule 3)
+  final checkIns = CheckIns.of(context);
+  final coached = preferences.isOn(.yourCoach) && preferences.isOn(.body);
+  if (checkIns.userId != null && DeviceKeys.of(context).supported && (coached || preferences.isOn(.coachPeople))) {
+    unawaited(checkIns.load(again: true));
+  }
   final owner = exercises.userId;
   exercises
       .init(locale: languageTag())

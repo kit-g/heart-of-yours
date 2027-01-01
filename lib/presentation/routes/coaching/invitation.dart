@@ -273,7 +273,12 @@ class _InvitationPageState extends State<InvitationPage> {
               line(Icons.edit_calendar_rounded, l.invitationCanPrograms),
               line(Icons.forum_outlined, l.invitationCanMessage),
               heading(l.invitationNever),
-              line(Icons.visibility_off_outlined, l.invitationNeverList),
+              // a check-in is health data the client sends: only where Body
+              // runs, on and with its keys here
+              line(
+                Icons.visibility_off_outlined,
+                bodyRuns(context, listen: true) ? l.invitationNeverListCheckIns : l.invitationNeverList,
+              ),
               heading(l.invitationAlsoShare),
               ValueListenableBuilder<Set<ConnectionShare>>(
                 valueListenable: _shares,

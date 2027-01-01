@@ -318,6 +318,44 @@ class _Body extends Body {
   void onSignOut() => calls++;
 }
 
+class _CheckIns extends CheckIns {
+  int calls = 0;
+
+  new()
+    : super(
+        service: _NoCheckInService(),
+        local: _NoCheckInStore(),
+        cipher: _NoCheckInCipher(),
+        sideOf: (_, _) => null,
+        threadOf: (_) async => throw StateError('no thread'),
+        connections: () => const [],
+      );
+
+  @override
+  void onSignOut() => calls++;
+}
+
+class _NoCheckInService implements RemoteCheckInService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _NoCheckInStore implements LocalCheckInService {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
+class _NoCheckInCipher implements CheckInCipher {
+  @override
+  Stream<String> get threadKeys => const Stream.empty();
+
+  @override
+  bool get keysRunning => false;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
+}
+
 class _NoEntryService implements RemoteEntryService {
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();
@@ -555,6 +593,7 @@ void main() {
     late _Messages messages;
     late _CoachNotes notes;
     late _Body body;
+    late _CheckIns checkIns;
     late _Library library;
     late _ClientPrograms clientPrograms;
     late _Timers timers;
@@ -590,6 +629,7 @@ void main() {
       messages = _Messages();
       notes = _CoachNotes();
       body = _Body();
+      checkIns = _CheckIns();
       library = _Library();
       clientPrograms = _ClientPrograms();
       timers = _Timers();
@@ -624,6 +664,7 @@ void main() {
             ChangeNotifierProvider<Messages>.value(value: messages),
             ChangeNotifierProvider<CoachNotes>.value(value: notes),
             ChangeNotifierProvider<Body>.value(value: body),
+            ChangeNotifierProvider<CheckIns>.value(value: checkIns),
             ChangeNotifierProvider<CoachLibrary>.value(value: library),
             ChangeNotifierProvider<ClientPrograms>.value(value: clientPrograms),
             ChangeNotifierProvider<Timers>.value(value: timers),
@@ -663,6 +704,7 @@ void main() {
         messages.calls,
         notes.calls,
         body.calls,
+        checkIns.calls,
         library.calls,
         clientPrograms.calls,
         timers.calls,
@@ -756,6 +798,7 @@ void main() {
     late _Messages messages;
     late _CoachNotes notes;
     late _Body body;
+    late _CheckIns checkIns;
     late _Library library;
     late _ClientPrograms clientPrograms;
     late _Timers timers;
@@ -794,6 +837,7 @@ void main() {
       messages = _Messages();
       notes = _CoachNotes();
       body = _Body();
+      checkIns = _CheckIns();
       library = _Library();
       clientPrograms = _ClientPrograms();
       timers = _Timers();
@@ -839,6 +883,7 @@ void main() {
             ChangeNotifierProvider<Messages>.value(value: messages),
             ChangeNotifierProvider<CoachNotes>.value(value: notes),
             ChangeNotifierProvider<Body>.value(value: body),
+            ChangeNotifierProvider<CheckIns>.value(value: checkIns),
             ChangeNotifierProvider<CoachLibrary>.value(value: library),
             ChangeNotifierProvider<ClientPrograms>.value(value: clientPrograms),
             ChangeNotifierProvider<Timers>.value(value: timers),
@@ -879,6 +924,7 @@ void main() {
         messages.calls,
         notes.calls,
         body.calls,
+        checkIns.calls,
         library.calls,
         clientPrograms.calls,
         timers.calls,
@@ -962,7 +1008,7 @@ void main() {
       );
     });
 
-    test('the fan-out list is the twenty-eight known notifiers', () {
+    test('the fan-out list is the twenty-nine known notifiers', () {
       final fanned = _fannedOut(File('${_packageRoot().path}/lib/src/clear.dart').readAsStringSync()).toSet();
 
       expect(fanned, {
@@ -984,6 +1030,7 @@ void main() {
         'Messages',
         'CoachNotes',
         'Body',
+        'CheckIns',
         'DayPlans',
         'PreviousExercises',
         'Programs',

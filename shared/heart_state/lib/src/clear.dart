@@ -6,6 +6,7 @@ import 'api_tokens.dart';
 import 'auth.dart';
 import 'backfill.dart';
 import 'body.dart';
+import 'check_ins.dart';
 import 'charts.dart';
 import 'client_programs.dart';
 import 'coach_library.dart';
@@ -122,6 +123,7 @@ List<({void Function()? clear, void Function(String?)? key})> _sessionState(Buil
     (clear: Messages.of(context).onSignOut, key: (id) => Messages.of(context).userId = id),
     (clear: CoachNotes.of(context).onSignOut, key: (id) => CoachNotes.of(context).userId = id),
     (clear: Body.of(context).onSignOut, key: (id) => Body.of(context).userId = id),
+    (clear: CheckIns.of(context).onSignOut, key: (id) => CheckIns.of(context).userId = id),
     (clear: Alarms.of(context).onSignOut, key: null),
     (clear: ApiTokens.of(context).onSignOut, key: null),
     (clear: ConnectedApps.of(context).onSignOut, key: null),

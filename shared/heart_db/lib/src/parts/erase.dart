@@ -63,6 +63,17 @@ mixin _Erase on _LocalDatabase {
         batch.delete(_threadItems, where: 'user_id = ?', whereArgs: [userId]);
         batch.delete(_coachNotes, where: 'user_id = ?', whereArgs: [userId]);
         batch.delete(_sealedEntries, where: 'user_id = ?', whereArgs: [userId]);
+        batch.delete(_checkInSchedules, where: 'user_id = ?', whereArgs: [userId]);
+        batch.delete(_checkIns, where: 'user_id = ?', whereArgs: [userId]);
+        // by its prefix, as written: an id's own _ or % is no wildcard
+        batch.delete(
+          _syncs,
+          where: 'substr(table_name, 1, length(?)) = ?',
+          whereArgs: ['check_ins:$userId:', 'check_ins:$userId:'],
+        );
+        for (final key in _CheckIns.blobKeys(userId)) {
+          batch.delete(_syncs, where: 'table_name = ?', whereArgs: [key]);
+        }
         batch.delete(_syncs, where: 'table_name = ?', whereArgs: [_SealedEntries._cursorKey(userId)]);
         batch.delete(_templateFolders, where: 'user_id = ?', whereArgs: [userId]);
         // per-exercise rest timers and unit overrides
