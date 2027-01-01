@@ -354,7 +354,10 @@ class SyncWorker {
     }
     _queue.remove(next.key);
     _running = true;
-    next.wakesAt = _wakes;
+    next
+      ..wakesAt = _wakes
+      // a try of its own: heard or not as it goes
+      ..heard = false;
     _outGeneration = _generation;
     _outJob = next;
     unawaited(_run(next));
@@ -415,10 +418,22 @@ class SyncWorker {
     _apply(job, session, outcome);
   }
 
+  /// The server answered the job running this: the network is there. Only
+  /// an answer says so, never an outcome (a read that swallowed its failure
+  /// answers done): a job that reached nothing announces nothing
+  /// ([NetworkSignal]), and leaves the offline waits where they are.
+  void heard() {
+    if (Zone.current[_jobOf] case final _Job job) job.heard = true;
+  }
+
+  /// The zone value naming the job a body runs for.
+  static final _jobOf = Object();
+
   /// [job]'s body, its answer, or done when it throws, reported.
   Future<JobOutcome> _settled_(_Job job, SyncSession session) async {
     try {
-      return await job.body(session);
+      // run in a zone that knows its job ([heard])
+      return await runZoned(() => job.body(session), zoneValues: {_jobOf: job});
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       return .done;
@@ -480,7 +495,7 @@ class SyncWorker {
     final row = job.row;
     // an answer: the network is there, and every worker stopped offline
     // hears of it
-    if (outcome != .offline) {
+    if (job.heard) {
       _offlineStops = 0;
       if (_offline) {
         _offline = false;
@@ -587,6 +602,9 @@ final class _Job {
 
   /// The worker's wakes as it went out ([SyncWorker._wakes]).
   int wakesAt = 0;
+
+  /// The server answered its body ([SyncWorker.heard]).
+  bool heard = false;
 }
 
 /// The network back, as any one area heard it (#917): every worker
