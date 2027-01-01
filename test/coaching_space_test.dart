@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart/core/env/push.dart' show PushClient;
+import 'package:heart/core/utils/visual.dart' show actionSnackDuration;
 import 'package:heart/presentation/routes/coaching/coaching.dart';
 import 'package:heart/presentation/routes/history/history.dart' show WorkoutEditor;
 import 'package:heart/presentation/routes/messages/messages.dart' show ThreadPage, ThreadView;
@@ -2062,6 +2063,14 @@ void main() {
 
       expect(find.text("Couldn't log it for Sam"), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
+
+      // as long as an Undo, to be reached (#953)
+      await tester.pump(actionSnackDuration - const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget, reason: 'still up a second before its time');
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsNothing);
     });
 
     testWidgets('a second tap while the first is starting starts nothing, and where they are is read afresh', (

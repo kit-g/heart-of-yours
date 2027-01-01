@@ -240,6 +240,27 @@ void main() {
     expect(await local.getPreviousSetsBefore(user, DateTime.utc(2026, 9, 20, 8)), isEmpty);
   });
 
+  test('last time is the newest session as last edited, and the one before once it is deleted (#950)', () async {
+    await local.storeWorkoutHistory([
+      server('before', start: '2026-09-20T08:00:00.000Z', sets: [set('older', weight: 15, reps: 12)]),
+      server('newest', start: '2026-09-26T08:00:00.000Z', sets: [set('logged', weight: 20, reps: 8)]),
+    ], user);
+
+    // History's editor writes the edit through the owed write (#916)
+    final edited = server('newest', start: '2026-09-26T08:00:00.000Z', sets: [set('logged', weight: 20, reps: 10)]);
+    await local.storeWorkoutEdit(edited, user);
+    expect(
+      (await local.getPreviousSets(user))[bench]?.map((each) => (each['weight'], each['reps'])),
+      [(20, 10)],
+    );
+
+    await local.deleteWorkout('newest');
+    expect(
+      (await local.getPreviousSets(user))[bench]?.map((each) => (each['set_id'], each['weight'], each['reps'])),
+      [('older', 15, 12)],
+    );
+  });
+
   test("last time in a template is that template's last run, wherever bench was since (#172)", () async {
     await local.storeWorkoutHistory([
       server('heavy-1', start: '2026-09-10T08:00:00.000Z', sets: [set('heavy-old', weight: 100)], templateId: 'heavy'),

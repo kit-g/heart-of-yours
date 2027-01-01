@@ -749,6 +749,224 @@ void main() {
     });
   });
 
+  group('a unit switched under a set (#954)', () {
+    setUp(() {
+      when(
+        db.setExerciseUnit(exerciseName: anyNamed('exerciseName'), userId: anyNamed('userId'), unit: anyNamed('unit')),
+      ).thenAnswer((_) async {});
+      when(api.saveUnitPreference(any, any)).thenAnswer((_) async {});
+    });
+
+    String shown(WidgetTester tester, Key key) {
+      final field = find.descendant(of: find.byKey(key), matching: find.byType(EditableText));
+      return tester.widget<EditableText>(field).controller.text;
+    }
+
+    for (final size in const [Size(390, 844), Size(1194, 834)]) {
+      testWidgets('at ${size.width.toInt()}pt the weight reads the stored load in the new unit, and back', (
+        tester,
+      ) async {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final exercise = Exercise(name: 'Bench', category: .barbell, target: .chest);
+        final workout = Workout(name: 'W')..add(exercise);
+        final set = workout.first.first..setMeasurements(weight: 30, reps: 5);
+        final context = await startWorkoutOn(tester, workout);
+        final weight = WorkoutDetailKeys.weightFor(exercise.id, 1);
+        expect(shown(tester, weight), '30');
+
+        await Exercises.of(context).setUnit(exercise, .imperial);
+        await tester.pumpTimes();
+        expect(shown(tester, weight), '66.1', reason: '30 kg in pounds, not "30" under a new label');
+        expect(shown(tester, WorkoutDetailKeys.repsFor(exercise.id, 1)), '5', reason: 'reps have no unit');
+        expect(set.weight, 30, reason: 'a relabel stores nothing');
+
+        await Exercises.of(context).setUnit(exercise, .metric);
+        await tester.pumpTimes();
+        expect(shown(tester, weight), '30');
+        expect(set.weight, 30);
+      });
+    }
+
+    testWidgets('a run reads its distance in miles, and its time is left as it was', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .cardio);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(distance: 5, duration: 1500);
+      final context = await startWorkoutOn(tester, workout);
+      final distance = WorkoutDetailKeys.distanceFor(exercise.id, 1);
+      final time = shown(tester, WorkoutDetailKeys.durationFor(exercise.id, 1));
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      expect(shown(tester, distance), '3.1');
+      expect(shown(tester, WorkoutDetailKeys.durationFor(exercise.id, 1)), time);
+      expect(set.distance, 5);
+    });
+
+    testWidgets('a distance being typed in follows the unit as a weight does', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .cardio);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first;
+      final context = await startWorkoutOn(tester, workout);
+      final distance = WorkoutDetailKeys.distanceFor(exercise.id, 1);
+
+      await tester.enterText(find.byKey(distance), '5');
+      await tester.pump();
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+
+      expect(shown(tester, distance), '3.1');
+      expect(set.distance, 5);
+    });
+
+    testWidgets('a carry reads its load in pounds and its distance in yards', (tester) async {
+      final exercise = Exercise(name: "Farmer's Walk", category: .weightedDistance, target: .fullBody);
+      final workout = Workout(name: 'W')..add(exercise);
+      workout.first.first.setMeasurements(weight: 40, distance: .03);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      expect(shown(tester, WorkoutDetailKeys.weightFor(exercise.id, 1)), '88.2');
+      expect(shown(tester, WorkoutDetailKeys.distanceFor(exercise.id, 1)), '32.8');
+    });
+
+    testWidgets('the global setting moves a set with no unit of its own the same way', (tester) async {
+      final exercise = Exercise(name: 'Bench', category: .barbell, target: .chest);
+      final workout = Workout(name: 'W')..add(exercise);
+      workout.first.first.setMeasurements(weight: 30, reps: 5);
+      final context = await startWorkoutOn(tester, workout);
+
+      Preferences.of(context).setWeightUnit(.imperial);
+      await tester.pumpTimes();
+      expect(shown(tester, WorkoutDetailKeys.weightFor(exercise.id, 1)), '66.1');
+    });
+
+    testWidgets('a field being typed in is rewritten too: what it held was stored in the old unit', (tester) async {
+      final exercise = Exercise(name: 'Bench', category: .barbell, target: .chest);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first;
+      final context = await startWorkoutOn(tester, workout);
+      final weight = WorkoutDetailKeys.weightFor(exercise.id, 1);
+
+      await tester.enterText(find.byKey(weight), '30');
+      await tester.pump();
+      expect(set.weight, 30);
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+
+      expect(shown(tester, weight), '66.1');
+      expect(set.weight, 30, reason: 'the typing was kept, in kilograms');
+      // and the next keystroke reads the field in the unit it now shows
+      await tester.enterText(find.byKey(weight), '66');
+      await tester.pump();
+      expect(set.weight, closeTo(29.94, .01));
+    });
+  });
+
+  group('a tick after a unit switch (#954)', () {
+    setUp(() {
+      when(
+        db.setExerciseUnit(exerciseName: anyNamed('exerciseName'), userId: anyNamed('userId'), unit: anyNamed('unit')),
+      ).thenAnswer((_) async {});
+      when(api.saveUnitPreference(any, any)).thenAnswer((_) async {});
+    });
+
+    Future<void> tick(WidgetTester tester, Exercise exercise) async {
+      await tester.tapByKey(WorkoutDetailKeys.doneFor(exercise.id, 1));
+      await tester.pumpTimes();
+    }
+
+    testWidgets('keeps the stored load, never its rounding read back', (tester) async {
+      final exercise = Exercise(name: 'Bench', category: .barbell, target: .chest);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(weight: 100, reps: 5);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      await tick(tester, exercise);
+
+      expect(set.isCompleted, isTrue);
+      expect(set.weight, 100, reason: '"220.5" lb read back is 100.02 kg: a heavier load than was lifted');
+    });
+
+    testWidgets('keeps the stored distance of a run', (tester) async {
+      final exercise = Exercise(name: 'Run', category: .cardio, target: .cardio);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(distance: 5, duration: 1500);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      await tick(tester, exercise);
+
+      expect(set.isCompleted, isTrue);
+      expect(set.distance, 5, reason: '"3.1" mi read back is 4.99 km');
+    });
+
+    testWidgets("keeps a carry's stored load and distance", (tester) async {
+      final exercise = Exercise(name: "Farmer's Walk", category: .weightedDistance, target: .fullBody);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(weight: 40, distance: .03);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      await tick(tester, exercise);
+
+      expect(set.isCompleted, isTrue);
+      expect(set.weight, 40);
+      expect(set.distance, .03);
+    });
+
+    testWidgets('a number changed after the switch is read in the new unit', (tester) async {
+      final exercise = Exercise(name: 'Bench', category: .barbell, target: .chest);
+      final workout = Workout(name: 'W')..add(exercise);
+      final set = workout.first.first..setMeasurements(weight: 100, reps: 5);
+      final context = await startWorkoutOn(tester, workout);
+
+      await Exercises.of(context).setUnit(exercise, .imperial);
+      await tester.pumpTimes();
+      await tester.enterTextAndWait(find.byKey(WorkoutDetailKeys.weightFor(exercise.id, 1)), '225');
+      await tick(tester, exercise);
+
+      expect(set.weight, closeTo(102.06, .01));
+    });
+  });
+
+  testWidgets('a unit that did not change leaves its field alone: a typed "2." keeps its point', (tester) async {
+    final exercise = Exercise(name: "Farmer's Walk", category: .weightedDistance, target: .fullBody);
+    final workout = Workout(name: 'W')..add(exercise);
+    workout.first.first.setMeasurements(weight: 40);
+    final context = await startWorkoutOn(tester, workout);
+    final distance = find.byKey(WorkoutDetailKeys.distanceFor(exercise.id, 1));
+
+    await tester.enterText(distance, '2');
+    await tester.pump();
+    await tester.enterText(distance, '2.');
+    await tester.pump();
+    // the weight's unit moves; a carry's distance goes by the distance setting
+    Preferences.of(context).setWeightUnit(.imperial);
+    await tester.pumpTimes();
+
+    final field = find.descendant(of: distance, matching: find.byType(EditableText));
+    expect(tester.widget<EditableText>(field).controller.text, '2.');
+    expect(
+      tester
+          .widget<EditableText>(
+            find.descendant(
+              of: find.byKey(WorkoutDetailKeys.weightFor(exercise.id, 1)),
+              matching: find.byType(EditableText),
+            ),
+          )
+          .controller
+          .text,
+      '88.2',
+    );
+  });
+
   group('cardio category', () {
     testWidgets('entering distance and duration completes the set', (tester) async {
       final exercise = Exercise(name: 'Running', category: .cardio, target: .cardio);

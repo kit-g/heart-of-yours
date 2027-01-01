@@ -487,6 +487,7 @@ class _SteersState extends State<_Steers> {
           .replay => copy.programReplayed(week ?? 1),
           .lighter => copy.programLighterNotice,
         },
+        duration: actionSnackDuration,
         action: SnackBarAction(label: copy.undo, onPressed: () => programs.undo(action)),
       );
     } finally {

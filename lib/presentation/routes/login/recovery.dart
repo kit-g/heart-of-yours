@@ -160,11 +160,7 @@ class _RecoveryPageState extends State<RecoveryPage>
       widget.onLinkSent(_emailController.text.trim());
       await Future.delayed(const Duration(milliseconds: 500));
 
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(l.recoveryLinkMessage),
-        ),
-      );
+      messenger.snack(l.recoveryLinkMessage);
     } on AuthException catch (e) {
       error.value = _errorCopy(l, e.reason);
     } catch (e, stacktrace) {

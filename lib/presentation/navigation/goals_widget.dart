@@ -107,7 +107,9 @@ class _GoalsWidgetPresenterState extends State<GoalsWidgetPresenter> {
 
     final measured = (
       Object.hashAll(goals.all.map((goal) => goal.toMap().toString())),
-      workouts.history.length,
+      // every write of History once the mirror holds it, not how many it
+      // holds: a workout moved into this week leaves that the same (#959)
+      workouts.historyRevision,
       preferences.weightUnit,
       preferences.distanceUnit,
       preferences.firstWeekday,

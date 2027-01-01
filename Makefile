@@ -7,6 +7,7 @@
 #   make lint        the CI gate: static analysis + format check
 #                    (`make format` fixes what the check reports)
 #   make test-<pkg>  one shared package, e.g. `make test-heart_db`
+#   make test-zones  the app tests of the user's clock, in a zone behind UTC
 #   make profiles    iOS signing profiles for one environment (ENV=dev|prod)
 #   make wear        the Wear OS app (#250), dev debug; wear-install puts it on
 #                    DEVICE=<adb serial>, wear-test runs its unit tests,
@@ -20,7 +21,7 @@ CODEGEN_PACKAGES := heart_api heart_db heart_state heart_health
 
 TEST_TARGETS := $(addprefix test-,$(PACKAGES))
 
-.PHONY: bootstrap deps hooks codegen codegen-heart_language lint format format-check test test-app warm-sqlite \
+.PHONY: bootstrap deps hooks codegen codegen-heart_language lint format format-check test test-app test-zones warm-sqlite \
         test-scripts test-sealbox profiles reclaim wear wear-install wear-test wear-pages $(TEST_TARGETS)
 
 bootstrap: hooks deps codegen
@@ -143,7 +144,7 @@ format-check:
 format:
 	git ls-files -co --exclude-standard '*.dart' | xargs dart format
 
-test: $(TEST_TARGETS) test-app test-scripts test-sealbox
+test: $(TEST_TARGETS) test-app test-zones test-scripts test-sealbox
 
 # CI only. The sqlite3 package's build hook downloads its binary from a GitHub
 # release on the first test of a checkout, and a lost download fails the whole
@@ -191,6 +192,20 @@ APP_TEST_FILES = $(shell find test -name '*_test.dart' | LC_ALL=C sort | \
 test-app: codegen
 	$(if $(APP_TEST_FILES),,$(error SHARD=$(SHARD) selects no test files: it is <k>/<n>, k from 1 to n))
 	$(call suite_test,$(APP_TEST_FILES),app$(if $(filter-out 1/1,$(SHARD)),.$(subst /,-of-,$(SHARD))))
+
+# Starts are UTC, and a date shown from one without `.toLocal()` is the UTC
+# day: invisible in UTC, where CI runs, and a day late on an evening west of
+# Greenwich (#949). The tests that say so import test/support/zones.dart and
+# skip outside a zone behind UTC; this runs them in one. The zone is the
+# process's, so it cannot be set from inside a test. HEART_ZONE_TESTS tells
+# them they were meant to run: a zone that did not take fails them rather
+# than skipping them all green. None found is an error, as for test-app: an
+# empty list would make a bare `flutter test`, the whole suite.
+ZONE_TEST_FILES = $(shell grep -rl --include='*_test.dart' 'support/zones.dart' test | LC_ALL=C sort)
+
+test-zones: codegen
+	$(if $(ZONE_TEST_FILES),,$(error no test imports test/support/zones.dart: test-zones would run the whole suite))
+	export TZ=America/Toronto HEART_ZONE_TESTS=1; $(call suite_test,$(ZONE_TEST_FILES),zones)
 
 # The encryption package (#565): its Rust crate, then its Dart API over the
 # library the build hook compiles. dart test from inside the package, since a

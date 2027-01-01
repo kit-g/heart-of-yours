@@ -4,26 +4,24 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// How long a snack with an action stays up (#953): an Undo or a Retry went
+/// by at the default 4 s before it was reached.
+const actionSnackDuration = Duration(seconds: 8);
+
+/// A passing confirmation, capped on a wide screen: see
+/// [ScaffoldMessengerStateExtension.snack].
 void snack(
   BuildContext context,
   String content, {
   SnackBarAction? action,
   Duration? duration,
 }) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(content),
-      action: action,
-      // an action flips SnackBar's `persist` default to true — the bar then
-      // stays until tapped and blocks every queued snack behind it. Ours are
-      // passing confirmations, so they always time out, action or not.
-      persist: false,
-      duration: duration ?? const Duration(seconds: 4),
-    ),
-  );
+  ScaffoldMessenger.of(context).snack(content, action: action, duration: duration);
 }
 
 extension ScaffoldMessengerStateExtension on ScaffoldMessengerState {
+  /// [content] in a snack that times out, action or not; an Undo or a Retry
+  /// passes [actionSnackDuration].
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason> snack(
     String content, {
     SnackBarAction? action,
@@ -34,25 +32,119 @@ extension ScaffoldMessengerStateExtension on ScaffoldMessengerState {
 
   /// [snack] around a widget of its own, for words that need more than text.
   ///
-  /// [width] caps it, floating, to the pane it speaks for rather than the
-  /// whole window.
+  /// Beside a navigation rail ([SnackRail]) the snack keeps off it; where
+  /// the room left is wider than a dialog, as on a tablet, the snack is a
+  /// dialog's width, centred on that room, rather than the whole window over
+  /// the rail and every pane (#953). A phone keeps the theme's margins.
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason> snackOf(
     Widget content, {
     SnackBarAction? action,
     Duration? duration,
-    double? width,
   }) {
+    final margin = _snackMargin;
     return showSnackBar(
       SnackBar(
         content: content,
         action: action,
-        width: width,
-        // see `snack` above: never persist, action or not
+        margin: margin,
+        // only a floating snack takes a margin, and a page with a theme of
+        // its own (the gallery's) would otherwise draw it fixed
+        behavior: switch (margin) {
+          null => null,
+          _ => .floating,
+        },
+        // an action flips SnackBar's `persist` default to true — the bar then
+        // stays until tapped and blocks every queued snack behind it. Ours are
+        // passing confirmations, so they always time out, action or not.
         persist: false,
         duration: duration ?? const Duration(seconds: 4),
       ),
     );
   }
+
+  /// Where a snack floats: measured on the messenger, whose scaffold it
+  /// floats over, not on the page that raised it (a pane of a two-pane
+  /// layout says nothing of where the snack is drawn), less the rail beside
+  /// it and the theme's margins. Null, the theme's margins, on a phone, or
+  /// where the messenger is not laid out yet.
+  EdgeInsetsGeometry? get _snackMargin {
+    final width = switch (context.findRenderObject()) {
+      RenderBox(hasSize: true, :final size) => size.width,
+      _ => null,
+    };
+    if (width == null) return null;
+    final inset = Theme.of(context).snackBarTheme.insetPadding ?? _materialSnackInset;
+    final rail = _railWidth;
+    final over = width - rail - inset.horizontal - dialogWidth;
+    final extra = switch (over) {
+      > 0 => over / 2,
+      _ => 0.0,
+    };
+    if (rail == 0 && extra == 0) return null;
+    return EdgeInsetsDirectional.fromSTEB(rail + inset.left + extra, inset.top, inset.right + extra, inset.bottom);
+  }
+
+  /// How wide the rail beside the snack is: nothing where there is none, or
+  /// where a page over the rail's route hides it.
+  double get _railWidth {
+    return switch (_rails[this]) {
+      final BuildContext rail when rail.mounted && (ModalRoute.isCurrentOf(rail) ?? true) => switch (rail
+          .findRenderObject()) {
+        RenderBox(hasSize: true, :final size) => size.width,
+        _ => 0.0,
+      },
+      _ => 0.0,
+    };
+  }
+}
+
+/// A floating snack's margins where the theme gives none, as Material draws
+/// them.
+const _materialSnackInset = EdgeInsets.fromLTRB(15, 5, 15, 10);
+
+/// The rail each messenger's snacks keep off: one at a time, as a window has.
+final _rails = Expando<BuildContext>();
+
+/// Marks [child] as the navigation rail along the start edge: every snack of
+/// the messenger above it keeps off it, and is centred on what is beside it
+/// (#953).
+class SnackRail extends StatefulWidget {
+  final Widget child;
+
+  const new({super.key, required this.child});
+
+  @override
+  State<SnackRail> createState() => _SnackRailState();
+}
+
+class _SnackRailState extends State<SnackRail> {
+  ScaffoldMessengerState? _messenger;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (identical(messenger, _messenger)) return;
+    _forget();
+    _messenger = messenger;
+    if (messenger != null) _rails[messenger] = context;
+  }
+
+  /// Off its messenger, unless another rail has taken its place.
+  void _forget() {
+    if (_messenger case final ScaffoldMessengerState messenger when identical(_rails[messenger], context)) {
+      _rails[messenger] = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _forget();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 void snackOnError(BuildContext context, dynamic error) {

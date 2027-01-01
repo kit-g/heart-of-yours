@@ -3287,6 +3287,98 @@ void main() {
       verify(local.storeWorkoutHistory([result], 'u1')).called(1);
     });
 
+    /// Each mirror write and each move of [Workouts.historyRevision] heard,
+    /// in order (#950): what reads the mirror on the revision reads it when
+    /// it moves, so a move heard before the write reads the copy before it.
+    List<String> mirrorAndRevision(Workouts sut) {
+      final order = <String>[];
+      var revision = sut.historyRevision;
+      sut.addListener(() {
+        if (sut.historyRevision == revision) return;
+        revision = sut.historyRevision;
+        order.add('revision');
+      });
+      when(local.storeWorkoutHistory(any, any)).thenAnswer((_) async => order.add('stored'));
+      when(local.finishWorkout(any, any)).thenAnswer((_) async => order.add('stored'));
+      return order;
+    }
+
+    /// Whether the revision was heard to move after the last mirror write.
+    Matcher heardAfterTheMirror() => predicate<List<String>>(
+      (order) => order.contains('stored') && order.lastIndexOf('revision') > order.lastIndexOf('stored'),
+      'the revision moving after the last mirror write',
+    );
+
+    test("a held copy's move is heard once the mirror holds the server's copy (#950)", () async {
+      await held(sut);
+      final order = mirrorAndRevision(sut);
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((_) async => patched());
+
+      await sut.editWorkoutTimes('w1', start: start, end: end);
+      await sut.sending;
+
+      expect(order, heardAfterTheMirror());
+    });
+
+    test("a stripped copy's move is heard once the mirror holds it (#950)", () async {
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [patched()]);
+      when(local.getWorkoutGallery(userId: 'u1')).thenAnswer((_) async => ProgressGalleryResponse(images: []));
+      await sut.initHistory();
+      when(local.getWorkoutHistory('u1')).thenAnswer((_) async => <Workout>[]);
+      final order = mirrorAndRevision(sut);
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenAnswer((_) async => patched());
+
+      await sut.editWorkoutTimes('w1', end: end);
+      await sut.sending;
+
+      expect(order, heardAfterTheMirror());
+    });
+
+    test('a refused move taken back is heard once the mirror holds it again (#950)', () async {
+      await held(sut);
+      final order = mirrorAndRevision(sut);
+      when(
+        remote.patchWorkout(any, start: anyNamed('start'), end: anyNamed('end'), name: anyNamed('name')),
+      ).thenThrow(refusedAs({'code': 'invalid_times'}, status: 400));
+
+      await sut.editWorkoutTimes('w1', end: end);
+      await sut.sending;
+
+      expect(order.where((each) => each == 'stored'), hasLength(2), reason: 'the move, then the copy taken back');
+      expect(order, heardAfterTheMirror());
+    });
+
+    test("an edit's send is heard once the mirror holds the server's copy (#950)", () async {
+      final workout = await held(sut);
+      final order = mirrorAndRevision(sut);
+
+      await sut.editWorkout(models.Workout.fromJson({...workout.toMap(), 'name': 'Renamed'}));
+      await sut.sending;
+
+      expect(order.where((each) => each == 'stored'), hasLength(2), reason: 'the edit, then the copy the server took');
+      expect(order, heardAfterTheMirror());
+    });
+
+    test('a workout read from the server is heard once the mirror holds it (#950)', () async {
+      final order = mirrorAndRevision(sut);
+      when(
+        remote.getTargetWorkout(
+          requesterId: anyNamed('requesterId'),
+          targetUserId: anyNamed('targetUserId'),
+          workoutId: 'w1',
+        ),
+      ).thenAnswer((_) async => patched());
+
+      expect(await sut.fetchWorkout('w1'), isTrue);
+      await pumpEventQueue();
+
+      expect(order, heardAfterTheMirror());
+    });
+
     test('two moves made before the PATCH goes go in it together (#917)', () async {
       final workout = await held(sut);
       final first = Completer<Workout>();

@@ -134,6 +134,34 @@ void main() {
     expect(calls, 2);
   });
 
+  // the Profile's charts refresh on every Stats revision (#959): the chart it
+  // shows stays up while the new read is out, never blinking through the
+  // loader
+  testWidgets('a refresh keeps the chart it has until the new data lands', (tester) async {
+    final refreshed = Completer<List<(num, DateTime)>?>();
+    var calls = 0;
+    Future<List<(num, DateTime)>?> callback() {
+      calls++;
+      return switch (calls) {
+        1 => Future.value(series),
+        _ => refreshed.future,
+      };
+    }
+
+    await _pump(tester, callback: callback, refreshKey: 1, loadingState: const Text('loading'));
+    await tester.pumpAndSettle();
+    expect(find.byType(HistoryChart), findsOneWidget);
+
+    await _pump(tester, callback: callback, refreshKey: 2, loadingState: const Text('loading'));
+    await tester.pump();
+    expect(find.text('loading'), findsNothing);
+    expect(find.byType(HistoryChart), findsOneWidget);
+
+    refreshed.complete([]);
+    await tester.pumpAndSettle();
+    expect(find.text('empty'), findsOneWidget);
+  });
+
   // #824, as it was seen: Top set weight in lbs over a year of weekly
   // averages, every point 160, the last one drawn at the top of the chart
   // and all six gridlines labelled 160.0.

@@ -251,6 +251,7 @@ class _CoachProgramPageState extends State<CoachProgramPage> {
       ..clearSnackBars()
       ..snack(
         l.programSessionRemoved(_sessionName(l, session), program.program.name),
+        duration: actionSnackDuration,
         action: SnackBarAction(
           label: l.undo,
           onPressed: () {

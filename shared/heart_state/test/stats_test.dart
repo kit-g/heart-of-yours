@@ -5,8 +5,12 @@ import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/src/lens.dart';
 import 'package:heart_state/src/recaps.dart';
 import 'package:heart_state/src/stats.dart';
+import 'package:heart_state/src/workouts.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:mockito/mockito.dart';
 import 'package:provider/provider.dart';
+
+import 'mocks.mocks.dart';
 
 class RecordingStatsService implements LocalStatsService {
   WorkoutAggregation workoutSummary = WorkoutAggregation.empty();
@@ -23,8 +27,12 @@ class RecordingStatsService implements LocalStatsService {
   /// What the next read throws, once.
   Object? summaryError;
 
+  /// How many times the summary was read.
+  var summaryReads = 0;
+
   @override
   Future<WorkoutAggregation> getWorkoutSummary({int? weeksBack, String? userId}) async {
+    summaryReads++;
     final summary = workoutSummary;
     final error = summaryError;
     summaryError = null;
@@ -207,7 +215,7 @@ void main() {
       expect(stats.workouts.isNotEmpty, isFalse);
     });
 
-    test('overlapping reads land in the order they were asked for: the later one wins', () async {
+    test('a read asked for while one is out goes after it, and the later one wins', () async {
       stats.userId = 'u1';
       final (first, second) = (Completer<void>(), Completer<void>());
       service
@@ -216,6 +224,7 @@ void main() {
           {'id': '2025-08-01T10:00:00Z', 'name': 'Morning', 'start': '2025-08-01T10:00:00Z'},
         ]);
       final older = stats.init();
+      await pumpEventQueue();
       final latest = WorkoutAggregation.fromRows([
         {'id': '2025-08-01T10:00:00Z', 'name': 'Morning', 'start': '2025-08-01T10:00:00Z'},
         {'id': '2025-08-02T10:00:00Z', 'name': 'Evening', 'start': '2025-08-02T10:00:00Z'},
@@ -223,13 +232,65 @@ void main() {
       service.workoutSummary = latest;
       final newer = stats.init();
 
-      second.complete();
-      await newer;
       first.complete();
-      await older;
+      await pumpEventQueue();
+      second.complete();
+      await (older, newer).wait;
 
       expect(stats.workouts, same(latest));
-      expect(notifications, 1, reason: 'the outdated read is dropped');
+    });
+
+    test('a burst of asks costs the read out and one after it, not one each (#959)', () async {
+      stats.userId = 'u1';
+      final gate = Completer<void>();
+      service.summaryGates.add(gate);
+      final first = stats.init();
+      await pumpEventQueue();
+      for (final _ in List.generate(10, (index) => index)) {
+        unawaited(stats.init());
+      }
+      gate.complete();
+      await first;
+
+      expect(service.summaryReads, 2);
+    });
+
+    test("a newer read that fails keeps an older one's answer (#959)", () async {
+      final errors = <Object>[];
+      final sut = Stats(onError: (error, {stacktrace}) => errors.add(error), service: service)..userId = 'u1';
+      final gate = Completer<void>();
+      final older = WorkoutAggregation.fromRows([
+        {'id': '2025-08-01T10:00:00Z', 'name': 'Morning', 'start': '2025-08-01T10:00:00Z'},
+      ]);
+      service
+        ..summaryGates.add(gate)
+        ..workoutSummary = older;
+      final first = sut.init();
+      await pumpEventQueue();
+      service.summaryError = StateError('the mirror is busy');
+      final second = sut.init();
+      gate.complete();
+      await (first, second).wait;
+
+      expect(sut.workouts, same(older));
+      expect(errors, [isStateError]);
+    });
+
+    test('an init outdated while it reads is done once the read after it is (#959)', () async {
+      stats.userId = 'u1';
+      final (first, second) = (Completer<void>(), Completer<void>());
+      service.summaryGates.addAll([first, second]);
+      var done = false;
+      final outdated = stats.init().whenComplete(() => done = true);
+      await pumpEventQueue();
+      final asked = stats.init();
+
+      first.complete();
+      await pumpEventQueue();
+      expect(done, isFalse, reason: 'what it read is older than what was asked after it');
+
+      second.complete();
+      await (outdated, asked).wait;
     });
 
     test('a failed read is reported, and leaves what was held', () async {
@@ -552,6 +613,62 @@ void main() {
       await tester.pump();
       expect(builds, 2);
       expect(find.text('empty=false'), findsOneWidget);
+    });
+  });
+
+  // The weeks were read at launch, after a finish or a log, and by Profile
+  // when the number of workouts changed: an edit in History changes no
+  // number, and a delete was read only with Profile on screen (#959)
+  group('Stats follows what History writes (#959)', () {
+    final bench = Exercise.fromJson({'id': 'bench', 'name': 'Bench', 'category': 'Barbell', 'target': 'Chest'});
+    final local = MockWorkoutService();
+    final remote = MockRemoteWorkoutService();
+    late RecordingStatsService service;
+    late Workouts workouts;
+    late Stats sut;
+
+    Workout logged() {
+      final workout = Workout(name: 'Push')
+        ..start = DateTime.utc(2026, 12, 8, 18)
+        ..end = DateTime.utc(2026, 12, 8, 19);
+      workout.add(bench).first
+        ..setMeasurements(weight: 20, reps: 10)
+        ..isCompleted = true;
+      return workout;
+    }
+
+    setUp(() async {
+      reset(local);
+      reset(remote);
+      when(local.finishWorkout(any, any)).thenAnswer((_) async {});
+      when(local.deleteWorkout(any)).thenAnswer((_) async {});
+      service = RecordingStatsService();
+      workouts = Workouts(service: local, remoteService: remote)..userId = 'user-1';
+      sut = Stats(onError: null, service: service, workouts: workouts)..userId = 'user-1';
+      await sut.init();
+    });
+
+    tearDown(() {
+      sut.dispose();
+      workouts.dispose();
+    });
+
+    test('an edit is read again', () async {
+      final before = sut.revision;
+
+      await workouts.editWorkout(logged());
+      await pumpEventQueue();
+
+      expect(sut.revision, greaterThan(before));
+    });
+
+    test('a delete is read again, whatever page is on screen', () async {
+      final before = sut.revision;
+
+      await workouts.deleteWorkout(logged().id);
+      await pumpEventQueue();
+
+      expect(sut.revision, greaterThan(before));
     });
   });
 }

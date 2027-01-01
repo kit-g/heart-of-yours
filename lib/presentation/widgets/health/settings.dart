@@ -169,7 +169,7 @@ class const HealthSettings({super.key, final bool titled = true}) extends Statel
               onPressed: () async {
                 Navigator.of(context, rootNavigator: true).pop();
                 await health.forget();
-                messenger.showSnackBar(SnackBar(content: Text(l.deleted)));
+                messenger.snack(l.deleted);
               },
               // On an `errorContainer` fill the label has to be its ink:
               // `PrimaryButton` only owns the content colour when the caller
