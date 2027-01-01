@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show ChangeNotifier, ValueNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+import 'package:heart_state/src/sync_worker.dart';
 
 import 'test_utils.dart';
 
@@ -986,6 +987,40 @@ void main() {
     server.feedFails[connection] = Exception('no route to host');
     await checkIns.load(again: true);
     expect(errors, isEmpty);
+  });
+
+  test('#939d-1 a check-in owed while offline goes once the network is back, with nothing done', () {
+    fakeAsync((async) {
+      unawaited(asClient(async));
+      async.elapse(const Duration(seconds: 10));
+      server.putFails = Exception('Connection failed');
+      unawaited(checkIns.send(connection, values: {weight: 63}));
+      async.elapse(const Duration(seconds: 1));
+      expect(server.checkIns, isEmpty);
+      server.putFails = null;
+      async.elapse(const Duration(seconds: 20));
+      expect(server.checkIns, hasLength(1));
+      expect(checkIns.sentOn(connection).single.pending, isFalse);
+    });
+  });
+
+  test('#939d-1 a check-in owed while offline goes as soon as another area hears the server again', () {
+    fakeAsync((async) {
+      unawaited(asClient(async));
+      async.elapse(const Duration(seconds: 10));
+      server.putFails = Exception('Connection failed');
+      unawaited(checkIns.send(connection, values: {weight: 63}));
+      async.elapse(const Duration(seconds: 1));
+      server.putFails = null;
+      final other = SyncWorker();
+      addTearDown(other.dispose);
+      var tries = 0;
+      unawaited(other.enqueue('other', (_) async => ++tries == 1 ? JobOutcome.offline : JobOutcome.done));
+      async.flushMicrotasks();
+      other.wake();
+      async.elapse(const Duration(seconds: 2));
+      expect(server.checkIns, hasLength(1), reason: 'woken by the other area, before its own retry');
+    });
   });
 
   test('#939r2-8 a schedule set while a read was on its way is not undone by it', () async {
