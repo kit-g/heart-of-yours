@@ -149,6 +149,8 @@ void main() {
         unawaited(
           worker.enqueue('send:$row', (_) async {
             if (!online) return .offline;
+            // the server answered
+            worker.heard();
             sent.add(row);
             return .done;
           }, row: row),
@@ -163,6 +165,32 @@ void main() {
       async.flushMicrotasks();
 
       expect(sent, unorderedEquals(['w', 'e']), reason: 'not at its own next try, 15 s on');
+      workouts.dispose();
+      exercises.dispose();
+    });
+  });
+
+  test('a job that reached nothing announces nothing, though it answers done (#917)', () {
+    fakeAsync((async) {
+      final network = NetworkSignal();
+      final workouts = SyncWorker(clock: () => async.elapsed, network: network);
+      final exercises = SyncWorker(clock: () => async.elapsed, network: network);
+      var sends = 0;
+      unawaited(
+        exercises.enqueue('send:e', (_) async {
+          sends++;
+          return .offline;
+        }, row: 'e'),
+      );
+      unawaited(workouts.enqueue('send:w', (_) async => .offline, row: 'w'));
+      async.flushMicrotasks();
+
+      // offline, the user scrolls: the page's read swallows its failure
+      unawaited(workouts.enqueue('page', (_) async => .done, read: true));
+      workouts.wake();
+      async.flushMicrotasks();
+
+      expect(sends, 1, reason: 'no area woken into a dead network');
       workouts.dispose();
       exercises.dispose();
     });

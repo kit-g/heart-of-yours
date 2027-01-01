@@ -535,7 +535,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
       };
       final SealedEntryChanges page;
       try {
-        page = await _service.getSealedEntries(since: cursor, limit: _page);
+        page = await _answered(() => _service.getSealedEntries(since: cursor, limit: _page));
       } on ServerRefusal catch (refusal) {
         // a database moved: everything again, from the beginning
         if (refusal.code != 'stale_cursor' || cursor == null) rethrow;
@@ -830,6 +830,27 @@ class Body with ChangeNotifier implements SignOutStateSentry {
     _written(id);
   }
 
+  /// [request], and whether the server answered it: an answer, a refusal
+  /// too, tells the worker the network is there ([SyncWorker.heard]); no
+  /// answer at all (a failed connection, a timeout) says nothing.
+  Future<T> _answered<T>(Future<T> Function() request) async {
+    try {
+      final answer = await request();
+      _worker.heard();
+      return answer;
+    } catch (error) {
+      // a refusal, a server's own failure: answered. Nothing at all, or a
+      // deadline run out: not
+      final answered = switch (_remote.failureOf(error)) {
+        .answered || .gone => true,
+        .transient => error is! TimeoutException,
+        .unanswered => false,
+      };
+      if (answered) _worker.heard();
+      rethrow;
+    }
+  }
+
   /// The entries whose keeping is on its way: not yet kept, so not yet sent.
   final _keeping = <String>{};
 
@@ -909,7 +930,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   }
 
   Future<void> _send(SyncSession session, String userId, SealedEntry entry) async {
-    final saved = await _service.putSealedEntry(entry);
+    final saved = await _answered(() => _service.putSealedEntry(entry));
     if (!session.current) return;
     final current = _stored[entry.id];
     // changed again, or removed, while this one travelled: that goes next
@@ -923,7 +944,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   Future<void> _sendRemoval(SyncSession session, String userId, SealedEntry entry) async {
     final SealedEntry? stands;
     try {
-      stands = await _service.deleteSealedEntry(entry.id, at: entry.updatedAt);
+      stands = await _answered(() => _service.deleteSealedEntry(entry.id, at: entry.updatedAt));
     } catch (error) {
       // the server no longer has it: gone either way
       if (!_remote.isGone(error)) rethrow;
@@ -986,7 +1007,7 @@ class Body with ChangeNotifier implements SignOutStateSentry {
   /// said.
   Future<JobOutcome?> _shareKeys(SyncSession session) async {
     try {
-      await _cipher.shareNoteKeys();
+      await _answered(_cipher.shareNoteKeys);
       if (session.current) _shared = true;
       return null;
     } catch (error, stacktrace) {
