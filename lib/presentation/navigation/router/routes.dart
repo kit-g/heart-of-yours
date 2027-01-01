@@ -1345,11 +1345,7 @@ Future<void> _onShareExercise(BuildContext context, Exercise exercise, String? t
   Clipboard.setData(ClipboardData(text: link.toString()));
 
   if (context.mounted) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(L.of(context).copiedToClipboard),
-      ),
-    );
+    snack(context, L.of(context).copiedToClipboard);
   }
 }
 

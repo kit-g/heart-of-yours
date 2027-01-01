@@ -359,42 +359,40 @@ void promptNotificationsOff(
 
   void close() => messenger.hideCurrentSnackBar();
 
-  messenger.showSnackBar(
-    SnackBar(
-      duration: const Duration(seconds: 10),
-      content: Column(
-        crossAxisAlignment: .start,
-        mainAxisSize: .min,
-        children: [
-          Text(message),
-          const SizedBox(height: 4),
-          Wrap(
-            alignment: .end,
-            spacing: 8,
-            children: [
-              TextButton(
-                onPressed: () {
-                  close();
-                  onNever();
-                },
-                child: Text(neverLabel),
-              ),
-              TextButton(
-                onPressed: close,
-                child: Text(laterLabel),
-              ),
-              TextButton(
-                onPressed: () {
-                  close();
-                  openNotificationSettings();
-                },
-                child: Text(enableLabel),
-              ),
-            ],
-          ),
-        ],
-      ),
+  messenger.snackOf(
+    Column(
+      crossAxisAlignment: .start,
+      mainAxisSize: .min,
+      children: [
+        Text(message),
+        const SizedBox(height: 4),
+        Wrap(
+          alignment: .end,
+          spacing: 8,
+          children: [
+            TextButton(
+              onPressed: () {
+                close();
+                onNever();
+              },
+              child: Text(neverLabel),
+            ),
+            TextButton(
+              onPressed: close,
+              child: Text(laterLabel),
+            ),
+            TextButton(
+              onPressed: () {
+                close();
+                openNotificationSettings();
+              },
+              child: Text(enableLabel),
+            ),
+          ],
+        ),
+      ],
     ),
+    duration: const Duration(seconds: 10),
   );
 }
 

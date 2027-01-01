@@ -642,6 +642,7 @@ Future<void> _notToday(BuildContext context, Program program, Template session, 
     ..clearSnackBars()
     ..snack(
       copy.programSkipped(_sessionName(copy, session)),
+      duration: undoSnackDuration,
       action: SnackBarAction(
         label: copy.undo,
         onPressed: () async {

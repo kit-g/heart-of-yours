@@ -4,26 +4,24 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 
+/// How long a snack with an Undo stays up (#953): the default 4 s went by
+/// before the Undo was reached.
+const undoSnackDuration = Duration(seconds: 8);
+
+/// A passing confirmation, capped on a wide screen: see
+/// [ScaffoldMessengerStateExtension.snack].
 void snack(
   BuildContext context,
   String content, {
   SnackBarAction? action,
   Duration? duration,
 }) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(content),
-      action: action,
-      // an action flips SnackBar's `persist` default to true — the bar then
-      // stays until tapped and blocks every queued snack behind it. Ours are
-      // passing confirmations, so they always time out, action or not.
-      persist: false,
-      duration: duration ?? const Duration(seconds: 4),
-    ),
-  );
+  ScaffoldMessenger.of(context).snack(content, action: action, duration: duration);
 }
 
 extension ScaffoldMessengerStateExtension on ScaffoldMessengerState {
+  /// [content] in a snack that times out, action or not; an Undo passes
+  /// [undoSnackDuration].
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason> snack(
     String content, {
     SnackBarAction? action,
@@ -34,26 +32,46 @@ extension ScaffoldMessengerStateExtension on ScaffoldMessengerState {
 
   /// [snack] around a widget of its own, for words that need more than text.
   ///
-  /// [width] caps it, floating, to the pane it speaks for rather than the
-  /// whole window.
+  /// Where the messenger is wider than a dialog and its margins, as on a
+  /// tablet, the snack is a dialog's width, centred, rather than the whole
+  /// window over the rail and every pane (#953). A phone keeps the theme's
+  /// margins.
   ScaffoldFeatureController<SnackBar, SnackBarClosedReason> snackOf(
     Widget content, {
     SnackBarAction? action,
     Duration? duration,
-    double? width,
   }) {
     return showSnackBar(
       SnackBar(
         content: content,
         action: action,
-        width: width,
-        // see `snack` above: never persist, action or not
+        width: _snackWidth,
+        // an action flips SnackBar's `persist` default to true — the bar then
+        // stays until tapped and blocks every queued snack behind it. Ours are
+        // passing confirmations, so they always time out, action or not.
         persist: false,
         duration: duration ?? const Duration(seconds: 4),
       ),
     );
   }
+
+  /// The width a snack floats at: measured on the messenger, whose scaffold
+  /// it floats over, not on the page that raised it (a pane of a two-pane
+  /// layout says nothing of where the snack is drawn). Null, the theme's
+  /// margins, where that leaves no more than a dialog's width, where the
+  /// messenger is not laid out yet, or where snacks don't float (the app's
+  /// theme floats them; only a floating snack takes a width).
+  double? get _snackWidth {
+    if (Theme.of(context).snackBarTheme.behavior != .floating) return null;
+    return switch (context.findRenderObject()) {
+      RenderBox(hasSize: true, :final size) when size.width - 2 * _snackMargin > dialogWidth => dialogWidth,
+      _ => null,
+    };
+  }
 }
+
+/// A floating snack's side margin, as Material draws it.
+const _snackMargin = 15.0;
 
 void snackOnError(BuildContext context, dynamic error) {
   return switch (error) {

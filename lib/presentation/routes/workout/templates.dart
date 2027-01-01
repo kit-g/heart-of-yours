@@ -442,7 +442,7 @@ class _TemplatesLayoutState extends State<_TemplatesLayout> {
       ServerRefusal(code: 'bad_request') => folderNameTaken,
       _ => unknownError,
     };
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    snack(context, message);
   }
 
   Future<void> _showFolderNameDialog(
@@ -639,7 +639,7 @@ class _TemplatesLayoutState extends State<_TemplatesLayout> {
                 final scaffold = ScaffoldMessenger.of(context);
                 Navigator.of(context, rootNavigator: true).pop();
                 await Templates.of(context).delete(template);
-                scaffold.showSnackBar(SnackBar(content: Text(deleted)));
+                scaffold.snack(deleted);
               },
             ),
           ],

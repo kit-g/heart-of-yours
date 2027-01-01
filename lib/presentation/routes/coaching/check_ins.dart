@@ -212,10 +212,7 @@ void _sayStopped(ScaffoldMessengerState messenger, String connectionId, String s
   final controller = stopped.controller = messenger.snackOf(
     _WhenUp(stopped, child: Text(said)),
     action: action,
-    // its Undo there long enough to reach, and as wide as a dialog, not the
-    // window over the rail
-    duration: const Duration(seconds: 8),
-    width: min(dialogWidth, MediaQuery.sizeOf(messenger.context).width - 32),
+    duration: undoSnackDuration,
   );
   // gone, however it went: nothing left to close
   unawaited(
