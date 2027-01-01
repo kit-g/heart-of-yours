@@ -98,7 +98,6 @@ Future<void> logToHistory(BuildContext context, Workout workout, {WorkoutPlan? p
   final workouts = Workouts.of(context);
   final health = Health.of(context);
   final mayAsk = Preferences.of(context).healthAsked(health.userId);
-  final previous = PreviousExercises.of(context);
   final goals = Goals.of(context);
   final stats = Stats.of(context);
   final exercises = Exercises.of(context);
@@ -137,9 +136,6 @@ Future<void> logToHistory(BuildContext context, Workout workout, {WorkoutPlan? p
     unawaited(grow());
   }
   final saved = await saving;
-
-  // "last time" and the picker's recency read the mirror
-  unawaited(previous.init());
 
   // a courtesy copy, after the save and never in its way, as a finish's is;
   // the session this device holds, whose exercises carry the catalogue's

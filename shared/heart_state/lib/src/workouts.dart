@@ -580,8 +580,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
         // checked and taken in one step, the mirror after (rule 1)
         resolved = adopt(remote, changedAt: changedAt);
         if (resolved != true) return .done;
-        _historyRevision++;
         await _mirrorFromJob([workoutId], () => _localService.storeWorkoutHistory([remote], id));
+        // heard once the mirror holds it: what reads the mirror on the
+        // revision reads it then (#950)
+        if (userId == id) _historyWritten();
         return .done;
       }
       resolved = adopt(remote, changedAt: changedAt);
@@ -1135,10 +1137,11 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       if (saved.id != workoutId) _workouts.remove(workoutId);
       // its times with it: what the server had before them is past
       _forgetTimes(workoutId);
-      _historyWritten();
     }
     await _forgetCounts(workoutId, uid);
     await stored;
+    // heard once the mirror holds it (#950)
+    if (landed && userId == uid) _historyWritten();
     // the workout is there now, so its plan follows it, before anything
     // behind it can stop the worker. Its own only: the rest are their own
     // jobs
@@ -1566,6 +1569,8 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     if (!before.owedBefore) {
       _owedHere.remove(workoutId);
       await _mirrorFromJob([workoutId], () => _localService.storeWorkoutHistory([now], uid));
+      // taken back in the mirror: heard, as any write of it is (#950)
+      if (userId == uid) _historyWritten();
       return .done;
     }
     await _mirrorFromJob([workoutId], () => _storeLocally(now, uid));
@@ -1603,8 +1608,9 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
       return;
     }
     _absorb([patched]);
-    _historyWritten();
     await _mirrorFromJob([workoutId], () => _localService.storeWorkoutHistory([patched], uid));
+    // heard once the mirror holds it (#950)
+    if (userId == uid) _historyWritten();
   }
 
   /// The times of a stripped copy, the server's way: its answer replaces it.
@@ -1674,8 +1680,10 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     // checked and taken in one step, the mirror after
     _wrote(workoutId);
     _absorb([patched]);
-    _historyWritten();
     await _mirrorFromJob([workoutId], () => _localService.storeWorkoutHistory([patched], uid));
+    // heard once the mirror holds it (#950): a move across a week moves the
+    // week it is counted in only then
+    if (userId == uid) _historyWritten();
     return (_workouts[workoutId], JobOutcome.done);
   }
 
