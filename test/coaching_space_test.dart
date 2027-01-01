@@ -720,6 +720,61 @@ void main() {
       expect(find.byKey(AppKeys.coachingClient('c-riley')), findsOneWidget);
     });
 
+    testWidgets('a read skipped for want of a token leaves the page owed one on coming back (#952)', (tester) async {
+      var token = false;
+      when(api.isAuthenticated).thenAnswer((_) => token);
+      // the account's copy never arrives, so nothing but the page reads
+      when(api.registerAccount(any)).thenThrow(const SocketException('offline'));
+      when(db.getSnapshot('muffin', 'roster')).thenAnswer((_) async => jsonEncode([riley.toMap()]));
+      clients([riley, sam]);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true, 'mayCoach-muffin': true});
+      verifyNever(api.getClients(former: false, cursor: anyNamed('cursor')));
+
+      // the token is in, and the coach comes back within the minute
+      token = true;
+      for (final AppLifecycleState state in [.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpTimes();
+
+      verify(api.getClients(former: false, cursor: anyNamed('cursor'))).called(1);
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget);
+    });
+
+    testWidgets('Activity opened before the token is in reads once it is (#952)', (tester) async {
+      var token = false;
+      when(api.isAuthenticated).thenAnswer((_) => token);
+      account(coach: true);
+      clients([sam]);
+      when(api.getCoachFeed(cursor: anyNamed('cursor'))).thenAnswer(
+        (_) async => (
+          items: [
+            CoachFeedItem(
+              kind: 'workout',
+              id: 'w1',
+              studentId: 'sam',
+              name: 'Sam',
+              at: DateTime.utc(2026, 11, 7, 18),
+              title: 'Day B',
+            ),
+          ],
+          cursor: null,
+        ),
+      );
+      when(db.getSnapshot('muffin', 'roster')).thenAnswer((_) async => jsonEncode([sam.toMap()]));
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true, 'mayCoach-muffin': true});
+      await tester.tapByKey(AppKeys.coachingActivityView);
+      await tester.pumpTimes();
+      verifyNever(api.getCoachFeed(cursor: anyNamed('cursor')));
+
+      token = true;
+      unawaited(Auth.of(tester.element(find.byType(MaterialApp))).registerAgain());
+      await tester.pumpTimes();
+
+      verify(api.getCoachFeed(cursor: anyNamed('cursor'))).called(1);
+      expect(find.text('Sam finished Day B'), findsOneWidget);
+    });
+
     testWidgets('a reason filters the roster, and a word this build lacks still counts', (tester) async {
       account(coach: true);
       clients([

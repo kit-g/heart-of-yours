@@ -151,8 +151,9 @@ class _CoachingPresenterState extends State<CoachingPresenter> {
     if (!(_opening?.settled ?? true)) return;
     _read = read;
     Coaching.of(context).load();
-    // and a coach's roster, behind the copy kept (#952): Clients opened on a
-    // cold launch before the token was in, and its own read went nowhere
+    // and a coach's roster and Activity, behind what is held (#952): Clients
+    // opened on a cold launch before the token was in, and its own reads
+    // went nowhere
     if (space) unawaited(Roster.of(context).loadOwed());
     // the inbox too, for the unread counts on the ways in (#556): after the
     // frame, once the account's id has reached the messages

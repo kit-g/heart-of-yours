@@ -90,7 +90,9 @@ class _ClientsPageState extends State<ClientsPage> {
 
   void _reload() {
     if (!mounted) return;
-    _readAt = clock.now();
+    // a read that went nowhere, before the token was in, is no read: coming
+    // back reads then, however soon (#952)
+    if (RemoteAccess.of(context).allowed) _readAt = clock.now();
     _reloadClients(context);
   }
 
