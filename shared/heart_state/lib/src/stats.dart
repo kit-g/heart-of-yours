@@ -119,9 +119,20 @@ class Stats with ChangeNotifier implements SignOutStateSentry {
   int get revision => _revision;
   int _revision = 0;
 
-  /// Which [init] may land: a later one, or the end of the session, outdates
-  /// one still reading.
+  /// Which [init] may land: the end of the session outdates one still
+  /// reading.
   int _generation = 0;
+
+  /// The read out, and the one to go once it is done: however many ask
+  /// meanwhile, a burst of writes costs those two reads, never one each.
+  Future<void>? _reading;
+  Future<void>? _next;
+
+  /// Reads begun, and the newest whose answer is held: an answer lands only
+  /// over an older one, so a newer read that fails keeps what an older one
+  /// read.
+  var _begun = 0;
+  var _applied = 0;
 
   @override
   void onSignOut() {
@@ -143,18 +154,47 @@ class Stats with ChangeNotifier implements SignOutStateSentry {
   /// Reads the weekly counts for the session's user, empty ones included: a
   /// user with no workouts gets an empty chart, not the last user's.
   ///
-  /// The latest call wins. Each one reads afresh rather than joining one in
-  /// flight, which may have started before the change its caller is asking
-  /// about; a read that a later call or the end of the session outdated is
+  /// Asked while a read is out, it reads once that one is done, which may
+  /// have started before the change its caller is asking about: one read
+  /// however many ask meanwhile. An [init] outdated that way is done once
+  /// the read after it is. A read the end of the session outdated is
   /// dropped. A failure is reported and leaves what was held; nobody awaits
   /// this to the point of handling what it throws.
   Future<void> init() async {
-    final (id, generation) = (userId, ++_generation);
+    final mine = switch ((_reading, _next)) {
+      (_, final Future<void> next) => next,
+      (final Future<void> reading, null) => _next = _after(reading),
+      (null, null) => _begin(),
+    };
+    await mine;
+    // outdated while it read: done once the read after it is
+    for (var newer = _next ?? _reading; newer != null; newer = _next ?? _reading) {
+      await newer;
+    }
+  }
+
+  /// The read asked for while [reading] is out, once it is done.
+  Future<void> _after(Future<void> reading) async {
+    await reading;
+    _next = null;
+    await _begin();
+  }
+
+  Future<void> _begin() {
+    final reading = _reading = _read();
+    return reading.whenComplete(() {
+      if (identical(_reading, reading)) _reading = null;
+    });
+  }
+
+  Future<void> _read() async {
+    final (id, generation, begun) = (userId, _generation, ++_begun);
     try {
       final local = await _service.getWorkoutSummary(userId: id);
-      // outdated while it was read: by a fresher read, or by the session
-      // ending — the last user's (#671, #719)
-      if (generation != _generation || userId != id) return;
+      // outdated while it was read: by the session ending — the last
+      // user's (#671, #719) — or by a newer answer already held
+      if (generation != _generation || userId != id || begun <= _applied) return;
+      _applied = begun;
       // the same weeks: kept, so a chart drawn from them is not redrawn
       if (!_sameWeeks(local, workouts)) workouts = local;
       _revision++;

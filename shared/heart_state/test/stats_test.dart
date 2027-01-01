@@ -27,8 +27,12 @@ class RecordingStatsService implements LocalStatsService {
   /// What the next read throws, once.
   Object? summaryError;
 
+  /// How many times the summary was read.
+  var summaryReads = 0;
+
   @override
   Future<WorkoutAggregation> getWorkoutSummary({int? weeksBack, String? userId}) async {
+    summaryReads++;
     final summary = workoutSummary;
     final error = summaryError;
     summaryError = null;
@@ -211,7 +215,7 @@ void main() {
       expect(stats.workouts.isNotEmpty, isFalse);
     });
 
-    test('overlapping reads land in the order they were asked for: the later one wins', () async {
+    test('a read asked for while one is out goes after it, and the later one wins', () async {
       stats.userId = 'u1';
       final (first, second) = (Completer<void>(), Completer<void>());
       service
@@ -220,6 +224,7 @@ void main() {
           {'id': '2025-08-01T10:00:00Z', 'name': 'Morning', 'start': '2025-08-01T10:00:00Z'},
         ]);
       final older = stats.init();
+      await pumpEventQueue();
       final latest = WorkoutAggregation.fromRows([
         {'id': '2025-08-01T10:00:00Z', 'name': 'Morning', 'start': '2025-08-01T10:00:00Z'},
         {'id': '2025-08-02T10:00:00Z', 'name': 'Evening', 'start': '2025-08-02T10:00:00Z'},
@@ -227,13 +232,65 @@ void main() {
       service.workoutSummary = latest;
       final newer = stats.init();
 
-      second.complete();
-      await newer;
       first.complete();
-      await older;
+      await pumpEventQueue();
+      second.complete();
+      await (older, newer).wait;
 
       expect(stats.workouts, same(latest));
-      expect(notifications, 1, reason: 'the outdated read is dropped');
+    });
+
+    test('a burst of asks costs the read out and one after it, not one each (#959)', () async {
+      stats.userId = 'u1';
+      final gate = Completer<void>();
+      service.summaryGates.add(gate);
+      final first = stats.init();
+      await pumpEventQueue();
+      for (final _ in List.generate(10, (index) => index)) {
+        unawaited(stats.init());
+      }
+      gate.complete();
+      await first;
+
+      expect(service.summaryReads, 2);
+    });
+
+    test("a newer read that fails keeps an older one's answer (#959)", () async {
+      final errors = <Object>[];
+      final sut = Stats(onError: (error, {stacktrace}) => errors.add(error), service: service)..userId = 'u1';
+      final gate = Completer<void>();
+      final older = WorkoutAggregation.fromRows([
+        {'id': '2025-08-01T10:00:00Z', 'name': 'Morning', 'start': '2025-08-01T10:00:00Z'},
+      ]);
+      service
+        ..summaryGates.add(gate)
+        ..workoutSummary = older;
+      final first = sut.init();
+      await pumpEventQueue();
+      service.summaryError = StateError('the mirror is busy');
+      final second = sut.init();
+      gate.complete();
+      await (first, second).wait;
+
+      expect(sut.workouts, same(older));
+      expect(errors, [isStateError]);
+    });
+
+    test('an init outdated while it reads is done once the read after it is (#959)', () async {
+      stats.userId = 'u1';
+      final (first, second) = (Completer<void>(), Completer<void>());
+      service.summaryGates.addAll([first, second]);
+      var done = false;
+      final outdated = stats.init().whenComplete(() => done = true);
+      await pumpEventQueue();
+      final asked = stats.init();
+
+      first.complete();
+      await pumpEventQueue();
+      expect(done, isFalse, reason: 'what it read is older than what was asked after it');
+
+      second.complete();
+      await (outdated, asked).wait;
     });
 
     test('a failed read is reported, and leaves what was held', () async {
