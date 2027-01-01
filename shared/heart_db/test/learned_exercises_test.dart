@@ -196,4 +196,29 @@ void main() {
     expect(await row('ex-own'), allOf(containsPair('own', 1), containsPair('user_id', 'someone else')));
     expect(await row('ex-bench'), containsPair('learned', 0));
   });
+
+  test('what the account was seen to have is read back, and let go of with the row (#948)', () async {
+    await local.storeExercises([own], userId: user);
+    await local.storeExercises([
+      renamed(Exercise.fromJson({...own.toMap(), 'id': 'own-2'}), 'Skipped'),
+    ], userId: user);
+    expect(await local.getLandedExercises(user), isEmpty, reason: 'none seen to start');
+
+    await local.setExercisesLanded(['ex-own'], user);
+    expect(await local.getLandedExercises(user), {'ex-own'});
+    expect(await local.getLandedExercises('someone else'), isEmpty);
+
+    await local.letGoOfOwnExercises(['ex-own'], user);
+    expect(await local.getLandedExercises(user), isEmpty);
+    expect(await row('ex-own'), containsPair('landed', 0));
+  });
+
+  test('a store of the row leaves what was seen as it is (#948)', () async {
+    await local.storeExercises([own], userId: user);
+    await local.setExercisesLanded(['ex-own'], user);
+
+    await local.storeExercises([renamed(own, 'Muffin chin-up')], userId: user);
+
+    expect(await local.getLandedExercises(user), {'ex-own'});
+  });
 }

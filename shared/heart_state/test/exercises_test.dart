@@ -5988,7 +5988,7 @@ void main() {
     late _Pending pending;
     late _Lists lists;
     final at = DateTime(2027);
-    final later = at.add(const Duration(minutes: 11));
+    final later = at.add(const .new(minutes: 11));
     Exercise own(String id, String name) =>
         Exercise.fromJson({'id': id, 'name': name, 'category': 'Machine', 'target': 'Chest', 'own': 1});
     final fly = own('own-fly', 'Cable Fly');
@@ -5996,9 +5996,13 @@ void main() {
     final squat = Exercise.fromJson({'id': 'lib-squat', 'name': 'Squat', 'category': 'Barbell', 'target': 'Legs'});
     final offline = Exception('Connection failed');
 
+    /// Now, for the resume's cadence.
+    var time = at;
+
     Exercises built({SyncWorker? worker}) => _built(
       Exercises(
         worker: worker ?? _worker(),
+        clock: () => time,
         onError: (_, {stacktrace}) {},
         remoteService: remote,
         remote: access,
@@ -6024,8 +6028,20 @@ void main() {
     setUp(() {
       pending = _Pending();
       lists = _Lists();
+      time = at;
       sut = built()..isInitialized = true;
+      addTearDown(() => access.replaying = false);
     });
+
+    /// A launch of [sut]: the mirror holding [held], the account's list [listed].
+    Future<void> launch(Exercises sut, List<Exercise> held, List<Exercise> listed) async {
+      when(local.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, held));
+      when(local.getExerciseUnits(any)).thenAnswer((_) async => {});
+      lists.answer(listed);
+      await sut.init();
+      await sut.refreshing;
+      await _settled(sut);
+    }
 
     test('is dropped on the next read of the list, from memory and the mirror', () async {
       await holdBoth(sut);
@@ -6086,17 +6102,17 @@ void main() {
         unawaited(sut.makeExercise(made));
         // the create out past the worker's deadline: the list goes, and the
         // server has yet to answer it
-        async.elapse(const Duration(seconds: 31));
+        async.elapse(const .new(seconds: 31));
         lists.answer([fly, press]);
 
         unawaited(sut.catchUpOwn(now: later));
-        async.elapse(const Duration(seconds: 1));
+        async.elapse(const .new(seconds: 1));
 
         expect(sut.lookup(made.id), isNotNull);
         expect(lists.letGone, isEmpty);
 
         landing.complete(made);
-        async.elapse(const Duration(seconds: 1));
+        async.elapse(const .new(seconds: 1));
         expect(sut.lookup(made.id), isNotNull);
         sut.dispose();
       });
@@ -6136,7 +6152,7 @@ void main() {
         // an edit owed on the other, so the resend reads the list too
         when(remote.editExercise(any)).thenThrow(offline);
         unawaited(sut.editExercise(press.withInstructions('Slow.')));
-        async.elapse(const Duration(seconds: 1));
+        async.elapse(const .new(seconds: 1));
         when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
         // asked while the account still had it, and slow past the deadline
         final gate = Completer<void>();
@@ -6145,9 +6161,9 @@ void main() {
         async.flushMicrotasks();
         // moved elsewhere meanwhile: the resend's list, newer, lets it go
         lists.answer([press]);
-        async.elapse(const Duration(seconds: 31));
+        async.elapse(const .new(seconds: 31));
         unawaited(sut.sendPendingEdits());
-        async.elapse(const Duration(seconds: 1));
+        async.elapse(const .new(seconds: 1));
         expect(lists.letGone, [
           ['own-fly'],
         ]);
@@ -6155,7 +6171,7 @@ void main() {
         clearInteractions(local);
 
         gate.complete();
-        async.elapse(const Duration(seconds: 1));
+        async.elapse(const .new(seconds: 1));
 
         expect(sut.lookup(fly.id), isNull, reason: 'the older answer is older than the letting go');
         verifyNever(
@@ -6265,8 +6281,10 @@ void main() {
       lists
         ..answer([press])
         ..gate = gate;
+      time = at.add(const .new(minutes: 2));
 
-      await sut.resume(now: at.add(const Duration(minutes: 2)));
+      await sut.resume();
+      await pumpEventQueue();
 
       expect(sut.lookup(fly.id), isNotNull, reason: 'shown as held while the list is out');
       expect(lists.reads, 2);
@@ -6279,11 +6297,170 @@ void main() {
 
     test('resumes a moment apart read the list once', () async {
       await holdBoth(sut);
+      time = at.add(const .new(seconds: 20));
 
-      await sut.resume(now: at.add(const Duration(seconds: 20)));
+      await sut.resume();
+      await _settled(sut);
+      await pumpEventQueue();
+
+      expect(lists.reads, 1, reason: 'read a moment ago');
+    });
+
+    test("a resume a moment after the launch doesn't read the list again", () async {
+      final sut = built();
+      await launch(sut, [fly], [fly]);
+      final launched = lists.reads;
+      time = at.add(const .new(seconds: 5));
+
+      await sut.resume();
+      await _settled(sut);
+      await pumpEventQueue();
+
+      expect(lists.reads, launched);
+    });
+
+    test("a resume's read leaves the catch-up for an unnamed exercise its own", () async {
+      await sut.resume();
+      await _settled(sut);
+      await pumpEventQueue();
+      expect(lists.reads, 1);
+
+      await sut.catchUpOwn(now: at);
+
+      expect(lists.reads, 2, reason: 'a workout names one this device has no copy of');
+    });
+
+    test('a resume with the marks unread reads the list once, its resend the one read', () async {
+      final sut = built();
+      pending
+        ..marked['u1'] = {fly.id: PendingExerciseEdit.named}
+        ..fails = true;
+      await launch(sut, [fly], [fly]);
+      pending.fails = false;
+      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      final launched = lists.reads;
+      time = at.add(const .new(minutes: 5));
+
+      await sut.resume();
+      await _settled(sut);
+      await pumpEventQueue();
+
+      expect(lists.reads, launched + 1);
+    });
+
+    test('one the device never saw on the account is kept: a replay may have skipped it', () async {
+      // the row is here, no mark on it, and the account never had it (an
+      // import into another account answered id_taken)
+      final sut = built();
+      await launch(sut, [fly], []);
+      time = at.add(const .new(minutes: 5));
+
+      await sut.resume();
+      await _settled(sut);
+      await pumpEventQueue();
+
+      expect(sut.lookup(fly.id), isNotNull);
+      expect(lists.letGone, isEmpty);
+    });
+
+    test('what the device saw on the account is kept with the rows, for the next launch', () async {
+      final first = built();
+      await launch(first, [], [fly, press]);
+      expect(lists.seen, {fly.id, press.id});
+      first.dispose();
+
+      final next = built();
+      await launch(next, [fly, press], [press]);
+
+      expect(next.lookup(fly.id), isNull);
+      expect(lists.letGone.last, [fly.id]);
+    });
+
+    test("a create's answer is seen on the account", () async {
+      final made = own('own-new', 'Pec Deck');
+      await sut.makeExercise(made);
       await _settled(sut);
 
-      expect(lists.reads, 1, reason: 'read at the launch, a moment ago');
+      expect(lists.seen, contains(made.id));
+    });
+
+    test('a replay into the account running as the list answers lets go of nothing', () async {
+      await holdBoth(sut);
+      final gate = Completer<void>();
+      lists
+        ..answer([press])
+        ..gate = gate;
+      final reading = sut.catchUpOwn(now: later);
+      await pumpEventQueue();
+      // an import lands meanwhile, its replay under way
+      access.replaying = true;
+      gate.complete();
+      await reading;
+
+      expect(sut.lookup(fly.id), isNotNull);
+      expect(lists.letGone, isEmpty);
+    });
+
+    test('a list answering past its deadline tells the screen what it let go of', () {
+      fakeAsync((async) {
+        final sut = built(worker: _worker(clock: () => async.elapsed))..isInitialized = true;
+        lists.answer([fly, press]);
+        unawaited(sut.catchUpOwn(now: at));
+        async.flushMicrotasks();
+        final gate = Completer<void>();
+        lists
+          ..answer([press])
+          ..gate = gate;
+        unawaited(sut.catchUpOwn(now: later));
+        async.elapse(const .new(seconds: 31));
+        var told = 0;
+        sut.addListener(() => told++);
+
+        gate.complete();
+        async.flushMicrotasks();
+
+        expect(sut.lookup(fly.id), isNull);
+        expect(told, greaterThan(0));
+        sut.dispose();
+      });
+    });
+
+    test("an edit owed on one listed that this build can't read stays owed", () async {
+      await holdBoth(sut);
+      when(remote.editExercise(any)).thenThrow(offline);
+      await sut.editExercise(fly.withInstructions('Slow.'));
+      await _settled(sut);
+      when(remote.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
+      lists.answer([press], listed: {fly.id, press.id});
+
+      await sut.sendPendingEdits();
+
+      expect(pending.marked['u1'], {fly.id: PendingExerciseEdit.named});
+      expect(sut.lookup(fly.id), isNotNull);
+    });
+
+    test('one whose pin is still out is kept', () {
+      fakeAsync((async) {
+        final sut = built(worker: _worker(clock: () => async.elapsed))..isInitialized = true;
+        lists.answer([fly, press]);
+        unawaited(sut.catchUpOwn(now: at));
+        async.flushMicrotasks();
+        final gate = Completer<void>();
+        notes.gate = gate;
+        unawaited(sut.setNote(fly.id, 'Slow'));
+        // the pin out past the worker's deadline: the list goes
+        async.elapse(const .new(seconds: 31));
+        lists.answer([press]);
+
+        unawaited(sut.catchUpOwn(now: later));
+        async.elapse(const .new(seconds: 1));
+
+        expect(sut.lookup(fly.id), isNotNull);
+        expect(lists.letGone, isEmpty);
+        gate.complete();
+        async.elapse(const .new(seconds: 1));
+        sut.dispose();
+      });
     });
   });
 }
@@ -6599,5 +6776,17 @@ class _Lists implements OwnExerciseListService {
   }
 
   @override
-  Future<void> letGo(Iterable<String> exerciseIds, String userId) async => letGone.add([...exerciseIds]);
+  Future<void> letGo(Iterable<String> exerciseIds, String userId) async {
+    letGone.add([...exerciseIds]);
+    seen.removeAll(exerciseIds);
+  }
+
+  /// What the device saw on the account, as the mirror keeps it.
+  final seen = <String>{};
+
+  @override
+  Future<Set<String>> landed(String userId) async => {...seen};
+
+  @override
+  Future<void> sawLanded(Iterable<String> exerciseIds, String userId) async => seen.addAll(exerciseIds);
 }

@@ -132,9 +132,7 @@ class _Run {
 
   void sync() {
     unawaited(exercises.sendOwedCreates().then<void>((_) {}, onError: (_) {}));
-    // the run's own clock: a resume reads the list at most once a minute
-    final now = DateTime.utc(2027).add(clock.elapsed);
-    unawaited(exercises.resume(now: now).then<void>((_) {}, onError: (_) {}));
+    unawaited(exercises.resume().then<void>((_) {}, onError: (_) {}));
   }
 
   void launch() {
@@ -152,6 +150,8 @@ class _Run {
       remote: testAccess(),
       onError: (_, {stacktrace}) {},
       worker: SyncWorker(clock: () => clock.elapsed),
+      // the run's own: a resume reads the list at most once a minute
+      clock: () => DateTime.utc(2027).add(clock.elapsed),
     )..userId = 'u1';
     awaited('launch', exercises.init(), within: const Duration(seconds: 65));
   }
@@ -495,6 +495,9 @@ class _Mirror implements ExerciseService, PendingExerciseEditService, OwedUnitSe
   final numberedAt = <String, String>{};
   final units = <String>{};
 
+  /// The own exercises seen on the account (#948).
+  final landed = <String>{};
+
   @override
   Future<(DateTime?, Iterable<Exercise>)> getExercises({String? userId}) async {
     return (null, [for (final each in rows.values) _copy(each)]);
@@ -590,8 +593,15 @@ class _OwnLists implements OwnExerciseListService {
   }
 
   @override
+  Future<Set<String>> landed(String userId) async => {...mirror.landed};
+
+  @override
+  Future<void> sawLanded(Iterable<String> exerciseIds, String userId) async => mirror.landed.addAll(exerciseIds);
+
+  @override
   Future<void> letGo(Iterable<String> exerciseIds, String userId) async {
     for (final id in exerciseIds) {
+      mirror.landed.remove(id);
       mirror.rows.remove(id);
       mirror.marks.remove(id);
       mirror.numberedAt.remove(id);

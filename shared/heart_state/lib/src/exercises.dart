@@ -206,6 +206,15 @@ abstract interface class OwnExerciseListService {
   /// units and pins gone with them. What names them (a workout, a template)
   /// keeps them until its own read brings what the account re-homed it to.
   Future<void> letGo(Iterable<ExerciseId> exerciseIds, String userId);
+
+  /// [userId]'s own exercises the device has seen the account have: on its
+  /// list, or in a create's answer. Only those are ever let go of: an own
+  /// row with no mark is no proof the server ever had it (one a replay
+  /// into the account skipped).
+  Future<Set<ExerciseId>> landed(String userId);
+
+  /// [exerciseIds], seen on the account.
+  Future<void> sawLanded(Iterable<ExerciseId> exerciseIds, String userId);
 }
 
 abstract interface class ExerciseMoveService {
@@ -707,8 +716,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     RemoteAccess? remote,
     this.libraryWait = const Duration(seconds: 30),
     SyncWorker? worker,
+    DateTime Function()? clock,
   }) : _remote = remote ?? RemoteAccess(),
-       _injectedWorker = worker;
+       _injectedWorker = worker,
+       _clock = clock ?? DateTime.now;
 
   /// Whether people outgrow the catalog. Absent in tests.
   final Analytics? analytics;
@@ -759,6 +770,9 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     _landings.clear();
     _markWrites.clear();
     _lettings.clear();
+    _seen.clear();
+    _seenUnread = false;
+    _listReadAt = null;
     _noteWrites.clear();
     _landedUntold = false;
     _resent = const {};
@@ -885,6 +899,17 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         _launching = true;
       }
       await _step(() => _readMarks(id));
+      // and what the account was seen to have (#948): unread, nothing is let
+      // go of, as nothing can be told from one it never had
+      if (_listService case final service? when !left()) {
+        _seenUnread = true;
+        await _step(() async {
+          final seen = await service.landed(id);
+          if (left()) return;
+          _seen.addAll(seen);
+          _seenUnread = false;
+        });
+      }
       if (!left()) _launching = false;
       // and the numbers its own: one unread costs no marks, but holds the
       // creates, which would number a name already numbered ([_numbersRead])
@@ -1341,12 +1366,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   }
 
   /// Reads the account's own exercises again, because the server sent
-  /// something that names an exercise this device has no copy of, or the
-  /// app came back to the front ([resume]).
+  /// something that names an exercise this device has no copy of.
   ///
-  /// They are otherwise read at start-up, and an own exercise can come to be
-  /// between reads: made on another device, or copied in from a coach's
-  /// with a program or a session they logged (#776). The workout that names
+  /// They are otherwise read at start-up and on a resume ([resume]), and an
+  /// own exercise can come to be between reads: made on another device, or
+  /// copied in from a coach's with a program or a session they logged (#776). The workout that names
   /// it is kept either way; this is what puts the exercise in the library.
   ///
   /// One read at a time, and at most one every [every] once a read landed:
@@ -1419,9 +1443,16 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       // own and landed as the list is asked for (#948): the rows it answers
       // for. One made here and unsent, or refused, is the device's still,
       // and one that lands while the list is out is not on it
+      // and only one seen on the account, asked while the device may talk to
+      // it: one a replay into it is bringing is the replay's
+      final allowedAsAsked = _remote.allowed;
       final landedAsAsked = {
         for (final each in _exercises.values)
-          if (each.isMine && !unsentAsAsked.contains(each.id) && _pending[each.id] != .created && !_isRefused(each.id))
+          if (each.isMine &&
+              _seen.contains(each.id) &&
+              !unsentAsAsked.contains(each.id) &&
+              _pending[each.id] != .created &&
+              !_isRefused(each.id))
             each.id,
       };
       final List<Exercise> list;
@@ -1438,6 +1469,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
             list = [...await _remoteService.getOwnExercises()];
         }
         _worker.heard();
+        // a resume a moment after reads it no more ([resume])
+        if (userId == owner) _listReadAt = _clock();
       } catch (error) {
         // a read, read as reads are: what may pass waits for the next resume
         final passes = switch (_remote.failureOf(error)) {
@@ -1498,25 +1531,33 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       // another device. Let go only on the whole list's word, and only one
       // the list answers for, untouched since it was asked
       if ((owner, listed, _listService) case (final String id, final Set<ExerciseId> listed, final service?)
-          when !_localUnread && !_marksUnread) {
+          when !_localUnread && !_marksUnread && !_seenUnread && allowedAsAsked) {
         bool gone(ExerciseId each) =>
+            _remote.allowed &&
             landedAsAsked.contains(each) &&
+            _seen.contains(each) &&
             !listed.contains(each) &&
             (_exercises[each]?.isMine ?? false) &&
             _pending[each] != .created &&
             !_isRefused(each) &&
             !edited.contains(each) &&
             _markWrites[each] == marksAsAsked[each] &&
-            !_worker.busy(each);
+            !_worker.busy(each) &&
+            !_worker.busy('pin:$each') &&
+            !_worker.busy('unit:$each');
         final unlisted = landedAsAsked.where(gone).toList();
         if (unlisted.isNotEmpty) {
           // in the rows' turns, read again there
-          await _inRow(unlisted, () async {
+          final forgotten = await _inRow(unlisted, () async {
             final still = unlisted.where(gone).toList();
-            if (still.isEmpty || userId != id || _disposed) return;
+            if (still.isEmpty || userId != id || _disposed) return false;
             await service.letGo(still, id);
             _forget(still);
+            return true;
           });
+          // told now: a list answering past its deadline, or a step after
+          // this one failing, tells nothing else
+          if (forgotten && !_disposed) notifyListeners();
         }
       }
       // a mark on an exercise the account no longer has, or the device no
@@ -1525,9 +1566,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       // (#917): kept whether the device could read its exercises or not. And
       // with its own exercises unread, the device cannot say what it holds
       if (owner case final String id when !_localUnread && !_marksUnread) {
-        final listed = {for (final each in list) each.id};
+        // every one the list named, one this build can't read among them
+        final named = listed ?? {for (final each in list) each.id};
         bool held(ExerciseId each) =>
-            (listed.contains(each) && _exercises.containsKey(each)) ||
+            (named.contains(each) && _exercises.containsKey(each)) ||
             _pending[each] == .created ||
             _isRefused(each) ||
             unsentAsAsked.contains(each) ||
@@ -1566,6 +1608,13 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
           _exercises[each.id] = each;
         }
       });
+      // what the list brought, seen on the account (#948)
+      if (owner case final String id) {
+        await _sawLanded([
+          for (final each in list)
+            if (_exercises[each.id]?.isMine ?? false) each.id,
+        ], id);
+      }
 
       // the server is the source of truth for unit prefs on these rows; mirror
       // them into the local cache. [_syncPreferences] covers these same rows,
@@ -1595,6 +1644,26 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// brings it back.
   final _lettings = <ExerciseId, int>{};
 
+  /// The own exercises seen on the account (#948): on its list, or in a
+  /// create's answer. Only these are let go of.
+  final _seen = <ExerciseId>{};
+
+  /// Whether this launch has yet to read [_seen]: nothing is let go of
+  /// meanwhile.
+  bool _seenUnread = false;
+
+  /// [exerciseIds], seen on the account: kept with the rows, so a relaunch
+  /// knows them too. A write that fails is reported; the session still
+  /// knows them.
+  Future<void> _sawLanded(Iterable<ExerciseId> exerciseIds, String owner) async {
+    final service = _listService;
+    if (service == null || _disposed || userId != owner) return;
+    final fresh = exerciseIds.where((each) => !_seen.contains(each)).toSet();
+    if (fresh.isEmpty) return;
+    _seen.addAll(fresh);
+    await _step(() => service.sawLanded(fresh, owner));
+  }
+
   /// What this notifier holds of [exerciseIds], own exercises the account
   /// no longer has (#948), let go: the rows, their marks, units and pins.
   /// The mirror has let go of them already.
@@ -1602,6 +1671,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     final ids = exerciseIds.toSet();
     for (final id in ids) {
       _lettings[id] = (_lettings[id] ?? 0) + 1;
+      _seen.remove(id);
       _exercises.remove(id);
       _pending.remove(id);
       _units.remove(id);
@@ -2508,6 +2578,8 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         return owed;
       });
       await landed();
+      // the create's answer: seen on the account (#948)
+      if (_exercises.containsKey(id)) await _sawLanded([id], owner);
       // a unit owed with nothing else goes now; failing, it stays owed on its
       // own ([_sendOwedUnits]), never as an edit, which would send this
       // device's whole copy over the account's
@@ -3160,11 +3232,35 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   ///
   /// And the account's own exercises are read again (#948), behind what the
   /// device shows and never waited on: one made, renamed, moved or deleted
-  /// on another device meanwhile. At most once every [listEvery] once one
-  /// landed; with edits owed, the resend reads the list as its own step.
-  Future<Set<ExerciseId>> resume({DateTime? now, Duration listEvery = const Duration(minutes: 1)}) {
-    if (!_owedEdits) unawaited(catchUpOwn(now: now, every: listEvery));
-    return sendPendingEdits();
+  /// on another device meanwhile. Decided once the resend is done, so one
+  /// resume reads the list once: a resend that read it, or a read of it
+  /// less than [resumeListEvery] ago (a launch's too), is the read.
+  Future<Set<ExerciseId>> resume() {
+    final sent = sendPendingEdits();
+    unawaited(sent.then((_) => _readOnResume(), onError: (Object _) => _readOnResume()));
+    return sent;
+  }
+
+  /// How often a resume reads the account's own list at most.
+  static const resumeListEvery = Duration(minutes: 1);
+
+  /// When the account's own list last answered (#948), on [_clock]: apart
+  /// from [catchUpOwn]'s own, which asks for a reason of its own.
+  DateTime? _listReadAt;
+
+  /// Now, for [_listReadAt].
+  final DateTime Function() _clock;
+
+  /// The account's own list read again on a resume, unless it answered a
+  /// moment ago.
+  Future<void> _readOnResume() async {
+    if (_disposed || !isInitialized || !_remote.allowed) return;
+    if (_listReadAt case final last? when _clock().difference(last) < resumeListEvery) return;
+    final owner = userId;
+    final landed = await _step(
+      () async => _renamed(await _serial('list', _syncOwn, read: true, onDeadline: .gives) ?? const {}),
+    );
+    if (landed && !_disposed && userId == owner) notifyListeners();
   }
 
   /// Sends the edits made with the server out of reach (#616), when there

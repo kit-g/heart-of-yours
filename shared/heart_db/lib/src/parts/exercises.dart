@@ -399,7 +399,7 @@ mixin _Exercises on _LocalDatabase
     return _db.transaction((txn) async {
       await txn.rawUpdate(
         '''
-        UPDATE $_exercises SET own = 0, user_id = NULL, learned = 1, pending_edit = 0, numbered_from = NULL
+        UPDATE $_exercises SET own = 0, user_id = NULL, learned = 1, landed = 0, pending_edit = 0, numbered_from = NULL
         WHERE user_id = ? AND id IN ($marks)
         ''',
         [userId, ...ids],
@@ -409,6 +409,25 @@ mixin _Exercises on _LocalDatabase
         [userId, ...ids],
       );
     });
+  }
+
+  /// [userId]'s own exercises the device has seen the account have
+  /// (heart-of-yours#948): the only ones [letGoOfOwnExercises] is asked for.
+  Future<Set<String>> getLandedExercises(String userId) async {
+    final rows = await _db.query(_exercises, columns: ['id'], where: 'user_id = ? AND landed = 1', whereArgs: [userId]);
+    return {for (final row in rows) row['id'] as String};
+  }
+
+  /// [exerciseIds], seen on the account: on its list, or in a create's
+  /// answer (heart-of-yours#948).
+  Future<void> setExercisesLanded(Iterable<String> exerciseIds, String userId) {
+    final ids = exerciseIds.toSet().toList();
+    if (ids.isEmpty) return Future.value();
+    final marks = List.filled(ids.length, '?').join(', ');
+    return _db.rawUpdate(
+      'UPDATE $_exercises SET landed = 1 WHERE user_id = ? AND id IN ($marks)',
+      [userId, ...ids],
+    );
   }
 
   /// Marks [userId]'s own exercise as owing the account [owed], or nothing

@@ -61,6 +61,7 @@ part 'src/migrations/0041.dart';
 part 'src/migrations/0042.dart';
 part 'src/migrations/0043.dart';
 part 'src/migrations/0044.dart';
+part 'src/migrations/0045.dart';
 part 'src/migrations/index.dart';
 part 'src/parts/anomalies.dart';
 part 'src/parts/charts.dart';
