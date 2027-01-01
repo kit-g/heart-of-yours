@@ -252,6 +252,44 @@ void main() {
       expect(body, containsPair('id', workout.id));
     });
 
+    test("a 2xx this build can't read is the server taking it only when it names the row (#917)", () async {
+      final sent = Workout(name: 'x');
+      final uri = Uri.https('api.example.com', Router.workouts);
+      // each body a 201 might come with, and whether it says the write landed:
+      // an UnreadableAnswer, a FormatException, is read as landed by its caller
+      final landed = isA<UnreadableAnswer>();
+      final owed = allOf(isA<NetworkException>(), isNot(isA<FormatException>()));
+      final table = <(String, String, Matcher)>[
+        ('the row, in a shape this build does not know', jsonEncode({'id': sent.id, 'start': 42}), landed),
+        ('another row', jsonEncode({'id': 'w-other', 'start': 42}), owed),
+        ('an object naming none', jsonEncode({'start': 42}), owed),
+        ('an empty object', '{}', owed),
+        ('an empty body', '', owed),
+        ("a proxy's page", '<html><body>OK</body></html>', owed),
+        ('a list', '[]', owed),
+      ];
+      for (final (shape, body, said) in table) {
+        when(client.post(uri, headers: anyNamed('headers'), body: anyNamed('body'))).thenAnswer(
+          (_) async => _Response(body, 201, request: http.Request('POST', uri)),
+        );
+        await expectLater(api.replayWorkout(sent), throwsA(said), reason: shape);
+      }
+    });
+
+    test('an UnreadableAnswer keeps where the reading failed, for the report (#917)', () async {
+      final sent = Workout(name: 'x');
+      _post(client, Router.workouts, 201, {'id': sent.id, 'start': 42});
+
+      StackTrace? where;
+      try {
+        await api.replayWorkout(sent);
+      } on UnreadableAnswer catch (_, stacktrace) {
+        where = stacktrace;
+      }
+
+      expect(where.toString(), contains('fromJson'));
+    });
+
     test('saveWorkout reads the row off the same call', () async {
       final workout = Workout(name: 'Morning')..finish(DateTime.timestamp());
       workout.add(Exercise(name: 'Bench', category: .barbell, target: .chest)).note = 'Pause';

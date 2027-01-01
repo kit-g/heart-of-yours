@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:heart_models/heart_models.dart';
@@ -98,6 +99,11 @@ class GoalRejected implements Exception {
 /// correctly offline. The server's one job beyond storage is remembering that a
 /// stage was achieved, which is why [markStageAchieved] pushes.
 class Goals with ChangeNotifier, Iterable<Goal> implements SignOutStateSentry {
+  /// Whether the exercises [named] are on the server, sending those made
+  /// offline first (#917): true lets a goal naming them go now; false leaves
+  /// it unsynced, for [pushPending] once they land. Set by the app.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
+
   final LocalGoalService _service;
   final GoalService _remoteService;
   final RemoteAccess _remote;
@@ -511,17 +517,25 @@ class Goals with ChangeNotifier, Iterable<Goal> implements SignOutStateSentry {
   /// Never runs twice at once, and never touches a row whose push is already
   /// in flight: each pass POSTs rows nothing else has reconciled yet, and the
   /// server mints a fresh id every time.
-  Future<void> pushPending() async {
-    if (_pushing) return;
+  ///
+  /// Asked while a pass runs, one more pass follows it, answering every ask
+  /// made meanwhile: a goal whose exercise landed mid-pass goes then, not at
+  /// the next launch.
+  Future<void> pushPending() {
+    if (_pushing) return (_pushAfter ??= Completer<void>()).future;
     _pushing = true;
-    try {
-      await _pushPending();
-    } finally {
+    return _pushPending().whenComplete(() {
       _pushing = false;
-    }
+      final after = _pushAfter;
+      _pushAfter = null;
+      if (after != null) after.complete(pushPending());
+    });
   }
 
   bool _pushing = false;
+
+  /// Whoever asked while a pass ran, answered by the pass after it.
+  Completer<void>? _pushAfter;
 
   Future<void> _pushPending() async {
     if (!_remote.allowed) return;
@@ -561,14 +575,33 @@ class Goals with ChangeNotifier, Iterable<Goal> implements SignOutStateSentry {
     if (!_remote.allowed) return local;
     final id = userId!;
     final localId = local.id!;
+    // in flight from here: a pass asked for meanwhile (a reauth's) never
+    // sends it a second time while it waits on what it names
     _inFlight.add(localId);
     try {
+      // what it names, an exercise made offline, goes first: until then the
+      // goal waits unsynced, and goes once that lands ([pushPending]) (#917)
+      if ((local.exerciseId, namedFirst) case (final String exerciseId, final first?)) {
+        try {
+          if (!await first([exerciseId])) return local;
+        } catch (error, stacktrace) {
+          onError?.call(error, stacktrace: stacktrace);
+          return local;
+        }
+      }
       final saved = await send();
       await _service.reconcileGoalId(localId, saved, id);
       _swap(localId, saved);
       notifyListeners();
       return saved;
     } catch (error, stacktrace) {
+      // what it names unknown to the server: owed while the exercise is one
+      // made offline the server has yet to have, a refusal once it isn't
+      if (error case ServerRefusal(code: 'unknown_exercise')) {
+        if ((local.exerciseId, namedFirst) case (final String exerciseId, final first?)) {
+          if (!await first([exerciseId])) return local;
+        }
+      }
       if (GoalRejected.from(error) case GoalRejected rejection) {
         await onRejected(local);
         Error.throwWithStackTrace(rejection, stacktrace);

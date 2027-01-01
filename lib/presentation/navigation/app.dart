@@ -62,6 +62,7 @@ import 'package:heart/presentation/navigation/home_widgets.dart';
 import 'package:heart/presentation/navigation/ongoing_workout.dart';
 import 'package:heart/presentation/navigation/keep_awake.dart';
 import 'package:heart/presentation/navigation/kept_templates.dart';
+import 'package:heart/presentation/navigation/refused_creates.dart';
 import 'package:heart/presentation/navigation/pause.dart';
 import 'package:heart/presentation/navigation/program_calendar.dart';
 import 'package:heart/presentation/navigation/check_ins.dart';
@@ -149,10 +150,16 @@ class HeartApp extends StatelessWidget {
         // One gate for every remote leg below; Auth decides, the rest consult.
         // Above them all because each takes it at construction.
         Provider<RemoteAccess>(
-          create: (_) => RemoteAccess(
+          create: (context) => RemoteAccess(
             hasToken: () => api.isAuthenticated,
             outdated: () => AppVersionSentry.instance.upgradeRequired,
             failures: remoteFailure,
+            owedAnswers: remoteOwedAnswer,
+            // counted per build, as the feed's reads are: a fixed build
+            // starts again on what an older one couldn't send
+            tries: OwedTries(db, build: () => AppInfo.of(context).fullVersion),
+            // a 2xx naming no row, which only the client can tell
+            unplaced: (error) => error is UnplacedAnswer,
           ),
         ),
         // What waits for a launch's first reads (#676): above every notifier
@@ -180,6 +187,8 @@ class HeartApp extends StatelessWidget {
               preferenceService: RemoteExercisePreferences(api),
               renameService: RemoteExerciseRenames(api),
               pendingService: PendingExerciseEdits(db),
+              replayService: RemoteExerciseReplays(api),
+              unitService: OwedUnits(db),
               noteService: ExerciseNotes(db, api),
               moveService: ExerciseMoves(db, api),
               remote: RemoteAccess.of(context),
@@ -301,11 +310,39 @@ class HeartApp extends StatelessWidget {
             // templates and the workouts holding a copy read it again. Here
             // because this is the first place that sees all three.
             final workouts = Workouts.of(context);
-            Exercises.of(context).onOwnRenamed = (renamed) {
-              templates.reread();
-              for (final id in renamed) {
-                workouts.reread(id, active: true);
-              }
+            final exercises = Exercises.of(context)
+              ..onOwnRenamed = (renamed) {
+                templates.reread();
+                for (final id in renamed) {
+                  workouts.reread(id, active: true);
+                }
+              };
+            // an own exercise made offline goes up before what names it (#917):
+            // a workout, a template, a program's row
+            workouts.namedFirst = exercises.sendOwedCreates;
+            // a refused workout is told of (RefusedCreates, once its frame is
+            // up): kept refused, not sent again for nobody to hear
+            workouts.hearsRefusals = true;
+            templates.namedFirst = exercises.sendOwedCreates;
+            programs.namedFirst = exercises.sendOwedCreates;
+            // one signal (#917): whatever owed thing lands, what may have
+            // waited on it goes
+            void somethingLanded() {
+              // a read after any in flight, which may have passed it over
+              unawaited(templates.readAgain());
+              unawaited(
+                workouts
+                    .syncPendingWorkouts()
+                    .catchError((Object e, StackTrace s) => reportToSentry(e, stacktrace: s))
+                    .whenComplete(programs.sendOwed),
+              );
+            }
+
+            // beside what another area hung there (goals', made apart)
+            final landedBefore = exercises.onCreatesLanded;
+            exercises.onCreatesLanded = () {
+              landedBefore?.call();
+              somethingLanded();
             };
             return programs;
           },
@@ -385,12 +422,24 @@ class HeartApp extends StatelessWidget {
           ),
         ),
         ChangeNotifierProvider<Goals>(
-          create: (context) => Goals(
-            service: LocalGoals(db),
-            remoteService: api,
-            remote: RemoteAccess.of(context),
-            onError: reportToSentry,
-          ),
+          create: (context) {
+            final goals = Goals(
+              service: LocalGoals(db),
+              remoteService: api,
+              remote: RemoteAccess.of(context),
+              onError: reportToSentry,
+            );
+            // a goal on an own exercise made offline waits for it (#917), and
+            // goes once it lands, with whatever else waited on it
+            final exercises = Exercises.of(context);
+            goals.namedFirst = exercises.sendOwedCreates;
+            final landed = exercises.onCreatesLanded;
+            exercises.onCreatesLanded = () {
+              landed?.call();
+              unawaited(goals.pushPending());
+            };
+            return goals;
+          },
         ),
         // Workouts planned for a day to come (#871): on this device only, as
         // nothing on the server holds one yet. Read whatever the switch says;
@@ -604,14 +653,25 @@ class HeartApp extends StatelessWidget {
         // of the Coaching space opens. A body names exercises by id, which
         // the coach's own catalog turns back into exercises.
         ChangeNotifierProvider<CoachLibrary>(
-          create: (context) => CoachLibrary(
-            service: RemoteCoachLibrary(api),
-            exerciseOf: (id) => Exercises.of(context).lookup(id),
-            remote: RemoteAccess.of(context),
-            onError: reportToSentry,
-            analytics: analytics,
-            snapshots: LocalSnapshots(db),
-          ),
+          create: (context) {
+            final exercises = Exercises.of(context);
+            final library = CoachLibrary(
+              service: RemoteCoachLibrary(api),
+              exerciseOf: exercises.lookup,
+              remote: RemoteAccess.of(context),
+              onError: reportToSentry,
+              analytics: analytics,
+              snapshots: LocalSnapshots(db),
+            )..namedFirst = exercises.sendOwedCreates;
+            // a program left unsaved for an own exercise made offline goes
+            // once it lands (#917), beside what else waited on it
+            final landed = exercises.onCreatesLanded;
+            exercises.onCreatesLanded = () {
+              landed?.call();
+              unawaited(library.retryWaiting());
+            };
+            return library;
+          },
         ),
         ChangeNotifierProvider<Health>(
           // No remote service, deliberately: health data never leaves the
@@ -974,8 +1034,9 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     final exercises = Exercises.of(context)..onLocaleChanged(languageTag());
     // and a library start-up went on without (#723)
     if (exercises.libraryUnavailable) exercises.retryLibrary();
-    // an own exercise edited with the server out of reach (#616)
-    if (exercises.hasPendingEdits) exercises.sendPendingEdits();
+    // an own exercise edited with the server out of reach (#616), the marks
+    // a launch couldn't read, and what waited to be said (#917)
+    exercises.resume();
   }
 
   /// Localized backend content (the exercise catalog) is served per request
@@ -1267,7 +1328,7 @@ class _WorkoutTimeoutSchedulerState extends State<_WorkoutTimeoutScheduler> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => RefusedCreatesPresenter(child: widget.child);
 }
 
 Future<void> _initApp(
