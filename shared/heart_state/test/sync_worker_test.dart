@@ -109,6 +109,76 @@ void main() {
     expect(calls, 1);
   });
 
+  test(
+    'a worker stopped offline tries again on its own: the network back with the app open sends what is owed (#917)',
+    () {
+      fakeAsync((async) {
+        final worker = SyncWorker(clock: () => async.elapsed);
+        var online = false;
+        final tries = <Duration>[];
+        unawaited(
+          worker.enqueue('send:a', (_) async {
+            tries.add(async.elapsed);
+            return online ? .done : .offline;
+          }, row: 'a'),
+        );
+        async.flushMicrotasks();
+        expect(worker.stopped, isTrue);
+
+        // still offline at its first try of its own; back before the next
+        async.elapse(const Duration(seconds: 16));
+        expect(tries, hasLength(2));
+        online = true;
+        async.elapse(const Duration(minutes: 1));
+
+        expect(tries, hasLength(3), reason: 'the waits grow: 15 s, then a minute');
+        expect(worker.stopped, isFalse);
+        worker.dispose();
+      });
+    },
+  );
+
+  test('one area hearing the server back wakes every other stopped offline, at once (#917)', () {
+    fakeAsync((async) {
+      final network = NetworkSignal();
+      final workouts = SyncWorker(clock: () => async.elapsed, network: network);
+      final exercises = SyncWorker(clock: () => async.elapsed, network: network);
+      var online = false;
+      final sent = <String>[];
+      for (final (worker, row) in [(workouts, 'w'), (exercises, 'e')]) {
+        unawaited(
+          worker.enqueue('send:$row', (_) async {
+            if (!online) return .offline;
+            sent.add(row);
+            return .done;
+          }, row: row),
+        );
+      }
+      async.flushMicrotasks();
+      expect([workouts.stopped, exercises.stopped], [true, true]);
+
+      // back; one of them tries first, and the other goes with it
+      online = true;
+      workouts.wake();
+      async.flushMicrotasks();
+
+      expect(sent, unorderedEquals(['w', 'e']), reason: 'not at its own next try, 15 s on');
+      workouts.dispose();
+      exercises.dispose();
+    });
+  });
+
+  test('an area without a worker listens on the same signal, and stops', () {
+    final network = NetworkSignal();
+    var heard = 0;
+    final stop = network.listen(() => heard++);
+    network.back();
+    stop();
+    network.back();
+
+    expect(heard, 1);
+  });
+
   test('#910 a wake while a job is out outlives that job answering offline', () async {
     final out = Completer<void>();
     var tries = 0;
