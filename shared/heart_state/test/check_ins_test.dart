@@ -1015,7 +1015,14 @@ void main() {
       final other = SyncWorker();
       addTearDown(other.dispose);
       var tries = 0;
-      unawaited(other.enqueue('other', (_) async => ++tries == 1 ? JobOutcome.offline : JobOutcome.done));
+      unawaited(
+        other.enqueue('other', (_) async {
+          if (++tries == 1) return JobOutcome.offline;
+          // its request answered
+          other.heard();
+          return JobOutcome.done;
+        }),
+      );
       async.flushMicrotasks();
       other.wake();
       async.elapse(const Duration(seconds: 2));

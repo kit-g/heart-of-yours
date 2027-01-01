@@ -958,7 +958,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
     final CheckInSchedules read;
     try {
-      read = await _service.getCheckInSchedules();
+      read = await _heardOn(_service.getCheckInSchedules);
     } catch (error, stacktrace) {
       if (!job.current) return .done;
       _schedulesFailed = true;
@@ -1048,12 +1048,14 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       if (peers == null || !job.current) return .done;
       // whether a seal now would go under another key: asked without
       // sealing, so a load moves no key on and shares nothing needlessly
-      if (!await _cipher.sealsAnew(
-        peers.threadId,
-        schedule.content,
-        userId: peers.clientId,
-        fingerprint: peers.fingerprint,
-        sealedAt: schedule.updatedAt,
+      if (!await _heardOn(
+        () => _cipher.sealsAnew(
+          peers.threadId,
+          schedule.content,
+          userId: peers.clientId,
+          fingerprint: peers.fingerprint,
+          sealedAt: schedule.updatedAt,
+        ),
       )) {
         return .done;
       }
@@ -1062,17 +1064,19 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       final content = await _sealSchedule(peers, connectionId, opened.value);
       if (_cipher.sameKey(content, schedule.content)) return .done;
       // the key, to the client's devices, once: then what is sealed under it
-      await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
+      await _heardOn(() => _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint));
       if (!identical(_schedules[connectionId], schedule) || !job.current) return .done;
       // stamped just after the copy sealed again, never now: a change made
       // since, here or on another of the coach's devices, is later and wins
-      final saved = await _service.putCheckInSchedule(
-        CheckInSchedule(
-          connectionId: connectionId,
-          every: schedule.every,
-          startsOn: schedule.startsOn,
-          content: content,
-          updatedAt: schedule.updatedAt.add(const Duration(milliseconds: 1)),
+      final saved = await _heardOn(
+        () => _service.putCheckInSchedule(
+          CheckInSchedule(
+            connectionId: connectionId,
+            every: schedule.every,
+            startsOn: schedule.startsOn,
+            content: content,
+            updatedAt: schedule.updatedAt.add(const Duration(milliseconds: 1)),
+          ),
         ),
       );
       if (!job.current) return .done;
@@ -1214,7 +1218,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
       if (!job.current) return _walked(connectionId);
       final CheckInChanges page;
       try {
-        page = await _service.getCheckIns(connectionId, since: cursor, limit: _page);
+        page = await _heardOn(() => _service.getCheckIns(connectionId, since: cursor, limit: _page));
       } on ServerRefusal catch (refusal) {
         if (!job.current) return _walked(connectionId);
         if (refusal.code == 'stale_cursor' && cursor != null) {
@@ -1370,6 +1374,26 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     }
   }
 
+  /// [request], and whether the server answered it: an answer, a refusal
+  /// and a server's own failure too, tells the worker the network is there
+  /// ([SyncWorker.heard]); no answer at all, or a deadline run out, says
+  /// nothing. Outside a job, as a screen's own ask, nothing either.
+  Future<T> _heardOn<T>(Future<T> Function() request) async {
+    try {
+      final answer = await request();
+      _worker.heard();
+      return answer;
+    } catch (error) {
+      final answered = switch (_remote.failureOf(error)) {
+        .answered || .gone => true,
+        .transient => error is! TimeoutException,
+        .unanswered => false,
+      };
+      if (answered) _worker.heard();
+      rethrow;
+    }
+  }
+
   /// [connectionId]'s two people, with no thread asked for.
   CheckInSide? _sideFor(String connectionId) {
     final me = _userId;
@@ -1416,7 +1440,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
 
   Future<String?> _threadFor(String connectionId) async {
     try {
-      final threadId = _threads[connectionId] = await _threadOf(connectionId);
+      final threadId = _threads[connectionId] = await _heardOn(() => _threadOf(connectionId));
       _unreachable.remove(connectionId);
       return threadId;
     } catch (error, stacktrace) {
@@ -1726,7 +1750,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           if (!job.current) return .done;
           if (peers == null) return .parked;
           try {
-            await _cipher.share(peers.threadId, userId: peers.coachId, fingerprint: peers.fingerprint);
+            await _heardOn(() => _cipher.share(peers.threadId, userId: peers.coachId, fingerprint: peers.fingerprint));
           } on Object catch (error, stacktrace) {
             // the keys can't go to that coach's devices (a changed device,
             // no device, keys off): it waits until a key or a load comes
@@ -1764,7 +1788,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
     if (owed == null) return .done;
     final (:on, :at) = owed;
     try {
-      final saved = await _service.putCheckInReminders(connectionId, on: on, at: at);
+      final saved = await _heardOn(() => _service.putCheckInReminders(connectionId, on: on, at: at));
       if (!job.current) return .done;
       await _inTurn(userId, () async {
         // chosen again while this one travelled: that goes next
@@ -1804,7 +1828,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   }
 
   Future<void> _sendOne(SyncSession job, String userId, CheckIn checkIn) async {
-    final saved = await _service.putCheckIn(checkIn);
+    final saved = await _heardOn(() => _service.putCheckIn(checkIn));
     if (!job.current) return;
     final sent = (checkIn: saved, pending: false, deleted: false);
     bool still() {
@@ -1898,7 +1922,7 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
   Future<void> _sendTakeBack(SyncSession job, String userId, CheckIn checkIn) async {
     final CheckIn? stands;
     try {
-      stands = await _service.deleteCheckIn(checkIn.id, at: checkIn.updatedAt);
+      stands = await _heardOn(() => _service.deleteCheckIn(checkIn.id, at: checkIn.updatedAt));
     } catch (error) {
       if (!_remote.isGone(error)) rethrow;
       if (job.current) await _drop(userId, checkIn.id);
@@ -2049,22 +2073,22 @@ class CheckIns with ChangeNotifier implements SignOutStateSentry {
           // the client's devices open it only with the key: until it can go
           // to them, it waits
           try {
-            await _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint);
+            await _heardOn(
+              () => _cipher.share(peers.threadId, userId: peers.clientId, fingerprint: peers.fingerprint),
+            );
           } on Object catch (error, stacktrace) {
             if (error is! KeyFailure && error is! KeyMismatch && error is! StateError) rethrow;
             if (job.current) _parkedSaid('schedule:$connectionId', error, stacktrace);
             return .parked;
           }
           if (!job.current) return .done;
-          stands = await _service.putCheckInSchedule(schedule);
+          stands = await _heardOn(() => _service.putCheckInSchedule(schedule));
         case null:
-          stands = await _service
-              .deleteCheckInSchedule(connectionId, at: owed.at)
-              .catchError(
-                // the server no longer has it: a stop that landed
-                (Object _) => null,
-                test: _remote.isGone,
-              );
+          stands = await _heardOn(() => _service.deleteCheckInSchedule(connectionId, at: owed.at)).catchError(
+            // the server no longer has it: a stop that landed
+            (Object _) => null,
+            test: _remote.isGone,
+          );
       }
       if (!job.current) return .done;
       await _inTurn(userId, () async {
