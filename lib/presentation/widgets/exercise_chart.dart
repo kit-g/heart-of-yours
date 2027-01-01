@@ -97,6 +97,12 @@ class _ExerciseChartState extends State<ExerciseChart> {
       builder: (_, snapshot) {
         final AsyncSnapshot(connectionState: state, :error, :data) = snapshot;
         final (phase, content) = switch ((state, error, data)) {
+          // a refresh out: the chart it has stays up until the new data lands,
+          // rather than blinking through the loader on every revision (#959)
+          (.waiting, null, List<(num, DateTime)> records) when records.isNotEmpty => (
+            'data',
+            _dataChart(records, textTheme, colorScheme),
+          ),
           (.waiting, _, _) => ('loading', widget.loadingState ?? const SizedBox(height: 300)),
           (_, Object _, _) => ('error', widget.errorState),
           (.done, null, List<(num, DateTime)> records) when records.isEmpty => ('empty', widget.emptyState),
