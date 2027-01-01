@@ -191,6 +191,7 @@ class HeartApp extends StatelessWidget {
               unitService: OwedUnits(db),
               noteService: ExerciseNotes(db, api),
               moveService: ExerciseMoves(db, api),
+              listService: OwnExerciseLists(db, api),
               remote: RemoteAccess.of(context),
               onRestTimer: Timers.of(context).setRestTimer,
               analytics: analytics,

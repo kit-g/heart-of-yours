@@ -57,7 +57,7 @@ void main() {
 
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, <Exercise>[]));
         when(api.getExercises()).thenAnswer((_) async => <Exercise>[]);
-        when(api.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+        when(api.getOwnExerciseList()).thenAnswer((_) async => (exercises: <Exercise>[], listed: null));
         when(db.getChartRows(any)).thenAnswer((_) async => <Map<String, Object?>>[]);
 
         when(db.getActiveWorkout(any)).thenAnswer((_) async => null);
@@ -94,7 +94,7 @@ void main() {
       expect(find.byKey(AppKeys.noAccount), findsOneWidget);
       // nothing went to the server on the anonymous uid
       verifyNever(api.getExercises());
-      verifyNever(api.getOwnExercises());
+      verifyNever(api.getOwnExerciseList());
       verifyNever(api.registerAccount(any));
     });
 

@@ -176,7 +176,7 @@ void main() {
       db.storeExercises(any, userId: anyNamed('userId'), locale: anyNamed('locale')),
     ).thenAnswer((_) async {});
     when(api.getExercises()).thenAnswer((_) async => <Exercise>[]);
-    when(api.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+    when(api.getOwnExerciseList()).thenAnswer((_) async => (exercises: <Exercise>[], listed: null));
     when(db.getChartRows(any)).thenAnswer((_) async => <Map<String, Object?>>[]);
 
     when(db.getActiveWorkout(any)).thenAnswer((_) async => null);

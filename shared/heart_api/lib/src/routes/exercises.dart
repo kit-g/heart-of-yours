@@ -13,13 +13,35 @@ mixin _ExerciseRoutes on Requests implements RemoteExerciseService {
 
   /// See [getExercises].
   @override
-  Future<Iterable<Exercise>> getOwnExercises() async {
-    final (exercises, _) = _listIn(
+  Future<Iterable<Exercise>> getOwnExercises() async => (await getOwnExerciseList()).exercises;
+
+  /// The account's own exercises this build can read, and the id of every
+  /// one the list names, read or not (#948): what the account no longer has
+  /// is what [listed] lacks, never what [exercises] does, as one this build
+  /// can't read is still the account's.
+  ///
+  /// [listed] is null when the answer can't say it is the whole list: one it
+  /// names carries no id this build can read, or it is a page with more
+  /// after it (a cursor). The list is one answer today; a server that pages
+  /// it one day must not read here as an account that lost the rest.
+  Future<({List<Exercise> exercises, Set<String>? listed})> getOwnExerciseList() async {
+    final (exercises, json) = _listIn(
       await get(Router.exercises, query: {'owned': 'true'}),
       'exercises',
       from: Router.exercises,
     );
-    return _readable(exercises, Exercise.fromJson);
+    final ids = [
+      for (final each in exercises)
+        if (each case {'id': final String id}) id,
+    ];
+    final whole = ids.length == exercises.length && json['cursor'] == null;
+    return (
+      exercises: _readable(exercises, Exercise.fromJson),
+      listed: switch (whole) {
+        true => ids.toSet(),
+        false => null,
+      },
+    );
   }
 
   @override

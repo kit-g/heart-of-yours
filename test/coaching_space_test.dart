@@ -2821,7 +2821,7 @@ void main() {
       bodies = {};
       versions = {};
       when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, [squat]));
-      when(api.getOwnExercises()).thenAnswer((_) async => [squat]);
+      when(api.getOwnExerciseList()).thenAnswer((_) async => (exercises: [squat], listed: {squat.id}));
       when(api.getClients(former: false, cursor: anyNamed('cursor')))
           .thenAnswer((_) async => (items: [sam, pip, pepper], cursor: null));
       when(api.getLibraryPrograms(cursor: anyNamed('cursor'))).thenAnswer(

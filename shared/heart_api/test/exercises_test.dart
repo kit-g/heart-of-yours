@@ -62,6 +62,59 @@ void main() {
       expect(result.map((each) => each.name), ['Squat', 'Push-up']);
     });
 
+    group("the account's own list (#948)", () {
+      void answer(Map<String, dynamic> body) => respond(
+        client: client,
+        method: 'GET',
+        path: Router.exercises,
+        query: {'owned': 'true'},
+        statusCode: 200,
+        body: body,
+      );
+
+      test('names every exercise it lists, one this build cannot read among them', () async {
+        answer({
+          'exercises': [
+            {'id': '1', 'name': 'Squat', 'category': 'Reps Only', 'target': 'Legs', 'own': true},
+            {'id': '2', 'name': 'Yoke Carry', 'category': 'A Category From The Future', 'target': 'Legs', 'own': true},
+          ],
+        });
+
+        final (:exercises, :listed) = await api.getOwnExerciseList();
+
+        expect(exercises.map((each) => each.id), ['1']);
+        expect(listed, {'1', '2'});
+      });
+
+      test('one listed with no id it can read says nothing of what the account lacks', () async {
+        answer({
+          'exercises': [
+            {'id': '1', 'name': 'Squat', 'category': 'Reps Only', 'target': 'Legs', 'own': true},
+            {'id': 2, 'name': 'Yoke Carry', 'category': 'Reps Only', 'target': 'Legs', 'own': true},
+          ],
+        });
+
+        final (:exercises, :listed) = await api.getOwnExerciseList();
+
+        expect(exercises.map((each) => each.id), ['1']);
+        expect(listed, isNull);
+      });
+
+      test('a page with more after it is not the whole list', () async {
+        answer({
+          'exercises': [
+            {'id': '1', 'name': 'Squat', 'category': 'Reps Only', 'target': 'Legs', 'own': true},
+          ],
+          'cursor': 'next',
+        });
+
+        final (:exercises, :listed) = await api.getOwnExerciseList();
+
+        expect(exercises, hasLength(1));
+        expect(listed, isNull);
+      });
+    });
+
     test('editExercise addresses the exercise by id, not by its display name', () async {
       // The route is `('/exercises/:exerciseId', .put)` and the query behind it
       // is `WHERE id = @exerciseId::uuid`. This call used to send

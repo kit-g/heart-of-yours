@@ -282,7 +282,7 @@ void main() {
       when(api.renameExercise(any)).thenThrow(const ExerciseNameTaken());
       when(api.editExercise(any)).thenAnswer((i) async => i.positionalArguments.first as Exercise);
       // the account's copy, under its own name
-      when(api.getOwnExercises()).thenAnswer((_) async => [own]);
+      when(api.getOwnExerciseList()).thenAnswer((_) async => (exercises: [own], listed: {own.id}));
       final context = tester.element(find.byType(Scaffold).first);
       unawaited(showNewExerciseDialog(context, editable: own));
       await tester.pumpTimes();

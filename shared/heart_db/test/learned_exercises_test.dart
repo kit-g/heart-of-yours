@@ -156,4 +156,44 @@ void main() {
     await db.execute('DROP TABLE template_exercises');
     await expectLater(local.storeTemplates([session('t2', named)], userId: user), throwsA(anything));
   });
+
+  test('one the account no longer has is let go as learned, and what names it keeps it (#948)', () async {
+    await local.storeExercises([own], userId: user);
+    await local.setExerciseEditPending('ex-own', user, .edited);
+    await local.setExerciseNumberedFrom('ex-own', user, 'Muffin pull-up');
+    await local.setExerciseUnit(exerciseName: 'ex-own', userId: user, unit: .imperial);
+    await local.storeWorkoutHistory([
+      workout('w1', [own]),
+    ], user);
+
+    await local.letGoOfOwnExercises(['ex-own'], user);
+
+    expect(
+      await row('ex-own'),
+      allOf(
+        containsPair('learned', 1),
+        containsPair('own', 0),
+        containsPair('user_id', null),
+        containsPair('pending_edit', 0),
+        containsPair('numbered_from', null),
+      ),
+    );
+    final (_, catalog) = await local.getExercises(userId: user);
+    expect(catalog, isEmpty, reason: 'out of the library and every picker');
+    expect(await local.getPendingExerciseEdits(user), isEmpty);
+    expect(await local.getNumberedExercises(user), isEmpty);
+    expect(await local.getExerciseUnits(user), isEmpty);
+    final [stored] = (await local.getWorkoutHistory(user))!.toList();
+    expect(stored.single.exercise.name, 'Muffin pull-up', reason: 'the sets it named are not taken with it');
+  });
+
+  test("letting go touches no other account's exercise, nor the library's (#948)", () async {
+    await local.storeExercises([bench]);
+    await local.storeExercises([own], userId: 'someone else');
+
+    await local.letGoOfOwnExercises(['ex-own', 'ex-bench'], user);
+
+    expect(await row('ex-own'), allOf(containsPair('own', 1), containsPair('user_id', 'someone else')));
+    expect(await row('ex-bench'), containsPair('learned', 0));
+  });
 }
