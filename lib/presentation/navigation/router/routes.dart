@@ -29,6 +29,7 @@ RouteBase _profileRoute() {
         onLogIn: context.goToLogin,
         onRecaps: (month) => context.goToRecaps(month: month),
         onMonthlyReport: context.goToMonthlyReport,
+        onBody: context.goToBody,
         onAvatar: () {
           final user = Auth.of(context).user;
           if (user?.localAvatar != null) {
@@ -67,6 +68,34 @@ RouteBase _profileRoute() {
             redirect: (_, state) => _monthOf(state.pathParameters[_monthParam]) == null ? _profilePath : null,
             builder: (_, state) => MonthlyReportPage(month: _monthOf(state.pathParameters[_monthParam])!),
             name: _monthlyReportName,
+          ),
+        ],
+      ),
+      GoRoute(
+        path: _bodyPath,
+        // off, or with no account to seal for, a link here is one the app has
+        // no screen for (`docs/opt-in.md`)
+        // decided once the session says, as a link at launch arrives first
+        redirect: (context, _) async {
+          if (!DeviceKeys.of(context).supported) return _profilePath;
+          // the device's word alone: Body doesn't hang on the server
+          await sessionSettled(context);
+          if (!context.mounted) return null;
+          return bodyRuns(context) ? null : _profilePath;
+        },
+        builder: (context, _) => BodyPage(onField: (field) => context.goToBodyField(field.key)),
+        name: _bodyName,
+        routes: [
+          GoRoute(
+            path: ':$_fieldParam',
+            // a number Heart knows, or a coach's own field: anything else is
+            // a link the app has no page for
+            redirect: (_, state) => switch (state.pathParameters[_fieldParam]) {
+              final String key when BodyMetric.tryParse(key) != null || CustomField.isKey(key) => null,
+              _ => '$_profilePath/$_bodyPath',
+            },
+            builder: (_, state) => BodyFieldPage(fieldKey: state.pathParameters[_fieldParam]!),
+            name: _bodyFieldName,
           ),
         ],
       ),
@@ -2027,7 +2056,7 @@ FutureOr<String?> _yourDevicesOr(BuildContext context, String instead) async {
   await pushesSettled(context);
   // a tree torn down mid-wait (a test's) has nowhere left to go
   if (!context.mounted) return null;
-  return switch (pushesOn(context)) {
+  return switch (keysOn(context)) {
     true => null,
     false => instead,
   };

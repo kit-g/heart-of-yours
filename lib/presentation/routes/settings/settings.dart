@@ -23,7 +23,7 @@ import 'package:heart/core/utils/image_picker.dart';
 import 'package:heart/core/utils/misc.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/core/utils/whats_new.dart';
-import 'package:heart/presentation/navigation/pushes.dart' show coachingRuns, coachingSpaceRuns, pushesOn;
+import 'package:heart/presentation/navigation/pushes.dart' show coachingRuns, coachingSpaceRuns, keysOn, pushesOn;
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/routes/coaching/coaching.dart' show clientLabel, coachingSpaceOn;
 import 'package:heart/presentation/routes/messages/messages.dart' show coachLabel, knownCoachName, messageCoach;

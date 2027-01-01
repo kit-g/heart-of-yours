@@ -330,7 +330,13 @@ class _NoEntryStore implements LocalEntryService {
 
 class _NoEntryCipher implements EntryCipher {
   @override
+  int get noteKeysMade => 0;
+
+  @override
   Stream<void> get noteKeys => const Stream.empty();
+
+  @override
+  bool get keysRunning => false;
 
   @override
   dynamic noSuchMethod(Invocation invocation) => throw UnimplementedError();

@@ -50,11 +50,26 @@ bool pushesOn(BuildContext context, {bool listen = false}) {
   return coachingRuns(preferences, auth);
 }
 
-/// The rule behind [pushesOn], which device keys (#555) follow too: both run
-/// for coaching and for nothing else.
+/// The rule behind [pushesOn], which device keys (#555) follow too, and
+/// widen to body numbers ([keysRun]).
 bool coachingRuns(Preferences preferences, Auth auth) {
   final account = auth.user != null && !auth.isAnonymous;
   return account && (coachingSpaceRuns(preferences, auth) || preferences.isOn(.yourCoach));
+}
+
+/// Whether the device's keys run here ([keysRun]): what Your devices, the
+/// recovery key and the links to them follow, coaching or Body (#910).
+bool keysOn(BuildContext context, {bool listen = false}) {
+  final preferences = Provider.of<Preferences>(context, listen: listen);
+  final auth = Provider.of<Auth>(context, listen: listen);
+  return keysRun(preferences, auth);
+}
+
+/// Whether the device's keys run (#555): for coaching, as pushes do, and for
+/// body numbers (#910), which are sealed under them, with or without a coach.
+bool keysRun(Preferences preferences, Auth auth) {
+  final account = auth.user != null && !auth.isAnonymous;
+  return coachingRuns(preferences, auth) || (account && preferences.isOn(.body));
 }
 
 /// Whether the Coaching space is there at all: Coach people is on, for an
@@ -83,13 +98,20 @@ bool _pushesDecided(Preferences preferences, Auth auth) {
 /// Waits until [pushesOn] answers for the session there is, rather than for
 /// one not read yet, or for a coach whose entitlements haven't arrived. Not
 /// for longer than [_settlesWithin]: offline, they may never arrive.
-Future<void> pushesSettled(BuildContext context) async {
+Future<void> pushesSettled(BuildContext context) =>
+    _settledWhen(context, (preferences, auth) => _pushesDecided(preferences, auth));
+
+/// Waits until the preferences and the session are read: what this device
+/// alone says, never the server, so offline it is no wait at all.
+Future<void> sessionSettled(BuildContext context) => _settledWhen(context, (_, _) => true);
+
+Future<void> _settledWhen(BuildContext context, bool Function(Preferences preferences, Auth auth) decided) async {
   final preferences = Preferences.of(context);
   final auth = Auth.of(context);
   bool settled() {
     // no user yet, before Firebase's first answer: not the same as none
     final session = auth.user != null || auth.isInitialized;
-    return preferences.isInitialized && session && _pushesDecided(preferences, auth);
+    return preferences.isInitialized && session && decided(preferences, auth);
   }
 
   if (settled()) return;

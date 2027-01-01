@@ -66,6 +66,7 @@ import 'package:heart/presentation/navigation/refused_creates.dart';
 import 'package:heart/presentation/navigation/pause.dart';
 import 'package:heart/presentation/navigation/program_calendar.dart';
 import 'package:heart/presentation/navigation/pushes.dart';
+import 'package:heart/presentation/routes/body/body.dart' show bodyRuns;
 import 'package:heart/presentation/navigation/device_keys.dart';
 import 'package:heart/presentation/navigation/system_shortcuts.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
@@ -104,6 +105,10 @@ class HeartApp extends StatelessWidget {
   /// Without one, keys never run.
   final KeyVault? keyVault;
 
+  /// Apple Health or Health Connect: the platform's own, unless a test brings
+  /// a stand-in.
+  final HealthService? healthDevice;
+
   const new({
     super.key,
     required this.appConfig,
@@ -117,6 +122,7 @@ class HeartApp extends StatelessWidget {
     this.calendar,
     this.pushClient,
     this.keyVault,
+    this.healthDevice,
   });
 
   @override
@@ -500,17 +506,19 @@ class HeartApp extends StatelessWidget {
           ),
         ),
         // This device's encryption keys and what carries them (#555): made and
-        // published only while a coaching switch is on (DeviceKeysPresenter).
+        // published only while a coaching switch is on, or Body for an account
+        // (keysRun, DeviceKeysPresenter).
         ChangeNotifierProvider<DeviceKeys>(
           create: (context) => DeviceKeys(
             service: RemoteDeviceKeys(api),
             vault: keyVault,
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
-            // a coach's notes are Coach people's: off, a new device of the
-            // account's hears nothing of them (keys only one who wrote notes
+            // a coach's notes are Coach people's, and body numbers Body's
+            // (#910), which the same keys lock: with both off, a new device
+            // of the account's hears nothing of them (keys only one who wrote
             // holds, so the entitlement adds nothing here)
-            sharesNoteKeys: () => Preferences.of(context).isOn(.coachPeople),
+            sharesNoteKeys: () => Preferences.of(context).isOn(.coachPeople) || Preferences.of(context).isOn(.body),
             kind: FormFactorWatch.thisDevice,
           ),
         ),
@@ -560,6 +568,8 @@ class HeartApp extends StatelessWidget {
             service: RemoteEntries(api),
             local: LocalEntries(db),
             cipher: DeviceKeys.of(context),
+            // locked until the keys start after a cold launch: shown again then
+            keys: DeviceKeys.of(context),
             remote: RemoteAccess.of(context),
             onError: reportHealthFailure,
           ),
@@ -626,7 +636,7 @@ class HeartApp extends StatelessWidget {
           // No remote service, deliberately: health data never leaves the
           // device. `healthStore()` degrades to a no-op reader off mobile.
           create: (_) => Health(
-            device: healthStore(),
+            device: healthDevice ?? healthStore(),
             local: db,
             onError: reportHealthFailure,
           ),
@@ -969,6 +979,9 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     if (preferences.isOn(.coachPeople) && (auth.user?.mayCoach ?? false) && DeviceKeys.of(context).supported) {
       CoachNotes.of(context).resume();
     }
+    // body numbers another device logged (#910), once anything was read
+    // Body's own rule: on, for an account, where the keys can be kept
+    if (bodyRuns(context)) Body.of(context).resume();
     // a language change whose library fetch failed is retried here; the same
     // tag as the catalog's is a no-op (heart-of-yours#612)
     final exercises = Exercises.of(context)..onLocaleChanged(languageTag());
@@ -1713,6 +1726,12 @@ void _resync(BuildContext context, Upsync upsync, {VoidCallback? onOpened}) {
   // rekeyed with the rest: an anonymous session's plans are the account's now
   DayPlans.of(context).init();
   Anomalies.of(context).init();
+  // the token is in: Body's entries go and are read, as nothing woke them
+  // while it was out (#910)
+  // bodyRuns, from here, where Auth is still being made: an account's Body,
+  // the session's own, on a device that keeps keys
+  final body = Body.of(context);
+  if (body.userId != null && preferences.isOn(.body) && DeviceKeys.of(context).supported) unawaited(body.load());
   final owner = exercises.userId;
   exercises
       .init(locale: languageTag())

@@ -242,6 +242,12 @@ extension on BuildContext {
     return goNamed(_monthlyReportName, pathParameters: {_monthParam: _monthKey(month)});
   }
 
+  /// Body numbers (#910): `/profile/body`.
+  void goToBody() => goNamed(_bodyName);
+
+  /// One body number over time: `/profile/body/waist`.
+  void goToBodyField(String field) => goNamed(_bodyFieldName, pathParameters: {_fieldParam: field});
+
   void goToAvatar() {
     return goNamed(_avatarName);
   }

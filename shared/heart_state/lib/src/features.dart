@@ -185,7 +185,21 @@ enum Feature {
   /// workout and counts in nothing until it is started. The plans are kept
   /// whatever the answer; off, future days do nothing, as before, and the
   /// Workout tab has no card.
-  dayPlans('dayPlans');
+  dayPlans('dayPlans'),
+
+  /// Body numbers (#910): a weight, measurements, a day's food and the
+  /// calories spent, logged by hand or started from Apple Health or Health
+  /// Connect, charted, with goals on them, and sent to a coach as check-ins
+  /// on the coach's schedule. Its own feature, not coaching's: anyone may log
+  /// them, and each check-in sent is the consent for what reaches the coach.
+  /// End to end encrypted; the server stores what it can't open. Asked once,
+  /// in context, on Profile: once Apple Health or Health Connect holds a
+  /// weighing, or when a coach first asks for check-ins (`docs/opt-in.md`
+  /// says why, and what is open). Off, the card, the page and the check-ins
+  /// are gone, and nothing of Body loads or sends: the entries stay on the
+  /// device and the server as they were, what is owed stays owed, all inert
+  /// until it is on again.
+  body('body');
 
   final String value;
 

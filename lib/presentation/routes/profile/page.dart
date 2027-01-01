@@ -16,6 +16,9 @@ class ProfilePage extends StatefulWidget {
   final VoidCallback onCoaching;
   final ValueChanged<DateTime> onMonthlyReport;
 
+  /// Body numbers (#910), while the feature is on.
+  final VoidCallback onBody;
+
   const new({
     super.key,
     required this.onSettings,
@@ -25,6 +28,7 @@ class ProfilePage extends StatefulWidget {
     required this.onRecaps,
     required this.onCoaching,
     required this.onMonthlyReport,
+    required this.onBody,
   });
 
   @override
@@ -234,6 +238,8 @@ class _ProfilePageState extends State<ProfilePage> with AfterLayoutMixin<Profile
               // with the left one rather than stopping short of it. Whether
               // that band really is two tiles is the section's own measurement.
               HealthSection(besideColumn: workouts.isEmpty),
+              // opt-in (#910): off, an empty sliver that reads nothing
+              _BodySection(onOpen: widget.onBody),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const .symmetric(vertical: 6, horizontal: 16),

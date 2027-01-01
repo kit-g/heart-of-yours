@@ -127,6 +127,7 @@ extension _Notes on DeviceKeys {
 
   Future<(String, String)> _newNoteKey(_Run run, _NoteKeys record) async {
     final made = (_newId(), _guard(Sealbox.newNoteKey));
+    _noteKeysMade++;
     record.keys[made.$1] = made.$2;
     record.mine.add(made.$1);
     await record.save(run);

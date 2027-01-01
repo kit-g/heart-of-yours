@@ -128,6 +128,37 @@ void main() {
       expect(noVault.status, DeviceKeysStatus.off);
     });
 
+    test('#937r3-2 keys started offline run: what they hold opens, and the start is heard', () async {
+      final phone = device('dana', remote: RemoteAccess(allowed: false));
+      var heard = 0;
+      phone.addListener(() => heard++);
+      expect(phone.keysRunning, isFalse);
+      await phone.start('dana');
+      expect(phone.keysRunning, isTrue);
+      expect(heard, greaterThan(0));
+    });
+
+    test('#937r4-4 a start is heard after it is asked for, never inside the asking', () async {
+      final phone = device('dana', remote: RemoteAccess(allowed: false));
+      var asking = false;
+      var heardInside = false;
+      phone.addListener(() => heardInside |= asking);
+      asking = true;
+      final started = phone.start('dana');
+      asking = false;
+      await started;
+      expect(heardInside, isFalse);
+      expect(phone.keysRunning, isTrue);
+    });
+
+    test('#937r5-2 keys let go of right after their start say nothing after', () async {
+      final phone = DeviceKeys(service: server.as('dana'), vault: _Vault(), remote: RemoteAccess(allowed: false));
+      final started = phone.start('dana');
+      phone.dispose();
+      await started.catchError((Object _) {});
+      await pumpEventQueue();
+    });
+
     test('nothing goes over the wire without an account behind the session', () async {
       final phone = device('dana', remote: RemoteAccess(allowed: false));
 
@@ -2716,6 +2747,21 @@ void main() {
         expect(((await keys.openEntries([stored('e1', content)])).single as ReadEntry).fields, fields);
       }
       expect(errors, isEmpty);
+    });
+
+    test('#937w6-2 on a cold launch, the keys open what this device holds before talking to the server', () async {
+      final vault = _Vault();
+      final phone = device('dana', vault: vault);
+      await phone.start('dana');
+      final fields = {'k': 'value', 'f': 'waist', 'd': '2026-12-29', 'v': 71.5};
+      final content = await phone.sealEntry('e1', fields);
+      phone.stop();
+      // the next launch: nothing asked of the server yet
+      final calls = server.calls.length;
+      final again = device('dana', vault: vault)..openHere('dana');
+      expect(again.keysRunning, isTrue);
+      expect(((await again.openEntries([stored('e1', content)])).single as ReadEntry).fields, fields);
+      expect(server.calls.length, calls, reason: 'no network for what the device holds');
     });
 
     test('a longer entry takes the next length, and one past the longest is refused here', () async {
