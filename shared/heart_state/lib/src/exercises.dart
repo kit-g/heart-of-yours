@@ -734,6 +734,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     // write of this one's, and stand over what this one reads
     _unitWrites.clear();
     _serialAnswers.clear();
+    _createsParked.clear();
     _serialWaiting.clear();
     _landings.clear();
     _markWrites.clear();
@@ -1393,6 +1394,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       final List<Exercise> list;
       try {
         list = [...await _remoteService.getOwnExercises()];
+        _worker.heard();
       } catch (error) {
         // a read, read as reads are: what may pass waits for the next resume
         final passes = switch (_remote.failureOf(error)) {
@@ -1855,6 +1857,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
       // held with the job sending it, past its deadline too
       _worker.hold('pin:$exerciseId');
       await _noteService!.sync(exerciseId, note);
+      _worker.heard();
     } catch (error, stacktrace) {
       switch (await _remote.owedAnswerFor(error, kind: _pinKind, rowId: exerciseId, userId: owner)) {
         case .offline:
@@ -2147,7 +2150,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   /// its backoff started over. Never a step of the job asking: a job that
   /// waits for the creates runs them itself ([_sendCreates]).
   Future<void> _queueCreates(String owner, {ExerciseId? written, Set<ExerciseId>? only}) {
-    if (written != null) _worker.wake();
+    if (written != null) {
+      _worker.wake();
+      // written again: this build may send it now
+      _createsParked.remove(written);
+    }
     return Future.wait([
       for (final id in _owedCreates.where((each) => only == null || only.contains(each)).toList())
         _worker.enqueue(
@@ -2273,6 +2280,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
           final RemoteExerciseReplayService replay => await replay.replayExercise(sending),
           null => (row: await _remoteService.makeExercise(sending), created: true),
         };
+        _worker.heard();
       } catch (error, stacktrace) {
         // read as every owed write's answer is ([RemoteAccess.owedAnswerFor])
         switch (await _remote.owedAnswerFor(error, kind: _createKind, rowId: id, userId: owner)) {
@@ -2288,9 +2296,11 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
             return .later;
           case .skip:
             // this build's to fail, the same at every try: parked for the
-            // next resume, never backed off and tried behind
+            // next resume, never backed off and tried behind, nor asked for
+            // again by what names it
             _reportOnce('create', id, error, stacktrace);
             tell();
+            _createsParked.add(id);
             return .parked;
           case .refused:
             onError?.call(error, stacktrace: stacktrace);
@@ -2468,6 +2478,7 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         case null:
           await _remoteService.deleteUnitPreference(exerciseId);
       }
+      _worker.heard();
     } catch (error, stacktrace) {
       // never given up: let go, the account's unit would come back over the
       // user's with the next read (docs/owed-writes.md). Refused, or
@@ -2640,12 +2651,18 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
     }
     if (owner != null && _remote.allowed && _owedCreates.any(among)) {
       // asked for all of them: something says the server may be back, as a
-      // resume does ([SyncWorker.wake])
-      if (asked == null) _worker.wake();
+      // resume does ([SyncWorker.wake]), and one parked this launch for this
+      // build's own failure goes again
+      if (asked == null) {
+        _worker.wake();
+        _createsParked.clear();
+      }
       // each owed create's job, joined if queued or out; one the worker
-      // can't run now (stopped, or backing off) answers from its last try.
-      // Only those asked for: what names one waits for it, not for the rest
-      await _queueCreates(owner, only: asked);
+      // can't run now (stopped, or backing off) answers from its last try,
+      // and one parked for this build's failure from that try, never one of
+      // its own. Only those asked for: what names one waits for it, not for
+      // the rest
+      await _queueCreates(owner, only: asked?.difference(_createsParked));
     }
     // one refused holds what names it too: the user's, owed on the device,
     // and sent when the exercise, fixed, lands
@@ -2826,10 +2843,15 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
   Future<Exercise> _send(Exercise exercise, {required bool renamed}) {
     // held with the job sending it, past its deadline too
     _worker.hold(exercise.id);
-    return switch ((renamed, _renameService)) {
+    final sent = switch ((renamed, _renameService)) {
       (true, RemoteExerciseRenameService service) => service.renameExercise(exercise),
       _ => _remoteService.editExercise(exercise),
     };
+    // answered: the network is there ([SyncWorker.heard])
+    return sent.then((answer) {
+      _worker.heard();
+      return answer;
+    });
   }
 
   /// [error], a failure that may pass, reported once a launch for [kind]'s
@@ -3183,6 +3205,10 @@ class Exercises with ChangeNotifier, Iterable<Exercise> implements SignOutStateS
         .created || .refused => false,
         .named || .renamed || null => true,
       };
+
+  /// The creates parked this launch for this build's own failure, asked
+  /// again only by a pass over them all (a resume) or a write of the row.
+  final _createsParked = <ExerciseId>{};
 
   /// A key for each move of history: two moves are never the one job.
   int _moves = 0;
