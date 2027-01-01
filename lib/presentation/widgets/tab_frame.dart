@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:heart/core/utils/visual.dart' show SnackRail;
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart/presentation/widgets/responsive/responsive_builder.dart';
 import 'package:material_ui/material_ui.dart';
@@ -181,19 +182,22 @@ class TabFrame extends StatelessWidget {
                   value: overlayStyle,
                   child: Row(
                     children: [
-                      NavigationRail(
-                        key: AppKeys.navigationRail,
-                        selectedIndex: _selected,
-                        onDestinationSelected: (position) => _onTap(context, position),
-                        labelType: NavigationRailLabelType.all,
-                        // at the bottom of the rail, where the eye doesn't
-                        // mistake it for one more tab
-                        trailingAtBottom: true,
-                        trailing: railFooter,
-                        destinations: [
-                          for (final d in destinations)
-                            NavigationRailDestination(icon: d.icon(context), label: Text(d.label)),
-                        ],
+                      // every snack keeps off it (#953)
+                      SnackRail(
+                        child: NavigationRail(
+                          key: AppKeys.navigationRail,
+                          selectedIndex: _selected,
+                          onDestinationSelected: (position) => _onTap(context, position),
+                          labelType: NavigationRailLabelType.all,
+                          // at the bottom of the rail, where the eye doesn't
+                          // mistake it for one more tab
+                          trailingAtBottom: true,
+                          trailing: railFooter,
+                          destinations: [
+                            for (final d in destinations)
+                              NavigationRailDestination(icon: d.icon(context), label: Text(d.label)),
+                          ],
+                        ),
                       ),
                       const VerticalDivider(width: 1),
                       Expanded(child: body),

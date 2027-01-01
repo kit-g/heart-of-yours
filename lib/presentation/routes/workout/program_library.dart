@@ -576,23 +576,19 @@ class _LibraryProgramPageState extends State<LibraryProgramPage> {
         },
       );
       if (seeded.isNotEmpty && context.mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text(
-              copy.programSeededFromHistory(
-                seeded
-                    .map((base) => (base, exercises.lookup(base.exerciseId)))
-                    .map(
-                      (pair) => switch (pair) {
-                        (final base, final Exercise exercise) =>
-                          '${exercise.name} ${GrowthMeasure.of(context, exercise, started.rules[base.exerciseId]).format(base.value)}',
-                        (_, null) => null,
-                      },
-                    )
-                    .nonNulls
-                    .join(', '),
-              ),
-            ),
+        messenger.snack(
+          copy.programSeededFromHistory(
+            seeded
+                .map((base) => (base, exercises.lookup(base.exerciseId)))
+                .map(
+                  (pair) => switch (pair) {
+                    (final base, final Exercise exercise) =>
+                      '${exercise.name} ${GrowthMeasure.of(context, exercise, started.rules[base.exerciseId]).format(base.value)}',
+                    (_, null) => null,
+                  },
+                )
+                .nonNulls
+                .join(', '),
           ),
         );
       }
@@ -603,7 +599,7 @@ class _LibraryProgramPageState extends State<LibraryProgramPage> {
       if (folder case final TemplateFolder made) {
         await templates.deleteFolder(made).catchError((Object e, StackTrace s) => reportToSentry(e, stacktrace: s));
       }
-      messenger.showSnackBar(SnackBar(content: Text(copy.libraryStartFailed)));
+      messenger.snack(copy.libraryStartFailed);
     } finally {
       _starting.value = false;
     }

@@ -1122,7 +1122,11 @@ void main() {
     await tester.pump();
     final bar = tester.widget<SnackBar>(find.widgetWithText(SnackBar, 'Check-ins stopped'));
     expect(bar.duration, const Duration(seconds: 8));
-    expect(bar.width, 560);
+    final drawn = find.descendant(
+      of: find.widgetWithText(SnackBar, 'Check-ins stopped'),
+      matching: find.byType(Material),
+    );
+    expect(tester.getSize(drawn.first).width, 560);
   });
 
   testWidgets("#940d-4 opening a client's page reads their check-ins", (tester) async {

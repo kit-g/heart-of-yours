@@ -234,9 +234,5 @@ class _NoteEditorState extends State<_NoteEditor> {
 }
 
 void _noteError(BuildContext context) {
-  ScaffoldMessenger.of(context).showSnackBar(
-    SnackBar(
-      content: Text(L.of(context).exerciseNoteSaveFailed),
-    ),
-  );
+  snack(context, L.of(context).exerciseNoteSaveFailed);
 }

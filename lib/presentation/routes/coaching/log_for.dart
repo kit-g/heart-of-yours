@@ -209,6 +209,7 @@ LogTo _logFor(String studentId, String name, {WorkoutPlan? plan}) {
             reportToSentry(error, stacktrace: stacktrace);
             messenger.snack(
               l.coachingLogFailed(name),
+              duration: actionSnackDuration,
               action: SnackBarAction(label: l.retry, onPressed: () => unawaited(send())),
             );
         }
