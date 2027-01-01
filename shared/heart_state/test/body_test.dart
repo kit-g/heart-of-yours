@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart' show ChangeNotifier;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+import 'package:heart_state/src/sync_worker.dart';
 
 import 'test_utils.dart';
 
@@ -95,6 +96,42 @@ void main() {
       expect(server.entries, isEmpty);
       expect(body.latest(weight), isNull);
       expect(errors, isEmpty);
+    });
+  });
+
+  test('#937d-1 an entry owed while offline goes once the network is back, with nothing done', () {
+    fakeAsync((async) {
+      body.dispose();
+      body = build(elapsed: () => async.elapsed);
+      server.offline = true;
+      unawaited(body.log(weight, monday, 64));
+      async.elapse(const Duration(seconds: 1));
+      expect(server.entries, isEmpty);
+      // back: nobody touches the app
+      server.offline = false;
+      async.elapse(const Duration(seconds: 20));
+      expect(server.entries, hasLength(1));
+      expect(body.latest(weight)?.pending, isFalse);
+    });
+  });
+
+  test('#937d-1 an entry owed while offline goes as soon as another area hears the server again', () {
+    fakeAsync((async) {
+      body.dispose();
+      body = build(elapsed: () => async.elapsed);
+      server.offline = true;
+      unawaited(body.log(weight, monday, 64));
+      async.elapse(const Duration(seconds: 1));
+      server.offline = false;
+      // another area's worker, offline too, gets an answer
+      final other = SyncWorker();
+      addTearDown(other.dispose);
+      var tries = 0;
+      unawaited(other.enqueue('other', (_) async => ++tries == 1 ? JobOutcome.offline : JobOutcome.done));
+      async.flushMicrotasks();
+      other.wake();
+      async.elapse(const Duration(seconds: 2));
+      expect(server.entries, hasLength(1), reason: 'woken by the other area, before its own retry');
     });
   });
 
@@ -862,6 +899,9 @@ class _Server implements RemoteEntryService {
   var listBefore = false;
   final unlisted = <String>{};
 
+  /// No network at all: every write fails unanswered.
+  var offline = false;
+
   /// What the next read of the feed throws, when a test says.
   Object? readFails;
 
@@ -899,6 +939,7 @@ class _Server implements RemoteEntryService {
 
   @override
   Future<SealedEntry> putSealedEntry(SealedEntry entry) async {
+    if (offline) throw Exception('Connection failed');
     calls.add('put ${entry.id}');
     if (listBefore) unlisted.add(entry.id);
     await hold?.future;
