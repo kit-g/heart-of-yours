@@ -313,6 +313,70 @@ void main() {
   });
 
   group('create', () {
+    test('a goal on an exercise the server has yet to have waits for it, and goes once it lands (#917)', () async {
+      var landed = false;
+      final asked = <List<String>>[];
+      sut.namedFirst = (named) async {
+        asked.add([...?named]);
+        return landed;
+      };
+
+      final made = await sut.create(ladder());
+
+      expect(remote.created, isEmpty, reason: 'held for the exercise');
+      expect(asked.single, ['exercise-1']);
+      expect(sut.any((each) => each.id == made.id), isTrue, reason: 'shown, and kept, as it waits');
+
+      // the mirror holds it unsynced, as it holds any goal the server lacks
+      local.unsynced.add(made);
+      landed = true;
+      await sut.pushPending();
+
+      expect(remote.created, hasLength(1));
+    });
+
+    test('an unknown exercise made offline is no refusal of the goal: it stays, owed (#917)', () async {
+      // on the server as far as the device knew as it went, owed again after
+      var asked = 0;
+      sut.namedFirst = (_) async => ++asked == 1;
+      remote.refusal = {'code': 'unknown_exercise', 'error': 'no such exercise'};
+
+      final made = await sut.create(ladder());
+
+      expect(sut.any((each) => each.id == made.id), isTrue, reason: 'never discarded for what it names');
+    });
+
+    test('an unknown exercise the server should have is a refusal of the goal (#917)', () async {
+      // on the server as far as the device knows: one deleted, say
+      sut.namedFirst = (_) async => true;
+      remote.refusal = {'code': 'unknown_exercise', 'error': 'no such exercise'};
+
+      await expectLater(sut.create(ladder()), throwsA(isA<GoalRejected>()));
+
+      expect(sut, isEmpty, reason: 'let go, as any refused create is: never retried for ever');
+    });
+
+    test('a goal waiting on what it names is not sent twice by a pass asked for meanwhile (#917)', () async {
+      final waiting = Completer<bool>();
+      var asks = 0;
+      sut.namedFirst = (_) {
+        asks++;
+        return switch (asks) {
+          1 => waiting.future,
+          _ => Future.value(true),
+        };
+      };
+      final creating = sut.create(ladder());
+      await pumpEventQueue();
+      // a reauth's pass, while the create waits on its exercise
+      local.unsynced.addAll(local.created);
+      await sut.pushPending();
+      waiting.complete(true);
+      await creating;
+
+      expect(remote.created, hasLength(1));
+    });
+
     test('writes locally first, then adopts the id the server mints', () async {
       remote.mintedId = 'server-9';
 
@@ -381,6 +445,22 @@ void main() {
 
       expect(local.deleted, contains('local-1'));
     });
+  });
+
+  test('a push asked while a pass runs gets a pass of its own after it (#917)', () async {
+    final gate = Completer<void>();
+    remote.gate = gate;
+    local.unsynced.add(ladder(id: 'local-1'));
+    final first = sut.pushPending();
+    await pumpEventQueue();
+
+    // a goal whose exercise landed mid-pass, asked for now
+    local.unsynced.add(ladder(id: 'local-2'));
+    final second = sut.pushPending();
+    gate.complete();
+    await (first, second).wait;
+
+    expect(remote.created.map((goal) => goal.id), containsAll(['local-1', 'local-2']));
   });
 
   test('a create still on the wire is not pushed a second time', () async {

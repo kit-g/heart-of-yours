@@ -47,6 +47,8 @@ void main() {
     when(db.storeWorkoutHistory(any, any)).thenAnswer((_) async {});
     when(db.startWorkout(any, any)).thenAnswer((_) async {});
     when(api.saveWorkout(any)).thenAnswer((i) async => i.positionalArguments.single as Workout);
+    // a create goes as the replay, which says whether the server made it
+    when(api.replayWorkout(any)).thenAnswer((i) async => (row: i.positionalArguments.single as Workout, created: true));
     when(cdn.getSampleTemplates()).thenAnswer((_) async => <Template>[]);
   });
 
@@ -143,7 +145,7 @@ void main() {
     ]);
     // named on Save, as a finish names it, but for when it was: 18:00
     expect(stored.name, endsWith('Evening'));
-    verify(api.saveWorkout(any)).called(1);
+    verify(api.replayWorkout(any)).called(1);
 
     final workouts = Workouts.of(context);
     expect(workouts.history.map((each) => each.id), [stored.id]);
@@ -230,7 +232,7 @@ void main() {
           expect(stored.id, isNot(live.id));
           expect(stored.start, minutes(start).toUtc());
           expect(stored.end, minutes(end).toUtc());
-          verify(api.saveWorkout(any)).called(1);
+          verify(api.replayWorkout(any)).called(1);
           expect(workouts.activeWorkout?.id, live.id);
           expect(workouts.activeWorkout?.start, liveStart);
           expect(workouts.activeWorkout?.end, isNull);
@@ -302,7 +304,7 @@ void main() {
 
         expect(find.byType(WorkoutEditor), findsNothing);
         verifyNever(db.finishWorkout(any, any));
-        verifyNever(api.saveWorkout(any));
+        verifyNever(api.replayWorkout(any));
         expect(Workouts.of(context).history, isEmpty);
       });
     }

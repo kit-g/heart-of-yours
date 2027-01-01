@@ -16,6 +16,7 @@ import 'package:heart/core/env/logging.dart';
 import 'package:heart/core/env/sentry.dart';
 import 'package:heart/core/utils/firebase.dart';
 import 'package:heart/core/utils/headers.dart';
+import 'package:heart/core/utils/reauthenticate.dart';
 import 'package:heart/presentation/navigation/app.dart';
 import 'package:heart/presentation/navigation/router/router.dart';
 import 'package:heart_api/heart_api.dart';
@@ -191,11 +192,8 @@ Future<void> _runner({
           // 401 to recover from — and its token must never become a header.
           final user = firebase?.currentUser;
           if (user == null || user.isAnonymous) return false;
-          final token = await user.getIdToken(true);
-          if (token != null) {
-            api.reauthenticate(token);
-          }
-          return token != null;
+          // bounded: a trickle never holds a request on the token for good
+          return reauthenticate(() => user.getIdToken(true), take: api.reauthenticate);
         };
 
       return runApp(

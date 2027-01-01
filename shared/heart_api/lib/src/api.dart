@@ -188,6 +188,51 @@ class Api
   };
 }
 
+/// [read] of [json], an answer of [status] to [method] [from], a write of
+/// [rowId]: what this build fails to read of a 2xx is never a cast error
+/// read as this build's own failure to send it (heart-of-yours#917).
+///
+/// An [UnreadableAnswer], the server having taken the write, only when the
+/// body is a JSON object naming the row: its `id`. Anything else (an empty
+/// body, `{}`, a page a proxy or the edge answered with, which the client
+/// reads as `{}`) says nothing of the row, and is an [UnplacedAnswer]: the
+/// write is owed still, and sent again, the server keeping its id.
+T _readAnswer<T>(
+  T Function() read, {
+  required Map json,
+  required String rowId,
+  required int status,
+  required String method,
+  required String from,
+}) {
+  NetworkException unread() => switch (json['id']) {
+    final String id when id == rowId => UnreadableAnswer(statusCode: status, method: method, path: '/$from'),
+    _ => UnplacedAnswer(statusCode: status, method: method, path: '/$from'),
+  };
+  try {
+    return read();
+  } on Error catch (_, stacktrace) {
+    // where it failed to read, kept for the report
+    Error.throwWithStackTrace(unread(), stacktrace);
+  } on FormatException catch (_, stacktrace) {
+    Error.throwWithStackTrace(unread(), stacktrace);
+  }
+}
+
+/// [request], a write of a row: a 2xx its body could not be read of at all
+/// ([UnreadableAnswer], from [Api.failure]) names no row, and is an
+/// [UnplacedAnswer] (heart-of-yours#917).
+Future<T> _placed<T>(Future<T> request) async {
+  try {
+    return await request;
+  } on UnreadableAnswer catch (unread, stacktrace) {
+    Error.throwWithStackTrace(
+      UnplacedAnswer(statusCode: unread.statusCode, method: unread.method, path: unread.path),
+      stacktrace,
+    );
+  }
+}
+
 /// Whether [error] says the thing asked about is not there: a 404, with a
 /// code or without (a gateway's `{message: Not Found}`). For a read that has
 /// a meaning for none, none.
@@ -241,6 +286,15 @@ class UnreadableAnswer extends NetworkException implements FormatException {
 
   @override
   dynamic get source => null;
+}
+
+/// A 2xx to a write whose body names no row (heart-of-yours#917): empty,
+/// `{}`, or a page a proxy or the edge answered with. Nothing says the
+/// server took the write, so it is owed still: an answer like any other that
+/// may differ next time, and never a [FormatException], which a caller reads
+/// as the write landed.
+class UnplacedAnswer extends NetworkException {
+  const new({required super.statusCode, super.method, super.path});
 }
 
 /// An anonymous session's token reached the server, which answered `403

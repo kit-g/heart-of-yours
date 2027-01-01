@@ -166,7 +166,8 @@ void main() {
     expect(made.isMine, isTrue);
     expect(Exercises.of(context).hasSelected(made), isTrue);
     expect(find.byKey(AppKeys.pickerCreateExercise), findsNothing, reason: 'the search finds it now');
-    verify(db.storeExercises(any, userId: anyNamed('userId'))).called(greaterThanOrEqualTo(1));
+    // kept on the device with its mark as made, in one write (#917)
+    verify(db.storeMadeExercise(argThat(predicate<Exercise>((each) => each.name == name)), any)).called(1);
 
     await tester.tapByKey(WorkoutDetailKeys.addExerciseButton);
     await tester.pumpTimes();

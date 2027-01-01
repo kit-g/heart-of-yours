@@ -207,6 +207,10 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
   final CoachLibraryService _service;
   final RemoteAccess _remote;
   final Exercise? Function(String id) _exerciseOf;
+
+  /// Whether the exercises [named] are on the server, sending those made
+  /// offline first (#917). Set by the app.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
   final void Function(dynamic error, {dynamic stacktrace})? onError;
   final Analytics? analytics;
 
@@ -305,6 +309,7 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
     _programs.clear();
     _open.clear();
     _unsaved.clear();
+    _waiting.clear();
     _saving.clear();
     _status = .idle;
     _drafting = null;
@@ -371,24 +376,55 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
     _saving.add(program.id);
     notifyListeners();
     try {
-      final saved = await _service.saveLibraryProgram(program.id, program.toBody());
+      final body = program.toBody();
+      // an own exercise of the coach's made offline goes first (#917): the
+      // server refuses a program naming one it has yet to have. Not there yet,
+      // the change stays unsaved, for a retry once it lands
+      final named = {
+        for (final session in (body['sessions'] as List?) ?? const [])
+          if (session is Map)
+            for (final each in (session['exercises'] as List?) ?? const [])
+              if (each case {'exercise': final String id}) id,
+      };
+      if (namedFirst case final first? when named.isNotEmpty && !await first(named)) {
+        throw const NamedNotYetSent();
+      }
+      final saved = await _service.saveLibraryProgram(program.id, body);
       // a later change made while this one was on its way is the one kept
       if (identical(_open[program.id], program)) {
         _open[program.id] = CoachLibraryProgram.fromCoachProgram(saved, exerciseOf: _exerciseOf);
         _unsaved.remove(program.id);
+        _waiting.remove(program.id);
         _saving.remove(program.id);
       }
       _summarize(saved);
       notifyListeners();
       return true;
     } catch (error, stacktrace) {
-      onError?.call(error, stacktrace: stacktrace);
+      // waiting on an exercise is no fault
+      if (error is! NamedNotYetSent) onError?.call(error, stacktrace: stacktrace);
       if (identical(_open[program.id], program)) {
         _unsaved.add(program.id);
         _saving.remove(program.id);
+        if (error is NamedNotYetSent) _waiting.add(program.id);
       }
       notifyListeners();
       return false;
+    }
+  }
+
+  /// The unsaved programs that wait on an own exercise made offline (#917).
+  final _waiting = <String>{};
+
+  /// Each unsaved program that waited on an own exercise, sent again: one
+  /// landed ([Exercises.onCreatesLanded]). One still waiting stays so.
+  Future<void> retryWaiting() async {
+    for (final id in [..._waiting]) {
+      if (!_unsaved.contains(id)) {
+        _waiting.remove(id);
+        continue;
+      }
+      await retry(id);
     }
   }
 
@@ -420,6 +456,7 @@ class CoachLibrary with ChangeNotifier, TemplateDrafting implements SignOutState
     _programs.removeWhere((each) => each.id == id);
     _open.remove(id);
     _unsaved.remove(id);
+    _waiting.remove(id);
     _saving.remove(id);
     notifyListeners();
   }

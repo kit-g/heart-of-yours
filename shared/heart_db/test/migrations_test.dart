@@ -170,6 +170,7 @@ void main() {
               'threads',
               'thread_items',
               'coach_notes',
+              'owed_tries',
               'sealed_entries',
               'check_in_schedules',
               'check_ins',
@@ -1099,6 +1100,19 @@ void main() {
       {'unsent', 'theirs'},
       reason: 'what waits to be sent stays, and so does all that says who wrote a gone person\'s messages',
     );
+    await db.close();
+  });
+
+  test('a store at v41 upgrades through #917\'s v42 and #910\'s v43 to the latest', () async {
+    await LocalDatabase.init(version: 41);
+    var db = await raw();
+    expect(await userVersion(db), 41);
+    await db.close();
+
+    await LocalDatabase.init();
+    db = await raw();
+    expect(await userVersion(db), 44);
+    expect(await tables(db), containsAll(['owed_tries', 'sealed_entries']));
     await db.close();
   });
 

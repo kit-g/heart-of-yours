@@ -1054,3 +1054,47 @@ WHERE sets.rpe IS NOT NULL
   AND workouts.user_id = ?
 ;
 ''';
+
+/// One more launch on which an owed row went unsent (heart-of-yours#917),
+/// on the build given: a count another build kept starts again at one.
+const countOwedTry = '''
+INSERT INTO owed_tries (user_id, kind, row_id, build, tries)
+VALUES (?, ?, ?, ?, 1)
+ON CONFLICT (user_id, kind, row_id) DO UPDATE SET
+    tries = CASE WHEN build = excluded.build THEN tries + 1 ELSE 1 END,
+    build = excluded.build
+''';
+
+/// An own exercise marked as made here, owed to the account as made
+/// (heart-of-yours#917): `pending_edit`, then the row's id and owner.
+const markExerciseMade = '''
+UPDATE exercises
+SET pending_edit = ?
+WHERE id = ? AND user_id = ?
+''';
+
+/// An own exercise numbered here from the name the user gave it
+/// (heart-of-yours#917): `numbered_from`, then the row's id and owner.
+const numberExercise = '''
+UPDATE exercises
+SET numbered_from = ?
+WHERE id = ? AND user_id = ?
+''';
+
+/// An exercise row, written over the one with its id: every column given
+/// but the id is updated.
+///
+/// Built, not a constant, as the few statements here that take a part are
+/// (`setMultiplier`, `timeLeftOut`, `leaveOutDiscarded`, `heldExercises`):
+/// its columns are the row's, which differ by who writes it (the catalog,
+/// an own exercise, one made or numbered here, #917).
+String upsertExercise(Iterable<String> columns) {
+  final names = columns.toList();
+  final values = List.filled(names.length, '?').join(', ');
+  final updates = names.where((each) => each != 'id').map((each) => '$each = EXCLUDED.$each').join(', ');
+  return '''
+INSERT INTO exercises (${names.join(', ')})
+VALUES ($values)
+ON CONFLICT(id) DO UPDATE SET $updates
+''';
+}
