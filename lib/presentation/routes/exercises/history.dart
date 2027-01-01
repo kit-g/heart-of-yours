@@ -172,7 +172,7 @@ class _Card extends StatelessWidget {
                   ),
                   if (start != null)
                     Text(
-                      DateFormat('EEEE, h:mm a', L.of(context).localeName).format(start.toLocal()),
+                      DateFormat.EEEE(L.of(context).localeName).add_jm().format(start.toLocal()),
                       style: textTheme.bodySmall,
                     ),
                 ],

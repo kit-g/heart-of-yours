@@ -160,6 +160,7 @@ Future<ExerciseDetailState> pumpExerciseDetail(
   Size size = const Size(390, 844),
   ExerciseDetailState? state,
   YearRecords? yearRecords,
+  Locale locale = const Locale('en'),
 }) async {
   final resolved = state ?? await buildExerciseDetailState();
 
@@ -183,7 +184,7 @@ Future<ExerciseDetailState> pumpExerciseDetail(
         if (yearRecords != null) Provider<YearRecords>.value(value: yearRecords),
       ],
       child: MaterialApp(
-        locale: const Locale('en'),
+        locale: locale,
         localizationsDelegates: localizationsDelegates,
         supportedLocales: L.supportedLocales,
         home: Scaffold(

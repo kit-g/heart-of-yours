@@ -216,8 +216,33 @@ void main() {
 
       expect(find.text('Dec 8, 2026'), findsOneWidget);
       expect(find.text('Dec 9, 2026'), findsNothing);
-      expect(find.text('Tuesday, 11:30 PM'), findsOneWidget);
+      // the locale's own space before PM, which CLDR makes a narrow one
+      expect(find.textContaining(RegExp(r'^Tuesday 11:30\sPM$')), findsOneWidget);
     },
     skip: !behindUtc,
   );
+
+  // the card's weekday and time are the locale's own: a 24-hour clock where
+  // the locale keeps one, never a forced "h:mm a"
+  testWidgets("the card's time is on the locale's clock", (tester) async {
+    final state = await buildExerciseDetailState();
+    when(
+      state.exerciseService.getExerciseHistory(any, any, pageSize: anyNamed('pageSize'), anchor: anyNamed('anchor')),
+    ).thenAnswer(
+      (_) async => [
+        TestExerciseAct(
+          workoutId: 'w-late',
+          workoutName: 'Late Push',
+          start: DateTime(2026, 12, 8, 23, 30).toUtc(),
+          sets: [ExerciseSet(bench, weight: 100.0, reps: 5)],
+        ),
+      ],
+    );
+
+    await pumpExerciseDetail(tester, bench, initialTab: 'history', state: state, locale: const Locale('ru'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('вторник 23:30'), findsOneWidget);
+    expect(find.textContaining('PM'), findsNothing);
+  });
 }

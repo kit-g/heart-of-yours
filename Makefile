@@ -197,11 +197,15 @@ test-app: codegen
 # day: invisible in UTC, where CI runs, and a day late on an evening west of
 # Greenwich (#949). The tests that say so import test/support/zones.dart and
 # skip outside a zone behind UTC; this runs them in one. The zone is the
-# process's, so it cannot be set from inside a test.
-ZONE_TEST_FILES = $(shell grep -l "support/zones.dart" test/*_test.dart | LC_ALL=C sort)
+# process's, so it cannot be set from inside a test. HEART_ZONE_TESTS tells
+# them they were meant to run: a zone that did not take fails them rather
+# than skipping them all green. None found is an error, as for test-app: an
+# empty list would make a bare `flutter test`, the whole suite.
+ZONE_TEST_FILES = $(shell grep -rl --include='*_test.dart' 'support/zones.dart' test | LC_ALL=C sort)
 
 test-zones: codegen
-	export TZ=America/Toronto; $(call suite_test,$(ZONE_TEST_FILES),zones)
+	$(if $(ZONE_TEST_FILES),,$(error no test imports test/support/zones.dart: test-zones would run the whole suite))
+	export TZ=America/Toronto HEART_ZONE_TESTS=1; $(call suite_test,$(ZONE_TEST_FILES),zones)
 
 # The encryption package (#565): its Rust crate, then its Dart API over the
 # library the build hook compiles. dart test from inside the package, since a
