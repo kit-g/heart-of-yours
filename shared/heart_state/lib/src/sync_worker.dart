@@ -354,9 +354,11 @@ class SyncWorker {
     }
     _queue.remove(next.key);
     _running = true;
-    next.wakesAt = _wakes;
-    // a try of its own: what an earlier try held is let go by then
+    // a try of its own: heard or not as it goes, and what an earlier try
+    // held is let go by then
     next
+      ..wakesAt = _wakes
+      ..heard = false
       ..ranOut = false
       ..held.clear();
     _outGeneration = _generation;
@@ -459,10 +461,22 @@ class SyncWorker {
     _apply(job, session, outcome);
   }
 
+  /// The server answered the job running this: the network is there. Only
+  /// an answer says so, never an outcome (a read that swallowed its failure
+  /// answers done): a job that reached nothing announces nothing
+  /// ([NetworkSignal]), and leaves the offline waits where they are.
+  void heard() {
+    if (Zone.current[_jobOf] case final _Job job) job.heard = true;
+  }
+
+  /// The zone value naming the job a body runs for.
+  static final _jobOf = Object();
+
   /// [job]'s body, its answer, or done when it throws, reported.
   Future<JobOutcome> _settled_(_Job job, SyncSession session) async {
     try {
-      // run in a zone that knows its job: a row it sends is held ([hold])
+      // run in a zone that knows its job: a row it sends is held ([hold]),
+      // an answer it got heard ([heard])
       return await runZoned(() => job.body(session), zoneValues: {_jobOf: job});
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
@@ -522,9 +536,6 @@ class SyncWorker {
     }
   }
 
-  /// The zone value naming the job a body runs for.
-  static final _jobOf = Object();
-
   /// Whoever waits on [job] has had its attempt.
   void _answer(_Job job) {
     for (final each in job.attempts) {
@@ -542,7 +553,7 @@ class SyncWorker {
     final row = job.row;
     // an answer: the network is there, and every worker stopped offline
     // hears of it
-    if (outcome != .offline) {
+    if (job.heard) {
       _offlineStops = 0;
       if (_offline) {
         _offline = false;
@@ -649,6 +660,9 @@ final class _Job {
 
   /// The worker's wakes as it went out ([SyncWorker._wakes]).
   int wakesAt = 0;
+
+  /// The server answered its body ([SyncWorker.heard]).
+  bool heard = false;
 
   /// The rows its body sent ([SyncWorker.hold]).
   final held = <String>{};
