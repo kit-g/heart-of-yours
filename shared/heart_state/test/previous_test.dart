@@ -615,7 +615,152 @@ void main() {
 
       expect(reader.at('bench', 0), {'weight': 15.0, 'reps': 12});
     });
+
+    // the active workout's "Last time in this template", and the watch's:
+    // a copy scoped to a template, or to a past workout's moment, read once
+    // for its screen, kept 20 × 8 after an edit in History mid-session
+    test('a copy scoped to a template or a moment follows History too, until it goes', () async {
+      var inTemplate = <ExerciseId, List<Map<String, dynamic>>>{
+        'bench': [
+          {'weight': 20.0, 'reps': 8},
+        ],
+      };
+      var reads = 0;
+      final app = PreviousExercises(
+        service: mirror,
+        readInTemplate: (userId, templateId, {before}) async {
+          reads++;
+          return inTemplate;
+        },
+        readBefore: (userId, before) async => mirror.response,
+        workouts: workouts,
+      )..userId = 'user-1';
+      addTearDown(app.dispose);
+      final scoped = app.inTemplate('push');
+      final dated = app.before(DateTime.utc(2026, 12, 9));
+      await (scoped.init(), dated.init()).wait;
+      when(local.finishWorkout(any, any)).thenAnswer((_) async {
+        inTemplate = {
+          'bench': [
+            {'weight': 20.0, 'reps': 10},
+          ],
+        };
+        mirror.response = inTemplate;
+      });
+
+      await workouts.editWorkout(logged(reps: 10));
+      await pumpEventQueue();
+
+      expect(scoped.at('bench', 0), {'weight': 20.0, 'reps': 10});
+      expect(dated.at('bench', 0), {'weight': 20.0, 'reps': 10});
+
+      // gone with its screen, it hears no more
+      scoped.dispose();
+      dated.dispose();
+      final before = reads;
+      await workouts.editWorkout(logged(reps: 12));
+      await pumpEventQueue();
+      expect(reads, before);
+    });
+
+    test('a burst of writes costs a read in flight and one after it, not one each', () async {
+      final gate = Completer<void>();
+      final counted = _CountingPreviousService(gate.future);
+      final reader = PreviousExercises(service: counted, workouts: workouts)..userId = 'user-1';
+      addTearDown(reader.dispose);
+      when(local.deleteWorkout(any)).thenAnswer((_) async {});
+
+      // the first read out, and ten deletes land while it is
+      final first = reader.init();
+      for (final each in List.generate(10, (index) => 'w$index')) {
+        await workouts.deleteWorkout(each);
+      }
+      await pumpEventQueue();
+      gate.complete();
+      await first;
+      await pumpEventQueue();
+
+      expect(counted.reads, 2);
+    });
+
+    test("a newer read that fails never throws away an older one's answer", () async {
+      final gate = Completer<Map<ExerciseId, List<Map<String, dynamic>>>>();
+      final service = _ScriptedPreviousService([
+        () => gate.future,
+        () => Future.error(StateError('the mirror is busy')),
+      ]);
+      final reader = PreviousExercises(service: service)..userId = 'user-1';
+      addTearDown(reader.dispose);
+
+      final older = reader.init();
+      final newer = reader.init();
+      gate.complete({
+        'bench': [
+          {'weight': 20.0, 'reps': 10},
+        ],
+      });
+      await (
+        expectLater(older, throwsStateError, reason: 'its caller waits on the read that replaced it'),
+        expectLater(newer, throwsStateError),
+      ).wait;
+
+      expect(reader.at('bench', 0), {'weight': 20.0, 'reps': 10});
+    });
+
+    test('an init outdated while it reads is done once the read after it is', () async {
+      final first = Completer<Map<ExerciseId, List<Map<String, dynamic>>>>();
+      final second = Completer<Map<ExerciseId, List<Map<String, dynamic>>>>();
+      final service = _ScriptedPreviousService([() => first.future, () => second.future]);
+      final reader = PreviousExercises(service: service)..userId = 'user-1';
+      addTearDown(reader.dispose);
+
+      var done = false;
+      final outdated = reader.init().whenComplete(() => done = true);
+      // the mirror written meanwhile, and asked again
+      final asked = reader.init();
+      first.complete({
+        'bench': [
+          {'weight': 20.0, 'reps': 8},
+        ],
+      });
+      await pumpEventQueue();
+      expect(done, isFalse, reason: 'what it read is older than the write');
+
+      second.complete({
+        'bench': [
+          {'weight': 15.0, 'reps': 12},
+        ],
+      });
+      await (outdated, asked).wait;
+
+      expect(reader.at('bench', 0), {'weight': 15.0, 'reps': 12});
+    });
   });
+}
+
+/// Counts its reads; the first waits on [gate].
+class _CountingPreviousService implements PreviousExerciseService {
+  final Future<void> gate;
+  var reads = 0;
+
+  new(this.gate);
+
+  @override
+  Future<Map<ExerciseId, List<Map<String, dynamic>>>> getPreviousSets(String userId) async {
+    if (reads++ == 0) await gate;
+    return const {};
+  }
+}
+
+/// Answers each read with the next of [answers].
+class _ScriptedPreviousService implements PreviousExerciseService {
+  final List<Future<Map<ExerciseId, List<Map<String, dynamic>>>> Function()> answers;
+  var _reads = 0;
+
+  new(this.answers);
+
+  @override
+  Future<Map<ExerciseId, List<Map<String, dynamic>>>> getPreviousSets(String userId) => answers[_reads++]();
 }
 
 /// Answers its first read with [first], whenever that lands, and every later

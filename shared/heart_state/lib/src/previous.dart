@@ -45,16 +45,23 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   /// Followed for what History writes (#950): a workout finished, edited or
   /// deleted, once the mirror holds it, moves last time. Only a finish and a
   /// log read it again before, so an edit kept the sets as first logged and a
-  /// delete kept sets nothing held any more. The app's own copy alone: a
-  /// scoped copy is read for its screen.
+  /// delete kept sets nothing held any more. A scoped copy follows it too,
+  /// until it goes with its screen.
   final Workouts? _workouts;
 
   /// [Workouts.historyRevision] when last looked at.
   int? _heldRevision;
 
-  /// Reads begun: a read lands only while it is the latest, so one begun
-  /// before a write never lands over the one after it.
-  var _reads = 0;
+  /// The read out, and the one to go once it is done: however many ask
+  /// meanwhile, a burst of writes costs those two reads, never one each.
+  Future<void>? _reading;
+  Future<void>? _next;
+
+  /// Reads begun, and the newest whose answer is held: an answer lands only
+  /// over an older one, so a newer read that fails keeps what an older one
+  /// read.
+  var _begun = 0;
+  var _applied = 0;
 
   /// A read [_workouts] asked for that failed; nobody else awaits it.
   final void Function(dynamic error, {dynamic stacktrace})? onError;
@@ -89,27 +96,50 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
     this._asOf,
     this._templateId,
     this.userId,
-  ) : _workouts = null,
-      onError = null;
+    this._workouts,
+    this.onError,
+  ) : _heldRevision = _workouts?.historyRevision {
+    _workouts?.addListener(_onWorkouts);
+  }
 
   /// A copy that counts "last time" from [start] — for a past workout, whose
   /// own sets would otherwise be its "last time" when it is the newest. Not
   /// yet read: [init] it. Without a dated reader it knows no last time at
   /// all, which is still truer than the workout itself.
   PreviousExercises before(DateTime start) {
-    return ._scoped(_service, _readBefore, _readInTemplate, _readSessions, start, _templateId, userId);
+    return ._scoped(
+      _service,
+      _readBefore,
+      _readInTemplate,
+      _readSessions,
+      start,
+      _templateId,
+      userId,
+      _workouts,
+      onError,
+    );
   }
 
   /// A copy that knows no last time: for a workout logged for someone else
   /// (#560), whose last time this account never saw.
-  PreviousExercises none() => ._scoped(_service, null, null, null, null, null, null);
+  PreviousExercises none() => ._scoped(_service, null, null, null, null, null, null, null, null);
 
   /// A copy whose "last time" is the last run of [templateId] (#172) — a
   /// workout started from a template, or a program's session. An exercise
   /// that template never had falls back to last time anywhere, so the column
   /// is empty only where it always was. Not yet read: [init] it.
   PreviousExercises inTemplate(String templateId) {
-    return ._scoped(_service, _readBefore, _readInTemplate, _readSessions, _asOf, templateId, userId);
+    return ._scoped(
+      _service,
+      _readBefore,
+      _readInTemplate,
+      _readSessions,
+      _asOf,
+      templateId,
+      userId,
+      _workouts,
+      onError,
+    );
   }
 
   @override
@@ -143,9 +173,45 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
     unawaited(init().catchError((Object error, StackTrace stacktrace) => onError?.call(error, stacktrace: stacktrace)));
   }
 
+  /// Reads last time from the mirror. Asked while a read is out, it reads
+  /// once that one is done, one read however many ask meanwhile; and an
+  /// [init] outdated that way is done once the read after it is, so awaiting
+  /// one still means last time has been read.
   Future<void> init() async {
+    final mine = switch ((_reading, _next)) {
+      (_, final Future<void> next) => next,
+      (final Future<void> reading, null) => _next = _after(reading),
+      (null, null) => _begin(),
+    };
+    await mine;
+    // outdated while it read: done once the read after it is
+    for (var newer = _next ?? _reading; newer != null; newer = _next ?? _reading) {
+      await newer;
+    }
+  }
+
+  /// The read asked for while [reading] is out, once it is done, however it
+  /// ended.
+  Future<void> _after(Future<void> reading) async {
+    try {
+      await reading;
+    } catch (_) {
+      // its own caller hears it
+    }
+    _next = null;
+    await _begin();
+  }
+
+  Future<void> _begin() {
+    final reading = _reading = _read();
+    return reading.whenComplete(() {
+      if (identical(_reading, reading)) _reading = null;
+    });
+  }
+
+  Future<void> _read() async {
     if (userId case String id) {
-      final begun = ++_reads;
+      final begun = ++_begun;
       final previous = switch ((_asOf, _readBefore)) {
         (DateTime asOf, PreviousSetsBefore read) => await read(id, asOf),
         (DateTime _, null) => const <ExerciseId, List<Map<String, dynamic>>>{},
@@ -158,8 +224,9 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
       final sessions = await _readSessions?.call(id) ?? const <ExerciseId, int>{};
       // a scoped copy can go with its screen before the read lands
       if (_disposed) return;
-      // a later read has the mirror as it is now
-      if (begun != _reads) return;
+      // an answer newer than this one already landed
+      if (begun <= _applied) return;
+      _applied = begun;
       _sessions
         ..clear()
         ..addAll(sessions);

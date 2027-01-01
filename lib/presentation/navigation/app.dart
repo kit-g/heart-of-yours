@@ -923,7 +923,6 @@ class _AppState extends State<_App> with WidgetsBindingObserver {
     final workouts = Workouts.of(context);
     final refreshed = workouts.refreshHistory();
     _catchUp(
-      PreviousExercises.of(context),
       Stats.of(context),
       after: refreshed,
       onError: reportToSentry,
@@ -1589,7 +1588,7 @@ Future<void> _initTrainingData({
       readMirror();
       // and again once the change feed, read after the list, lands with
       // anything (#885): a first read walks the whole account
-      _catchUp(previous, stats, after: workouts.historyFollowed, onError: reportToSentry);
+      _catchUp(stats, after: workouts.historyFollowed, onError: reportToSentry);
 
       // …and only *right* once the mirror is the whole account. Until the
       // backfill has run, the aggregations above and every goal that counts
@@ -1641,10 +1640,10 @@ Future<void> _growLogged(
 }
 
 /// Back in the app, once the workout change feed is read (#885): what reads
-/// the mirror is read again when it changed anything (#801). Previous, the weekly
-/// numbers, and through them the goals that count workouts.
+/// the mirror is read again when it changed anything (#801). The weekly
+/// numbers, and through them the goals that count workouts; Previous follows
+/// the history's revision itself (#950).
 Future<void> _catchUp(
-  PreviousExercises previous,
   Stats stats, {
   required Future<bool> after,
   void Function(dynamic error, {dynamic stacktrace})? onError,
@@ -1652,7 +1651,6 @@ Future<void> _catchUp(
   try {
     // a page that only confirmed what is held moves nothing they read
     if (!await after) return;
-    previous.init();
     stats.init();
   } catch (error, stacktrace) {
     onError?.call(error, stacktrace: stacktrace);
