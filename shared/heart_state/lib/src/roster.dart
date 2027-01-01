@@ -257,6 +257,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     _feed.clear();
     _status = .idle;
     _readAt = null;
+    _readOwed = false;
     _feedStatus = .idle;
     _feedCursor = null;
     _formerStatus = .idle;
@@ -435,7 +436,11 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   /// Reads the roster, every page of it: a coach has a few dozen people at
   /// most, and the filters work on the whole of it.
   Future<void> load() async {
-    if (!_remote.allowed) return;
+    if (!_remote.allowed) {
+      _readOwed = true;
+      return;
+    }
+    _readOwed = false;
     _status = .loading;
     final began = ++_clock;
     final reader = _userId;
@@ -460,6 +465,16 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
 
   /// When the roster was last read whole.
   DateTime? _readAt;
+
+  /// Whether a read was asked for while the server was out of reach: a page
+  /// opened on a cold launch, before the token was in (#952).
+  bool _readOwed = false;
+
+  /// The read [load] was asked for and couldn't make, now: nothing when
+  /// every read asked for went out.
+  Future<void> loadOwed() async {
+    if (_readOwed) await load();
+  }
 
   /// How long a read of the roster stands for a page opened from it.
   static const _recent = Duration(minutes: 1);

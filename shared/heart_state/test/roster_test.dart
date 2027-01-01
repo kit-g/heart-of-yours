@@ -152,6 +152,24 @@ void main() {
     expect(next.clients.first.reasons, ['note']);
   });
 
+  test('a read asked for before the token is made once it is in, and only that one (#952)', () async {
+    final remote = RemoteAccess(allowed: false);
+    roster = Roster(service: server, remote: remote);
+    await roster.loadOwed();
+    expect(server.reads, 0, reason: 'nothing was asked for');
+
+    await roster.load();
+    expect(server.reads, 0);
+    remote.account = true;
+    await roster.loadOwed();
+    expect(server.reads, 1);
+    expect(roster.status, CoachingStatus.loaded);
+
+    // made: nothing is owed any more
+    await roster.loadOwed();
+    expect(server.reads, 1);
+  });
+
   test('reads every page, in the order the server sorts', () async {
     server.clients.addAll([
       _client('muffin', reasons: ['note']),

@@ -1,6 +1,7 @@
 import 'dart:io' show SocketException;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -693,6 +694,30 @@ void main() {
       comeBack();
       await tester.pumpTimes();
       expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget);
+    });
+
+    testWidgets('a cold start shows the roster kept, then reads it once the token is in (#952)', (tester) async {
+      // the token comes after the page opened on Clients, as on a cold launch
+      var token = false;
+      when(api.isAuthenticated).thenAnswer((_) => token);
+      account(coach: true);
+      when(db.getSnapshot('muffin', 'roster')).thenAnswer((_) async => jsonEncode([riley.toMap()]));
+      // Sam accepted since the last read
+      clients([riley, sam]);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true, 'mayCoach-muffin': true});
+
+      expect(find.byKey(AppKeys.coachingClient('c-riley')), findsOneWidget, reason: 'the held list, at once');
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsNothing);
+      verifyNever(api.getClients(former: false, cursor: anyNamed('cursor')));
+
+      // the token is in, and the account's copy with it
+      token = true;
+      unawaited(Auth.of(tester.element(find.byType(MaterialApp))).registerAgain());
+      await tester.pumpTimes();
+
+      verify(api.getClients(former: false, cursor: anyNamed('cursor'))).called(1);
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget, reason: 'read behind the held list');
+      expect(find.byKey(AppKeys.coachingClient('c-riley')), findsOneWidget);
     });
 
     testWidgets('a reason filters the roster, and a word this build lacks still counts', (tester) async {
