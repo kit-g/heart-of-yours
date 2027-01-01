@@ -131,18 +131,24 @@ class _ClientView extends StatefulWidget {
   State<_ClientView> createState() => _ClientViewState();
 }
 
-class _ClientViewState extends State<_ClientView> {
+class _ClientViewState extends State<_ClientView> with ReadsOnceOpen {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _open());
+  }
+
+  /// Reads what the page shows: on a cold launch, once the token is in
+  /// (#952).
+  void _open() {
+    if (mounted) readOnceOpen(() => unawaited(_load()));
   }
 
   @override
   void didUpdateWidget(covariant _ClientView old) {
     super.didUpdateWidget(old);
     // after this build: reading notifies the roster this view is built from
-    if (old.connectionId != widget.connectionId) WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    if (old.connectionId != widget.connectionId) WidgetsBinding.instance.addPostFrameCallback((_) => _open());
   }
 
   /// Clears what a look clears for the client of [connectionId] as the

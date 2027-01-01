@@ -73,7 +73,7 @@ const _besideWidth = 720.0;
 /// column beside them (#693); 280 otherwise.
 double _paneRosterWidth(double width) => width - 300 >= _besideColumnAt ? 300 : 280;
 
-class _ClientsPageState extends State<ClientsPage> {
+class _ClientsPageState extends State<ClientsPage> with ReadsOnceOpen {
   final _view = ValueNotifier(_ClientsView.roster);
 
   /// A coach shares a link from another app and comes back to see whether it
@@ -81,19 +81,11 @@ class _ClientsPageState extends State<ClientsPage> {
   /// not enough.
   late final _lifecycle = AppReturns(_returned);
 
-  /// When the roster was last read, so coming back to the app often doesn't
-  /// read it each time.
-  DateTime? _readAt;
-
   /// How stale the roster may be before coming back reads it again.
   static const _fresh = Duration(minutes: 1);
 
   void _reload() {
-    if (!mounted) return;
-    // a read that went nowhere, before the token was in, is no read: coming
-    // back reads then, however soon (#952)
-    if (RemoteAccess.of(context).allowed) _readAt = clock.now();
-    _reloadClients(context);
+    if (mounted) _reloadClients(context);
   }
 
   /// Reads the roster again on coming back, but only while it's what's on
@@ -102,7 +94,9 @@ class _ClientsPageState extends State<ClientsPage> {
   void _returned() {
     if (!mounted) return;
     final shown = TickerMode.valuesOf(context).enabled && (ModalRoute.of(context)?.isCurrent ?? true);
-    final stale = switch (_readAt) {
+    // the roster's own time, of a read that landed: one that went nowhere,
+    // or failed, is read again however soon (#952)
+    final stale = switch (Roster.of(context).readAt) {
       final DateTime at => clock.now().difference(at) >= _fresh,
       null => true,
     };
@@ -121,8 +115,11 @@ class _ClientsPageState extends State<ClientsPage> {
   void initState() {
     super.initState();
     _lifecycle;
-    // read on opening, as the tokens page is: the list is the server's
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reload());
+    // read on opening, as the tokens page is: the list is the server's. On
+    // a cold launch, once the token is in (#952)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) readOnceOpen(_reload);
+    });
   }
 
   @override

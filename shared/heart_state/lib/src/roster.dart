@@ -257,8 +257,6 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     _feed.clear();
     _status = .idle;
     _readAt = null;
-    _readOwed = false;
-    _feedOwed = false;
     _feedStatus = .idle;
     _feedCursor = null;
     _formerStatus = .idle;
@@ -437,11 +435,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   /// Reads the roster, every page of it: a coach has a few dozen people at
   /// most, and the filters work on the whole of it.
   Future<void> load() async {
-    if (!_remote.allowed) {
-      _readOwed = true;
-      return;
-    }
-    _readOwed = false;
+    if (!_remote.allowed) return;
     _status = .loading;
     final began = ++_clock;
     final reader = _userId;
@@ -464,23 +458,10 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     notifyListeners();
   }
 
-  /// When the roster was last read whole.
+  /// When the roster was last read whole: a read that landed, never one
+  /// that went nowhere or failed (#952).
+  DateTime? get readAt => _readAt;
   DateTime? _readAt;
-
-  /// Whether a read of the roster, or of the feed, was asked for while the
-  /// server was out of reach: a page opened on a cold launch, before the
-  /// token was in (#952).
-  bool _readOwed = false;
-  bool _feedOwed = false;
-
-  /// The reads [load] and [loadFeed] were asked for and couldn't make, now:
-  /// nothing when every read asked for went out.
-  Future<void> loadOwed() async {
-    await Future.wait([
-      if (_readOwed) load(),
-      if (_feedOwed) loadFeed(),
-    ]);
-  }
 
   /// How long a read of the roster stands for a page opened from it.
   static const _recent = Duration(minutes: 1);
@@ -556,11 +537,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
 
   /// The newest page of the feed, replacing what was read before.
   Future<void> loadFeed() async {
-    if (!_remote.allowed) {
-      _feedOwed = true;
-      return;
-    }
-    _feedOwed = false;
+    if (!_remote.allowed) return;
     await _readFeed(fresh: true);
   }
 

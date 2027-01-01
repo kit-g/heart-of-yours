@@ -13,7 +13,6 @@ class _Server implements RosterService {
 
   Object? refuse;
   var reads = 0;
-  var feedReads = 0;
 
   ({List<T> items, String? cursor}) _page<T>(List<T> all, String? cursor, {int size = 2}) {
     final from = int.parse(cursor ?? '0');
@@ -36,7 +35,6 @@ class _Server implements RosterService {
 
   @override
   Future<({List<CoachFeedItem> items, String? cursor})> getCoachFeed({String? cursor}) async {
-    feedReads++;
     if (refuse case final refusal?) throw refusal;
     return _page(feed, cursor);
   }
@@ -154,39 +152,29 @@ void main() {
     expect(next.clients.first.reasons, ['note']);
   });
 
-  test('a read asked for before the token is made once it is in, and only that one (#952)', () async {
+  test('the read time is of a read that landed: never one that went nowhere or failed (#952)', () async {
+    var now = DateTime.utc(2027, 1, 1, 9);
     final remote = RemoteAccess(allowed: false);
-    roster = Roster(service: server, remote: remote);
-    await roster.loadOwed();
-    expect(server.reads, 0, reason: 'nothing was asked for');
+    roster = Roster(service: server, remote: remote, now: () => now);
 
     await roster.load();
     expect(server.reads, 0);
+    expect(roster.readAt, isNull, reason: 'nothing went out');
+
     remote.account = true;
-    await roster.loadOwed();
+    server.refuse = Exception('unavailable');
+    await roster.load();
     expect(server.reads, 1);
-    expect(roster.status, CoachingStatus.loaded);
+    expect(roster.readAt, isNull, reason: 'it went out, and failed');
 
-    // made: nothing is owed any more
-    await roster.loadOwed();
-    expect(server.reads, 1);
-  });
+    server.refuse = null;
+    await roster.load();
+    expect(roster.readAt, now);
 
-  test("the feed's read asked for before the token is made once it is in, and only that one (#952)", () async {
-    final remote = RemoteAccess(allowed: false);
-    roster = Roster(service: server, remote: remote);
-    server.feed.add(_item('w1'));
-
-    await roster.loadFeed();
-    expect(server.feedReads, 0);
-    remote.account = true;
-    await roster.loadOwed();
-    expect(server.feedReads, 1);
-    expect(server.reads, 0, reason: 'the roster was never asked for');
-    expect(roster.feed.map((each) => each.id), ['w1']);
-
-    await roster.loadOwed();
-    expect(server.feedReads, 1);
+    now = now.add(const Duration(minutes: 5));
+    server.refuse = Exception('unavailable');
+    await roster.load();
+    expect(roster.readAt, DateTime.utc(2027, 1, 1, 9), reason: 'still the last that landed');
   });
 
   test('reads every page, in the order the server sorts', () async {
