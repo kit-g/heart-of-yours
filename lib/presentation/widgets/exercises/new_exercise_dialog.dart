@@ -106,11 +106,13 @@ Future<Exercise?> showNewExerciseDialog(BuildContext context, {Exercise? editabl
 
 /// Whether another of the account's own exercises, archived ones included,
 /// already goes by [typed], as the server matches names: case aside. It
-/// refuses such a rename, so the dialog says so before Save does (#616).
-bool _ownNameTaken(Exercises exercises, Exercise editable, String typed) {
+/// refuses such a rename, and numbers such a create, so the dialog says so
+/// before Save does (#616, #917). [editable] is the one being edited, none
+/// for a create.
+bool _ownNameTaken(Exercises exercises, Exercise? editable, String typed) {
   final wanted = typed.toLowerCase();
   return [...exercises, ...exercises.archived].any(
-    (each) => each.isMine && each.id != editable.id && each.name.trim().toLowerCase() == wanted,
+    (each) => each.isMine && each.id != editable?.id && each.name.trim().toLowerCase() == wanted,
   );
 }
 
@@ -287,7 +289,11 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                                                       (written != _written(e.instructions) &&
                                                           !_removesFromAccount(context, e, written)) ||
                                                       retagged),
-                                            null => t != null && c != null && typed.isNotEmpty,
+                                            null =>
+                                              t != null &&
+                                                  c != null &&
+                                                  typed.isNotEmpty &&
+                                                  !_ownNameTaken(Exercises.of(context), null, typed),
                                           };
                                           final movement = _withPattern(editable?.movement ?? Movement.empty(), p);
                                           return PrimaryButton.shrunk(
@@ -415,10 +421,11 @@ Future<Exercise?> _showDialog(BuildContext context, {Exercise? editable, String?
                               ListenableBuilder(
                                 listenable: Listenable.merge([nameController, refused]),
                                 builder: (context, _) {
-                                  final taken = switch (editable) {
-                                    Exercise e => _ownNameTaken(Exercises.of(context), e, nameController.text.trim()),
-                                    null => false,
-                                  };
+                                  final taken = _ownNameTaken(
+                                    Exercises.of(context),
+                                    editable,
+                                    nameController.text.trim(),
+                                  );
                                   return TextField(
                                     key: AppKeys.newExerciseName,
                                     controller: nameController,

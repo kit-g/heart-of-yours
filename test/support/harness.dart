@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:http/http.dart' as http;
 import 'package:firebase_auth/firebase_auth.dart' as fb;
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter/services.dart';
@@ -56,6 +57,12 @@ void stubStartup(MockLocalDatabase db, MockApi api) {
 
   when(api.getExercises()).thenAnswer((_) async => <Exercise>[]);
   when(api.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+  // a workout the mirror owes goes unanswered, as if offline, unless a test
+  // says otherwise: an unstubbed answer is a Fake, read as this build's own
+  // failure (#917), and every owed workout of a fixture would be tried
+  when(api.replayWorkout(any)).thenThrow(http.ClientException('offline'));
+  when(api.saveWorkout(any)).thenThrow(http.ClientException('offline'));
+  when(api.editWorkout(any)).thenThrow(http.ClientException('offline'));
   when(api.getWorkoutGallery(cursor: anyNamed('cursor'))).thenAnswer((_) async => ProgressGalleryResponse.fromJson({}));
   // nobody reacted to anything (#580): asked only with a coaching switch on
   when(

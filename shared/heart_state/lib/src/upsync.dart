@@ -388,7 +388,9 @@ class Upsync with ChangeNotifier implements SignOutStateSentry {
             // it will also do again: either way the rest of the run is not
             // blocked on it. What the server took comes back with the next
             // pull, for a build that can read it.
-            if (_isRefusal(error) || _isUnreadable(error)) {
+            // a 2xx naming no row is this row's alone: owed still, for the
+            // passes behind the run to send, and the run goes on (#917)
+            if (_isRefusal(error) || _isUnreadable(error) || _access.isUnplaced(error)) {
               await _local.record(uid, step.resource, step.id, .skipped);
               ledger.putIfAbsent(step.resource, () => {})[step.id] = .skipped;
               _report = _counting(_report, .skipped);
