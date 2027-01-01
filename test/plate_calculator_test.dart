@@ -247,6 +247,23 @@ void main() {
       expect(find.text('Each side: 2 × 45 lbs'), findsOneWidget);
     });
 
+    testWidgets('a unit switched while the weight is typed in moves the strip and the sheet to it (#954)', (
+      tester,
+    ) async {
+      final context = await startWorkoutOn(tester, bench(barbell));
+      Preferences.of(context).setFeature(.plateCalculator, on: true);
+      await typeWeight(tester, barbell, '100');
+      expect(find.text('Plates for 100 kg'), findsOneWidget);
+
+      Preferences.of(context).setWeightUnit(.imperial);
+      await tester.pumpTimes();
+      expect(find.text('Plates for 220.5 lbs'), findsOneWidget);
+      expect(find.text('Plates for 220.5 kg'), findsNothing);
+
+      await openCalculator(tester);
+      expect(find.text('Plates for 220.5 lbs'), findsWidgets);
+    });
+
     testWidgets('on a tablet the sheet stops at a dialog\'s width', (tester) async {
       tester.view.physicalSize = const Size(1194, 834);
       tester.view.devicePixelRatio = 1;
