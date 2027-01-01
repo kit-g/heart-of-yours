@@ -245,6 +245,42 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
   String? userId;
 
+  /// What the sends to the server wait behind (#917): the user's own
+  /// exercises made offline, which the server refuses a program's row to
+  /// name before it has them. Answers whether what names the exercises given
+  /// may go now; false leaves the row owed ([NamedNotYetSent]). Set by the
+  /// app; it never throws.
+  Future<bool> Function(Iterable<ExerciseId>? named)? namedFirst;
+
+  /// Sends whatever the server is still owed: for when what held rows back
+  /// has landed (#917).
+  ///
+  /// One at a time: asked while one runs, the answer is the flush after it,
+  /// which covers what is owed now. Each is the session's that asked.
+  Future<void> sendOwed() {
+    final uid = userId;
+    if (uid == null || !_remote.allowed) return Future.value();
+    if (_flushing case (final String owner, _) when owner == uid) {
+      return (_flushAfter ??= Completer<void>()).future;
+    }
+    late final Future<void> flush;
+    flush = _step(() => _flush(uid)).whenComplete(() {
+      if (!identical(_flushing?.$2, flush)) return;
+      _flushing = null;
+      final after = _flushAfter;
+      _flushAfter = null;
+      if (after != null) after.complete(sendOwed());
+    });
+    _flushing = (uid, flush);
+    return flush;
+  }
+
+  /// The flush [sendOwed] started, with the session it is for, while it runs.
+  (String, Future<void>)? _flushing;
+
+  /// Whoever asked while [_flushing] ran, answered by the flush after it.
+  Completer<void>? _flushAfter;
+
   final _programs = <String, Program>{};
   final _actions = <String, List<ProgramAction>>{};
   final _bases = <String, List<ProgramBase>>{};
@@ -519,6 +555,10 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
   @override
   void onSignOut() {
     userId = null;
+    // a flush of the account that left is not the next one's
+    _flushing = null;
+    _flushAfter?.complete();
+    _flushAfter = null;
     _loaded = false;
     _skipsSettled = false;
     _programs.clear();
@@ -568,7 +608,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       return;
     }
 
-    await _step(() => _flush(id));
+    // the one flush at a time, as every other ([sendOwed])
+    await sendOwed();
 
     await _step(() async {
       final programs = _merged(await _remoteService.getPrograms());
@@ -936,9 +977,13 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return local;
 
     try {
+      await _waitFor((row: .program, id: id, programId: id, change: .created), uid, written: filed);
       final row = await _push(local, uid, sessions: filed);
       await _settle(.program, id);
       return row;
+    } on NamedNotYetSent {
+      // owed, and sent once what it names lands ([sendOwed])
+      return local;
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
       return local;
@@ -1053,14 +1098,20 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return local;
 
     try {
+      // behind a held create, and the exercises it names (#917)
+      await _waitFor((row: .session, id: session.id, programId: id, change: .edited), uid);
       await _file(filed, id, uid);
       await onSessionsChanged?.call();
       if (edited) {
         // after the filing: the server's copy names its sessions, the new one
-        // among them only once it is filed
+        // among them only once it is filed. Its own exercises waited for, as
+        // an owed edit of the program's own fields is (#917)
+        await _waitFor((row: .program, id: id, programId: id, change: .edited), uid);
         await _sendEdit(local, uid);
         await _settle(.program, id);
       }
+    } on NamedNotYetSent {
+      // owed, and sent once what it waits on lands ([sendOwed])
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
     }
@@ -1101,8 +1152,12 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return local;
 
     try {
+      // behind a held create (#917): the server lacks the program yet
+      if (_owed[(ProgramRow.program, id)]?.change == .created) throw const NamedNotYetSent();
       await _unfile(left, uid);
       await onSessionsChanged?.call();
+    } on NamedNotYetSent {
+      // owed, and sent behind the create ([sendOwed])
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
     }
@@ -1131,9 +1186,12 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return program;
 
     try {
+      await _waitFor((row: .program, id: id, programId: id, change: .edited), uid);
       final row = await _sendEdit(program, uid);
       await _settle(.program, id);
       return row;
+    } on NamedNotYetSent {
+      return program;
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
       return program;
@@ -2010,9 +2068,14 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     if (!_remote.allowed) return row;
 
     try {
+      if (userId case final String uid) {
+        await _waitFor((row: kind, id: id, programId: programId, change: .created), uid);
+      }
       final saved = await confirm(row);
       await _settle(kind, id);
       return saved;
+    } on NamedNotYetSent {
+      return row;
     } catch (e, s) {
       onError?.call(e, stacktrace: s);
       return row;
@@ -2125,6 +2188,9 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
     final owed = [..._owed.values]..sort((a, b) => _turn(a).compareTo(_turn(b)));
     // programs with a row the server refused, each read whole again after
     final refused = <String>{};
+    // a row that waits on what it names (#917) waits alone: each decides
+    // for itself ([_waitFor]), and one of a program whose create waits
+    // waits behind that create
     for (final each in owed) {
       if (userId != uid) return;
       // settled on the way: a program's create files its sessions
@@ -2134,6 +2200,8 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
         await _settle(each.row, each.id);
       } on ReadDropped {
         return;
+      } on NamedNotYetSent {
+        continue;
       } catch (e, s) {
         onError?.call(e, stacktrace: s);
         // asking again gets the same answer: the row stays as it is here,
@@ -2162,6 +2230,9 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
 
   Future<void> _send(ProgramOwed owed, String uid) async {
     final (:row, :id, :programId, :change) = owed;
+    // a row names exercises: one the server has yet to have would be refused
+    // for good (#917). A deletion names none.
+    if (change case .created || .edited) await _waitFor(owed, uid);
     switch ((row, change)) {
       case (.program, .created):
         if (_programs[id] case final Program program) {
@@ -2231,6 +2302,47 @@ class Programs with ChangeNotifier implements SignOutStateSentry, SharedSessions
       _conflicts[id] = ProgramConflict(programId: id, fields: program);
       return _keep(await _reads(uid, 'getProgram', () => _remoteService.getProgram(id), asked: true), uid);
     }
+  }
+
+  /// Throws [NamedNotYetSent] while an exercise [owed] names is not on the
+  /// server yet (#917): one made offline. Read as the device holds it now,
+  /// or as the write being sent left its sessions in [written].
+  Future<void> _waitFor(ProgramOwed owed, String uid, {List<Template>? written}) async {
+    final (:row, :id, :programId, :change) = owed;
+    // a program the server has yet to have: anything of it but its create
+    // would be answered 404, so it waits behind the create
+    final isCreate = row == ProgramRow.program && change == ProgramOwedChange.created;
+    if (!isCreate && _owed[(ProgramRow.program, programId)]?.change == .created) throw const NamedNotYetSent();
+    final first = namedFirst;
+    if (first == null) return;
+    final filed = switch (row) {
+      // an edit of the program's own fields names no session: its create did
+      .program when change != .created => const <Template>[],
+      .program =>
+        written ??
+            [
+              for (final each in await _templates.getTemplates(uid))
+                if (each.programId == id) each,
+            ],
+      .session => [
+        for (final each in await _templates.getTemplates(uid))
+          if (each.id == id) each,
+      ],
+      .action || .base || .skip => const <Template>[],
+    };
+    final action = switch (row) {
+      .action => _held(_actions, programId, id, (action) => action.id),
+      .program || .session || .base || .skip => null,
+    };
+    final exercises = {
+      if (row == .program) ...?_programs[id]?.rules.keys,
+      for (final session in filed)
+        for (final exercise in session) exercise.exercise.id,
+      if (row == .base) ?_held(_bases, programId, id, (base) => base.id)?.exerciseId,
+      ?action?.from,
+      ?action?.to,
+    };
+    if (!await first(exercises)) throw const NamedNotYetSent();
   }
 
   static T? _held<T>(Map<String, List<T>> rows, String programId, String id, String? Function(T) idOf) {

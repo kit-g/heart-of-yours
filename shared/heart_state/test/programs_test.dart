@@ -1240,6 +1240,115 @@ void main() {
   });
 
   group('create', () {
+    test("a flush of the account that left is not the next one's (#917)", () async {
+      remote.replaying = Completer();
+      remote.failing = true;
+      await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      remote.failing = false;
+      final old = programs.sendOwed();
+      await pumpEventQueue();
+
+      programs
+        ..onSignOut()
+        ..userId = 'u2';
+      remote.calls.clear();
+      final next = programs.sendOwed();
+
+      expect(identical(old, next), isFalse);
+      remote.replaying!.complete();
+      await Future.wait([old, next]);
+    });
+
+    test('a join of a program whose create is held waits behind the create (#917)', () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);
+      final created = await programs.create(
+        Program(name: 'Split'),
+        sessions: [
+          tmpl(id: 's1', name: 'Day 1', exercises: [wEx(fly)]),
+        ],
+      );
+      remote.calls.clear();
+
+      await programs.join(programs.lookup(created.id!)!, session('s2', order: 1));
+
+      expect(remote.calls.where((each) => each.startsWith('setTemplateProgram')), isEmpty);
+    });
+
+    test("a row waiting on what it names holds none of its program's other rows (#917)", () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      final created = await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);
+      final day = tmpl(id: 's2', name: 'Day 2', exercises: [wEx(fly)]);
+      when(templates.getTemplates(uid)).thenAnswer(
+        (_) async => [
+          Template.fromJson({...day.toMap(), 'programId': created.id}),
+        ],
+      );
+      // a session naming an exercise the server has yet to have: it waits
+      await programs.join(programs.lookup(created.id!)!, day);
+      // and a step, owed, the server out of reach as it was taken
+      remote.failing = true;
+      await programs.act(programs.lookup(created.id!)!, .pause);
+      remote
+        ..failing = false
+        ..calls.clear();
+
+      await programs.sendOwed();
+
+      expect(remote.calls.where((each) => each.startsWith('replayProgramAction')), hasLength(1));
+    });
+
+    test('asked for twice while it runs, what is owed goes once (#917)', () async {
+      remote.failing = true;
+      await programs.create(Program(name: 'Split'), sessions: [session('s1')]);
+      remote
+        ..failing = false
+        ..calls.clear();
+
+      await Future.wait([programs.sendOwed(), programs.sendOwed()]);
+      await programs.sendOwed();
+
+      expect(remote.calls.where((each) => each.startsWith('replayProgram')), hasLength(1));
+    });
+
+    test('an edit or a step of a program whose create is held waits behind the create (#917)', () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);
+      final created = await programs.create(
+        Program(name: 'Split'),
+        sessions: [
+          tmpl(id: 's1', name: 'Day 1', exercises: [wEx(fly)]),
+        ],
+      );
+
+      await programs.update(created.copyWith(name: 'Split 2'));
+      await programs.act(created, .pause);
+
+      expect(remote.calls, isEmpty, reason: 'nothing of a program the server lacks goes before it');
+    });
+
+    test('naming an exercise the server has yet to have, it waits for it, and goes once it lands (#917)', () async {
+      final fly = Exercise.fromJson({'id': 'own-fly', 'name': 'Fly', 'category': 'Machine', 'target': 'Chest'});
+      final day = tmpl(id: 's1', name: 'Day 1', exercises: [wEx(fly)]);
+      var landed = false;
+      programs.namedFirst = (ids) async => landed || !(ids?.contains('own-fly') ?? false);
+      final created = await programs.create(Program(name: 'Split'), sessions: [day]);
+
+      expect(remote.calls, isEmpty, reason: 'held for the exercise');
+      expect(local.owed.map((each) => each.id), contains(created.id));
+
+      landed = true;
+      when(templates.getTemplates(uid)).thenAnswer(
+        (_) async => [
+          Template.fromJson({...day.toMap(), 'programId': created.id}),
+        ],
+      );
+      await programs.sendOwed();
+
+      expect(remote.calls.first, startsWith('replayProgram ${created.id}'));
+    });
+
     test('files its sessions under it, keeps the order, and sends it whole', () async {
       final created = await programs.create(
         Program(name: 'Upper / Lower', perWeek: 4),
@@ -1468,6 +1577,27 @@ void main() {
       expect(joined.rules.containsKey('plank'), isFalse);
       expect(remote.calls, ['setTemplateProgram s3 p1', 'editProgram p1']);
       expect(local.owed, isEmpty);
+    });
+
+    test('a join holds the program edit naming an exercise an owed update waits for (#917)', () async {
+      final followed = await follow(
+        Program(
+          id: 'p1',
+          name: 'Getting stronger',
+          sessions: const ['s1', 's2'],
+          rules: {
+            bench: const AddWeight(step: 2.5),
+            'own-fly': const AddWeight(step: 2.5),
+          },
+          createdAt: DateTime.utc(2025, 3),
+        ),
+      );
+      // an exercise made offline, the program's rules naming it
+      programs.namedFirst = (ids) async => !(ids?.contains('own-fly') ?? false);
+
+      await programs.join(followed, extra('s3', exercises: [press]));
+
+      expect(remote.calls, isNot(contains('editProgram p1')), reason: "it would name one the server hasn't got");
     });
 
     test('a program without a working-weight rule is left as it was', () async {
@@ -3108,9 +3238,13 @@ class _Remote implements RemoteProgramService {
     return programs.firstWhere((each) => each.id == programId);
   }
 
+  /// Holds a program's create open until it completes (#917).
+  Completer<void>? replaying;
+
   @override
   Future<Replayed<Program>> replayProgram(Program program, {required Iterable<Template> sessions}) async {
     _call('replayProgram ${program.id} ${sessions.map((each) => each.id).join(',')}');
+    await replaying?.future;
     final row = programAnswer?.call(program) ?? program;
     programs = [...programs.where((each) => each.id != program.id), row];
     return (row: row, created: true);

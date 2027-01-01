@@ -38,6 +38,21 @@ class ServerFailed implements Exception {
   const new([this.status = 500]);
 }
 
+/// A 2xx whose body this build couldn't read, as heart_api's
+/// `UnreadableAnswer` is: an answer with a status, and a [FormatException].
+class UnreadAnswer extends ServerFailed implements FormatException {
+  const new() : super(200);
+
+  @override
+  String get message => 'unreadable';
+
+  @override
+  int? get offset => null;
+
+  @override
+  dynamic get source => null;
+}
+
 /// The app's reading of a failure (`remoteFailure`), as these tests stand it
 /// in: a [ServerFailed] by its status, anything else by its type.
 RemoteFailure testFailures(Object error) {
@@ -48,6 +63,32 @@ RemoteFailure testFailures(Object error) {
     ServerFailed() => .answered,
     _ => RemoteAccess.byType(error),
   };
+}
+
+/// The app's reading of an owed write's answer (`remoteOwedAnswer`), as
+/// these tests stand it in: a [ServerFailed] by its status, as the gateway's
+/// or the app's client's code-less answer is, anything else by its type.
+OwedAnswer testOwedAnswers(Object error) {
+  return switch (error) {
+    ServerFailed(:final status) => RemoteAccess.owedAnswerOfStatus(
+      status,
+      transient: status == 408 || status == 425 || status == 429 || status >= 500,
+    ),
+    _ => RemoteAccess.owedAnswerByType(error),
+  };
+}
+
+/// A [RemoteAccess] reading failures as the app's client does: both of its
+/// readings, together, so a [ServerFailed] is never read one way by one and
+/// another by the other.
+RemoteAccess testAccess({bool allowed = true, bool Function()? outdated, OwedTryService? tries}) {
+  return RemoteAccess(
+    allowed: allowed,
+    outdated: outdated,
+    failures: testFailures,
+    owedAnswers: testOwedAnswers,
+    tries: tries,
+  );
 }
 
 class ListenerProbe {

@@ -45,6 +45,8 @@ void main() {
     library([bench, curl, row]);
     when(db.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {});
     when(api.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.single as Exercise);
+    when(api.replayExercise(any))
+        .thenAnswer((i) async => (row: i.positionalArguments.single as Exercise, created: true));
     when(api.editExercise(any)).thenAnswer((i) async => i.positionalArguments.single as Exercise);
     when(db.startWorkout(any, any)).thenAnswer((_) async {});
     when(db.startExercise(any, any)).thenAnswer((_) async {});
@@ -173,7 +175,7 @@ void main() {
     expect(find.text(l(tester).exerciseUnarchiveFailed(curl.name)), findsNothing);
   });
 
-  testWidgets('one on its way out is not sent twice', (tester) async {
+  testWidgets('one taken out leaves the archive at once, and is sent once (#917)', (tester) async {
     await launch(tester);
     await openWorkoutPicker(tester);
     await showArchived(tester, WorkoutDetailKeys.libraryOptions);
@@ -181,16 +183,14 @@ void main() {
     when(api.editExercise(any)).thenAnswer((_) => answer.future);
 
     await tester.tapByKey(AppKeys.unarchiveExercise(curl.id));
-    await tester.tap(find.byKey(AppKeys.unarchiveExercise(curl.id)), warnIfMissed: false);
     await tester.pump();
-    expect(tester.widget<IconButton>(find.byKey(AppKeys.unarchiveExercise(curl.id))).onPressed, isNull);
-    // the other row is its own
+    // the device's first: gone before the server answers, the other row its own
+    expect(find.byKey(AppKeys.unarchiveExercise(curl.id)), findsNothing);
     expect(tester.widget<IconButton>(find.byKey(AppKeys.unarchiveExercise(row.id))).onPressed, isNotNull);
 
     answer.complete(curl.copyWith(isArchived: false));
     await tester.pumpTimes();
     verify(api.editExercise(any)).called(1);
-    expect(find.byKey(AppKeys.unarchiveExercise(curl.id)), findsNothing);
   });
 
   testWidgets('an archive emptied from elsewhere closes the dialog over the picker', (tester) async {
@@ -322,7 +322,7 @@ void main() {
       expect(made?.name, name);
       expect(made?.isMine, isTrue);
       expect(find.byKey(AppKeys.pickerOptions), findsNothing, reason: 'answered, so closed');
-      verify(api.makeExercise(any)).called(1);
+      verify(api.replayExercise(any)).called(1);
     });
 
     testWidgets('a search that found nothing offers it, under the name typed', (tester) async {
@@ -346,7 +346,10 @@ void main() {
       var answered = false;
       final answer = await openSinglePicker(tester);
       unawaited(answer.then((_) => answered = true));
-      when(api.makeExercise(any)).thenThrow(ArgumentError('No such category'));
+      // the device is where it is saved first (#917): only its own write can fail the dialog
+      when(db.storeExercises(any, userId: anyNamed('userId'))).thenThrow(ArgumentError('No such category'));
+      // for an account, kept with its mark in one write
+      when(db.storeMadeExercise(any, any)).thenThrow(ArgumentError('No such category'));
 
       await create(tester, saves: false);
 
@@ -355,7 +358,8 @@ void main() {
       expect(find.byType(SnackBar), findsNothing);
       expect(answered, isFalse);
 
-      when(api.makeExercise(any)).thenAnswer((i) async => i.positionalArguments.single as Exercise);
+      when(db.storeExercises(any, userId: anyNamed('userId'))).thenAnswer((_) async {});
+      when(db.storeMadeExercise(any, any)).thenAnswer((_) async {});
       await tester.tap(find.widgetWithText(PrimaryButton, 'Save').last);
       await tester.pumpTimes();
       expect(find.text('Create new exercise'), findsNothing);

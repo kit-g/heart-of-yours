@@ -192,6 +192,11 @@ const _schema = [
   // v40 (#871)
   createDayPlans,
   indexDayPlans,
+  // v42 (#917)
+  addExerciseNoteOwed,
+  addExerciseUnitOwed,
+  addExerciseNumberedFrom,
+  createOwedTries,
   // v43 (#910)
   createSealedEntries,
 ];

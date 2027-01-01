@@ -525,6 +525,164 @@ void main() {
         expect(probe.notifications, 1);
       });
 
+      test('a template naming an exercise the server has yet to have waits for it, owed from itself (#917)', () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        final asked = <List<String>>[];
+        templates.namedFirst = (ids) async {
+          asked.add([...?ids]);
+          return false;
+        };
+        when(
+          local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+        ).thenAnswer((_) async => Template.empty(id: 'e1', order: 1));
+        when(local.getTemplates('u1')).thenAnswer((_) async => <Template>[]);
+        when(remote.getTemplates()).thenAnswer((_) async => <Template>[]);
+        await templates.init();
+        clearInteractions(remote);
+        asked.clear();
+        await templates.add(ex('Push Up'));
+
+        await templates.saveEditable();
+
+        verifyNever(remote.saveTemplate(any));
+        expect(asked.single, [ex('Push Up').id]);
+        expect(owed.owed.keys, ['e1'], reason: 'sent with the next read, once the exercise is there');
+
+        // the exercise landed: the signal's read sends it
+        templates.namedFirst = (_) async => true;
+        when(remote.getTemplates()).thenAnswer((_) async => <Template>[]);
+        when(remote.saveTemplate(any)).thenAnswer((inv) async => inv.positionalArguments.first as Template);
+        await templates.refresh();
+
+        verify(remote.saveTemplate(any)).called(1);
+        expect(owed.owed, isEmpty);
+      });
+
+      test('a template held for an exercise goes once it lands, a read for it in flight or not (#917)', () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        var landed = false;
+        templates.namedFirst = (_) async => landed;
+        when(
+          local.startTemplate(order: anyNamed('order'), userId: anyNamed('userId')),
+        ).thenAnswer((_) async => Template.empty(id: 'e1', order: 1));
+        when(local.getTemplates('u1')).thenAnswer((_) async => <Template>[]);
+        when(remote.getTemplates()).thenAnswer((_) async => <Template>[]);
+        await templates.init();
+        await templates.add(ex('Push Up'));
+        await templates.saveEditable();
+        when(remote.saveTemplate(any)).thenAnswer((inv) async => inv.positionalArguments.first as Template);
+        // a read in flight that has passed the template over, not landed
+        // yet, and reads the folders still
+        final folders = Completer<List<TemplateFolder>>();
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) => folders.future);
+        final reading = templates.refresh();
+        await pumpEventQueue();
+        verifyNever(remote.saveTemplate(any));
+
+        // the exercise lands while the read is out
+        landed = true;
+        final again = templates.readAgain();
+        when(remoteFolders.getFolders(userId: 'u1')).thenAnswer((_) async => <TemplateFolder>[]);
+        folders.complete(<TemplateFolder>[]);
+        await (reading, again).wait;
+
+        verify(remote.saveTemplate(any)).called(1);
+        expect(owed.owed, isEmpty);
+      });
+
+      test("a change of the server's template, held for an exercise, whose copy can't be read is not owed from itself (#917)", () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        final theirs = Template.fromJson({'id': 't1', 'name': 'Push', 'order': 0});
+        when(local.getTemplates('u1')).thenAnswer((_) async => [theirs]);
+        when(remote.getTemplates()).thenAnswer((_) async => [theirs]);
+        await templates.init();
+        templates.namedFirst = (_) async => false;
+        // the mirror can't be read for the copy before the change
+        when(local.getTemplates('u1')).thenThrow(StateError('locked'));
+        when(local.updateTemplate(any)).thenAnswer((_) async {});
+
+        await templates.keep(Template.fromJson({...theirs.toMap(), 'name': 'Push 2'}));
+
+        expect(owed.owed.values.whereType<Template>().where((base) => base.name == 'Push 2'), isEmpty);
+      });
+
+      test("a change held for an exercise, the server's copy unreadable, is owed from the copy held (#917)", () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        final theirs = Template.fromJson({'id': 't1', 'name': 'Push', 'order': 0});
+        when(local.getTemplates('u1')).thenAnswer((_) async => [theirs]);
+        when(remote.getTemplates()).thenAnswer((_) async => [theirs]);
+        await templates.init();
+        templates.namedFirst = (_) async => false;
+        when(local.getTemplates('u1')).thenThrow(StateError('locked'));
+        when(local.updateTemplate(any)).thenAnswer((_) async {});
+
+        await templates.keep(Template.fromJson({...theirs.toMap(), 'name': 'Push 2'}));
+
+        expect(owed.owed.keys, ['t1'], reason: 'neither sent nor owed, it would be lost unseen');
+      });
+
+      test("the editor's own copy, edited in place, is no base to owe a change from (#917)", () async {
+        final owed = _Owed();
+        templates = Templates(
+          remoteService: remote,
+          service: local,
+          configService: config,
+          folderService: localFolders,
+          remoteFolderService: remoteFolders,
+          filingService: filing,
+          pending: owed,
+        )..userId = 'u1';
+        final theirs = Template.fromJson({'id': 't1', 'name': 'Push', 'order': 0});
+        when(local.getTemplates('u1')).thenAnswer((_) async => [theirs]);
+        when(remote.getTemplates()).thenAnswer((_) async => [theirs]);
+        await templates.init();
+        templates.namedFirst = (_) async => false;
+        when(local.getTemplates('u1')).thenThrow(StateError('locked'));
+        when(local.updateTemplate(any)).thenAnswer((_) async {});
+        // the editor holds the very object the list does, and edits it
+        final held = templates.lookup('t1')!..name = 'Push 2';
+
+        await templates.keep(held);
+
+        expect(owed.owed.values.whereType<Template>().where((base) => identical(base, held)), isEmpty);
+      });
+
       test('discardEditable deletes the draft row a discarded editor left behind', () async {
         // the row exists from the first dropped exercise, so walking away
         // without saving used to leave a nameless card in the list forever
@@ -1172,4 +1330,18 @@ class _Shared implements SharedSessions {
 
   @override
   Future<void> beaten(Template mine) async => lost.add(mine);
+}
+
+/// The templates whose change the server has yet to have (#917).
+class _Owed implements PendingTemplateService {
+  final owed = <String, Template?>{};
+
+  @override
+  Future<Map<String, Template?>> getPending(String userId) async => Map.of(owed);
+
+  @override
+  Future<void> markPending(String templateId, Template base) async => owed.putIfAbsent(templateId, () => base);
+
+  @override
+  Future<void> clearPending(String templateId) async => owed.remove(templateId);
 }

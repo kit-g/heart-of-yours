@@ -235,7 +235,12 @@ const _migrations = <int, List<String>>{
   41: [
     forgetPlacedThreadItems,
   ],
-  // 42 is #917's (template_folders.owed and the rest)
+  42: [
+    addExerciseNoteOwed,
+    addExerciseUnitOwed,
+    addExerciseNumberedFrom,
+    createOwedTries,
+  ],
   43: [
     createSealedEntries,
   ],

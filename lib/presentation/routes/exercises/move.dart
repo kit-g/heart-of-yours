@@ -1,7 +1,8 @@
 part of 'exercises.dart';
 
 /// Whether [source]'s menu offers to move its history (#338): the page was
-/// given somewhere to go afterwards, there is an account to move it on, and the
+/// given somewhere to go afterwards, there is an account to move it on, the
+/// account has [source] (one made offline, or refused, it has yet to), and the
 /// workout in progress, if any, does not hold [source]. That workout lives on
 /// the device alone: its sets would save under [source] once the history had
 /// left it, and fail outright where the move deleted it. [listen] is for a
@@ -21,7 +22,7 @@ bool _canMoveHistory(
     final workout => workout.any((each) => each.exercise.id == source.id),
   };
   final exercises = listen ? Exercises.watch(context) : Exercises.of(context);
-  return exercises.canMoveHistory && !holdsSource;
+  return exercises.canMoveHistoryOf(source) && !holdsSource;
 }
 
 /// Moves [source]'s history onto an exercise the user picks: the target, then
@@ -39,9 +40,18 @@ Future<void> _onMoveHistory(
   final target = await showSingleExercisePicker(
     context,
     except: source.id,
-    refuses: (exercise) => switch (logsAlike(exercise, source)) {
-      true => null,
-      false => copy.moveHistoryIncompatible(exercise.name, source.name),
+    // greyed, not hidden (#338): one the account has yet to have, made
+    // offline or refused (#917), and one that logs its sets otherwise
+    refuses: (exercise) => switch ((
+      exercises.isOwedCreate(exercise),
+      exercises.canMoveHistoryOf(exercise),
+      logsAlike(exercise, source),
+    )) {
+      (true, _, _) => copy.moveHistoryNotSaved(exercise.name),
+      // the device can't tell yet whether the account has it
+      (false, false, _) => copy.moveHistoryNotKnown(exercise.name),
+      (false, true, false) => copy.moveHistoryIncompatible(exercise.name, source.name),
+      (false, true, true) => null,
     },
   );
   if (target == null || !context.mounted) return;
@@ -65,30 +75,57 @@ Future<void> _onMoveHistory(
   final previous = PreviousExercises.of(context);
   final programs = Programs.of(context);
 
-  try {
-    await exercises.moveHistory(source, target);
-  } on ExerciseMoveRefused catch (refused) {
-    messenger.snack(_refusal(copy, refused.reason, source: source, target: target));
-    return;
-  } catch (e, s) {
-    reportToSentry(e, stacktrace: s);
-    messenger.snack(copy.moveHistoryFailed);
-    return;
+  // what the move comes to, as it lands: said, and every reader of the
+  // mirror asked again
+  Future<void> landed(
+    Future<void> move, {
+    ScaffoldFeatureController<SnackBar, SnackBarClosedReason>? Function()? going,
+  }) async {
+    // a move that was still going says what it came to over that, at once:
+    // its own "still moving" closed if it still shows, never another snack
+    void say(String text) {
+      going?.call()?.close();
+      messenger.snack(text);
+    }
+
+    try {
+      await move;
+    } on ExerciseMoveRefused catch (refused) {
+      say(_refusal(copy, refused.reason, source: source, target: target));
+      return;
+    } on MoveNotAsked {
+      // the session ended before it went: nothing was asked, nothing to say
+      return;
+    } on MoveStillGoing catch (going) {
+      // out past the deadline: said so, and the rest once it lands
+      final shown = messenger.snack(copy.moveHistoryStillGoing(target.name));
+      // closing one already gone would hide whatever shows now
+      var gone = false;
+      unawaited(shown.closed.then((_) => gone = true));
+      return landed(going.landed, going: () => gone ? null : shown);
+    } catch (e, s) {
+      reportToSentry(e, stacktrace: s);
+      say(copy.moveHistoryFailed);
+      return;
+    }
+
+    // before the source's page can rebuild over an exercise that may be
+    // gone; a page left meanwhile has nothing to move off
+    if (going == null || context.mounted) onMoved(target);
+    say(copy.moveHistoryDone(target.name));
+
+    // the mirror was re-keyed under every one of these
+    unawaited(templates.reread());
+    unawaited(workouts.reread(source.id));
+    unawaited(timers.init());
+    unawaited(goals.init());
+    unawaited(charts.reload());
+    unawaited(previous.init());
+    // rules, ladders, advances, bases and share targets (heart-api#226)
+    unawaited(programs.reread());
   }
 
-  // before the source's page can rebuild over an exercise that may be gone
-  onMoved(target);
-  messenger.snack(copy.moveHistoryDone(target.name));
-
-  // the mirror was re-keyed under every one of these
-  unawaited(templates.reread());
-  unawaited(workouts.reread(source.id));
-  unawaited(timers.init());
-  unawaited(goals.init());
-  unawaited(charts.reload());
-  unawaited(previous.init());
-  // rules, ladders, advances, bases and share targets (heart-api#226)
-  unawaited(programs.reread());
+  await landed(exercises.moveHistory(source, target));
 }
 
 /// Why the server refused to move [source]'s history onto [target]. The app
