@@ -360,12 +360,16 @@ class HeartApp extends StatelessWidget {
             onError: reportToSentry,
           )..init(),
         ),
+        // After `Workouts`, whose edits and deletes in History move last time
+        // (#950)
         ChangeNotifierProvider<PreviousExercises>(
-          create: (_) => PreviousExercises(
+          create: (context) => PreviousExercises(
             service: db,
             readBefore: db.getPreviousSetsBefore,
             readInTemplate: db.getPreviousSetsInTemplate,
             readSessions: db.getSessionCounts,
+            workouts: Workouts.of(context),
+            onError: reportToSentry,
           ),
         ),
         ChangeNotifierProvider<Preferences>(

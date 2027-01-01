@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:heart_models/heart_models.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import 'set_kind.dart';
 import 'side_pairs.dart';
+import 'workouts.dart';
 
 /// Reads "last time" as of a moment: each exercise's sets from the last
 /// finished session that started before it.
@@ -39,6 +42,23 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   final PreviousSetsInTemplate? _readInTemplate;
   final SessionCounts? _readSessions;
 
+  /// Followed for what History writes (#950): a workout finished, edited or
+  /// deleted, once the mirror holds it, moves last time. Only a finish and a
+  /// log read it again before, so an edit kept the sets as first logged and a
+  /// delete kept sets nothing held any more. The app's own copy alone: a
+  /// scoped copy is read for its screen.
+  final Workouts? _workouts;
+
+  /// [Workouts.historyRevision] when last looked at.
+  int? _heldRevision;
+
+  /// Reads begun: a read lands only while it is the latest, so one begun
+  /// before a write never lands over the one after it.
+  var _reads = 0;
+
+  /// A read [_workouts] asked for that failed; nobody else awaits it.
+  final void Function(dynamic error, {dynamic stacktrace})? onError;
+
   /// Set on a copy made by [before]: the moment "last time" is counted from.
   final DateTime? _asOf;
 
@@ -48,9 +68,18 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   String? userId;
   bool _disposed = false;
 
-  new({required this._service, this._readBefore, this._readInTemplate, this._readSessions})
-    : _asOf = null,
-      _templateId = null;
+  new({
+    required this._service,
+    this._readBefore,
+    this._readInTemplate,
+    this._readSessions,
+    this._workouts,
+    this.onError,
+  }) : _asOf = null,
+       _templateId = null,
+       _heldRevision = _workouts?.historyRevision {
+    _workouts?.addListener(_onWorkouts);
+  }
 
   new _scoped(
     this._service,
@@ -60,7 +89,8 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
     this._asOf,
     this._templateId,
     this.userId,
-  );
+  ) : _workouts = null,
+      onError = null;
 
   /// A copy that counts "last time" from [start] — for a past workout, whose
   /// own sets would otherwise be its "last time" when it is the newest. Not
@@ -85,6 +115,7 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
   @override
   void dispose() {
     _disposed = true;
+    _workouts?.removeListener(_onWorkouts);
     super.dispose();
   }
 
@@ -105,8 +136,16 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
     return Provider.of<PreviousExercises>(context, listen: true);
   }
 
+  void _onWorkouts() {
+    final revision = _workouts?.historyRevision;
+    if (revision == _heldRevision) return;
+    _heldRevision = revision;
+    unawaited(init().catchError((Object error, StackTrace stacktrace) => onError?.call(error, stacktrace: stacktrace)));
+  }
+
   Future<void> init() async {
     if (userId case String id) {
+      final begun = ++_reads;
       final previous = switch ((_asOf, _readBefore)) {
         (DateTime asOf, PreviousSetsBefore read) => await read(id, asOf),
         (DateTime _, null) => const <ExerciseId, List<Map<String, dynamic>>>{},
@@ -119,6 +158,8 @@ class PreviousExercises with ChangeNotifier implements SignOutStateSentry {
       final sessions = await _readSessions?.call(id) ?? const <ExerciseId, int>{};
       // a scoped copy can go with its screen before the read lands
       if (_disposed) return;
+      // a later read has the mirror as it is now
+      if (begun != _reads) return;
       _sessions
         ..clear()
         ..addAll(sessions);
