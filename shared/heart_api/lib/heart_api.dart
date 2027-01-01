@@ -1,6 +1,6 @@
 library;
 
-export 'src/api.dart' show AnonymousSessionRejected, Api, UnreadableAnswer;
+export 'src/api.dart' show AnonymousSessionRejected, Api, UnplacedAnswer, UnreadableAnswer;
 export 'src/cdn.dart' show Cdn;
 
 export 'package:network_utils/network_utils.dart' show NetworkException, originOf;

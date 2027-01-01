@@ -57,21 +57,204 @@ class RemoteAccess {
   /// failure is read by its type alone ([byType]).
   final RemoteFailure Function(Object error) _failures;
 
+  /// What a failed write the device owes says of its row (#917), asked of
+  /// the client that made it, as [failureOf] is: only it sees the response.
+  /// Without a client, read by type alone ([owedAnswerByType]).
+  final OwedAnswer Function(Object error) _owedAnswers;
+
+  /// How many launches each skipped row has gone unsent on (#917).
+  final OwedTryService _tries;
+
+  /// Whether a failed write's answer was a 2xx that names no row (#917):
+  /// asked of the client, which alone sees the body. Without one, none is.
+  final bool Function(Object error) _unplaced;
+
   new({
     bool allowed = true,
     bool Function()? hasToken,
     bool Function()? outdated,
     RemoteFailure Function(Object error)? failures,
+    OwedAnswer Function(Object error)? owedAnswers,
+    OwedTryService? tries,
+    bool Function(Object error)? unplaced,
   }) : account = allowed,
        replaying = false,
        hasToken = hasToken ?? _always,
        outdated = outdated ?? _never,
-       _failures = failures ?? byType;
+       _failures = failures ?? byType,
+       _owedAnswers = owedAnswers ?? owedAnswerByType,
+       _tries = tries ?? _LaunchTries(),
+       _unplaced = unplaced ?? _never1;
 
   bool get allowed => account && !replaying && hasToken() && !outdated();
 
+  /// Whether [error] is a 2xx to a write whose body names no row (#917): an
+  /// empty one, `{}`, a proxy's page. The server may or may not have taken
+  /// it; the row stays owed, and a run of many goes on past it.
+  bool isUnplaced(Object error) => _unplaced(error);
+
   /// What [error], thrown by a remote call, says about asking again.
   RemoteFailure failureOf(Object error) => _failures(error);
+
+  /// What [error], the answer to a write the device owes (#917), says of it:
+  /// the one reading every owed create and edit takes: an exercise's, a pin,
+  /// a workout's. See [OwedAnswer].
+  ///
+  /// Anything said to a build the server no longer serves is
+  /// [OwedAnswer.offline]: nothing it sends can be answered.
+  OwedAnswer owedAnswerOf(Object error) {
+    if (outdated()) return .offline;
+    return _owedAnswers(error);
+  }
+
+  /// [owedAnswerOf], with a [OwedAnswer.skip] counted against the row:
+  /// [rowId] of [kind], owed to [userId]'s account. Skipped on
+  /// three launches, it is read as [OwedAnswer.refused] from then on,
+  /// for its owner to let go of and report, once.
+  Future<OwedAnswer> owedAnswerFor(
+    Object error, {
+    required String kind,
+    required String rowId,
+    required String userId,
+  }) async {
+    final answer = owedAnswerOf(error);
+    if (answer != .skip) return answer;
+    final key = (kind, rowId, userId);
+    final int tries;
+    try {
+      tries = await (_triedThisLaunch[key] ??= _tries.countTry(kind, rowId, userId));
+    } catch (_) {
+      // the store could not count it: skipped, uncounted, and counted again
+      // on the next pass rather than never
+      _triedThisLaunch.remove(key);
+      return .skip;
+    }
+    return tries >= _skipLaunches ? .refused : .skip;
+  }
+
+  /// Whether [error] is a 2xx this build couldn't read (#917): the server
+  /// took the write, and has the row as sent.
+  bool landedUnread(Object error) => error is FormatException && owedAnswerOf(error) == .later;
+
+  /// The rows of [kind] counted for [userId] (#917): for a kind that marks a
+  /// state (a workout refused), the rows in it. Empty when the store can't
+  /// say.
+  Future<Set<String>> counted(String kind, String userId) async {
+    try {
+      return await _tries.counted(kind, userId);
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// [rowId] of [kind] has had its answer, landed or refused: its skips are
+  /// forgotten.
+  ///
+  /// Never throws: a count the store keeps is the next launch's to forget,
+  /// and no caller's answer should turn on it.
+  Future<void> answered({required String kind, required String rowId, required String userId}) async {
+    // a count still on its way would land after the forgetting, and count a
+    // row that has had its answer: it goes first
+    final counting = _triedThisLaunch.remove((kind, rowId, userId));
+    try {
+      if (counting != null) await counting;
+    } catch (_) {
+      // the count failed: nothing to forget of it
+    }
+    try {
+      await _tries.forgetTries(kind, rowId, userId);
+    } catch (_) {
+      // kept: at worst the row's next skip starts from an older count
+    }
+  }
+
+  /// Counts [rowId] of [kind] once, kept across launches: answers whether
+  /// this is the first time, for what is to be said only once (a refusal
+  /// reported). Never throws; a count the store cannot keep is a first.
+  Future<bool> firstTime({required String kind, required String rowId, required String userId}) async {
+    try {
+      return await _tries.countTry(kind, rowId, userId) == 1;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// The kind a workout the server refused is kept under (#917): the
+  /// server's word, whatever the build, unlike a count of this build's own
+  /// skips ([lastingKinds]).
+  static const workoutRefusedKind = 'workout refused';
+
+  /// The kind a refusal of a workout with nobody to tell of it is said
+  /// under (#917): once, across launches, while it stands.
+  static const workoutUnheardKind = 'workout unheard';
+
+  /// The kinds whose rows outlast an update ([OwedTryService]): the
+  /// server's refusals. Every other count is the build's that kept it.
+  static const lastingKinds = {workoutRefusedKind, workoutUnheardKind};
+
+  /// The launches a row is skipped on before it is read as refused.
+  static const _skipLaunches = 3;
+
+  /// Each row counted this launch, once: a launch is one try however many
+  /// passes go by it.
+  final _triedThisLaunch = <(String, String, String), Future<int>>{};
+
+  /// [error] read by what this package can see of it: a [ServerRefusal] by
+  /// its status and code ([owedAnswerOfStatus]), a request that ran out its
+  /// time ([TimeoutException], the HTTP layer's abort) as [OwedAnswer.later]
+  /// (a timeout proves nothing of the network, and the server may have read
+  /// it), no answer at all as [OwedAnswer.offline], a body this build could
+  /// not build or read as [OwedAnswer.skip].
+  static OwedAnswer owedAnswerByType(Object error) {
+    return switch (error) {
+      ServerRefusal(:final status, :final code) => owedAnswerOfStatus(
+        status,
+        code: code,
+        transient: status == 408 || status == 425 || status == 429 || status >= 500,
+      ),
+      UpgradeRequired() || AccountDeleted() => .offline,
+      // out of time: it may pass, and may even have landed
+      TimeoutException() => .later,
+      // this build's own failure, building the body or reading the answer:
+      // every Error is a bug, and the same next time
+      FormatException() || Error() => .skip,
+      _ => .offline,
+    };
+  }
+
+  /// An answer of [status], with [code] if its body named one, read for an
+  /// owed write's row. [transient] is the client's own reading of the status
+  /// (its retry policy's), so the two never disagree.
+  ///
+  /// The gateway's own answers ([_gatewayCodes], or a 4xx with no code: a
+  /// path outside the API) say nothing of the row: later, never counted, so
+  /// an outage of it refuses nothing, and the pass goes on, so one row it
+  /// always answers holds none behind it.
+  static OwedAnswer owedAnswerOfStatus(int status, {String? code, required bool transient}) {
+    return switch ((status, code)) {
+      _ when transient => .later,
+      // a 2xx this build could not read: the server has it, and the next
+      // read says how. Never refused for it
+      (>= 200 && < 300, _) => .later,
+      // the session's answer, or the build's: nothing more will be answered
+      (401 || 426, _) => .offline,
+      // the gateway's own answer, nothing of the row: never counted, as an
+      // outage of it must not refuse every row, and the pass goes on, as one
+      // row it always answers must not hold the rest
+      (_, final String code) when _gatewayCodes.contains(code) => .later,
+      (>= 400 && < 500, String()) => .refused,
+      (400 || 409 || 413 || 422, null) => .refused,
+      (>= 400 && < 500, null) => .later,
+      _ => .later,
+    };
+  }
+
+  /// What heart-api answers with before any handler of the row is reached:
+  /// the gateway's refusals of its own, and the router's, a path with no
+  /// route and a verb the path doesn't serve (`buildApp`, `core/response.dart`
+  /// there: `route_not_found`, `method_not_allowed`). A deploy that drops a
+  /// route says nothing of any row: every write of it waits, refused by none.
+  static const _gatewayCodes = {'route_not_found', 'method_not_allowed', 'gateway_rejected'};
 
   /// Whether [error] says the thing asked about is not there: a 404, named
   /// or not. For a delete, done; for a read, none.
@@ -120,3 +303,69 @@ enum RemoteFailure {
 bool _always() => true;
 
 bool _never() => false;
+
+bool _never1(Object _) => false;
+
+/// What the answer to an owed write says of it (#917): see
+/// [RemoteAccess.owedAnswerOf]. Success is the write taken, and needs no name.
+enum OwedAnswer {
+  /// Nothing reaches the server: no answer, a dropped socket, a
+  /// sign-in a reauth could not mend (401), a session it would not take, a
+  /// build it no longer serves (426). The row stays owed, uncounted, and the
+  /// pass stops: the rest would fare the same.
+  offline,
+
+  /// An answer that may differ next time, or none of the row: the server
+  /// failing or throttling (5xx, 408, 425, 429), a request that ran out its
+  /// time (network_utils' abort: proof of nothing), or the gateway's own answer
+  /// (`route_not_found`, `gateway_rejected`, a 4xx with no code but those
+  /// [refused] names). The row stays owed, uncounted, and the pass goes on
+  /// to the next: one row the server or the gateway keeps answering must not
+  /// hold every other, and an outage refuses nothing.
+  ///
+  /// A 2xx this build couldn't read reads so too: the server has the write,
+  /// and the row's owner lands it as sent ([RemoteAccess.landedUnread]),
+  /// reported once, rather than send it again.
+  later,
+
+  /// This build's own failure, the same next time: a body it couldn't build,
+  /// or an answer it couldn't parse. It stays owed, the pass goes on, and it
+  /// is counted, once a launch: on the third it is refused.
+  skip,
+
+  /// The server answered of the row and rejects it: a 4xx naming the row's
+  /// code, or a 400, 409, 413 or 422 with none. Asking again gets the same.
+  refused,
+}
+
+/// How many launches a skipped owed row went unsent on (#917), kept across
+/// launches by the device.
+abstract interface class OwedTryService {
+  /// Counts one more launch for [rowId] of [kind], and answers the count.
+  Future<int> countTry(String kind, String rowId, String userId);
+
+  /// Forgets the count.
+  Future<void> forgetTries(String kind, String rowId, String userId);
+
+  /// The rows of [kind] with a count.
+  Future<Set<String>> counted(String kind, String userId);
+}
+
+/// Counts held for this launch only: what a build without a store keeps.
+class _LaunchTries implements OwedTryService {
+  final _counts = <(String, String, String), int>{};
+
+  @override
+  Future<int> countTry(String kind, String rowId, String userId) async {
+    return _counts[(kind, rowId, userId)] = (_counts[(kind, rowId, userId)] ?? 0) + 1;
+  }
+
+  @override
+  Future<void> forgetTries(String kind, String rowId, String userId) async => _counts.remove((kind, rowId, userId));
+
+  @override
+  Future<Set<String>> counted(String kind, String userId) async => {
+    for (final (k, row, user) in _counts.keys)
+      if (k == kind && user == userId) row,
+  };
+}

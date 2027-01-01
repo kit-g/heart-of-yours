@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart_models/heart_models.dart';
 import 'package:heart_state/heart_state.dart';
+import 'package:heart_state/src/sync_worker.dart';
 import 'package:mockito/mockito.dart';
 
 import 'mocks.mocks.dart';
@@ -39,8 +41,12 @@ class _Server implements RemoteWorkoutPlanService {
   /// Thrown by the next send, as the service throws a refusal's body.
   Object? refuse;
 
+  /// Every send asked of it, answered or not.
+  int asked = 0;
+
   @override
   Future<void> saveWorkoutPlan(String workoutId, WorkoutPlan plan) async {
+    asked++;
     if (refuse case final refusal?) throw refusal;
     received[workoutId] = plan;
   }
@@ -183,12 +189,90 @@ void main() {
     expect(store.sent, {id});
   });
 
+  test("a deleted workout's plan still owed is never sent (#917)", () {
+    fakeAsync((async) {
+      final workouts = Workouts(
+        service: local,
+        remoteService: remote,
+        localPlans: store,
+        remotePlans: server,
+        remote: testAccess(),
+        onError: (error, {stacktrace}) => errors.add(error),
+        worker: SyncWorker(backoff: const [Duration(seconds: 1)], clock: () => async.elapsed),
+      )..userId = 'muffin';
+      when(local.deleteWorkout(any)).thenAnswer((_) async {});
+      // a plan owed for a workout on the server; its send fails as may pass
+      const id = 'w1';
+      store
+        ..plans[id] = plan.plan
+        ..owners[id] = 'muffin'
+        ..synced.add(id);
+      server.refuse = const ServerFailed(503);
+      unawaited(workouts.sendWorkoutPlans());
+      async.elapse(const Duration(milliseconds: 100));
+      expect(server.asked, 1, reason: 'its first send failed, and it waits out its backoff');
+      server.refuse = null;
+
+      unawaited(workouts.deleteWorkout(id));
+      async.elapse(const Duration(seconds: 5));
+
+      expect(server.received, isEmpty, reason: 'its workout gone: no plan for it');
+      workouts.dispose();
+    });
+  });
+
+  test("a workout landing sends its own plan, never another's (#917)", () async {
+    // another's, owed, which the server keeps answering for
+    store.plans['w1'] = plan.plan;
+    store.synced.add('w1');
+    await workouts.startWorkout(
+      source: .program,
+      template: Workout(name: 'Day A'),
+      plan: plan,
+    );
+    final id = workouts.activeWorkout!.id;
+
+    await workouts.saveWorkout(workouts.activeWorkout!);
+    await workouts.sending;
+
+    expect(server.received.keys, [id]);
+  });
+
   test('a plan the server refused as malformed is dropped, not retried forever', () async {
     store.plans['w1'] = plan.plan;
     store.synced.add('w1');
     server.refuse = refusedAs({'code': 'invalid_plan'});
 
     await workouts.sendWorkoutPlans();
+
+    expect(store.sent, {'w1'});
+  });
+
+  test("a plan the server took with an answer this build can't read is sent, and said once (#917)", () async {
+    store.plans['w1'] = plan.plan;
+    store.synced.add('w1');
+    workouts = Workouts(
+      service: local,
+      remoteService: remote,
+      localPlans: store,
+      remotePlans: server,
+      remote: testAccess(),
+      onError: (error, {stacktrace}) => errors.add(error),
+    )..userId = 'muffin';
+    server.refuse = const UnreadAnswer();
+
+    await workouts.sendWorkoutPlans();
+
+    expect(store.sent, {'w1'});
+    expect(errors, hasLength(1));
+  });
+
+  test('a sync is done once the plans it owes are sent (#917)', () async {
+    store.plans['w1'] = plan.plan;
+    store.synced.add('w1');
+    when(local.getWorkoutHistory(any)).thenAnswer((_) async => <Workout>[]);
+
+    await workouts.syncPendingWorkouts();
 
     expect(store.sent, {'w1'});
   });

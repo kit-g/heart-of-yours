@@ -1054,3 +1054,13 @@ WHERE sets.rpe IS NOT NULL
   AND workouts.user_id = ?
 ;
 ''';
+
+/// One more launch on which an owed row went unsent (heart-of-yours#917),
+/// on the build given: a count another build kept starts again at one.
+const countOwedTry = '''
+INSERT INTO owed_tries (user_id, kind, row_id, build, tries)
+VALUES (?, ?, ?, ?, 1)
+ON CONFLICT (user_id, kind, row_id) DO UPDATE SET
+    tries = CASE WHEN build = excluded.build THEN tries + 1 ELSE 1 END,
+    build = excluded.build
+''';

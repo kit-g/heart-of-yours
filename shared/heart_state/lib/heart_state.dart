@@ -46,6 +46,8 @@ export 'src/program_growth.dart';
 export 'src/program_library.dart';
 export 'src/program_plan.dart';
 export 'src/program_reads.dart' show ProgramReadFailed;
+// the network heard back, for any area's worker to wake on (#917)
+export 'src/sync_worker.dart' show NetworkSignal;
 export 'src/programs.dart';
 export 'src/picker_grouping.dart';
 export 'src/pushes.dart';

@@ -137,10 +137,16 @@ class HeartApp extends StatelessWidget {
         // One gate for every remote leg below; Auth decides, the rest consult.
         // Above them all because each takes it at construction.
         Provider<RemoteAccess>(
-          create: (_) => RemoteAccess(
+          create: (context) => RemoteAccess(
             hasToken: () => api.isAuthenticated,
             outdated: () => AppVersionSentry.instance.upgradeRequired,
             failures: remoteFailure,
+            owedAnswers: remoteOwedAnswer,
+            // counted per build, as the feed's reads are: a fixed build
+            // starts again on what an older one couldn't send
+            tries: OwedTries(db, build: () => AppInfo.of(context).fullVersion),
+            // a 2xx naming no row, which only the client can tell
+            unplaced: (error) => error is UnplacedAnswer,
           ),
         ),
         // What waits for a launch's first reads (#676): above every notifier
