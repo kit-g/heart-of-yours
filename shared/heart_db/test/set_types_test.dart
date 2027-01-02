@@ -261,6 +261,24 @@ void main() {
     );
   });
 
+  // a session's History card is dated by its workout's start (#966): a
+  // workout moved in History, or logged after the fact, keeps the id it was
+  // made with, and the id's moment is not when it was done
+  test("an exercise's history is dated and ordered by each workout's start, not its ids (#966)", () async {
+    await local.storeWorkoutHistory([
+      // made first, then moved to a month later
+      server('moved', start: '2026-10-26T08:00:00.000Z', sets: [set('a', weight: 100)]),
+      server('between', start: '2026-10-10T08:00:00.000Z', sets: [set('b', weight: 90)]),
+    ], user);
+
+    final acts = (await local.getExerciseHistory(user, benchPress)).toList()..sort();
+
+    expect(acts.map((act) => (act.workoutId, act.start)), [
+      ('moved', DateTime.utc(2026, 10, 26, 8)),
+      ('between', DateTime.utc(2026, 10, 10, 8)),
+    ]);
+  });
+
   test("last time in a template is that template's last run, wherever bench was since (#172)", () async {
     await local.storeWorkoutHistory([
       server('heavy-1', start: '2026-09-10T08:00:00.000Z', sets: [set('heavy-old', weight: 100)], templateId: 'heavy'),

@@ -492,7 +492,11 @@ mixin _Exercises on _LocalDatabase
             return acc;
           },
         );
-        return _readable(grouped.values, (group) => ExerciseAct.fromRows(exercise, group), what: 'exercise history');
+        return _readable(
+          grouped.values,
+          (group) => _StartedAct(ExerciseAct.fromRows(exercise, group), _startOf(group.first)),
+          what: 'exercise history',
+        );
       },
     );
   }
@@ -803,4 +807,46 @@ extension _ExerciseRows on _LocalDatabase {
       );
     }
   }
+}
+
+/// A session's workout start, as the history query reads it (#966).
+DateTime? _startOf(Map<String, dynamic> row) {
+  return switch (row['workoutStart']) {
+    String start => DateTime.tryParse(start),
+    _ => null,
+  };
+}
+
+/// [_act] dated, and so ordered, by its workout's start (#966), falling back
+/// to what it read itself. `ExerciseAct.fromRows` reads the moment off the
+/// exercise entry's id, which is when the entry was made: a workout moved in
+/// History, or logged after the fact, was done at another time.
+class _StartedAct with Iterable<ExerciseSet> implements ExerciseAct {
+  final ExerciseAct _act;
+  final DateTime? _start;
+
+  new(this._act, this._start);
+
+  @override
+  DateTime? get start => _start ?? _act.start;
+
+  @override
+  String? get workoutName => _act.workoutName;
+
+  @override
+  String get workoutId => _act.workoutId;
+
+  @override
+  Iterator<ExerciseSet> get iterator => _act.iterator;
+
+  @override
+  int compareTo(ExerciseAct other) {
+    return switch ((start, other.start)) {
+      (DateTime one, DateTime two) => two.compareTo(one),
+      _ => 0,
+    };
+  }
+
+  @override
+  String toString() => '$workoutName on $start, $length sets';
 }

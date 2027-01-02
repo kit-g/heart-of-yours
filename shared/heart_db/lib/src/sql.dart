@@ -557,6 +557,9 @@ SELECT
    we.id AS exercise_id,
    workouts.id AS workout_id,
    workouts.name AS workout_name,
+   -- when it was done, which a workout moved or logged after the fact does
+   -- not carry in its ids (#966)
+   workouts.start AS workout_start,
    sets.weight,
    sets.reps,
    sets.duration,
