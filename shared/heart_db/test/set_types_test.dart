@@ -261,6 +261,63 @@ void main() {
     );
   });
 
+  /// A workout of bench sets whose ids, its own and its entries', were minted
+  /// at [made], whatever its [start]: as a workout moved in History, or
+  /// logged after the fact, keeps the ids it was made with.
+  Workout made(DateTime made, {required DateTime start, required List<double> weights}) {
+    final id = uuidV7(at: made);
+    return Workout.fromJson({
+      'id': id,
+      'name': 'Push',
+      'start': start.toIso8601String(),
+      'end': start.add(const Duration(hours: 1)).toIso8601String(),
+      'exercises': [
+        {
+          'order': 0,
+          'id': uuidV7(at: made),
+          'exercise': {'id': bench, 'category': 'Barbell', 'name': 'Bench Press (Barbell)', 'target': 'Chest'},
+          'start': start.toIso8601String(),
+          'sets': [for (final weight in weights) set(uuidV7(at: made), weight: weight)],
+        },
+      ],
+    });
+  }
+
+  // a session's History card is dated by its workout's start (#966): the
+  // ids' moment is when it was made, not when it was done
+  test("an exercise's history is dated and ordered by each workout's start, not its ids (#966)", () async {
+    // made first and moved a month on, then one made later and done between
+    final moved = made(DateTime.utc(2026, 10, 1), start: DateTime.utc(2026, 11, 26, 8), weights: [100]);
+    final between = made(DateTime.utc(2026, 10, 20), start: DateTime.utc(2026, 11, 10, 8), weights: [90]);
+    // stored oldest first, the opposite of the order expected back
+    await local.storeWorkoutHistory([between, moved], user);
+
+    final acts = await local.getExerciseHistory(user, benchPress);
+
+    expect(acts.map((act) => (act.workoutId, act.start)), [
+      (moved.id, DateTime.utc(2026, 11, 26, 8)),
+      (between.id, DateTime.utc(2026, 11, 10, 8)),
+    ]);
+  });
+
+  // a program's seeding asks for the last ten sessions (#966): an old heavy
+  // single outside them is not where this lifter is now
+  test('a page of history is the latest sessions by start, however many there are', () async {
+    final old = made(DateTime.utc(2026, 1, 1), start: DateTime.utc(2026, 1, 1, 8), weights: [200]);
+    final recent = [
+      for (final day in List.generate(12, (index) => index + 1))
+        made(DateTime.utc(2026, 11, day), start: DateTime.utc(2026, 11, day, 8), weights: [100, 100]),
+    ];
+    await local.storeWorkoutHistory([...recent.reversed, old], user);
+
+    final page = await local.getExerciseHistory(user, benchPress, pageSize: 10);
+
+    expect(page.map((act) => act.workoutId), [for (final each in recent.reversed.take(10)) each.id]);
+    expect(page.expand((act) => act).map((each) => each.weight), everyElement(100));
+    expect(page.first, hasLength(2), reason: 'a page counts sessions, not sets');
+    expect(await local.getExerciseHistory(user, benchPress), hasLength(13), reason: 'no page size, no page');
+  });
+
   test("last time in a template is that template's last run, wherever bench was since (#172)", () async {
     await local.storeWorkoutHistory([
       server('heavy-1', start: '2026-09-10T08:00:00.000Z', sets: [set('heavy-old', weight: 100)], templateId: 'heavy'),

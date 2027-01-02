@@ -9,6 +9,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:heart/presentation/routes/workout/workout.dart';
 import 'package:heart_language/heart_language.dart';
@@ -38,6 +39,7 @@ void main() {
     String? title,
     VoidCallback? onTapTitle,
     int startingIndex = 0,
+    DateTime? Function(Media media)? dateOf,
   }) {
     return tester.pumpWidget(
       MaterialApp(
@@ -48,6 +50,7 @@ void main() {
           title: title,
           onTapTitle: onTapTitle,
           startingIndex: startingIndex,
+          dateOf: dateOf,
         ),
       ),
     );
@@ -90,6 +93,57 @@ void main() {
 
     final expected = intl.DateFormat('EEEE, d MMM y', 'en').format(when.toLocal());
     expect(find.text(expected), findsOneWidget);
+  });
+
+  // a photo is of the session it was taken in (#966): a workout moved in
+  // History, or logged after the fact, keeps the id it was made with
+  testWidgets("a photo is dated by its workout's start, not by when the workout was made", (tester) async {
+    final made = DateTime.utc(2026, 12, 20, 12);
+    final started = DateTime.utc(2026, 11, 20, 12);
+    await pump(
+      tester,
+      media: [image(id: '1', timestamp: made)],
+      dateOf: (_) => started,
+    );
+    await tester.pumpAndSettle();
+
+    final format = intl.DateFormat('EEEE, d MMM y', 'en');
+    expect(find.text(format.format(started.toLocal())), findsOneWidget);
+    expect(find.text(format.format(made.toLocal())), findsNothing);
+    // and the photo tells a screen reader the same day
+    final l = L.of(tester.element(find.byType(GalleryPage)));
+    expect(find.bySemanticsLabel(l.progressPhotoLabel(l.fullDate(started))), findsOneWidget);
+  });
+
+  // an overscroll past the last photo, which iOS's bounce allows, read the
+  // photo after it (#966)
+  testWidgets('pulling past the last photo keeps to the photos there are', (tester) async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+    try {
+      final last = DateTime.utc(2026, 8, 2, 12);
+      await pump(
+        tester,
+        media: [
+          image(id: '1', timestamp: DateTime.utc(2026, 8, 1, 12)),
+          image(id: '2', timestamp: last),
+        ],
+        startingIndex: 1,
+      );
+      await tester.pumpAndSettle();
+
+      final gesture = await tester.startGesture(tester.getCenter(find.byType(CarouselView)));
+      await gesture.moveBy(const Offset(-500, 0));
+      await tester.pump();
+      await gesture.moveBy(const Offset(-500, 0));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.text(intl.DateFormat('EEEE, d MMM y', 'en').format(last.toLocal())), findsOneWidget);
+      await gesture.up();
+      await tester.pumpAndSettle();
+    } finally {
+      debugDefaultTargetPlatformOverride = null;
+    }
   });
 
   testWidgets('without a title or a timestamp, shows nothing where the date would be', (tester) async {
