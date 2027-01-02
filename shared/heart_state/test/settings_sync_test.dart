@@ -855,8 +855,10 @@ void _answersBelongToThePerson() {
     Map<Feature, FeatureRecord> pushed() => {for (final saved in account.saved) ...featureRecordsOf(saved)};
 
     setUp(() => SharedPreferences.setMockInitialValues({}));
-    tearDown(() => sync?.dispose());
-    tearDown(() => sync = null);
+    tearDown(() {
+      sync?.dispose();
+      sync = null;
+    });
 
     /// Account A on this device: it said no to Body and yes to the muscle
     /// map, and the account holds both.
@@ -1065,6 +1067,114 @@ void _answersBelongToThePerson() {
       await enter('a', known: false);
       expect(preferences.featureAnswer(body), FeatureAnswer.unasked);
       expect(preferences.isOn(map), isFalse);
+    });
+
+    group('review of #964', () {
+      test("while a sign-in's account is read, nothing is offered and a default-on feature reads as off", () async {
+        await launch(stored: {});
+        await enter('anonymous-1', anonymous: true);
+        expect(preferences.shouldOffer(body), isTrue);
+        expect(preferences.isOn(Feature.programs), isTrue);
+
+        await enter('a', known: false);
+        expect(preferences.shouldOffer(body), isFalse, reason: 'the account may have answered');
+        expect(preferences.isOn(Feature.programs), isFalse, reason: 'the account may have switched it off');
+        await launch();
+        await enter('a', known: false);
+        expect(preferences.shouldOffer(body), isFalse);
+        expect(preferences.isOn(Feature.programs), isFalse);
+
+        await known(withFeatureRecords(const Settings(), {Feature.programs: FeatureRecord(on: false, at: earlier)}));
+        expect(preferences.isOn(Feature.programs), isFalse);
+        expect(preferences.isOn(Feature.weeklySets), isTrue);
+        expect(preferences.shouldOffer(body), isTrue);
+        expect(account.saved, isEmpty);
+      });
+
+      test("where both said yes, the account's later yes wins, options included", () async {
+        await launch(
+          stored: {
+            'feature-muscleMap': 'on',
+            'feature-muscleMap-at': earlier.toIso8601String(),
+            'feature-muscleMap-without': ['heatmap'],
+          },
+        );
+        await enter('anonymous-1', anonymous: true);
+        await enter('a', known: false);
+        await known(
+          withFeatureRecords(const Settings(), {
+            map: FeatureRecord(on: true, at: later, without: const {.muscleMapFigures}),
+          }),
+        );
+
+        expect(preferences.isOptionOn(.muscleMapFigures), isFalse);
+        expect(preferences.isOptionOn(.muscleMapHeatmap), isTrue);
+        expect(account.saved, isEmpty);
+      });
+
+      test("where both said yes, the session's later yes wins, options included", () async {
+        await launch(
+          stored: {
+            'feature-muscleMap': 'on',
+            'feature-muscleMap-at': later.toIso8601String(),
+            'feature-muscleMap-without': ['heatmap'],
+          },
+        );
+        await enter('anonymous-1', anonymous: true);
+        await enter('a', known: false);
+        await known(
+          withFeatureRecords(const Settings(), {
+            map: FeatureRecord(on: true, at: earlier, without: const {.muscleMapFigures}),
+          }),
+        );
+
+        expect(preferences.isOptionOn(.muscleMapFigures), isTrue);
+        expect(preferences.isOptionOn(.muscleMapHeatmap), isFalse);
+        expect(pushed()[map], FeatureRecord(on: true, at: later, without: const {.muscleMapHeatmap}));
+      });
+
+      test("the session's yes wins over the account's later no, whatever the copy set aside here said", () async {
+        await accountA();
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+        preferences.setFeature(map, on: true);
+        await enter('a', known: false);
+        // another phone said no since, with a clock ahead of this one's
+        final elsewhere = DateTime.timestamp().add(const Duration(minutes: 1));
+        await known(withFeatureRecords(const Settings(), {map: FeatureRecord(on: false, at: elsewhere)}));
+
+        expect(preferences.isOn(map), isTrue);
+        expect(featureRecordsOf(account.saved.last)[map]?.on, isTrue);
+      });
+
+      test("'Erase my data' in an anonymous session starts the next one over, and a sign-up gets none of it", () async {
+        await launch(stored: {});
+        await enter('anonymous-1', anonymous: true);
+        preferences.setFeature(map, on: true);
+
+        await preferences.forgetUser('anonymous-1');
+        await enter('anonymous-2', anonymous: true);
+        expect(preferences.isOn(map), isFalse);
+
+        await enter('anonymous-2', known: false);
+        await known(const Settings());
+        expect(account.saved, isEmpty);
+      });
+
+      test('two answers given at the same time settle on yes, both ways', () async {
+        final untimed = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+        await launch(stored: {'feature-muscleMap': 'on'});
+        await enter('a', known: false);
+        await known(withFeatureRecords(const Settings(), {map: FeatureRecord(on: false, at: untimed)}));
+        expect(preferences.isOn(map), isTrue);
+        expect(pushed()[map]?.on, isTrue);
+
+        await launch(stored: {'feature-muscleMap': 'off'});
+        await enter('a', known: false);
+        await known(withFeatureRecords(const Settings(), {map: FeatureRecord(on: true, at: untimed)}));
+        expect(preferences.isOn(map), isTrue);
+        expect(account.saved, isEmpty);
+      });
     });
 
     group('signed out, anonymous again', () {

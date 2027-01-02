@@ -90,12 +90,16 @@ class SettingsSync {
   bool _answersChangedHands() {
     if (!_preferences.isInitialized) return false;
     return switch (_auth.user) {
-      final User user => _preferences.answersFor(switch (_auth.isAnonymous) {
-        true => null,
-        false => user.id,
-      }),
+      final User user => _preferences.answersFor(user.id, anonymous: _auth.isAnonymous),
       null => false,
     };
+  }
+
+  /// Whether [one] answer wins over [other]: the later one, and where two
+  /// were given at the same time (two untimed answers, both the oldest there
+  /// is), yes.
+  static bool _outranks(FeatureRecord one, FeatureRecord other) {
+    return one.at.isAfter(other.at) || (one.at == other.at && one.on && !other.on);
   }
 
   Future<void> _run() async {
@@ -110,15 +114,17 @@ class SettingsSync {
     _busy = true;
     try {
       final remote = featureRecordsOf(user.settings);
+      // a sign-in's session answers, merged with the account's now they are in
+      _preferences.settleAnswers(user.id, remote);
       final local = _preferences.featureRecords;
 
       final newerThere = {
         for (final MapEntry(key: feature, value: theirs) in remote.entries)
-          if (local[feature] case final mine when mine == null || theirs.at.isAfter(mine.at)) feature: theirs,
+          if (local[feature] case final mine when mine == null || _outranks(theirs, mine)) feature: theirs,
       };
       final newerHere = {
         for (final MapEntry(key: feature, value: mine) in local.entries)
-          if (remote[feature] case final theirs when theirs == null || mine.at.isAfter(theirs.at)) feature: mine,
+          if (remote[feature] case final theirs when theirs == null || _outranks(mine, theirs)) feature: mine,
       };
 
       final remoteChoices = screenChoicesOf(user.settings);

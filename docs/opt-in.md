@@ -292,11 +292,14 @@ over the moment the session changes, before the account has been read.
 
 1. **Anonymous use, then sign-up.** The session's answers are the new
    account's, and go up to it.
-2. **Anonymous use, then sign-in to an existing account.** The two merge:
-   where only one side answered, that answer; where they disagree, yes wins,
-   so a feature the person is using never switches off on a sign-in. A yes
-   the account didn't have goes up to it. After the merge the later answer
-   wins again, as between any two devices.
+2. **Anonymous use, then sign-in to an existing account.** The two merge
+   once the account's answers on the server are read
+   (`Preferences.settleAnswers`): where only one side answered, that answer;
+   where both said the same, the later, options included; where they
+   disagree, yes wins, so a feature the person is using never switches off on
+   a sign-in. A yes the account didn't have goes up to it. After the merge
+   the later answer wins again, as between any two devices, and two answers
+   given at the same time settle on yes.
 3. **Another account was here before.** Its answers never reach the next
    one: the next account starts from its own answers on the server, or never
    asked if it has none. Offers and the "you can turn this on in Settings"
@@ -306,7 +309,8 @@ over the moment the session changes, before the account has been read.
 4. **Signed out, anonymous again.** The session starts never asked, like a
    new phone: a default-on feature the last person switched off reads as on.
    Whatever it answers is its own, and carries into the account it becomes
-   under rule 1 or 2.
+   under rule 1 or 2. "Erase my data" in an anonymous session starts the next
+   one over the same way.
 
 The last person's answers are not deleted on sign-out: they are set aside on
 the device under the account's uid, so that account signing back in here
@@ -316,10 +320,13 @@ the account's other keys (`Preferences.forgetUser`). A device from before
 #951 has no owner on record, and its answers are taken as the present
 session's, as they always were.
 
-While an account is being read (or its read fails), nothing is compared or
-written up: the device neither pushes a blank nor anyone else's answers, and
-an answer given in the meantime is the new person's and goes up once the
-read lands.
+While a signed-in account is being read (or its read fails), nothing is
+compared or written up: the device neither pushes a blank nor anyone else's
+answers. Nothing is offered, and a default-on feature reads as off, as before
+the device's answers load, since the account may have answered either. Yes
+shows where the session or the account's copy on this device said it. An
+answer given in the meantime is the new person's, and goes up once the read
+lands.
 
 ## Options (#213)
 
