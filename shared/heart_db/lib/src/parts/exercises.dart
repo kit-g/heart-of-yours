@@ -473,31 +473,26 @@ mixin _Exercises on _LocalDatabase
   }
 
   @override
+  /// [exercise]'s sessions, newest first by start (#966); [pageSize], the
+  /// latest that many. No caller pages by [anchor] yet, and it is not read.
   Future<Iterable<ExerciseAct>> getExerciseHistory(
     String userId,
     Exercise exercise, {
     int? pageSize,
     String? anchor,
-  }) {
-    return _db.rawQuery(sql.getExerciseHistory, [exercise.id, userId]).then<Iterable<ExerciseAct>>(
-      (rows) {
-        if (rows.isEmpty) return [];
-        final grouped = rows.fold<Map<String, List<Map<String, dynamic>>>>(
-          {},
-          (acc, row) {
-            // the set reads its type under the stored name, which toCamel renames
-            final converted = {...row.toCamel(), 'set_type': row['set_type']};
-            final workoutId = converted['workoutId'].toString();
-            acc.putIfAbsent(workoutId, () => []).add(converted);
-            return acc;
-          },
-        );
-        return _readable(
-          grouped.values,
-          (group) => _StartedAct(ExerciseAct.fromRows(exercise, group), _startOf(group.first)),
-          what: 'exercise history',
-        );
-      },
+  }) async {
+    final rows = await _db.rawQuery(sql.getExerciseHistory, [exercise.id, userId, exercise.id, userId, pageSize ?? -1]);
+    // by workout, in the rows' order: newest first
+    final grouped = rows.fold<Map<String, List<Map<String, dynamic>>>>({}, (acc, row) {
+      // the set reads its type under the stored name, which toCamel renames
+      final converted = {...row.toCamel(), 'set_type': row['set_type']};
+      acc.putIfAbsent(converted['workoutId'].toString(), () => []).add(converted);
+      return acc;
+    });
+    return _readable(
+      grouped.values,
+      (group) => _StartedAct(ExerciseAct.fromRows(exercise, group), _startOf(group.first)),
+      what: 'exercise history',
     );
   }
 

@@ -575,6 +575,22 @@ INNER JOIN sets ON we.id = sets.exercise_id
 WHERE we.exercise_id = ?
   AND workouts.user_id = ?
   AND sets.completed
+  -- a page is the latest sessions by start (#966), however many sets each
+  -- holds; a limit of -1 is none
+  AND workouts.id IN (
+    SELECT w.id
+    FROM workouts w
+    INNER JOIN workout_exercises e ON e.workout_id = w.id
+    INNER JOIN sets s ON s.exercise_id = e.id
+    WHERE e.exercise_id = ?
+      AND w.user_id = ?
+      AND s.completed
+    GROUP BY w.id
+    ORDER BY julianday(w.start) DESC
+    LIMIT ?
+  )
+-- newest first, each session's sets in the order they were stored
+ORDER BY julianday(workouts.start) DESC, workouts.id, we.rowid, sets.rowid
 ;
 ''';
 
