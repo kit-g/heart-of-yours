@@ -1273,6 +1273,11 @@ RouteBase _galleryRoute() {
             child: GalleryPage(
               media: media.toList(),
               startingIndex: index,
+              // the session's start, not the id it was made with (#966)
+              dateOf: (media) => switch (media) {
+                WorkoutImage(:final workoutId) => Workouts.of(context).lookup(workoutId)?.start,
+                _ => null,
+              },
             ),
           );
         default:

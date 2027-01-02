@@ -6,12 +6,17 @@ class GalleryPage extends StatefulWidget {
   final int startingIndex;
   final VoidCallback? onTapTitle;
 
+  /// When [media]'s photo was taken, as the caller knows it: a workout's
+  /// start (#966). Null, or answering null, reads the photo's own stamp.
+  final DateTime? Function(Media media)? dateOf;
+
   const new({
     super.key,
     required this.media,
     this.title,
     this.onTapTitle,
     this.startingIndex = 0,
+    this.dateOf,
   });
 
   @override
@@ -30,6 +35,8 @@ class _GalleryPageState extends State<GalleryPage> {
     _controller = CarouselController(initialItem: widget.startingIndex);
     _controller.addListener(_indexListener);
   }
+
+  DateTime? _dateOf(Media media) => widget.dateOf?.call(media) ?? media.timestamp;
 
   @override
   void dispose() {
@@ -80,7 +87,7 @@ class _GalleryPageState extends State<GalleryPage> {
                     );
                   case null:
                     final currentlyShown = widget.media[page];
-                    final date = currentlyShown.timestamp;
+                    final date = _dateOf(currentlyShown);
                     final title = date != null ? L.of(context).fullDate(date) : null;
                     return switch (title) {
                       String t => Text(
@@ -98,7 +105,7 @@ class _GalleryPageState extends State<GalleryPage> {
             controller: _controller,
             children: widget.media.map(
               (file) {
-                final timestamp = file.timestamp;
+                final timestamp = _dateOf(file);
                 return AppImage(
                   url: file.link,
                   bytes: file.bytes,

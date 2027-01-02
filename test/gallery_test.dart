@@ -38,6 +38,7 @@ void main() {
     String? title,
     VoidCallback? onTapTitle,
     int startingIndex = 0,
+    DateTime? Function(Media media)? dateOf,
   }) {
     return tester.pumpWidget(
       MaterialApp(
@@ -48,6 +49,7 @@ void main() {
           title: title,
           onTapTitle: onTapTitle,
           startingIndex: startingIndex,
+          dateOf: dateOf,
         ),
       ),
     );
@@ -90,6 +92,26 @@ void main() {
 
     final expected = intl.DateFormat('EEEE, d MMM y', 'en').format(when.toLocal());
     expect(find.text(expected), findsOneWidget);
+  });
+
+  // a photo is of the session it was taken in (#966): a workout moved in
+  // History, or logged after the fact, keeps the id it was made with
+  testWidgets("a photo is dated by its workout's start, not by when the workout was made", (tester) async {
+    final made = DateTime.utc(2026, 12, 20, 12);
+    final started = DateTime.utc(2026, 11, 20, 12);
+    await pump(
+      tester,
+      media: [image(id: '1', timestamp: made)],
+      dateOf: (_) => started,
+    );
+    await tester.pumpAndSettle();
+
+    final format = intl.DateFormat('EEEE, d MMM y', 'en');
+    expect(find.text(format.format(started.toLocal())), findsOneWidget);
+    expect(find.text(format.format(made.toLocal())), findsNothing);
+    // and the photo tells a screen reader the same day
+    final l = L.of(tester.element(find.byType(GalleryPage)));
+    expect(find.bySemanticsLabel(l.progressPhotoLabel(l.fullDate(started))), findsOneWidget);
   });
 
   testWidgets('without a title or a timestamp, shows nothing where the date would be', (tester) async {
