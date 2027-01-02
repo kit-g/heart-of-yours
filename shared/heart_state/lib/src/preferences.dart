@@ -45,6 +45,9 @@ const _feature = 'feature';
 const _answersOwner = 'answersOwner';
 // an account's answers set aside on this device while someone else is here
 const _answersOf = 'answersOf';
+// accounts forgotten while their answers were still the device's: the next
+// hand-over drops those answers rather than setting them aside
+const _answersForgotten = 'answersForgotten';
 const _whatsNewRead = 'whatsNewRead';
 const _barWeight = 'barWeight';
 const _platesWithout = 'platesWithout';
@@ -584,6 +587,10 @@ class Preferences with ChangeNotifier {
         ..._answerKeys(scope: _scopeOf(userId)),
       ])
         prefs.remove(key),
+      // account deletion forgets the uid while it is still signed in: the
+      // sign-out after it must not set its answers aside again
+      if (prefs.getString(_answersOwner) == userId)
+        prefs.setStringList(_answersForgotten, {...?prefs.getStringList(_answersForgotten), userId}.toList()),
     ]);
     notifyListeners();
   }
@@ -1041,7 +1048,17 @@ class Preferences with ChangeNotifier {
     for (final key in _answerKeys(scope: scope)) {
       _prefs?.remove(key);
     }
-    _moveAnswers(from: '', to: scope);
+    final forgotten = _prefs?.getStringList(_answersForgotten) ?? const [];
+    switch (forgotten.contains(account)) {
+      case true:
+        // a forgotten account's answers go with it
+        for (final key in _answerKeys()) {
+          _prefs?.remove(key);
+        }
+        _prefs?.setStringList(_answersForgotten, forgotten.where((id) => id != account).toList());
+      case false:
+        _moveAnswers(from: '', to: scope);
+    }
     // the session's offers and notices were theirs, and leave with them
     _offeredThisSession.clear();
     _declinedThisSession.clear();

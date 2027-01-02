@@ -1052,6 +1052,21 @@ void _answersBelongToThePerson() {
       expect(preferences.isOn(map), isFalse);
     });
 
+    test('a deleted account\'s answers are not set aside by the sign-out that follows', () async {
+      await accountA();
+      // account deletion forgets the uid while it is still signed in
+      await preferences.forgetUser('a');
+      await signOut();
+      await enter('anonymous-2', anonymous: true);
+
+      final stored = await SharedPreferences.getInstance();
+      expect(stored.getKeys().where((key) => key.startsWith('answersOf-a-')), isEmpty);
+      await launch();
+      await enter('a', known: false);
+      expect(preferences.featureAnswer(body), FeatureAnswer.unasked);
+      expect(preferences.isOn(map), isFalse);
+    });
+
     group('signed out, anonymous again', () {
       test('starts never asked, over a relaunch too, and a later sign-up gets none of it', () async {
         await accountA();
