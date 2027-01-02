@@ -41,7 +41,7 @@ void main() {
         // removing the CircularProgressIndicator from the Dashboard.
         when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, <Exercise>[]));
         when(api.getExercises()).thenAnswer((_) async => <Exercise>[]);
-        when(api.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+        when(api.getOwnExerciseList()).thenAnswer((_) async => (exercises: <Exercise>[], listed: null));
         when(db.getChartRows(any)).thenAnswer((_) async => <Map<String, Object?>>[]);
 
         // Prevent Mockito from generating a MockWorkout which causes infinite timers

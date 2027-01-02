@@ -349,7 +349,11 @@ move of history and its preview. A call made from inside a job is a step of
 that job, run there (a resend's list, the pins and units it sends, a create's
 unit); one made from elsewhere is queued. A launch queues its two reads at
 once, ahead of the creates the list's read asks for, so it never waits on what
-it owes.
+it owes. A resume reads the list again (#948), a user's read, behind what
+the device shows and never waited on: decided once its resend is done, and
+not when the list answered less than a minute ago (a launch's, a resend's),
+so one resume reads it once. Its cadence is its own: the catch-up for an
+exercise a workout names and the device lacks keeps its ten minutes.
 
 The sends report their real outcome through the shared classifier: *offline*
 stops the worker, *later* backs that row off, as for workouts. Nothing on a
@@ -385,7 +389,8 @@ has nothing left to run.
 | local-only | no account | the row |
 | owed create | made here, the server not told | the row and `pending_edit = created`, one write |
 | numbered | the account had its name: the device's takes the next free number of the user's name | the numbered row and `numbered_from`, one write |
-| landed | the server has it | no mark |
+| let go | the account no longer has it (#948) | the row `learned`, nobody's: in no library or picker |
+| landed | the server has it | no mark; `landed = 1` once the device has seen it on the account (#948) |
 | owed edit | edited, renamed or archived here, not sent | `pending_edit` edited / renamed |
 | refused | the server refused its create | `pending_edit = refused`: kept, shown, never sent until edited |
 
@@ -404,6 +409,7 @@ has nothing left to run.
 | owed rename → landed, the name not kept | a name taken | the rest of the edit sent under the account's name; the user told once (`onRenameRefused`) | "a rename refused for a name taken costs the name only…", "a rename refused later for a name taken goes under the name the account has…" |
 | owed edit → owed | *skip* on a third launch | never given up: owed still, reported once | "an edit skipped three launches is never given up…" |
 | owed edit → held | *skip*, this build's own failure | held for the next resume, never tried again behind within the launch | "an edit this build can't send is held for the next resume…" |
+| landed, or owed edit → let go | the account's whole list lacks it (#948) | moved or deleted on another device, an edit owed with nowhere to go: out of memory and the library, its mark, unit and pin with it; the mirror keeps the row `learned`, so what names it is never taken with it (the server re-keyed those, and their reads bring that). Only one the list answers for: seen on the account (on its list, or in its create's answer: `exercises.landed`), landed as it was asked, untouched while it was out, no request of it, its pin or its unit out, and no replay into the account running as it was asked or as it answers. An own row with no mark is no proof the server had it: one a replay skipped stays. A list that can't say it is whole (one it names with no id this build reads, or a page), or fails, lets go of nothing; one asked for before a newer read let it go never brings it back | "an own exercise the account no longer has (#948)" group |
 
 A launch that can't read the marks (`pending_edit`) can't tell an own
 exercise made here from the account's: nothing of its own exercises goes up

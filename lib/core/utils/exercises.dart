@@ -63,6 +63,30 @@ class RemoteExerciseReplays implements RemoteExerciseReplayService {
   Future<({Exercise row, bool created})> replayExercise(Exercise exercise) => _api.replayExercise(exercise);
 }
 
+/// The account's own exercises read whole, and the mirror's letting go of
+/// those it no longer has (#948), as the notifier asks for them.
+class OwnExerciseLists implements OwnExerciseListService {
+  final LocalDatabase _db;
+  final Api _api;
+
+  const new(this._db, this._api);
+
+  @override
+  Future<({Iterable<Exercise> exercises, Set<String>? listed})> read() async {
+    final (:exercises, :listed) = await _api.getOwnExerciseList();
+    return (exercises: exercises, listed: listed);
+  }
+
+  @override
+  Future<void> letGo(Iterable<String> exerciseIds, String userId) => _db.letGoOfOwnExercises(exerciseIds, userId);
+
+  @override
+  Future<Set<String>> landed(String userId) => _db.getLandedExercises(userId);
+
+  @override
+  Future<void> sawLanded(Iterable<String> exerciseIds, String userId) => _db.setExercisesLanded(exerciseIds, userId);
+}
+
 /// The mirror's mark on an own exercise whose edit the account has not had
 /// (#616), as the notifier asks for it.
 class PendingExerciseEdits implements PendingExerciseEditService {

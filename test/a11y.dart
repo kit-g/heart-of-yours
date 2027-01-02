@@ -1664,7 +1664,7 @@ void a11y({required int shard}) {
     ).thenAnswer(
       (_) async => MintedApiToken(token: _liveToken, secret: 'hrt_6PnLB1AcxbmXGK1ZeqJVevM9pFCAxx-i7iUShZD-hbo'),
     );
-    when(api.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+    when(api.getOwnExerciseList()).thenAnswer((_) async => (exercises: <Exercise>[], listed: null));
     when(db.getChartRows(any)).thenAnswer((_) async => <Map<String, Object?>>[]);
 
     when(db.getActiveWorkout(any)).thenAnswer((_) async => null);

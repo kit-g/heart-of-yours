@@ -202,6 +202,8 @@ const _schema = [
   // v44 (#910)
   createCheckInSchedules,
   createCheckIns,
+  // v45 (#948)
+  addExerciseLanded,
 ];
 
 /// Opens a throwaway in-memory sqlite database carrying the full production

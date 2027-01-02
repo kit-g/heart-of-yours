@@ -56,7 +56,9 @@ void stubStartup(MockLocalDatabase db, MockApi api) {
   when(api.getAccountSummary()).thenAnswer((_) async => const AccountSummary(collections: {}));
 
   when(api.getExercises()).thenAnswer((_) async => <Exercise>[]);
-  when(api.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+  // the account's own list adds nothing, and, not whole, takes away none
+  // of the own exercises a fixture's mirror holds (#948)
+  when(api.getOwnExerciseList()).thenAnswer((_) async => (exercises: <Exercise>[], listed: null));
   // a workout the mirror owes goes unanswered, as if offline, unless a test
   // says otherwise: an unstubbed answer is a Fake, read as this build's own
   // failure (#917), and every owed workout of a fixture would be tried

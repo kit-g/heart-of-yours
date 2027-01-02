@@ -248,4 +248,7 @@ const _migrations = <int, List<String>>{
     createCheckInSchedules,
     createCheckIns,
   ],
+  45: [
+    addExerciseLanded,
+  ],
 };

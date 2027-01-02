@@ -380,6 +380,56 @@ mixin _Exercises on _LocalDatabase
     );
   }
 
+  /// [exerciseIds], own exercises the account no longer has (heart-of-yours
+  /// #948), no longer [userId]'s: a move of their history on another device
+  /// deleted them there. Each goes out of the library and every picker, with
+  /// its marks and its preference row (unit, rest timer, pin), as the
+  /// server dropped or moved that row too.
+  ///
+  /// The row itself stays, `learned` and nobody's, as [_learnExercises]
+  /// writes one: what names it (a workout logged here, a template) is never
+  /// taken with it. The server has already re-keyed those onto the move's
+  /// target, and their own reads bring that over them; a cascade here would
+  /// drop sets the server still has, and an owed workout holding them would
+  /// send them as gone.
+  Future<void> letGoOfOwnExercises(Iterable<String> exerciseIds, String userId) {
+    final ids = exerciseIds.toSet().toList();
+    if (ids.isEmpty) return Future.value();
+    final marks = List.filled(ids.length, '?').join(', ');
+    return _db.transaction((txn) async {
+      await txn.rawUpdate(
+        '''
+        UPDATE $_exercises SET own = 0, user_id = NULL, learned = 1, landed = 0, pending_edit = 0, numbered_from = NULL
+        WHERE user_id = ? AND id IN ($marks)
+        ''',
+        [userId, ...ids],
+      );
+      await txn.rawDelete(
+        'DELETE FROM $_exerciseDetails WHERE user_id = ? AND exercise_id IN ($marks)',
+        [userId, ...ids],
+      );
+    });
+  }
+
+  /// [userId]'s own exercises the device has seen the account have
+  /// (heart-of-yours#948): the only ones [letGoOfOwnExercises] is asked for.
+  Future<Set<String>> getLandedExercises(String userId) async {
+    final rows = await _db.query(_exercises, columns: ['id'], where: 'user_id = ? AND landed = 1', whereArgs: [userId]);
+    return {for (final row in rows) row['id'] as String};
+  }
+
+  /// [exerciseIds], seen on the account: on its list, or in a create's
+  /// answer (heart-of-yours#948).
+  Future<void> setExercisesLanded(Iterable<String> exerciseIds, String userId) {
+    final ids = exerciseIds.toSet().toList();
+    if (ids.isEmpty) return Future.value();
+    final marks = List.filled(ids.length, '?').join(', ');
+    return _db.rawUpdate(
+      'UPDATE $_exercises SET landed = 1 WHERE user_id = ? AND id IN ($marks)',
+      [userId, ...ids],
+    );
+  }
+
   /// Marks [userId]'s own exercise as owing the account [owed], or nothing
   /// for null.
   Future<void> setExerciseEditPending(String exerciseId, String userId, OwedExercise? owed) async {

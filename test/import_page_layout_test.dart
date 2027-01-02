@@ -37,7 +37,7 @@ void main() {
     when(db.getWeeklyWorkoutCount(any)).thenAnswer((_) async => 0);
     when(db.getExercises(userId: anyNamed('userId'))).thenAnswer((_) async => (null, <Exercise>[]));
     when(api.getExercises()).thenAnswer((_) async => <Exercise>[]);
-    when(api.getOwnExercises()).thenAnswer((_) async => <Exercise>[]);
+    when(api.getOwnExerciseList()).thenAnswer((_) async => (exercises: <Exercise>[], listed: null));
     when(db.getChartRows(any)).thenAnswer((_) async => <Map<String, Object?>>[]);
     when(db.getActiveWorkout(any)).thenAnswer((_) async => null);
     when(
