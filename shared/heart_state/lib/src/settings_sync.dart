@@ -43,8 +43,10 @@ abstract interface class SettingsAccount implements Listenable {
 /// stays on the device, and an account with no day leaves this one as it is.
 ///
 /// An anonymous session has no account to follow, so its answers and its day
-/// stay on the device until it becomes one — at which point they are the
-/// newer side and go up.
+/// stay on the device until it becomes one — at which point they go up: the
+/// day as the newer side, the answers merged with the account's, yes winning
+/// where the two disagree (#951, [Preferences.answersFor]). The device's
+/// answers belong to whoever is here: another account's never reach this one.
 class SettingsSync {
   final Preferences _preferences;
   final SettingsAccount _auth;
@@ -70,11 +72,30 @@ class SettingsSync {
   bool _again = false;
 
   void _reconcile() {
+    // whoever is here reads their own answers, before anything compares them
+    // with an account's: changing hands notifies, which lands back here
+    if (_answersChangedHands()) return;
     if (_busy) {
       _again = true;
       return;
     }
     unawaited(_run());
+  }
+
+  /// Hands the device's answers to the session (#951, see
+  /// [Preferences.answersFor]): at once, not once the account is read, so
+  /// that nothing of the last person's shows or is sent while the read is out.
+  /// No session — the moment between a sign-out and the anonymous one minted
+  /// next, or a launch before Firebase has said — hands them to nobody.
+  bool _answersChangedHands() {
+    if (!_preferences.isInitialized) return false;
+    return switch (_auth.user) {
+      final User user => _preferences.answersFor(switch (_auth.isAnonymous) {
+        true => null,
+        false => user.id,
+      }),
+      null => false,
+    };
   }
 
   Future<void> _run() async {

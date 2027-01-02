@@ -274,7 +274,7 @@ second phone never asks a question the first one already heard.
 - **Only real answers travel.** An unanswered offer and the notice after a no
   stay on the device that showed them.
 - **Anonymous sessions stay on the device.** Their answers go up when the
-  session becomes an account, as the newer side.
+  session becomes an account (below).
 - **Nothing is deleted on either side.** An entry for a feature this version
   doesn't know passes through untouched.
 - **The server merges settings rather than replacing them (heart-api#89).**
@@ -282,6 +282,44 @@ second phone never asks a question the first one already heard.
 - **Health-backed features** still keep their data device-only
   (`docs/2026-09-05.health-data.md`). An answer is not health data, but check
   before syncing one that would be.
+
+### Answers are the person's, not the device's (#951)
+
+"Features cannot disappear because someone logged in", and no one's answers
+reach anyone else. The device's copy belongs to whoever is here: it records
+whose answers it holds (`Preferences.answersFor`), and `SettingsSync` hands it
+over the moment the session changes, before the account has been read.
+
+1. **Anonymous use, then sign-up.** The session's answers are the new
+   account's, and go up to it.
+2. **Anonymous use, then sign-in to an existing account.** The two merge:
+   where only one side answered, that answer; where they disagree, yes wins,
+   so a feature the person is using never switches off on a sign-in. A yes
+   the account didn't have goes up to it. After the merge the later answer
+   wins again, as between any two devices.
+3. **Another account was here before.** Its answers never reach the next
+   one: the next account starts from its own answers on the server, or never
+   asked if it has none. Offers and the "you can turn this on in Settings"
+   notice follow the same rule: an offer the last person left unanswered is
+   not the next one's no, and the notice is once per person, not once per
+   device.
+4. **Signed out, anonymous again.** The session starts never asked, like a
+   new phone: a default-on feature the last person switched off reads as on.
+   Whatever it answers is its own, and carries into the account it becomes
+   under rule 1 or 2.
+
+The last person's answers are not deleted on sign-out: they are set aside on
+the device under the account's uid, so that account signing back in here
+finds them at once, before the server is read, and an answer it had not yet
+written up is not lost. "Erase my data" and account deletion drop them with
+the account's other keys (`Preferences.forgetUser`). A device from before
+#951 has no owner on record, and its answers are taken as the present
+session's, as they always were.
+
+While an account is being read (or its read fails), nothing is compared or
+written up: the device neither pushes a blank nor anyone else's answers, and
+an answer given in the meantime is the new person's and goes up once the
+read lands.
 
 ## Options (#213)
 
