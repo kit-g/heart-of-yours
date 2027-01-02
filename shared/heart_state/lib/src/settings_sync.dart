@@ -43,8 +43,10 @@ abstract interface class SettingsAccount implements Listenable {
 /// stays on the device, and an account with no day leaves this one as it is.
 ///
 /// An anonymous session has no account to follow, so its answers and its day
-/// stay on the device until it becomes one — at which point they are the
-/// newer side and go up.
+/// stay on the device until it becomes one — at which point they go up: the
+/// day as the newer side, the answers merged with the account's, yes winning
+/// where the two disagree (#951, [Preferences.answersFor]). The device's
+/// answers belong to whoever is here: another account's never reach this one.
 class SettingsSync {
   final Preferences _preferences;
   final SettingsAccount _auth;
@@ -70,11 +72,34 @@ class SettingsSync {
   bool _again = false;
 
   void _reconcile() {
+    // whoever is here reads their own answers, before anything compares them
+    // with an account's: changing hands notifies, which lands back here
+    if (_answersChangedHands()) return;
     if (_busy) {
       _again = true;
       return;
     }
     unawaited(_run());
+  }
+
+  /// Hands the device's answers to the session (#951, see
+  /// [Preferences.answersFor]): at once, not once the account is read, so
+  /// that nothing of the last person's shows or is sent while the read is out.
+  /// No session — the moment between a sign-out and the anonymous one minted
+  /// next, or a launch before Firebase has said — hands them to nobody.
+  bool _answersChangedHands() {
+    if (!_preferences.isInitialized) return false;
+    return switch (_auth.user) {
+      final User user => _preferences.answersFor(user.id, anonymous: _auth.isAnonymous),
+      null => false,
+    };
+  }
+
+  /// Whether [one] answer wins over [other]: the later one, and where two
+  /// were given at the same time (two untimed answers, both the oldest there
+  /// is), yes.
+  static bool _outranks(FeatureRecord one, FeatureRecord other) {
+    return one.at.isAfter(other.at) || (one.at == other.at && one.on && !other.on);
   }
 
   Future<void> _run() async {
@@ -89,15 +114,17 @@ class SettingsSync {
     _busy = true;
     try {
       final remote = featureRecordsOf(user.settings);
+      // a sign-in's session answers, merged with the account's now they are in
+      _preferences.settleAnswers(user.id, remote);
       final local = _preferences.featureRecords;
 
       final newerThere = {
         for (final MapEntry(key: feature, value: theirs) in remote.entries)
-          if (local[feature] case final mine when mine == null || theirs.at.isAfter(mine.at)) feature: theirs,
+          if (local[feature] case final mine when mine == null || _outranks(theirs, mine)) feature: theirs,
       };
       final newerHere = {
         for (final MapEntry(key: feature, value: mine) in local.entries)
-          if (remote[feature] case final theirs when theirs == null || mine.at.isAfter(theirs.at)) feature: mine,
+          if (remote[feature] case final theirs when theirs == null || _outranks(mine, theirs)) feature: mine,
       };
 
       final remoteChoices = screenChoicesOf(user.settings);

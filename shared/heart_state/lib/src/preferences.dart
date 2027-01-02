@@ -40,6 +40,21 @@ const _notificationsReminderDismissed = 'notificationsReminderDismissed';
 const _installed = 'installed';
 const _lockScreenWorkout = 'lockScreenWorkout';
 const _feature = 'feature';
+// whose answers the `feature-` keys are: a session's uid, and whether that
+// session is anonymous; absent on a device from before #951
+const _answersOwner = 'answersOwner';
+const _answersOwnerAnonymous = 'answersOwnerAnonymous';
+// the account handed the answers whose own, on the server, are not read yet
+const _answersAwaiting = 'answersAwaiting';
+// what the anonymous session had said when it became [_answersAwaiting], owed
+// a merge with the account's own once they are read; and when that was
+const _answersOwed = 'answersOwed';
+const _answersOwedAt = 'answersOwedAt';
+// an account's answers set aside on this device while someone else is here
+const _answersOf = 'answersOf';
+// accounts forgotten while their answers were still the device's: the next
+// hand-over drops those answers rather than setting them aside
+const _answersForgotten = 'answersForgotten';
 const _whatsNewRead = 'whatsNewRead';
 const _barWeight = 'barWeight';
 const _platesWithout = 'platesWithout';
@@ -559,10 +574,11 @@ class Preferences with ChangeNotifier {
     return _prefs?.setBool('$_healthAsked-$userId', true);
   }
 
-  /// Drops what this store keeps under [userId]: the theme preset and the two
-  /// health flags. Part of "Erase my data" — the uid is never read again once
-  /// its session is gone, so these are orphans either way, but a wipe that
-  /// says everything should mean it. The device's own keys (units, theme
+  /// Drops what this store keeps under [userId]: the theme preset, the two
+  /// health flags, and the answers set aside for it ([answersFor]). Part of
+  /// "Erase my data" — the uid is never read again once its session is gone,
+  /// so these are orphans either way, but a wipe that says everything should
+  /// mean it. The device's own keys (units, theme
   /// mode, [onboardingSeen]) are not a user's and stay.
   Future<void> forgetUser(String userId) async {
     final prefs = _prefs;
@@ -574,8 +590,14 @@ class Preferences with ChangeNotifier {
         '$_healthInviteDismissed-$userId',
         '$_healthAsked-$userId',
         '$_notificationsReminderDismissed-$userId',
+        // the account's answers, set aside here while someone else was (#951)
+        ..._answerKeys(scope: _scopeOf(userId)),
       ])
         prefs.remove(key),
+      // account deletion forgets the uid while it is still signed in: the
+      // sign-out after it must not set its answers aside again
+      if (prefs.getString(_answersOwner) == userId && !(prefs.getBool(_answersOwnerAnonymous) ?? false))
+        prefs.setStringList(_answersForgotten, {...?prefs.getStringList(_answersForgotten), userId}.toList()),
     ]);
     notifyListeners();
   }
@@ -734,7 +756,9 @@ class Preferences with ChangeNotifier {
   /// A [Feature.defaultOn] feature nobody has answered for reads as on: it is
   /// never offered, and the Settings switch is the only answer it takes. Not
   /// before the answers are read, though: a user who switched it off never
-  /// sees it flash in while they load.
+  /// sees it flash in while they load. While a sign-in's account is being
+  /// read ([answersAwaited]) it reads as the session left it: a feature in use
+  /// never disappears because someone signed in.
   FeatureAnswer featureAnswer(Feature feature) {
     return switch (_stored(feature)) {
       .unasked || .pending when feature.defaultOn && _prefs != null => .on,
@@ -743,9 +767,13 @@ class Preferences with ChangeNotifier {
   }
 
   /// What the user actually said about [feature], defaults aside.
-  FeatureAnswer _stored(Feature feature) {
-    return FeatureAnswer.fromString(_prefs?.getString('$_feature-${feature.value}'));
+  FeatureAnswer _stored(Feature feature, {String scope = ''}) {
+    return FeatureAnswer.fromString(_prefs?.getString(_featureKey(feature, scope: scope)));
   }
+
+  /// Where [feature]'s answer is stored: the device's copy, or under [scope],
+  /// an account's set aside ([answersFor]).
+  static String _featureKey(Feature feature, {String scope = ''}) => '$scope$_feature-${feature.value}';
 
   /// Whether [feature] is on. The only question most of the app asks: off —
   /// whether declined, unanswered or never offered — is the app as it was
@@ -780,8 +808,10 @@ class Preferences with ChangeNotifier {
   /// on in Settings" notice.
   final _declinedThisSession = <Feature>{};
 
-  /// Whether the offer for [feature] should be on screen.
+  /// Whether the offer for [feature] should be on screen. Never while a
+  /// sign-in's account is being read ([answersAwaited]): it may have answered.
   bool shouldOffer(Feature feature) {
+    if (answersAwaited) return false;
     return switch (featureAnswer(feature)) {
       .unasked => true,
       .pending => _offeredThisSession.contains(feature),
@@ -795,7 +825,7 @@ class Preferences with ChangeNotifier {
   void markOffered(Feature feature) {
     if (featureAnswer(feature) != .unasked) return;
     _offeredThisSession.add(feature);
-    _prefs?.setString('$_feature-${feature.value}', FeatureAnswer.pending.name);
+    _prefs?.setString(_featureKey(feature), FeatureAnswer.pending.name);
   }
 
   /// The user's answer to the offer. A no — including waving the offer away —
@@ -823,7 +853,7 @@ class Preferences with ChangeNotifier {
     }
   }
 
-  String _lapsedKey(Feature feature) => '$_feature-${feature.value}-lapsed';
+  String _lapsedKey(Feature feature) => '${_featureKey(feature)}-lapsed';
 
   /// Whether [feature] was declined in this session and its notice is still
   /// owed. Once acknowledged, or once the session ends, never again.
@@ -865,21 +895,22 @@ class Preferences with ChangeNotifier {
     notifyListeners();
   }
 
-  void _store(Feature feature, FeatureRecord record) {
+  void _store(Feature feature, FeatureRecord record, {String scope = ''}) {
     final answer = switch (record.on) {
       true => FeatureAnswer.on,
       false => FeatureAnswer.off,
     };
-    _prefs?.setString('$_feature-${feature.value}', answer.name);
-    _prefs?.setString('$_feature-${feature.value}-at', record.at.toUtc().toIso8601String());
-    _prefs?.setStringList('$_feature-${feature.value}-without', [
+    final key = _featureKey(feature, scope: scope);
+    _prefs?.setString(key, answer.name);
+    _prefs?.setString('$key-at', record.at.toUtc().toIso8601String());
+    _prefs?.setStringList('$key-without', [
       for (final option in record.without) option.value,
     ]);
   }
 
   /// The options of [feature] the user left out (#213).
-  Set<FeatureOption> _without(Feature feature) {
-    final stored = _prefs?.getStringList('$_feature-${feature.value}-without') ?? const [];
+  Set<FeatureOption> _without(Feature feature, {String scope = ''}) {
+    final stored = _prefs?.getStringList('${_featureKey(feature, scope: scope)}-without') ?? const [];
     return {
       for (final option in feature.options)
         if (stored.contains(option.value)) option,
@@ -917,24 +948,26 @@ class Preferences with ChangeNotifier {
   ///
   /// An answer from before answers carried a time reads as the oldest there
   /// is, so any answer from another device outranks it.
-  Map<Feature, FeatureRecord> get featureRecords {
+  Map<Feature, FeatureRecord> get featureRecords => _records();
+
+  Map<Feature, FeatureRecord> _records({String scope = ''}) {
     return {
       for (final feature in Feature.values)
-        if (_answered(feature) case bool on)
+        if (_answered(feature, scope: scope) case bool on)
           feature: FeatureRecord(
             on: on,
-            at:
-                DateTime.tryParse(_prefs?.getString('$_feature-${feature.value}-at') ?? '') ??
-                DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
-            without: _without(feature),
+            at: DateTime.tryParse(_prefs?.getString('${_featureKey(feature, scope: scope)}-at') ?? '') ?? _oldest,
+            without: _without(feature, scope: scope),
           ),
     };
   }
 
+  static final _oldest = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+
   /// On or off, or null while there is no real answer yet — a default is not
   /// one, and does not travel.
-  bool? _answered(Feature feature) {
-    return switch (_stored(feature)) {
+  bool? _answered(Feature feature, {String scope = ''}) {
+    return switch (_stored(feature, scope: scope)) {
       .on => true,
       .off => false,
       .unasked || .pending => null,
@@ -952,6 +985,202 @@ class Preferences with ChangeNotifier {
       _store(feature, record);
     }
     notifyListeners();
+  }
+
+  /// Hands the device's answers to the session [uid] (#951). The answers are
+  /// the person's, not the device's: whoever is here reads their own, and no
+  /// account's ever reach another's.
+  ///
+  /// - **An account's, and someone else arrives:** the account's answers,
+  ///   offers and notices are set aside under its uid, and the device's copy
+  ///   starts over, never asked. An anonymous session after a sign-out is a
+  ///   newcomer like any other; so is another anonymous session after "Erase
+  ///   my data", whose answers are dropped. A forgotten account's
+  ///   ([forgetUser]) are dropped too, not set aside.
+  /// - **An anonymous session's, and it becomes an account** (a sign-up, or
+  ///   a sign-in to one that already exists): they are the same person's. The
+  ///   account's own copy, if it left one here, comes back, and the session's
+  ///   answers are kept to be merged with the account's once they are read
+  ///   ([settleAnswers]). Until then, yes shows where either side said it.
+  /// - **A device from before #951** has no owner on record: its answers are
+  ///   taken as the present session's, as they always were.
+  ///
+  /// Returns whether the device's copy changed hands, in which case the
+  /// listeners have been told. Before [init] it does nothing.
+  bool answersFor(String uid, {required bool anonymous}) {
+    final prefs = _prefs;
+    if (prefs == null) return false;
+    final owner = prefs.getString(_answersOwner);
+    final ownerAnonymous = prefs.getBool(_answersOwnerAnonymous) ?? false;
+    void own() {
+      prefs.setString(_answersOwner, uid);
+      prefs.setBool(_answersOwnerAnonymous, anonymous);
+    }
+
+    if (owner == null) {
+      own();
+      return false;
+    }
+    if (owner == uid && ownerAnonymous == anonymous) return false;
+    switch ((ownerAnonymous, anonymous)) {
+      // an account's answers leave with it
+      case (false, _):
+        _setAside(owner);
+        if (!anonymous) _claim(uid);
+      // another anonymous session: "Erase my data" started over
+      case (true, true):
+        _dropAnswers();
+      // the session became an account
+      case (true, false):
+        _claim(uid);
+    }
+    own();
+    notifyListeners();
+    return true;
+  }
+
+  /// Whether the account the answers were last handed to is still being
+  /// read: until it is, nothing is offered, since the account may have
+  /// answered. Features read as the session's answers left them, so none
+  /// disappears on a sign-in; one the account switched off may show until
+  /// the read lands.
+  bool get answersAwaited => _prefs?.getString(_answersAwaiting) != null;
+
+  /// [account]'s answers as the server holds them, [records], arrived: the
+  /// session's answers owed a merge with them are merged ([answersFor]).
+  ///
+  /// Where only one side answered, that answer. Where both said yes, the
+  /// later, with the options it left out; where both said no, the later too.
+  /// Where they disagree, yes, so a feature in use never switches off on a
+  /// sign-in: the session's yes is stamped now, so that it goes up over the
+  /// account's no. An answer given here since the hand-over is newer than
+  /// both, and left to the comparison that follows.
+  void settleAnswers(String account, Map<Feature, FeatureRecord> records) {
+    final prefs = _prefs;
+    if (prefs == null || prefs.getString(_answersAwaiting) != account) return;
+    final owedAt = DateTime.tryParse(prefs.getString(_answersOwedAt) ?? '') ?? _oldest;
+    final here = _records();
+    for (final MapEntry(key: feature, value: said) in _records(scope: _answersOwedScope).entries) {
+      final mine = here[feature];
+      if (mine != null && mine.at.isAfter(owedAt)) continue;
+      // the account's answer: the server's, or else its own copy from this
+      // device, which is what the device shows where it is not the session's
+      final theirs = records[feature] ?? (mine == said ? null : mine);
+      final merged = switch ((said, theirs)) {
+        (_, null) => said,
+        // after the account's no even where its clock ran ahead of this one's
+        (FeatureRecord(on: true), FeatureRecord(on: false, :final at)) => FeatureRecord(
+          on: true,
+          at: [DateTime.timestamp(), at.add(const Duration(milliseconds: 1))].reduce(_later),
+          without: said.without,
+        ),
+        (FeatureRecord(on: false), FeatureRecord(on: true) && final yes) => yes,
+        (_, FeatureRecord(:final at)) when said.at.isAfter(at) => said,
+        (_, final FeatureRecord later) => later,
+      };
+      _store(feature, merged);
+    }
+    _dropAnswers(scope: _answersOwedScope);
+    prefs.remove(_answersOwedAt);
+    prefs.remove(_answersAwaiting);
+    notifyListeners();
+  }
+
+  static DateTime _later(DateTime a, DateTime b) {
+    return switch (a.isAfter(b)) {
+      true => a,
+      false => b,
+    };
+  }
+
+  static String _scopeOf(String account) => '$_answersOf-$account-';
+
+  static const _answersOwedScope = '$_answersOwed-';
+
+  /// Every key of the device's copy: each feature's answer, its time, its
+  /// options and its lapse.
+  Iterable<String> _answerKeys({String scope = ''}) {
+    return _prefs?.getKeys().where((key) => key.startsWith('$scope$_feature-')).toList() ?? const [];
+  }
+
+  void _dropAnswers({String scope = ''}) {
+    for (final key in _answerKeys(scope: scope)) {
+      _prefs?.remove(key);
+    }
+    if (scope.isEmpty) {
+      _offeredThisSession.clear();
+      _declinedThisSession.clear();
+    }
+  }
+
+  /// Moves [from]'s answer keys onto [to]'s, over what [to] holds for them.
+  void _moveAnswers({required String from, required String to}) {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    for (final key in _answerKeys(scope: from)) {
+      final moved = '$to${key.substring(from.length)}';
+      switch (prefs.get(key)) {
+        case final String value:
+          prefs.setString(moved, value);
+        case final bool value:
+          prefs.setBool(moved, value);
+        case final List<Object?> value:
+          prefs.setStringList(moved, value.whereType<String>().toList());
+      }
+      prefs.remove(key);
+    }
+  }
+
+  void _setAside(String account) {
+    final scope = _scopeOf(account);
+    // what was set aside before is older than what is here now
+    _dropAnswers(scope: scope);
+    // a merge still owed was this account's to settle, and goes with it
+    _dropAnswers(scope: _answersOwedScope);
+    _prefs?.remove(_answersOwedAt);
+    _prefs?.remove(_answersAwaiting);
+    final forgotten = _prefs?.getStringList(_answersForgotten) ?? const [];
+    switch (forgotten.contains(account)) {
+      case true:
+        // a forgotten account's answers go with it
+        _prefs?.setStringList(_answersForgotten, forgotten.where((id) => id != account).toList());
+      case false:
+        _moveAnswers(from: '', to: scope);
+    }
+    // the session's offers and notices were theirs, and leave with them
+    _dropAnswers();
+  }
+
+  void _claim(String account) {
+    final scope = _scopeOf(account);
+    final session = _records();
+    final own = _records(scope: scope);
+    // the account's own copy over the session's, feature by feature: where it
+    // held nothing, what the session holds (an answer, or an offer) stays
+    for (final feature in Feature.values.where((feature) => _stored(feature, scope: scope) != .unasked)) {
+      for (final suffix in ['', '-at', '-without']) {
+        _prefs?.remove('${_featureKey(feature)}$suffix');
+      }
+    }
+    _moveAnswers(from: scope, to: '');
+    // what shows until the account is read: yes where either side said it
+    for (final MapEntry(key: feature, value: said) in session.entries) {
+      switch ((said, own[feature])) {
+        case (FeatureRecord(on: true), FeatureRecord(on: false)) || (_, null):
+          _store(feature, said);
+        case _:
+      }
+      if (own.containsKey(feature)) {
+        _offeredThisSession.remove(feature);
+        _declinedThisSession.remove(feature);
+      }
+    }
+    _dropAnswers(scope: _answersOwedScope);
+    for (final MapEntry(key: feature, value: said) in session.entries) {
+      _store(feature, said, scope: _answersOwedScope);
+    }
+    _prefs?.setString(_answersOwedAt, DateTime.timestamp().toIso8601String());
+    _prefs?.setString(_answersAwaiting, account);
   }
 
   Future<bool>? markOnboardingSeen() {

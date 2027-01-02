@@ -406,6 +406,7 @@ void main() {
     });
   });
 
+  _answersBelongToThePerson();
   _weekSync();
   _screenChoices();
   _groupingSync();
@@ -788,4 +789,492 @@ class _SlowAccount extends _Account {
 class _FailingAccount extends _Account {
   @override
   Future<Settings?> saveSettings(Settings settings) => Future.error(StateError('offline'));
+}
+
+/// The answers belong to the person, not the device (#951): a session's
+/// answers carry into the account it becomes, yes winning where the two
+/// disagree, and no account's answers ever reach another's.
+void _answersBelongToThePerson() {
+  group('answers belong to the person (#951)', () {
+    const body = Feature.body;
+    const map = Feature.muscleMap;
+    const rpe = Feature.rpe;
+    final earlier = DateTime.utc(2026, 9, 1, 10);
+    final later = DateTime.utc(2026, 9, 20, 10);
+
+    late Preferences preferences;
+    late _Account account;
+    SettingsSync? sync;
+
+    Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+    /// A launch over whatever the device already stores: a fresh store, and
+    /// a sync that has not heard of a session yet.
+    Future<void> launch({Map<String, Object>? stored}) async {
+      sync?.dispose();
+      if (stored != null) SharedPreferences.setMockInitialValues(stored);
+      preferences = Preferences();
+      await preferences.init();
+      account = _Account();
+      sync = SettingsSync(preferences: preferences, auth: account);
+      await settle();
+    }
+
+    /// The session as Firebase reports it: [known] is whether the server's
+    /// copy of the account has arrived with it.
+    Future<void> enter(
+      String id, {
+      bool anonymous = false,
+      Settings settings = const Settings(),
+      bool known = true,
+    }) async {
+      account
+        ..isAnonymous = anonymous
+        ..settingsKnown = known
+        ..user = User(id: id, displayName: null, email: null, avatar: null, createdAt: null, settings: settings)
+        ..notifyListeners();
+      await settle();
+    }
+
+    /// The server's copy arriving for the session already entered.
+    Future<void> known(Settings settings) async {
+      account
+        ..settingsKnown = true
+        ..user = account.user?.copyWith(settings: settings)
+        ..notifyListeners();
+      await settle();
+    }
+
+    Future<void> signOut() async {
+      account
+        ..user = null
+        ..notifyListeners();
+      await settle();
+    }
+
+    Map<Feature, FeatureRecord> pushed() => {for (final saved in account.saved) ...featureRecordsOf(saved)};
+
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+    tearDown(() {
+      sync?.dispose();
+      sync = null;
+    });
+
+    /// Account A on this device: it said no to Body and yes to the muscle
+    /// map, and the account holds both.
+    Future<void> accountA() async {
+      await launch(stored: {});
+      await enter('anonymous-1', anonymous: true);
+      await enter('a', known: false);
+      await known(const Settings());
+      preferences.answerOffer(body, yes: false);
+      preferences.setFeature(map, on: true);
+      await settle();
+      expect(pushed().keys, containsAll([body, map]));
+    }
+
+    group('an anonymous session, then a new account', () {
+      test('carries what the session said, and pushes it to the account', () async {
+        await launch(stored: {});
+        await enter('anonymous-1', anonymous: true);
+        preferences.answerOffer(body, yes: false);
+        preferences.setFeature(map, on: true);
+
+        await enter('anonymous-1', known: false);
+        expect(preferences.isOn(map), isTrue, reason: 'nothing disappears because someone signed up');
+        await known(const Settings());
+
+        expect(preferences.featureAnswer(body), FeatureAnswer.off);
+        expect(preferences.isOn(map), isTrue);
+        expect(pushed().map((feature, record) => MapEntry(feature, record.on)), {body: false, map: true});
+      });
+
+      test('after another account signed out here, carries only what was said since', () async {
+        await accountA();
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+        preferences.setFeature(rpe, on: true);
+        await launch();
+        await enter('anonymous-2', anonymous: true);
+        account.saved.clear();
+
+        await enter('b', known: false);
+        await known(const Settings());
+
+        expect(preferences.featureAnswer(body), FeatureAnswer.unasked, reason: "A's no is A's");
+        expect(preferences.shouldOffer(body), isTrue);
+        expect(preferences.isOn(map), isFalse);
+        expect(preferences.isOn(rpe), isTrue);
+        expect(pushed().keys, [rpe]);
+      });
+    });
+
+    group('an anonymous session, then an existing account', () {
+      Settings theAccount() {
+        return withFeatureRecords(const Settings(), {
+          map: FeatureRecord(on: true, at: earlier),
+          body: FeatureRecord(on: false, at: later),
+          rpe: FeatureRecord(on: true, at: earlier),
+        });
+      }
+
+      Future<void> anonymousSession() async {
+        await launch(stored: {});
+        await enter('anonymous-1', anonymous: true);
+        // said after the account's answers: later wins would take all three
+        preferences.setFeature(map, on: false);
+        preferences.setFeature(body, on: true);
+        preferences.setFeature(Feature.warmups, on: false);
+      }
+
+      void expectMerged() {
+        expect(preferences.isOn(map), isTrue, reason: "the account's yes: a feature in use never switches off");
+        expect(preferences.isOn(body), isTrue, reason: "the session's yes, over the account's no");
+        expect(preferences.isOn(rpe), isTrue, reason: 'only the account had it');
+        expect(preferences.featureAnswer(Feature.warmups), FeatureAnswer.off, reason: 'only the session had it');
+        final up = pushed();
+        expect(up[body]?.on, isTrue, reason: "a yes the account didn't have goes up");
+        expect(up[Feature.warmups]?.on, isFalse);
+        expect(up[map]?.on, isNot(isFalse), reason: 'the session\'s no is not pushed over the account\'s yes');
+      }
+
+      test('merges the two, and yes wins where they disagree', () async {
+        await anonymousSession();
+        await enter('a', known: false);
+        await known(theAccount());
+        expectMerged();
+      });
+
+      test('merges the same way over a relaunch before the account is read', () async {
+        await anonymousSession();
+        await enter('a', known: false);
+        await launch();
+        await enter('a', known: false);
+        await known(theAccount());
+        expectMerged();
+      });
+
+      test('after the merge, the later answer wins again', () async {
+        await anonymousSession();
+        await enter('a', known: false);
+        await known(theAccount());
+        preferences.setFeature(body, on: false);
+        await settle();
+
+        expect(pushed()[body]?.on, isFalse);
+        await known(account.user!.settings);
+        expect(preferences.isOn(body), isFalse);
+      });
+    });
+
+    group('after another account was signed in here', () {
+      test('signing in as someone else starts from their own answers, or never asked', () async {
+        await accountA();
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+        account.saved.clear();
+
+        await enter('b', known: false);
+        expect(preferences.isOn(map), isFalse, reason: "A's answers never show as B's");
+        await known(withFeatureRecords(const Settings(), {rpe: FeatureRecord(on: true, at: earlier)}));
+
+        expect(preferences.isOn(rpe), isTrue);
+        expect(preferences.isOn(map), isFalse);
+        expect(preferences.featureAnswer(body), FeatureAnswer.unasked);
+        expect(account.saved, isEmpty, reason: "nothing of A's is pushed to B");
+      });
+
+      test('the notice after a no is once per person: the next one is asked, and owes their own', () async {
+        await accountA();
+        preferences.markOffered(rpe);
+        preferences.answerOffer(rpe, yes: false);
+        expect(preferences.owesDeclineNotice(rpe), isTrue);
+
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+        await enter('b', known: false);
+        await known(const Settings());
+
+        expect(preferences.owesDeclineNotice(rpe), isFalse);
+        expect(preferences.shouldOffer(rpe), isTrue);
+        preferences.markOffered(rpe);
+        preferences.answerOffer(rpe, yes: false);
+        expect(preferences.owesDeclineNotice(rpe), isTrue);
+      });
+
+      test("an offer A left unanswered is not B's no", () async {
+        await accountA();
+        preferences.markOffered(rpe);
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+        await launch();
+        await enter('b', known: false);
+        await known(const Settings());
+
+        expect(preferences.shouldOffer(rpe), isTrue);
+      });
+
+      test('straight from one account to another, over a relaunch, nothing crosses', () async {
+        await accountA();
+        await launch();
+        account.saved.clear();
+        await enter('b', known: false);
+        expect(preferences.isOn(map), isFalse);
+        await known(const Settings());
+
+        expect(preferences.featureAnswer(body), FeatureAnswer.unasked);
+        expect(account.saved, isEmpty);
+      });
+
+      test('A back on this device has its answers at once, before the account is read', () async {
+        await accountA();
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+        await enter('b', known: false);
+        await known(const Settings());
+        await signOut();
+        await enter('anonymous-3', anonymous: true);
+        await launch();
+
+        await enter('a', known: false);
+        expect(preferences.isOn(map), isTrue);
+        expect(preferences.featureAnswer(body), FeatureAnswer.off);
+      });
+    });
+
+    test('forgetting an account drops the answers set aside for it', () async {
+      await accountA();
+      await signOut();
+      await enter('anonymous-2', anonymous: true);
+      await preferences.forgetUser('a');
+      await launch();
+
+      await enter('a', known: false);
+      expect(preferences.featureAnswer(body), FeatureAnswer.unasked);
+      expect(preferences.isOn(map), isFalse);
+    });
+
+    test('a deleted account\'s answers are not set aside by the sign-out that follows', () async {
+      await accountA();
+      // account deletion forgets the uid while it is still signed in
+      await preferences.forgetUser('a');
+      await signOut();
+      await enter('anonymous-2', anonymous: true);
+
+      final stored = await SharedPreferences.getInstance();
+      expect(stored.getKeys().where((key) => key.startsWith('answersOf-a-')), isEmpty);
+      await launch();
+      await enter('a', known: false);
+      expect(preferences.featureAnswer(body), FeatureAnswer.unasked);
+      expect(preferences.isOn(map), isFalse);
+    });
+
+    group('review of #964', () {
+      test('signing in offline keeps what the session used in view, and offers nothing until the read lands', () async {
+        await launch(stored: {});
+        await enter('anonymous-1', anonymous: true);
+        preferences.answerOffer(body, yes: true);
+
+        await enter('a', known: false);
+        expect(preferences.isOn(body), isTrue, reason: 'features cannot disappear because someone signed in');
+        expect(preferences.isOn(Feature.programs), isTrue, reason: 'on by default, and the session never said no');
+        expect(preferences.shouldOffer(rpe), isFalse, reason: 'the account may have answered');
+        await launch();
+        await enter('a', known: false);
+        expect(preferences.isOn(body), isTrue);
+        expect(preferences.isOn(Feature.programs), isTrue);
+        expect(preferences.shouldOffer(rpe), isFalse);
+
+        // the read lands: the merge runs as before
+        await known(
+          withFeatureRecords(const Settings(), {
+            rpe: FeatureRecord(on: true, at: earlier),
+            body: FeatureRecord(on: false, at: later),
+            Feature.programs: FeatureRecord(on: false, at: earlier),
+          }),
+        );
+        expect(preferences.isOn(rpe), isTrue);
+        expect(preferences.isOn(body), isTrue, reason: "the session's yes over the account's no");
+        expect(preferences.isOn(Feature.programs), isFalse, reason: "the account's own no, once known");
+        expect(pushed()[body]?.on, isTrue);
+        expect(preferences.shouldOffer(Feature.warmups), isTrue);
+      });
+
+      test("while a sign-in's account is read, nothing is offered", () async {
+        await launch(stored: {});
+        await enter('anonymous-1', anonymous: true);
+        expect(preferences.shouldOffer(body), isTrue);
+        expect(preferences.isOn(Feature.programs), isTrue);
+
+        await enter('a', known: false);
+        expect(preferences.shouldOffer(body), isFalse, reason: 'the account may have answered');
+        await launch();
+        await enter('a', known: false);
+        expect(preferences.shouldOffer(body), isFalse);
+
+        await known(withFeatureRecords(const Settings(), {Feature.programs: FeatureRecord(on: false, at: earlier)}));
+        expect(preferences.isOn(Feature.programs), isFalse);
+        expect(preferences.isOn(Feature.weeklySets), isTrue);
+        expect(preferences.shouldOffer(body), isTrue);
+        expect(account.saved, isEmpty);
+      });
+
+      test("where both said yes, the account's later yes wins, options included", () async {
+        await launch(
+          stored: {
+            'feature-muscleMap': 'on',
+            'feature-muscleMap-at': earlier.toIso8601String(),
+            'feature-muscleMap-without': ['heatmap'],
+          },
+        );
+        await enter('anonymous-1', anonymous: true);
+        await enter('a', known: false);
+        await known(
+          withFeatureRecords(const Settings(), {
+            map: FeatureRecord(on: true, at: later, without: const {.muscleMapFigures}),
+          }),
+        );
+
+        expect(preferences.isOptionOn(.muscleMapFigures), isFalse);
+        expect(preferences.isOptionOn(.muscleMapHeatmap), isTrue);
+        expect(account.saved, isEmpty);
+      });
+
+      test("where both said yes, the session's later yes wins, options included", () async {
+        await launch(
+          stored: {
+            'feature-muscleMap': 'on',
+            'feature-muscleMap-at': later.toIso8601String(),
+            'feature-muscleMap-without': ['heatmap'],
+          },
+        );
+        await enter('anonymous-1', anonymous: true);
+        await enter('a', known: false);
+        await known(
+          withFeatureRecords(const Settings(), {
+            map: FeatureRecord(on: true, at: earlier, without: const {.muscleMapFigures}),
+          }),
+        );
+
+        expect(preferences.isOptionOn(.muscleMapFigures), isTrue);
+        expect(preferences.isOptionOn(.muscleMapHeatmap), isFalse);
+        expect(pushed()[map], FeatureRecord(on: true, at: later, without: const {.muscleMapHeatmap}));
+      });
+
+      test("the session's yes wins over the account's later no, whatever the copy set aside here said", () async {
+        await accountA();
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+        preferences.setFeature(map, on: true);
+        await enter('a', known: false);
+        // another phone said no since, with a clock ahead of this one's
+        final elsewhere = DateTime.timestamp().add(const Duration(minutes: 1));
+        await known(withFeatureRecords(const Settings(), {map: FeatureRecord(on: false, at: elsewhere)}));
+
+        expect(preferences.isOn(map), isTrue);
+        expect(featureRecordsOf(account.saved.last)[map]?.on, isTrue);
+      });
+
+      test("'Erase my data' in an anonymous session starts the next one over, and a sign-up gets none of it", () async {
+        await launch(stored: {});
+        await enter('anonymous-1', anonymous: true);
+        preferences.setFeature(map, on: true);
+
+        await preferences.forgetUser('anonymous-1');
+        await enter('anonymous-2', anonymous: true);
+        expect(preferences.isOn(map), isFalse);
+
+        await enter('anonymous-2', known: false);
+        await known(const Settings());
+        expect(account.saved, isEmpty);
+      });
+
+      test('two answers given at the same time settle on yes, both ways', () async {
+        final untimed = DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+        await launch(stored: {'feature-muscleMap': 'on'});
+        await enter('a', known: false);
+        await known(withFeatureRecords(const Settings(), {map: FeatureRecord(on: false, at: untimed)}));
+        expect(preferences.isOn(map), isTrue);
+        expect(pushed()[map]?.on, isTrue);
+
+        await launch(stored: {'feature-muscleMap': 'off'});
+        await enter('a', known: false);
+        await known(withFeatureRecords(const Settings(), {map: FeatureRecord(on: true, at: untimed)}));
+        expect(preferences.isOn(map), isTrue);
+        expect(account.saved, isEmpty);
+      });
+    });
+
+    group('signed out, anonymous again', () {
+      test('starts never asked, over a relaunch too, and a later sign-up gets none of it', () async {
+        await accountA();
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+
+        expect(preferences.featureAnswer(body), FeatureAnswer.unasked);
+        expect(preferences.shouldOffer(body), isTrue);
+        expect(preferences.isOn(map), isFalse);
+
+        await launch();
+        await enter('anonymous-2', anonymous: true);
+        expect(preferences.featureAnswer(body), FeatureAnswer.unasked);
+        expect(preferences.isOn(map), isFalse);
+
+        account.saved.clear();
+        await enter('anonymous-2', known: false);
+        await known(const Settings());
+        expect(account.saved, isEmpty);
+      });
+
+      test('a default-on feature A switched off reads as on again, as it would on a new phone', () async {
+        await accountA();
+        preferences.setFeature(Feature.programs, on: false);
+        await settle();
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+
+        expect(preferences.isOn(Feature.programs), isTrue);
+      });
+    });
+
+    group('a sign-in whose read of the account is slow or fails', () {
+      test("pushes neither a blank nor the last account's answers while it waits", () async {
+        await accountA();
+        await launch();
+        account.saved.clear();
+
+        // the read never lands
+        await enter('b', known: false);
+        preferences.notifyListeners();
+        await settle();
+        expect(account.saved, isEmpty);
+        expect(preferences.isOn(map), isFalse);
+
+        await launch();
+        await enter('b', known: false);
+        expect(account.saved, isEmpty);
+        expect(preferences.isOn(map), isFalse);
+
+        // then it does, holding B's own
+        await known(withFeatureRecords(const Settings(), {map: FeatureRecord(on: false, at: earlier)}));
+        expect(preferences.featureAnswer(map), FeatureAnswer.off);
+        expect(account.saved, isEmpty);
+      });
+
+      test('an answer B gives while it waits is B\'s, and goes up once the read lands', () async {
+        await accountA();
+        await signOut();
+        await enter('anonymous-2', anonymous: true);
+        account.saved.clear();
+        await enter('b', known: false);
+
+        preferences.setFeature(rpe, on: true);
+        await settle();
+        expect(account.saved, isEmpty);
+
+        await known(const Settings());
+        expect(pushed().keys, [rpe]);
+      });
+    });
+  });
 }
