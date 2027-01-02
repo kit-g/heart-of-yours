@@ -14,6 +14,7 @@ import 'package:heart/core/utils/message_runs.dart';
 import 'package:heart/core/utils/records.dart';
 import 'package:heart/core/utils/visual.dart';
 import 'package:heart/presentation/navigation/pushes.dart' show askForPushes, pushesOn;
+import 'package:heart/presentation/navigation/remote_leg.dart';
 import 'package:heart/presentation/navigation/router/router.dart' show HeartRouter;
 import 'package:heart/presentation/widgets/beta.dart';
 import 'package:heart/presentation/widgets/buttons.dart';
@@ -242,7 +243,7 @@ class ThreadView extends StatefulWidget {
   State<ThreadView> createState() => _ThreadViewState();
 }
 
-class _ThreadViewState extends State<ThreadView> {
+class _ThreadViewState extends State<ThreadView> with ReadsOnceOpen {
   final _opening = ValueNotifier(_Opening.opening);
   final _text = TextEditingController();
   late final Messages _messages;
@@ -336,7 +337,9 @@ class _ThreadViewState extends State<ThreadView> {
       _opening.value = .open;
       await _messages.open(thread.id);
       if (mounted) unawaited(_devicesFor());
-      if (mounted) unawaited(_readSubjects(thread.id));
+      // what the messages are about, the server's: on a cold launch, once
+      // the token is in (#952)
+      if (mounted) readOnceOpen(() => unawaited(_readSubjects(thread.id)));
     } catch (_) {
       if (mounted) _opening.value = .failed;
     }

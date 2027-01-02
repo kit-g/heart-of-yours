@@ -42,20 +42,23 @@ class CoachProgramPage extends StatefulWidget {
   State<CoachProgramPage> createState() => _CoachProgramPageState();
 }
 
-class _CoachProgramPageState extends State<CoachProgramPage> {
+class _CoachProgramPageState extends State<CoachProgramPage> with ReadsOnceOpen {
   final _status = ValueNotifier(CoachingStatus.idle);
   final _holders = ValueNotifier<(CoachingStatus, List<CoachProgramHolder>)>((.idle, const []));
 
   @override
   void initState() {
     super.initState();
+    // the server's alone: on a cold launch, once the token is in (#952)
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      _open();
-      _readHolders();
-      // the names of the clients it may go to, and who holds it
-      final roster = Roster.of(context);
-      if (roster.status == .idle) roster.load();
+      readOnceOpen(() {
+        _open();
+        _readHolders();
+        // the names of the clients it may go to, and who holds it
+        final roster = Roster.of(context);
+        if (roster.status == .idle) roster.load();
+      });
     });
   }
 

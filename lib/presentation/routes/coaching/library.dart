@@ -27,13 +27,14 @@ class CoachProgramsPage extends StatefulWidget {
   State<CoachProgramsPage> createState() => _CoachProgramsPageState();
 }
 
-class _CoachProgramsPageState extends State<CoachProgramsPage> {
+class _CoachProgramsPageState extends State<CoachProgramsPage> with ReadsOnceOpen {
   @override
   void initState() {
     super.initState();
-    // read on opening, as the roster is: the library is the server's
+    // read on opening, as the roster is: the library is the server's. On a
+    // cold launch, once the token is in (#952)
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) CoachLibrary.of(context).load();
+      if (mounted) readOnceOpen(() => unawaited(CoachLibrary.of(context).load()));
     });
   }
 

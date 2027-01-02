@@ -17,14 +17,19 @@ class WorkoutReviewPage extends StatefulWidget {
   State<WorkoutReviewPage> createState() => _WorkoutReviewPageState();
 }
 
-class _WorkoutReviewPageState extends State<WorkoutReviewPage> {
+class _WorkoutReviewPageState extends State<WorkoutReviewPage> with ReadsOnceOpen {
   late Future<WorkoutReview> _review;
 
   @override
   void initState() {
     super.initState();
-    // read after this build: reading the roster notifies what the page is built from
-    _review = Future(_read);
+    // read after this build: reading the roster notifies what the page is
+    // built from. On a cold launch, once the token is in (#952)
+    final open = Completer<void>();
+    _review = open.future.then((_) => _read());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) readOnceOpen(open.complete);
+    });
   }
 
   Future<WorkoutReview> _read() async {

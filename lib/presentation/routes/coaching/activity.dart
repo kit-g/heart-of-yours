@@ -10,12 +10,13 @@ class _ActivityView extends StatefulWidget {
   State<_ActivityView> createState() => _ActivityViewState();
 }
 
-class _ActivityViewState extends State<_ActivityView> {
+class _ActivityViewState extends State<_ActivityView> with ReadsOnceOpen {
   @override
   void initState() {
     super.initState();
+    // on a cold launch, once the token is in (#952)
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) Roster.of(context).loadFeed();
+      if (mounted) readOnceOpen(() => unawaited(Roster.of(context).loadFeed()));
     });
   }
 

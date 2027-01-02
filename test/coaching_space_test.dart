@@ -1,6 +1,7 @@
 import 'dart:io' show SocketException;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -696,6 +697,21 @@ void main() {
       expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget);
     });
 
+    testWidgets('a read that failed is read again on coming back, however soon (#952)', (tester) async {
+      account(coach: true);
+      when(api.getClients(former: false, cursor: anyNamed('cursor'))).thenThrow(const SocketException('offline'));
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsNothing);
+
+      clients([sam]);
+      for (final AppLifecycleState state in [.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget);
+    });
+
     testWidgets('a reason filters the roster, and a word this build lacks still counts', (tester) async {
       account(coach: true);
       clients([
@@ -840,6 +856,116 @@ void main() {
       when(api.getClientSkips('sam')).thenAnswer((_) async => [TrainingSkip(at: DateTime.utc(2026, 11, 8, 9))]);
       when(api.getClientWorkoutPlan('sam', 'w1')).thenAnswer((_) async => plan);
     }
+
+    void comeBack(WidgetTester tester) {
+      for (final AppLifecycleState state in [.inactive, .hidden, .paused, .hidden, .inactive, .resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    testWidgets("a client's page opened while a replay holds the leg closed reads once it ends (#952)", (tester) async {
+      withSam();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      final context = tester.element(find.byType(MaterialApp));
+      // a replay owed: the leg is closed until it is done
+      RemoteAccess.of(context).replaying = true;
+      clearInteractions(api);
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      verifyNever(api.getClientRecord(any));
+
+      // the replay finds nothing left to send, and opens the leg
+      when(db.isUpsyncOwed('muffin')).thenAnswer((_) async => false);
+      await Upsync.of(context).run('muffin');
+      await tester.pumpTimes();
+
+      verify(api.getClientRecord('sam')).called(1);
+    });
+
+    testWidgets("offline, a client's page shows what the device holds of them at once (#952)", (tester) async {
+      withSam();
+      when(db.getCoachNotes(any)).thenAnswer((_) async => []);
+      when(api.isAuthenticated).thenReturn(false);
+      when(db.getSnapshot('muffin', 'roster')).thenAnswer((_) async => jsonEncode([sam.toMap()]));
+      await pump(
+        tester,
+        {'feature-coachPeople': 'on', 'coachingSpace': true, 'mayCoach-muffin': true},
+        keyVault: MemoryKeyVault(),
+      );
+      clearInteractions(db);
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      verify(db.getCoachNotes('muffin')).called(greaterThan(0));
+      verifyNever(api.getClientRecord(any));
+      expect(find.byKey(AppKeys.coachingClientNotes), findsOneWidget);
+    });
+
+    testWidgets('coming back reads the invitations again, though another page read the roster since (#952)', (
+      tester,
+    ) async {
+      withSam();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      await tester.pump(const Duration(minutes: 2));
+      // a client's page reads the roster, which has gone stale
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+      await tester.pageBack();
+      await tester.pumpTimes();
+
+      when(api.getInvitations(cursor: anyNamed('cursor'))).thenAnswer(
+        (_) async => (
+          items: [
+            Invitation(
+              id: 'i1',
+              name: 'Biscuit',
+              status: 'pending',
+              role: 'COACH',
+              domain: 'fitness',
+              expiresAt: DateTime.utc(2027, 1, 8),
+              createdAt: DateTime.utc(2027, 1, 1),
+            ),
+          ],
+          cursor: null,
+        ),
+      );
+      comeBack(tester);
+      await tester.pumpTimes();
+
+      expect(find.byKey(AppKeys.coachingInvitation('i1')), findsOneWidget);
+    });
+
+    testWidgets('coming back while the page is still reading starts no second read (#952)', (tester) async {
+      withSam();
+      final answer = Completer<({List<ClientSummary> items, String? cursor})>();
+      when(api.getClients(former: false, cursor: anyNamed('cursor'))).thenAnswer((_) => answer.future);
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+
+      comeBack(tester);
+      await tester.pumpTimes();
+      answer.complete((items: [sam], cursor: null));
+      await tester.pumpTimes();
+
+      verify(api.getClients(former: false, cursor: anyNamed('cursor'))).called(1);
+      expect(find.byKey(AppKeys.coachingClient('c-sam')), findsOneWidget);
+    });
+
+    testWidgets("a client's page reads their record at once, not after the launch's opening reads (#952)", (
+      tester,
+    ) async {
+      withSam();
+      await pump(tester, {'feature-coachPeople': 'on', 'coachingSpace': true});
+      // the launch's reads still out, as on a launch into the page
+      final opening = OpeningReads.maybeOf(tester.element(find.byType(MaterialApp)))!;
+      final launch = opening.begin();
+      clearInteractions(api);
+      await tester.tapByKey(AppKeys.coachingClient('c-sam'));
+      await tester.pumpTimes();
+
+      verify(api.getClientRecord('sam')).called(1);
+      expect(opening.settled, isFalse, reason: 'not waited for');
+      opening.settle(launch);
+    });
 
     testWidgets('the coach names a client, and renames them again (#753)', (tester) async {
       withSam();

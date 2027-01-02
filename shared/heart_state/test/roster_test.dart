@@ -152,6 +152,22 @@ void main() {
     expect(next.clients.first.reasons, ['note']);
   });
 
+  test('a read answers whether it landed: not one that went nowhere or failed (#952)', () async {
+    final remote = RemoteAccess(allowed: false);
+    roster = Roster(service: server, remote: remote);
+
+    expect(await roster.load(), isFalse, reason: 'nothing went out');
+    expect(server.reads, 0);
+
+    remote.account = true;
+    server.refuse = Exception('unavailable');
+    expect(await roster.load(), isFalse, reason: 'it went out, and failed');
+    expect(server.reads, 1);
+
+    server.refuse = null;
+    expect(await roster.load(), isTrue);
+  });
+
   test('reads every page, in the order the server sorts', () async {
     server.clients.addAll([
       _client('muffin', reasons: ['note']),
