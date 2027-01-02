@@ -756,11 +756,12 @@ class Preferences with ChangeNotifier {
   /// A [Feature.defaultOn] feature nobody has answered for reads as on: it is
   /// never offered, and the Settings switch is the only answer it takes. Not
   /// before the answers are read, though: a user who switched it off never
-  /// sees it flash in while they load — nor while a sign-in's account is
-  /// being read ([answersAwaited]).
+  /// sees it flash in while they load. While a sign-in's account is being
+  /// read ([answersAwaited]) it reads as the session left it: a feature in use
+  /// never disappears because someone signed in.
   FeatureAnswer featureAnswer(Feature feature) {
     return switch (_stored(feature)) {
-      .unasked || .pending when feature.defaultOn && _prefs != null && !answersAwaited => .on,
+      .unasked || .pending when feature.defaultOn && _prefs != null => .on,
       final answer => answer,
     };
   }
@@ -1039,8 +1040,10 @@ class Preferences with ChangeNotifier {
   }
 
   /// Whether the account the answers were last handed to is still being
-  /// read: until it is, nothing is offered and a default-on feature reads as
-  /// off, as before [init] — the account may have answered either.
+  /// read: until it is, nothing is offered, since the account may have
+  /// answered. Features read as the session's answers left them, so none
+  /// disappears on a sign-in; one the account switched off may show until
+  /// the read lands.
   bool get answersAwaited => _prefs?.getString(_answersAwaiting) != null;
 
   /// [account]'s answers as the server holds them, [records], arrived: the

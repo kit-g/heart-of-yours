@@ -322,11 +322,13 @@ session's, as they always were.
 
 While a signed-in account is being read (or its read fails), nothing is
 compared or written up: the device neither pushes a blank nor anyone else's
-answers. Nothing is offered, and a default-on feature reads as off, as before
-the device's answers load, since the account may have answered either. Yes
-shows where the session or the account's copy on this device said it. An
-answer given in the meantime is the new person's, and goes up once the read
-lands.
+answers. Nothing is offered, since the account may have answered. Features
+read as the session left them, default-on ones included, so nothing the
+person is using disappears on a sign-in, offline or not; yes shows where the
+session or the account's copy on this device said it. A feature the account
+had switched off may show until the read lands, and the merge then settles
+it. An answer given in the meantime is the new person's, and goes up once the
+read lands.
 
 ## Options (#213)
 

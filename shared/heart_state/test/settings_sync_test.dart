@@ -1070,7 +1070,37 @@ void _answersBelongToThePerson() {
     });
 
     group('review of #964', () {
-      test("while a sign-in's account is read, nothing is offered and a default-on feature reads as off", () async {
+      test('signing in offline keeps what the session used in view, and offers nothing until the read lands', () async {
+        await launch(stored: {});
+        await enter('anonymous-1', anonymous: true);
+        preferences.answerOffer(body, yes: true);
+
+        await enter('a', known: false);
+        expect(preferences.isOn(body), isTrue, reason: 'features cannot disappear because someone signed in');
+        expect(preferences.isOn(Feature.programs), isTrue, reason: 'on by default, and the session never said no');
+        expect(preferences.shouldOffer(rpe), isFalse, reason: 'the account may have answered');
+        await launch();
+        await enter('a', known: false);
+        expect(preferences.isOn(body), isTrue);
+        expect(preferences.isOn(Feature.programs), isTrue);
+        expect(preferences.shouldOffer(rpe), isFalse);
+
+        // the read lands: the merge runs as before
+        await known(
+          withFeatureRecords(const Settings(), {
+            rpe: FeatureRecord(on: true, at: earlier),
+            body: FeatureRecord(on: false, at: later),
+            Feature.programs: FeatureRecord(on: false, at: earlier),
+          }),
+        );
+        expect(preferences.isOn(rpe), isTrue);
+        expect(preferences.isOn(body), isTrue, reason: "the session's yes over the account's no");
+        expect(preferences.isOn(Feature.programs), isFalse, reason: "the account's own no, once known");
+        expect(pushed()[body]?.on, isTrue);
+        expect(preferences.shouldOffer(Feature.warmups), isTrue);
+      });
+
+      test("while a sign-in's account is read, nothing is offered", () async {
         await launch(stored: {});
         await enter('anonymous-1', anonymous: true);
         expect(preferences.shouldOffer(body), isTrue);
@@ -1078,11 +1108,9 @@ void _answersBelongToThePerson() {
 
         await enter('a', known: false);
         expect(preferences.shouldOffer(body), isFalse, reason: 'the account may have answered');
-        expect(preferences.isOn(Feature.programs), isFalse, reason: 'the account may have switched it off');
         await launch();
         await enter('a', known: false);
         expect(preferences.shouldOffer(body), isFalse);
-        expect(preferences.isOn(Feature.programs), isFalse);
 
         await known(withFeatureRecords(const Settings(), {Feature.programs: FeatureRecord(on: false, at: earlier)}));
         expect(preferences.isOn(Feature.programs), isFalse);
