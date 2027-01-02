@@ -379,7 +379,23 @@ class Workouts with ChangeNotifier implements SignOutStateSentry {
     );
   }
 
-  List<WorkoutImage> get images => UnmodifiableListView(_progress);
+  /// The progress photos, newest session first by its start (#966): a
+  /// workout moved in History keeps the id it was made with. The set keeps
+  /// them by id; a start moves, so it orders them as they are read. A photo
+  /// of a workout not held is placed by the moment in its workout's id.
+  List<WorkoutImage> get images {
+    DateTime? started(WorkoutImage image) => _workouts[image.workoutId]?.start ?? image.timestamp;
+    int newestFirst(WorkoutImage one, WorkoutImage two) {
+      return switch ((started(one), started(two))) {
+        (final DateTime a, final DateTime b) when a != b => b.compareTo(a),
+        (DateTime _, null) => -1,
+        (null, DateTime _) => 1,
+        _ => _compareImages(one, two),
+      };
+    }
+
+    return UnmodifiableListView([..._progress]..sort(newestFirst));
+  }
 
   (WorkoutExercise exercise, ExerciseSet set)? _latestMarkedSet;
 
@@ -3472,10 +3488,11 @@ List<WorkoutPause> _clipPauses(Iterable<WorkoutPause> pauses, DateTime start, Da
   ];
 }
 
-/// Compares two [WorkoutImage] instances for sorting.
+/// Compares two [WorkoutImage] instances: what keeps them apart in the set,
+/// and the order of two from sessions that started together ([Workouts.images]).
 ///
-/// Images are sorted first by workout ID in descending order (newer workouts first),
-/// then by image ID in ascending order within the same workout.
+/// By workout ID in descending order, then by image ID in ascending order
+/// within the same workout.
 ///
 /// Returns:
 /// - A negative value if [one] should come before [two]

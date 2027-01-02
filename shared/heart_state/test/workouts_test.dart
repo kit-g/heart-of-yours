@@ -3029,6 +3029,37 @@ void main() {
     });
   });
 
+  // the photo strip and the gallery read the sessions in the order they were
+  // done (#966): a workout moved in History keeps the id it was made with,
+  // and an id made later says nothing of when it was done
+  test("progress photos are ordered by their workouts' starts, not their ids (#966)", () async {
+    Workout done({required DateTime made, required DateTime start}) {
+      return models.Workout.fromJson({
+        'id': uuidV7(at: made),
+        'name': 'Push',
+        'start': start.toIso8601String(),
+        'end': start.add(const Duration(hours: 1)).toIso8601String(),
+      });
+    }
+
+    // made first and moved a month on, then one made later and done between
+    final moved = done(made: DateTime.utc(2026, 10, 1), start: DateTime.utc(2026, 11, 26, 8));
+    final between = done(made: DateTime.utc(2026, 10, 20), start: DateTime.utc(2026, 11, 10, 8));
+    when(local.getWorkoutHistory('u1')).thenAnswer((_) async => [between, moved]);
+    when(local.getWorkoutGallery(userId: 'u1')).thenAnswer(
+      (_) async => ProgressGalleryResponse(
+        images: [
+          for (final workout in [between, moved])
+            WorkoutImage.local('https://cdn/${workout.id}/photo.jpg', workout.id, Uint8List(1)),
+        ],
+      ),
+    );
+
+    await sut.initHistory();
+
+    expect(sut.images.map((image) => image.workoutId), [moved.id, between.id]);
+  });
+
   group('editWorkoutTimes', () {
     final start = DateTime.utc(2025, 1, 1, 8);
     final end = DateTime.utc(2025, 1, 1, 9);
