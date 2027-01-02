@@ -1,18 +1,26 @@
 import 'package:flutter/widgets.dart';
 import 'package:heart_state/heart_state.dart';
 
-/// Whether a page may read from the server now: the token is on the client
-/// and the launch's opening reads have settled, what the coaching presenter
-/// keys its own read on (#676, #952).
-bool remoteLegOpen(BuildContext context) {
-  return RemoteAccess.of(context).allowed && (OpeningReads.maybeOf(context)?.settled ?? true);
-}
+/// Whether a page may read from the server now: an account, its token on
+/// the client, and no replay holding the leg closed ([RemoteAccess]).
+///
+/// Not the launch's opening reads (#676): those hold back the session's
+/// background reads so the opening page's go first, and a page's own read
+/// is what is on screen, the opening page's data when the launch opens on it.
+///
+/// Open where nothing provides one, as [RemoteAccess] is by default: a page
+/// pumped alone keeps its reads.
+bool remoteLegOpen(BuildContext context) => Provider.of<RemoteAccess?>(context, listen: false)?.allowed ?? true;
 
 /// A page whose data is the server's, and reads it as it opens (#952). On a
-/// cold launch it can open before the token is in, when its read goes
-/// nowhere: it then reads once the leg opens, the whole of its read, as if
-/// it had just opened. Told by [Auth], which says when a late token is in,
-/// and by [OpeningReads], which says when the launch's reads have settled.
+/// cold launch it can open before the token is in, or while a replay holds
+/// the leg closed, when its read goes nowhere: it then reads once the leg
+/// opens, the whole of its read, as if it had just opened.
+///
+/// Woken by what says the leg may have opened: [Auth], when a late token is
+/// in or the account's copy arrives; [Upsync.opened], when a replay ends;
+/// and [OpeningReads], when the launch's reads settle, as a start-up whose
+/// token was on time says nothing else.
 mixin ReadsOnceOpen<T extends StatefulWidget> on State<T> {
   VoidCallback? _stop;
 
@@ -21,7 +29,11 @@ mixin ReadsOnceOpen<T extends StatefulWidget> on State<T> {
   void readOnceOpen(VoidCallback read) {
     _stopWaiting();
     if (remoteLegOpen(context)) return read();
-    final signals = Listenable.merge([Auth.of(context), ?OpeningReads.maybeOf(context)]);
+    final signals = Listenable.merge([
+      ?Provider.of<Auth?>(context, listen: false),
+      ?Provider.of<Upsync?>(context, listen: false)?.opened,
+      ?OpeningReads.maybeOf(context),
+    ]);
     void opened() {
       if (!mounted || !remoteLegOpen(context)) return;
       _stopWaiting();

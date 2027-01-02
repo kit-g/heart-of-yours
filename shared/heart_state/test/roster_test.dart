@@ -152,29 +152,20 @@ void main() {
     expect(next.clients.first.reasons, ['note']);
   });
 
-  test('the read time is of a read that landed: never one that went nowhere or failed (#952)', () async {
-    var now = DateTime.utc(2027, 1, 1, 9);
+  test('a read answers whether it landed: not one that went nowhere or failed (#952)', () async {
     final remote = RemoteAccess(allowed: false);
-    roster = Roster(service: server, remote: remote, now: () => now);
+    roster = Roster(service: server, remote: remote);
 
-    await roster.load();
+    expect(await roster.load(), isFalse, reason: 'nothing went out');
     expect(server.reads, 0);
-    expect(roster.readAt, isNull, reason: 'nothing went out');
 
     remote.account = true;
     server.refuse = Exception('unavailable');
-    await roster.load();
+    expect(await roster.load(), isFalse, reason: 'it went out, and failed');
     expect(server.reads, 1);
-    expect(roster.readAt, isNull, reason: 'it went out, and failed');
 
     server.refuse = null;
-    await roster.load();
-    expect(roster.readAt, now);
-
-    now = now.add(const Duration(minutes: 5));
-    server.refuse = Exception('unavailable');
-    await roster.load();
-    expect(roster.readAt, DateTime.utc(2027, 1, 1, 9), reason: 'still the last that landed');
+    expect(await roster.load(), isTrue);
   });
 
   test('reads every page, in the order the server sorts', () async {

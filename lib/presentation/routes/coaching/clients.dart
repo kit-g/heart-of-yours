@@ -54,14 +54,16 @@ class ClientsPage extends StatefulWidget {
 /// The roster and the invitations, read again from the server, and the
 /// former clients once anything read them: someone who left since joins
 /// them. A coach left with nobody coached reads them too, since they're
-/// then the only way to the notes kept on anyone.
-Future<void> _reloadClients(BuildContext context) async {
+/// then the only way to the notes kept on anyone. Answers whether the
+/// roster's read landed.
+Future<bool> _reloadClients(BuildContext context) async {
   final roster = Roster.of(context);
-  await Future.wait([
+  final (landed, _) = await (
     roster.load(),
     Coaching.of(context).loadInvitations().catchError((_) {}),
-  ]);
+  ).wait;
   if (roster.formerStatus != .idle || (roster.status == .loaded && roster.clients.isEmpty)) await roster.loadFormer();
+  return landed;
 }
 
 /// Where a client opens beside the roster rather than over it: room for a
@@ -81,11 +83,26 @@ class _ClientsPageState extends State<ClientsPage> with ReadsOnceOpen {
   /// not enough.
   late final _lifecycle = AppReturns(_returned);
 
-  /// How stale the roster may be before coming back reads it again.
+  /// How stale the page's read may be before coming back reads it again.
   static const _fresh = Duration(minutes: 1);
 
-  void _reload() {
-    if (mounted) _reloadClients(context);
+  /// When this page's own reload last landed its roster read: the roster,
+  /// the invitations and the former clients together. Not the roster's own
+  /// time, which another page's read of it moves on without the rest (#952).
+  DateTime? _reloadedAt;
+
+  /// A reload on its way, which counts as fresh: coming back meanwhile
+  /// starts no second one.
+  bool _reloading = false;
+
+  Future<void> _reload() async {
+    if (!mounted || _reloading) return;
+    _reloading = true;
+    try {
+      if (await _reloadClients(context)) _reloadedAt = clock.now();
+    } finally {
+      _reloading = false;
+    }
   }
 
   /// Reads the roster again on coming back, but only while it's what's on
@@ -94,13 +111,14 @@ class _ClientsPageState extends State<ClientsPage> with ReadsOnceOpen {
   void _returned() {
     if (!mounted) return;
     final shown = TickerMode.valuesOf(context).enabled && (ModalRoute.of(context)?.isCurrent ?? true);
-    // the roster's own time, of a read that landed: one that went nowhere,
-    // or failed, is read again however soon (#952)
-    final stale = switch (Roster.of(context).readAt) {
-      final DateTime at => clock.now().difference(at) >= _fresh,
-      null => true,
+    // a reload whose roster read went nowhere, or failed, is read again
+    // however soon; one on its way is not read twice (#952)
+    final stale = switch ((_reloading, _reloadedAt)) {
+      (true, _) => false,
+      (false, final DateTime at) => clock.now().difference(at) >= _fresh,
+      (false, null) => true,
     };
-    if (shown && stale) _reload();
+    if (shown && stale) unawaited(_reload());
   }
 
   /// The client open beside the roster, on a page wide enough for both, and
@@ -118,7 +136,7 @@ class _ClientsPageState extends State<ClientsPage> with ReadsOnceOpen {
     // read on opening, as the tokens page is: the list is the server's. On
     // a cold launch, once the token is in (#952)
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) readOnceOpen(_reload);
+      if (mounted) readOnceOpen(() => unawaited(_reload()));
     });
   }
 

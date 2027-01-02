@@ -639,8 +639,6 @@ class HeartApp extends StatelessWidget {
         ChangeNotifierProvider<Roster>(
           create: (context) => Roster(
             service: RemoteRoster(api),
-            // the clock the Clients page asks how old a read is (#952)
-            now: clock.now,
             remote: RemoteAccess.of(context),
             onError: reportToSentry,
             analytics: analytics,

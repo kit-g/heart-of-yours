@@ -433,9 +433,11 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
   }
 
   /// Reads the roster, every page of it: a coach has a few dozen people at
-  /// most, and the filters work on the whole of it.
-  Future<void> load() async {
-    if (!_remote.allowed) return;
+  /// most, and the filters work on the whole of it. Answers whether this
+  /// read landed: not one that went nowhere, failed, or came back for an
+  /// account no longer keyed (#952).
+  Future<bool> load() async {
+    if (!_remote.allowed) return false;
     _status = .loading;
     final began = ++_clock;
     final reader = _userId;
@@ -443,7 +445,7 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
     try {
       final all = await _every(_service.getClients);
       // a read for an account no longer keyed is not this one's (#918)
-      if (_userId != reader) return;
+      if (_userId != reader) return false;
       _restored = false;
       _clients
         ..clear()
@@ -451,16 +453,17 @@ class Roster with ChangeNotifier implements SignOutStateSentry {
       _renameSince(began);
       _status = .loaded;
       _readAt = _now();
+      notifyListeners();
+      return true;
     } catch (error, stacktrace) {
       onError?.call(error, stacktrace: stacktrace);
       _status = .failed;
+      notifyListeners();
+      return false;
     }
-    notifyListeners();
   }
 
-  /// When the roster was last read whole: a read that landed, never one
-  /// that went nowhere or failed (#952).
-  DateTime? get readAt => _readAt;
+  /// When the roster was last read whole.
   DateTime? _readAt;
 
   /// How long a read of the roster stands for a page opened from it.

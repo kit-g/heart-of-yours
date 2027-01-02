@@ -46,11 +46,14 @@ class _ClientProgramBody extends StatefulWidget {
   State<_ClientProgramBody> createState() => _ClientProgramBodyState();
 }
 
-class _ClientProgramBodyState extends State<_ClientProgramBody> {
+class _ClientProgramBodyState extends State<_ClientProgramBody> with ReadsOnceOpen {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    // on a cold launch, once the token is in (#952)
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) readOnceOpen(() => unawaited(_load()));
+    });
   }
 
   Future<void> _load() async {

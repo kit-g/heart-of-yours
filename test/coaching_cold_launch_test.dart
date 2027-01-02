@@ -10,6 +10,7 @@ import 'dart:io' show SocketException;
 
 import 'package:firebase_auth_mocks/firebase_auth_mocks.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:heart/presentation/widgets/keys.dart';
 import 'package:heart_api/heart_api.dart';
 import 'package:heart_models/heart_models.dart';
@@ -30,8 +31,14 @@ void main() {
   /// What the server answers, by route; anything else is an empty `200`.
   late Map<String, Object> answers;
 
-  /// The routes asked for, once the token was on them.
-  late List<String> asked;
+  /// Every request that went out, with the Authorization it carried.
+  late List<({String route, String? authorization})> requests;
+
+  /// The routes asked for with the token on them.
+  List<String> asked() => [
+    for (final each in requests)
+      if (each.authorization == 'Bearer fresh') each.route,
+  ];
 
   late _LateAccount account;
 
@@ -43,7 +50,7 @@ void main() {
       'v1/coach/feed': {'items': <Object>[]},
       'v1/library-programs': {'programs': <Object>[]},
     };
-    asked = [];
+    requests = [];
     account = _LateAccount();
   });
 
@@ -59,7 +66,11 @@ void main() {
 
   /// Launches the coach, past the wait for a token that doesn't come, with
   /// the roster last read kept on the device as [held].
-  Future<void> launch(WidgetTester tester, {List<ClientSummary> held = const []}) async {
+  Future<void> launch(
+    WidgetTester tester, {
+    List<ClientSummary> held = const [],
+    void Function(MockLocalDatabase db)? holds,
+  }) async {
     tester.view.physicalSize = const Size(1179, 2556);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.resetPhysicalSize);
@@ -69,6 +80,7 @@ void main() {
     when(
       db.getSnapshot(_uid, 'roster'),
     ).thenAnswer((_) async => held.isEmpty ? null : jsonEncode([for (final each in held) each.toMap()]));
+    holds?.call(db);
     final cdn = MockCdn();
     when(cdn.getExerciseLibrary(cached: anyNamed('cached'))).thenThrow(const SocketException('offline'));
     when(cdn.getSampleTemplates()).thenAnswer((_) async => <Template>[]);
@@ -80,7 +92,7 @@ void main() {
           'true' => '$path?former',
           _ => path,
         };
-        if (request.headers['Authorization'] == 'Bearer fresh') asked.add(key);
+        requests.add((route: key, authorization: request.headers['Authorization']));
         final body = jsonEncode(answers[key] ?? const {});
         return http.Response(body, 200, headers: const {'content-type': 'application/json'}, request: request);
       }),
@@ -103,14 +115,29 @@ void main() {
     );
     // past Auth's wait for the token: start-up goes ahead without it
     await run(tester);
-    expect(asked, isEmpty, reason: 'nothing can go out without the token');
+    final context = tester.element(find.byType(MaterialApp));
+    expect(Auth.of(context).isInitialized, isTrue, reason: 'started up');
+    expect(RemoteAccess.of(context).hasToken(), isFalse, reason: 'without the token');
   }
 
-  /// The token is in, and what waits on it reads.
+  /// Opens [path] over the space, before the token is in.
+  Future<void> open(WidgetTester tester, String path) async {
+    GoRouter.of(tester.element(find.byType(Navigator).first)).go(path);
+    await run(tester);
+  }
+
+  /// The token is in, and what waits on it reads. Nothing went out before,
+  /// and nothing ever goes out without it.
   Future<void> tokenIn(WidgetTester tester, {required bool Function() done}) async {
+    expect(requests, isEmpty, reason: 'nothing goes out before the token is in');
     account.token.complete('fresh');
     await run(tester, done: done, limit: const Duration(seconds: 20));
+    expect(requests.where((each) => each.authorization != 'Bearer fresh'), isEmpty);
   }
+
+  /// Done once [route] was asked for with the token.
+  bool Function() askedFor(String route) =>
+      () => asked().contains(route);
 
   testWidgets('Clients, with only an invitation waiting, shows it once the token is in', (tester) async {
     answers['v1/invitations'] = {
@@ -197,7 +224,7 @@ void main() {
     final workout = find.byKey(AppKeys.coachingClientWorkout('w1'));
     await tokenIn(tester, done: () => workout.evaluate().isNotEmpty);
     expect(workout, findsOneWidget);
-    expect(asked, contains('v1/accounts/sam/record'));
+    expect(asked(), contains('v1/accounts/sam/record'));
   });
 
   testWidgets('Programs, opened before the token is in, shows the library once it is', (tester) async {
@@ -219,6 +246,56 @@ void main() {
     final program = find.byKey(AppKeys.coachingLibraryProgram('01a1b7d4-bc29-70bb-866b-6549c07024bf'));
     await tokenIn(tester, done: () => program.evaluate().isNotEmpty);
     expect(program, findsOneWidget);
+  });
+  testWidgets("a client's workout, opened before the token is in, is read once it is", (tester) async {
+    answers['v1/coach/clients'] = {
+      'clients': [sam.toMap()],
+    };
+    await launch(tester, held: [sam]);
+    await open(tester, '/coaching/clients/c-sam/workouts/w1');
+
+    const plan = 'v1/accounts/sam/workouts/w1/plan';
+    await tokenIn(tester, done: askedFor(plan));
+    expect(asked(), contains(plan));
+  });
+
+  testWidgets("a client's program, opened before the token is in, is read once it is", (tester) async {
+    answers['v1/coach/clients'] = {
+      'clients': [sam.toMap()],
+    };
+    await launch(tester, held: [sam]);
+    await open(tester, '/coaching/clients/c-sam/programs/p1');
+
+    const program = 'v1/accounts/sam/programs/p1';
+    await tokenIn(tester, done: askedFor(program));
+    expect(asked(), contains(program));
+  });
+
+  testWidgets('a library program, opened before the token is in, is read once it is', (tester) async {
+    const id = '01a1b7d4-bc29-70bb-866b-6549c07024bf';
+    await launch(tester);
+    await open(tester, '/coaching/programs/$id');
+
+    const program = 'v1/library-programs/$id';
+    await tokenIn(tester, done: askedFor(program));
+    expect(asked(), contains(program));
+  });
+
+  testWidgets('a conversation about a workout, opened before the token is in, reads it once it is', (tester) async {
+    await launch(
+      tester,
+      held: [sam],
+      holds: (db) => when(
+        db.getThreads(_uid),
+      ).thenAnswer((_) async => [Thread(id: 't-sam', connectionId: 'c-sam', otherId: 'sam', otherName: 'Sam')]),
+    );
+    // the coach was writing to Sam about one of their workouts
+    Messages.of(tester.element(find.byType(MaterialApp))).writeAbout('c-sam', const MessageSubject(.workout, 'w9'));
+    await open(tester, '/coaching/messages/c-sam');
+
+    const record = 'v1/accounts/sam/record';
+    await tokenIn(tester, done: askedFor(record));
+    expect(asked(), contains(record));
   });
 }
 

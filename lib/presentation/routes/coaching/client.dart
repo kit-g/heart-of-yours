@@ -138,10 +138,12 @@ class _ClientViewState extends State<_ClientView> with ReadsOnceOpen {
     WidgetsBinding.instance.addPostFrameCallback((_) => _open());
   }
 
-  /// Reads what the page shows: on a cold launch, once the token is in
-  /// (#952).
+  /// What the page shows: what the device holds at once, and the server's
+  /// part once the leg is open, on a cold launch once the token is in (#952).
   void _open() {
-    if (mounted) readOnceOpen(() => unawaited(_load()));
+    if (!mounted) return;
+    _loadHeld();
+    readOnceOpen(() => unawaited(_read()));
   }
 
   @override
@@ -195,16 +197,18 @@ class _ClientViewState extends State<_ClientView> with ReadsOnceOpen {
     return placed;
   }
 
+  /// Everything the page reads, as Retry asks for it.
   Future<void> _load() async {
     if (!mounted) return;
-    // on a tablet another client may open in this view while this reads:
-    // what comes back is about this one, and nothing is done to the next
+    _loadHeld();
+    await _read();
+  }
+
+  /// What shows from the device before the server says anything: the notes,
+  /// the check-ins and, for a client no longer coached, the conversation,
+  /// each what it holds first and the server's after, as the leg allows.
+  void _loadHeld() {
     final connectionId = widget.connectionId;
-    bool current() => mounted && widget.connectionId == connectionId;
-    final roster = Roster.of(context);
-    // the row they were opened from may be stale, and opened from a link
-    // the roster may never have been read
-    final programs = ClientPrograms.of(context);
     // every client's at once, read the first time any is opened, where
     // notes can be sealed at all
     final notes = CoachNotes.of(context);
@@ -222,6 +226,25 @@ class _ClientViewState extends State<_ClientView> with ReadsOnceOpen {
           unawaited(checkIns.readFeed(connectionId, joining: true));
       }
     }
+    // no longer coached, as the row held has it: what the two of them wrote
+    final messages = Messages.of(context);
+    if (Roster.of(context).client(connectionId) case final ClientSummary client
+        when _former(client) && messages.status == .idle) {
+      unawaited(messages.load());
+    }
+  }
+
+  /// The server's part: the roster, their record, and the look.
+  Future<void> _read() async {
+    if (!mounted) return;
+    // on a tablet another client may open in this view while this reads:
+    // what comes back is about this one, and nothing is done to the next
+    final connectionId = widget.connectionId;
+    bool current() => mounted && widget.connectionId == connectionId;
+    // the row they were opened from may be stale, and opened from a link
+    // the roster may never have been read
+    final roster = Roster.of(context);
+    final programs = ClientPrograms.of(context);
     final messages = Messages.of(context);
     var client = roster.client(connectionId);
     if (client == null) {
